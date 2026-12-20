@@ -1,4 +1,6 @@
-# .NET va Go migratsiyasining boshlanishi
+# .NET va Go migratsiyasi · bajarilgan ishlar
+
+[28 haftalik ish jadvali](2026-12-21-dotnet-go-ish-jadvali.md) A01–H06 vazifalari, ularning bog‘liqliklari va 18 ta qabul mezonini beradi. Quyida 2026-12-21 holatidagi bajarilgan tekshiruvlar keltirilgan.
 
 Ish rejasi 2.0 dagi A02 va A04 uchun boshlang‘ich versiya `9e9137c`. PDFdagi `dbb4a09` dan keyin `0043_audit_recovery.sql` va `0044_lesson_recording_grants.sql` qo‘shilgan. 37 ta kontroller faylida HTTP usul dekoratorlari soni 140 dan 141 taga yetgan. Qo‘shilgan amal — `DELETE /api/v1/device/files/:fileId`. WebSocket, fon vazifalari va qo‘lda ro‘yxatga olingan yo‘llar bu hisobdan tashqarida.
 
@@ -17,7 +19,7 @@ Ish rejasi 2.0 dagi A02 va A04 uchun boshlang‘ich versiya `9e9137c`. PDFdagi `
 
 `GET /api/v1/healthz` uchun HTTP kodi va JSON tanasi [yetti namunada](../../../tests/migration/healthz.json) yozilgan. NestJS sinovi haqiqiy HTTPS orqali javob oladi. Go ishlovchisi PostgreSQL bilan shu qiymatlarni qaytaradi. .NET 10 mijozi xuddi shu javoblarni o‘qiydi va HTTP kodi bilan baza holati zid bo‘lsa xatolik beradi.
 
-Baza uzilganda javob `503`, MeshCentral uzilib baza ishlaganda `200`. Kampusning oxirgi sinxronlashuvi 180 soniya oldin bo‘lsa `central: ok`, shu chegaradan bir millisekund o‘tsa `stale`. Bu kesim marshrutning HTTP kodi va tanasini qamraydi. Umumiy HTTP middleware, jumladan korrelyatsiya sarlavhasi, Go API yig‘ilganda alohida tekshiriladi.
+Baza uzilganda javob `503`, MeshCentral uzilib baza ishlaganda `200`. Kampusning oxirgi sinxronlashuvi 180 soniya oldin bo‘lsa `central: ok`, shu chegaradan bir millisekund o‘tsa `stale`. Bu kesim marshrutning HTTP kodi va tanasini qamraydi. Mustaqil Go serverining korrelyatsiya sarlavhasi va HTTP usullari quyida alohida tekshirilgan.
 
 Repo ildizidan, `TEST_DATABASE_URL` alohida sinov PostgreSQL 17 bazasiga o‘rnatilgan holda:
 
@@ -49,8 +51,34 @@ pnpm exec vitest run --project migration
 
 Bu ikki himoyalangan marshrutga hozir NestJS xizmat qiladi. Go serveridagi sessiya, ruxsat tekshiruvi va o‘qish yo‘llari ko‘chirilgach, ayni ssenariylar yangi serverga ham qo‘llanadi.
 
-## Keyingi dalillar
+## A01 va A03. Inventar va amaldagi tezlik
 
-- **A01 va A03.** Xona inventari hamda real 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU va RAM o‘lchovlari kerak.
-- **A04.** Keyingi umumiy namunalar qurilma xabarni olgani, uni bajargani, takroriy tasdiq va xona hodisalarining cursor bo‘yicha tartibini qamrashi kerak. Namunalarda `9e9137c` ruxsat qoidalarini saqlash zarur.
-- **A05 va A06.** Ekran yozuvi uchun API va Companion regressiyalari mavjud. Fizik Windows’da ruxsatli dars indikatori, oflayn kirish va qayta ishga tushishni alohida tekshirish hamda 24 bandga dalillarni bog‘lash kerak.
+[Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.
+
+[Mahalliy yuk sinovi](../../../apps/api/load/classroom.load.ts) alohida PostgreSQL 17 bazasiga ulangan NestJS hubi va 30 ta Companion yadrosida o‘tdi. Har biriga 20 tadan xabar yetdi. 600 ta tasdiqdan yo‘qolgani 0, sinov oynasi chaqiruvlarida takror 0. O‘qituvchi so‘rovi boshlanishidan hubdagi qabul tasdig‘igacha p95 **441 ms**, p99 **645 ms**, eng kech javob **669 ms**. Sintetik miniatura oqimida 30 ta mijoz ko‘rindi. Sinov Windows oynasining haqiqiy chizilish vaqtini o‘lchamaydi.
+
+```sh
+pnpm exec vitest run --project load apps/api/load/classroom.load.ts -t '30 computers'
+```
+
+Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi kerak. Kampusning 50 ms talabi 3 000 ta ulangan qurilma va bir xonadagi 30 ta oluvchi bilan o‘lchanadi.
+
+## A04 va B01. Xabar, tasdiq va hodisalar
+
+[.NET mijozi](../../../native/dotnet/NetSchool.Client/ClassroomMessages.cs) darsga matnli xabar yuboradi va natijani buyruq IDsi bilan o‘qiydi. Bitta yuborishga bitta `Idempotency-Key` beriladi. Ikki talaba qurilmasi bilan [moslik sinovi](../../../apps/api/test/migration/message.e2e.ts) birining muvaffaqiyati, ikkinchisining xatosi, yakuniy tasdiqni takrorlash va boshqa xonadan murojaatni qamraydi. Go va .NET mijozlari kursordan so‘ng bir xil yettita hodisani ko‘rdi. Yangilangan kursordan so‘ralganda ro‘yxat bo‘sh qaytdi. PostgreSQL 17 va PGlite sinovlarida bu marshrutlarga NestJS xizmat qildi.
+
+## A06. Auditdan qolgan ishlar
+
+[24 bandli jadval](2026-12-21-migratsiya-audit-dalillari.md) 11 ta P1 va 13 ta P2 bo‘yicha mas’ul rolni, avvalgi regressiya sinovini va yangi tizimda talab qilinadigan dalilni ko‘rsatadi. E01 da har bir P1 uchun yangi relizdagi natija tekshiriladi.
+
+## Go va Windows prototiplari
+
+- [Mustaqil Go hubi](../../../apps/hub-go/README.md) TLS orqali sog‘liq holatini beradi. PostgreSQL uzilganda `503`, qaytganda `200` berdi. GET va HEAD, ETag, korrelyatsiya identifikatori va tanasiz boshqa HTTP usullarining javoblari NestJS bilan solishtirildi. Dars va sessiya marshrutlari hali NestJS da.
+- [B04 profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) eski Companion profilini va qurilma ID sini o‘rnatishdan avval taniydi. Imtiyozsiz, tarmoqsiz .NET 10 konteynerida 51 ta tekshiruv o‘tdi. Oflayn o‘rnatish, yangilash va qaytish imzolangan paket bilan Windows x64 da sinaladi.
+- [O‘qituvchi uchun WPF prototipi](../../../native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj) HTTPS orqali kirish, biriktirilgan xonani tanlash, faol darsga xabar yuborish va tasdiqlar sonini yangilashni bajaradi. .NET 10 SDK Windows x64 Release yig‘ilishini xatosiz tugatdi. HTTPS sessiyasida login, cookie ajratilishi, redirect rad etilishi va logout sinaldi. Hozirgi yig‘ilma .NET 10 Windows Desktop Runtime talab qiladi.
+
+## Navbatdagi qabul
+
+1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.
+2. A05 uchun faqat ruxsatli darsdagi ko‘rinadigan indikatorni, oflayn kirishni, dars tugashini va qayta ishga tushishni pilot Windows qurilmasida tekshirish.
+3. B02–B05 uchun mahalliy video, Windows xizmati sarfi, oflayn o‘rnatish va Unix oynasi bo‘yicha dalil yig‘ish. B06 qaroridan so‘ng C bosqichiga o‘tiladi.
