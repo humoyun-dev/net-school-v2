@@ -1,0 +1,12 @@
+{
+  "standalone": { "http": 200, "body": { "status": "ok", "db": "ok", "mesh": "disabled", "central": "disabled" } },
+  "dbDown": { "http": 503, "body": { "status": "degraded", "db": "down", "mesh": "disabled", "central": "disabled" } },
+  "meshUp": { "http": 200, "body": { "status": "ok", "db": "ok", "mesh": "ok", "central": "disabled" } },
+  "meshDown": { "http": 200, "body": { "status": "ok", "db": "ok", "mesh": "down", "central": "disabled" } },
+  "campusFresh": { "http": 200, "body": { "status": "ok", "db": "ok", "mesh": "disabled", "central": "ok" } },
+  "campusStale": { "http": 200, "body": { "status": "ok", "db": "ok", "mesh": "disabled", "central": "stale" } },
+  "campusDbDown": {
+    "http": 503,
+    "body": { "status": "degraded", "db": "down", "mesh": "disabled", "central": "stale" }
+  }
+}

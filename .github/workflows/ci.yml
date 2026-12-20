@@ -38,6 +38,18 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/hub-go/go.mod
+          cache-dependency-path: apps/hub-go/go.sum
+      - run: go test ./...
+        working-directory: apps/hub-go
+        env:
+          PGSSLMODE: disable # Faqat CI ichidagi lokal PostgreSQL test xizmati.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet run --file tests/migration/HealthContract.cs -- tests/migration/healthz.json
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos
       # Capability matrix: dalilsiz `passed` yo'q (spec §7).
