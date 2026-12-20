@@ -16,6 +16,7 @@ import (
 	"github.com/humoyun-dev/net-school/native/helper/internal/accounts"
 	"github.com/humoyun-dev/net-school/native/helper/internal/browser"
 	"github.com/humoyun-dev/net-school/native/helper/internal/hub"
+	"github.com/humoyun-dev/net-school/native/helper/internal/hubstatus"
 	"github.com/humoyun-dev/net-school/native/helper/internal/layout"
 	"github.com/humoyun-dev/net-school/native/helper/internal/lock"
 	"github.com/humoyun-dev/net-school/native/helper/internal/meshwatch"
@@ -65,13 +66,14 @@ func Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	logf("NetSchool Helper %s ishga tushdi", version.Version)
-	runLoop(ctx, s)
+	runLoop(ctx, s, p.DataRoot)
 	logf("NetSchool Helper to'xtadi")
 	return nil
 }
 
 // runLoop Start, har StepInterval'da Step, ctx bekor bo'lganda Stop (Windows xizmat tsikli bilan bir xil tartib).
-func runLoop(ctx context.Context, s *Service) {
+func runLoop(ctx context.Context, s *Service, dataRoot string) {
+	_ = hubstatus.Clear(dataRoot)
 	s.Start(ctx)
 	t := time.NewTicker(StepInterval)
 	defer t.Stop()
@@ -82,7 +84,26 @@ func runLoop(ctx context.Context, s *Service) {
 		case <-t.C:
 		}
 	}
+	_ = hubstatus.Clear(dataRoot)
 	s.Stop()
+}
+
+// Ochiq holat faqat mavjud ReportStatus natijasidir. Fayl xatosi hisobotning natijasini o'zgartirmaydi.
+type unixReportHub struct {
+	Hub
+	dataRoot string
+}
+
+func (h unixReportHub) ReportStatus(ctx context.Context, status hub.Status) error {
+	err := h.Hub.ReportStatus(ctx, status)
+	state := hubstatus.Online
+	if errors.As(err, new(*HubUnavailableError)) {
+		state = hubstatus.ConfigUnavailable
+	} else if err != nil {
+		state = hubstatus.ReportFailed
+	}
+	_ = hubstatus.Publish(h.dataRoot, state)
+	return err
 }
 
 // newUnixService orkestrni Unix portlari bilan yig'adi. Majburlash portlari (hook, process guard, CAD, reyestr
@@ -104,7 +125,7 @@ func newUnixService(e unixEnv) *Service {
 	worker := NewWorker()
 	return New(Deps{
 		Worker:    worker,
-		Hub:       hubClient,
+		Hub:       unixReportHub{Hub: hubClient, dataRoot: e.Paths.DataRoot},
 		Software:  agent,
 		Baseline:  newUnixBaseline(e, hubClient.(PolicyHub), system, worker),
 		Lock:      lock.New(e.Clock, GatedStore(gate, lock.NewFileStore(e.Paths.Lock))),

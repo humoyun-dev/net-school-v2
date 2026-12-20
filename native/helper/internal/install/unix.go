@@ -690,6 +690,9 @@ func (u *Unix) Uninstall(out io.Writer) error {
 			errs = append(errs, err)
 		}
 	}
+	if err := clearHubStatus(u.abs(p.DataRoot)); err != nil {
+		errs = append(errs, err)
+	}
 	// Bo'sh papkalargina olib tashlanadi: begona fayl yoki Companion enrollment'i qolsa, papka ham qoladi.
 	for _, d := range []string{p.HelperData, p.DataRoot, p.InstallRoot} {
 		if err := os.Remove(u.abs(d)); err != nil && !errors.Is(err, fs.ErrNotExist) {

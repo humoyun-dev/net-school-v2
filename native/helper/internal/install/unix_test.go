@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/humoyun-dev/net-school/native/helper/internal/browser"
+	"github.com/humoyun-dev/net-school/native/helper/internal/hubstatus"
 	"github.com/humoyun-dev/net-school/native/helper/internal/layout"
 )
 
@@ -545,12 +546,19 @@ func TestUninstallKeepsStateWhenTheServiceDoesNotStop(t *testing.T) {
 	if _, err := u.HelperKey("nse_token", false); err != nil {
 		t.Fatal(err)
 	}
+	status := filepath.Join(root, u.Paths.DataRoot, hubstatus.FileName)
+	if err := os.WriteFile(status, []byte("online\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd.failOn = "systemctl disable"
 	if err := u.Uninstall(&bytes.Buffer{}); err == nil {
 		t.Fatal("to'xtamagan xizmat xato bermadi")
 	}
 	if _, err := os.Stat(filepath.Join(root, u.Paths.HelperKeyPending)); err != nil {
 		t.Errorf("xizmat to'xtamadi, lekin holat o'chirildi: %v", err)
+	}
+	if got, err := os.ReadFile(status); err != nil || string(got) != "online\n" {
+		t.Errorf("ishlayotgan xizmatning hub holati o'zgardi: %q %v", got, err)
 	}
 }
 
