@@ -77,6 +77,10 @@ Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi k
 - [B04 profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) eski Companion profilini va qurilma ID sini o‘rnatishdan avval taniydi. Imtiyozsiz, tarmoqsiz .NET 10 konteynerida 51 ta tekshiruv o‘tdi. Oflayn o‘rnatish, yangilash va qaytish imzolangan paket bilan Windows x64 da sinaladi.
 - [O‘qituvchi uchun WPF prototipi](../../../native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj) HTTPS orqali kirish, biriktirilgan xonani tanlash, faol darsga xabar yuborish va tasdiqlar sonini yangilashni bajaradi. .NET 10 SDK Windows x64 Release yig‘ilishini xatosiz tugatdi. HTTPS sessiyasida login, cookie ajratilishi, redirect rad etilishi va logout sinaldi. Hozirgi yig‘ilma .NET 10 Windows Desktop Runtime talab qiladi.
 
+## 2026-12-21 regressiya natijasi
+
+`470026b` holatida PostgreSQL 17 bilan 191 ta unit sinov fayli bajarildi. 2 424 ta test o‘tdi, bittasi o‘tkazib yuborildi. Ikkita migratsiya faylidagi uchta test PostgreSQL 17 va PGlite bilan alohida o‘tdi. `pnpm typecheck`, `pnpm lint`, `go vet ./...`, `go test ./...` va imkoniyatlar jadvali tekshiruvi ham o‘tdi. Go buyruqlari `apps/hub-go` ichida bajarildi. Imzolangan reliz, Windows CI va kampus qabuli alohida tekshiriladi.
+
 ## Navbatdagi qabul
 
 1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.
