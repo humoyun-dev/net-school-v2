@@ -131,25 +131,28 @@ type Client struct {
 // `caPEM` bo'sh bo'lsa tizim root'lari, aks holda faqat shu PEM'dagi sertifikatlar; ularda birorta ham sertifikat
 // bo'lmasa xato (jimgina tizim root'lariga qaytilmaydi).
 func NewClient(origin string, caPEM []byte, signer *Signer) (*Client, error) {
+	var pool *x509.CertPool
+	if len(caPEM) > 0 {
+		pool = x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, errors.New("hub CA PEM'ida bitta ham sertifikat yo'q")
+		}
+	}
+	return newClient(origin, pool, signer)
+}
+
+func newClient(origin string, roots *x509.CertPool, signer *Signer) (*Client, error) {
 	if signer == nil {
 		return nil, errors.New("hub mijozi uchun imzolovchi kerak")
 	}
 	if err := checkOrigin(origin); err != nil {
 		return nil, err
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if len(caPEM) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, errors.New("hub CA PEM'ida bitta ham sertifikat yo'q")
-		}
-		tlsConfig.RootCAs = pool
-	}
 	transport := &http.Transport{
 		// Hub to'g'ridan-to'g'ri maktab tarmog'ida: proksi muhit o'zgaruvchilari SYSTEM xizmatiga ta'sir qilmasin.
 		Proxy:                 nil,
 		DialContext:           (&net.Dialer{Timeout: requestTimeout, KeepAlive: 30 * time.Second}).DialContext,
-		TLSClientConfig:       tlsConfig,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		TLSHandshakeTimeout:   requestTimeout,
 		ResponseHeaderTimeout: requestTimeout,
 		IdleConnTimeout:       90 * time.Second,

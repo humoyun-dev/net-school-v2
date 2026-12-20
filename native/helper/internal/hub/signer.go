@@ -101,6 +101,11 @@ func LoadKey(pemPath string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("helper kalitini o'qib bo'lmadi: %w", err)
 	}
+	return ParseKey(raw)
+}
+
+// ParseKey Companion va helper enrollment ishlatadigan Ed25519 PKCS#8 PEM kalitini o'qiydi.
+func ParseKey(raw []byte) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		return nil, errors.New("helper kaliti PEM emas")
