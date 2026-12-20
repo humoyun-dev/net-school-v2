@@ -13,7 +13,10 @@ const subscribe =
 
 const bridge: NetschoolBridge = {
   onStatus: subscribe('status:update'),
-  onMessage: subscribe('message:show'),
+  onMessage: (cb) =>
+    subscribe<{ id: string; text: string }>('message:show')((message) =>
+      cb(message, () => ipcRenderer.send('message:presented', message.id)),
+    ),
   raiseHelp: () => ipcRenderer.invoke('help:raise'),
   withdrawHelp: () => ipcRenderer.invoke('help:withdraw'),
   submitWork: () => ipcRenderer.invoke('files:submit'),

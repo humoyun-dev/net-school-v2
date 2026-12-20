@@ -168,13 +168,14 @@ async function main(): Promise<void> {
     const files = new LessonFiles({ hub, folder: join(app.getPath('documents'), 'NetSchool') });
     const commands = new CommandProcessor({
       hub,
+      hubTimeMs: () => signer.hubTimeMs(),
       cache,
       overlay,
       files,
       ui: {
-        showMessage: (t) => windows.showMessage(t),
-        showDiskFull: () => windows.showMessage(text.fileDiskFull),
-        showFile: (name) => windows.showMessage(text.fileReceived.replace('{name}', name)),
+        showMessage: (t, signal) => windows.showMessage(t, signal),
+        showDiskFull: () => windows.showNotice(text.fileDiskFull),
+        showFile: (name) => windows.showNotice(text.fileReceived.replace('{name}', name)),
       },
     });
     const thumbnails = new ThumbnailUploader({ hub, signer, source: new ElectronFrameSource() });

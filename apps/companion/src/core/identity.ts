@@ -44,8 +44,12 @@ export class RequestSigner {
     this.#now = now;
   }
 
+  hubTimeMs(): number {
+    return this.#now() + this.#offsetMs;
+  }
+
   sign(method: string, pathWithQuery: string, rawBody: Buffer): SignedHeaders {
-    const ts = Math.max(Math.round(this.#now() + this.#offsetMs), this.#last + 1);
+    const ts = Math.max(Math.round(this.hubTimeMs()), this.#last + 1);
     this.#last = ts;
     const timestamp = String(ts);
     const signature = sign(null, signingInput(method, pathWithQuery, timestamp, rawBody), this.#identity.privateKey);

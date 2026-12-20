@@ -134,6 +134,7 @@ export class CompanionAgent {
     await this.#stopRecording();
     await this.#deps.recordingUploader?.stop();
     await Promise.allSettled(this.#loops);
+    await this.#deps.commands.drainMessages();
     this.#loops = [];
   }
 

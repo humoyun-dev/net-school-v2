@@ -1,12 +1,16 @@
-import { describe, expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, test, vi } from 'vitest';
 import { StateCache } from '../src/core/cache.ts';
 import { createClock } from '../src/core/clock.ts';
-import { CommandProcessor } from '../src/core/commands.ts';
+import { CommandProcessor, type CommandUi } from '../src/core/commands.ts';
 import { HubError } from '../src/core/hub-client.ts';
 import { OverlayController } from '../src/core/overlay.ts';
 
 const LESSON = '7d1f2a40-3c55-4b8e-9a61-0f2e8c4d5b6a';
 const DEVICE = '1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5';
+const NOW = Date.parse('2026-11-02T08:00:00.000Z');
 let counter = 0;
 
 function command(type: string, sequence: string, payload: Record<string, unknown> = {}) {
@@ -31,6 +35,7 @@ interface Receipt {
 function setup(
   failures: { path: RegExp; times: number; error: HubError }[] = [],
   receive?: (payload: unknown) => Promise<string>,
+  show?: CommandUi['showMessage'],
 ) {
   const receipts: Receipt[] = [];
   const attempts: string[] = [];
@@ -58,12 +63,13 @@ function setup(
     cache,
     overlay,
     ui: {
-      showMessage: (text) => messages.push(text),
+      showMessage: show ?? ((text) => messages.push(text)),
       showFile: (name) => messages.push(`file:${name}`),
       showDiskFull: () => messages.push('disk_full'),
     },
     ...(receive ? { files: { receive } } : {}),
-    now: () => 1_800_000_000_000,
+    now: () => NOW,
+    hubTimeMs: () => NOW + 0.25,
     retryDelayMs: 1,
   });
   return { processor, receipts, attempts, overlay, changes, cache, messages };
@@ -79,9 +85,117 @@ describe('command processor', () => {
     const t = setup();
     const cmd = command('message.show', '5', { text: 'Daftarlarni oching' });
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     expect(t.messages).toEqual(['Daftarlarni oching']);
     expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'succeeded']);
     expect(t.cache.outcomeOf(cmd.commandId)).toEqual({ status: 'succeeded' });
+  });
+
+  test('a pending message leaves the batch and the next poll free, and is shown only once', async () => {
+    let confirm!: () => void;
+    const show = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          confirm = resolve;
+        }),
+    );
+    const t = setup([], undefined, show);
+    const cmd = command('message.show', '1', { text: 'Salom' });
+    await Promise.all([t.processor.handleBatch([cmd, command('overlay.lock', '2')]), t.processor.handleBatch([cmd])]);
+    expect(show).toHaveBeenCalledOnce();
+    expect(t.overlay.view().locked).toBe(true);
+    await t.processor.handleBatch([cmd, command('overlay.unlock', '3')]);
+    expect(t.overlay.view().locked).toBe(false);
+    expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged']);
+    expect(t.cache.outcomeOf(cmd.commandId)).toBeNull();
+    confirm();
+    await t.processor.drainMessages();
+    expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'succeeded']);
+    expect(t.cache.pendingReceiptIds()).toEqual([]);
+  });
+
+  test('a presentation failure is cached and redelivered without another window', async () => {
+    const show = vi.fn(async () => {
+      throw new Error('closed');
+    });
+    const t = setup([], undefined, show);
+    const cmd = command('message.show', '1', { text: 'Salom' });
+    await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
+    await t.processor.handleBatch([cmd]);
+    expect(show).toHaveBeenCalledOnce();
+    expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'failed:error', 'failed:error']);
+  });
+
+  test.each(['at ACK', 'during presentation'])(
+    'shutdown %s persists the failed receipt for next startup',
+    async (when) => {
+      const dir = mkdtempSync(join(tmpdir(), 'ns-message-receipt-'));
+      const path = join(dir, 'state.sqlite');
+      let cache = StateCache.open(path);
+      const cmd = command('message.show', '1', { text: 'Salom' });
+      const controller = new AbortController();
+      const sent: unknown[] = [];
+      const show = vi.fn(
+        (_text: string, signal?: AbortSignal) =>
+          new Promise<void>((_ok, reject) =>
+            signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+          ),
+      );
+      const hub = {
+        json: async (_method: string, _path: string, body: unknown) => {
+          sent.push(body);
+          if (when === 'at ACK' && sent.length === 1) controller.abort();
+          return undefined as never;
+        },
+      };
+      const processor = () =>
+        new CommandProcessor({
+          cache,
+          hub,
+          ui: { showMessage: show },
+          now: () => NOW,
+          overlay: new OverlayController(createClock(), cache, () => {}),
+        });
+      try {
+        const first = processor();
+        await first.handleBatch([cmd], controller.signal);
+        controller.abort();
+        await first.drainMessages();
+        expect(sent).toEqual([{ status: 'acknowledged' }]);
+        cache.close();
+        cache = StateCache.open(path);
+        expect(cache.outcomeOf(cmd.commandId)).toEqual({ status: 'failed', reason: 'error' });
+        expect(cache.pendingReceiptIds()).toEqual([cmd.commandId]);
+        const restarted = processor();
+        await restarted.flushReceipts();
+        await restarted.flushReceipts();
+        expect(cache.pendingReceiptIds()).toEqual([]);
+        expect(sent).toEqual([{ status: 'acknowledged' }, { status: 'failed', reason: 'error' }]);
+        expect(show).toHaveBeenCalledTimes(when === 'at ACK' ? 0 : 1);
+      } finally {
+        cache.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test('expired messages do not open a window and expiry while awaiting a frame aborts presentation', async () => {
+    const show = vi.fn(
+      (_text: string, signal?: AbortSignal) =>
+        new Promise<void>((_ok, reject) =>
+          signal?.addEventListener('abort', () => reject(new Error('expired')), { once: true }),
+        ),
+    );
+    const t = setup([], undefined, show);
+    const first = { ...command('message.show', '1', { text: 'x' }), expiresAt: new Date(NOW).toISOString() };
+    const second = { ...command('message.show', '2', { text: 'y' }), expiresAt: new Date(NOW + 50).toISOString() };
+    const missing = { ...command('message.show', '3', { text: 'z' }), expiresAt: undefined };
+    await t.processor.handleBatch([first, second, missing]);
+    await t.processor.drainMessages();
+    expect(show.mock.calls.map(([text]) => text)).toEqual(['y']);
+    for (const c of [first, second, missing])
+      expect(statusesOf(t.receipts, c.commandId)).toEqual(['acknowledged', 'failed:error']);
   });
 
   // Qayta ulanishda hub eski lock'ni ham, uni bekor qilgan unlock'ni ham bir paketda beradi.
@@ -105,7 +219,9 @@ describe('command processor', () => {
     const t = setup();
     const cmd = command('message.show', '5', { text: 'Salom' });
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     expect(t.messages).toEqual(['Salom']);
     // Ikkinchi yetkazishda faqat yakuniy receipt qayta yuboriladi (ack allaqachon berilgan).
     expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'succeeded', 'succeeded']);
@@ -115,7 +231,9 @@ describe('command processor', () => {
     const t = setup();
     const cmd = command('message.show', '5', { text: '' });
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'failed:error', 'failed:error']);
   });
 
@@ -161,6 +279,7 @@ describe('command processor', () => {
     const t = setup();
     const cmd = command('screen.capture', '5', { anything: 1 });
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'failed:unsupported']);
   });
 
@@ -174,6 +293,7 @@ describe('command processor', () => {
     const t = setup([{ path: /receipt/, times: 1, error: new HubError('http', 'Conflict', 409, 'conflict') }]);
     const cmd = command('message.show', '5', { text: 'Bekor qilingan' });
     await t.processor.handleBatch([cmd]);
+    await t.processor.drainMessages();
     expect(t.messages).toEqual([]);
     expect(t.cache.outcomeOf(cmd.commandId)).toBeNull();
     expect(t.attempts).toHaveLength(1); // 4xx qayta urinilmaydi
@@ -201,6 +321,7 @@ describe('command processor', () => {
       retryDelayMs: 1,
     });
     await processor.handleBatch([cmd]);
+    await processor.drainMessages();
     expect(t.messages).toEqual(['Salom']);
     expect(statusesOf(t.receipts, cmd.commandId)).toEqual(['acknowledged', 'succeeded']);
     expect(calls).toBe(4);

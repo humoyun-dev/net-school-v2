@@ -4,7 +4,8 @@ import { type HubClient, HubError } from './hub-client.ts';
 import type { OverlayController } from './overlay.ts';
 
 export interface CommandUi {
-  showMessage(text: string): void;
+  // Electron kadr tasdig'ini kutadi. Xotiradagi sinov ko'rsatkichi sinxron ishlashi ham mumkin.
+  showMessage: ((text: string, signal?: AbortSignal) => Promise<void>) | ((text: string, signal?: AbortSignal) => void);
   // P2b: o'qituvchi yuborgan fayl saqlandi.
   showFile?(name: string): void;
   showDiskFull?(): void;
@@ -16,6 +17,7 @@ const commandSchema = z.object({
   sequence: z.string().regex(/^\d{1,30}$/),
   lessonId: z.uuid(),
   type: z.string(),
+  expiresAt: z.unknown().optional(),
   payload: z.record(z.string(), z.unknown()),
 });
 type Command = z.infer<typeof commandSchema>;
@@ -38,10 +40,12 @@ export class CommandProcessor {
   readonly #overlay: OverlayController;
   readonly #ui: CommandUi;
   readonly #now: () => number;
+  readonly #hubTimeMs: () => number;
   readonly #retryDelayMs: number;
   readonly #files: { receive(payload: unknown): Promise<string> } | null;
   // Hozir yuklanayotgan fayl buyruqlari: qayta yetkazilsa ikkinchi marta boshlanmaydi.
   readonly #downloading = new Set<string>();
+  readonly #presenting = new Map<string, Promise<void>>();
 
   constructor(deps: {
     hub: Pick<HubClient, 'json'>;
@@ -50,6 +54,7 @@ export class CommandProcessor {
     ui: CommandUi;
     files?: { receive(payload: unknown): Promise<string> };
     now?: () => number;
+    hubTimeMs?: () => number;
     retryDelayMs?: number;
   }) {
     this.#hub = deps.hub;
@@ -58,6 +63,7 @@ export class CommandProcessor {
     this.#ui = deps.ui;
     this.#files = deps.files ?? null;
     this.#now = deps.now ?? Date.now;
+    this.#hubTimeMs = deps.hubTimeMs ?? this.#now;
     this.#retryDelayMs = deps.retryDelayMs ?? 250;
   }
 
@@ -85,10 +91,16 @@ export class CommandProcessor {
   async flushReceipts(signal?: AbortSignal): Promise<void> {
     for (const id of this.#cache.pendingReceiptIds()) {
       if (signal?.aborted) return;
+      if (this.#presenting.has(id)) continue;
       const outcome = this.#cache.outcomeOf(id);
       if (outcome) await this.#sendFinal(id, outcome, signal);
       else this.#cache.settleReceipt(id, this.#now());
     }
+  }
+
+  // Agent pull siklini to'xtatganidan keyin SQLite yopilishidan oldin chaqiriladi.
+  async drainMessages(): Promise<void> {
+    await Promise.allSettled(this.#presenting.values());
   }
 
   async #sendFinal(id: string, outcome: CommandOutcome, signal?: AbortSignal): Promise<void> {
@@ -97,6 +109,7 @@ export class CommandProcessor {
   }
 
   async #handle(command: Command, unlockedLater: boolean, signal?: AbortSignal): Promise<void> {
+    if (this.#presenting.has(command.commandId)) return;
     const stored = this.#cache.outcomeOf(command.commandId);
     if (stored) {
       await this.#sendFinal(command.commandId, stored, signal);
@@ -104,7 +117,22 @@ export class CommandProcessor {
     }
     if (this.#downloading.has(command.commandId)) return;
     // Ack avval: hub qabul qilmasa (masalan bekor qilingan) buyruq bajarilmaydi.
-    if ((await this.#send(command.commandId, { status: 'acknowledged' }, signal)) === 'refused') return;
+    const ack = this.#send(command.commandId, { status: 'acknowledged' }, signal);
+    if (command.type === 'message.show') {
+      // Ack ham kutilayotgan vaqtda takroriy oyna ochilmasin. Kadrni kutish navbatdagi
+      // unlock, boshqa buyruq yoki keyingi pull so'rovini ushlab turmaydi.
+      const task = ack
+        .then(async (accepted) => {
+          if (accepted === 'ok') await this.#present(command, signal);
+        })
+        .finally(() => this.#presenting.delete(command.commandId));
+      this.#presenting.set(command.commandId, task);
+      // Ack xatosi pastdagi await orqali qaytadi. Yakuniy receipt keshda qayta yuborish uchun qoladi.
+      void task.catch(() => {});
+      await ack;
+      return;
+    }
+    if ((await ack) === 'refused') return;
     if (command.type === 'file.deliver' && this.#files) {
       // Fonda: katta fayl yuklanayotganda keyingi buyruqlar (bloklash) kutmaydi.
       void this.#deliver(command, this.#files);
@@ -137,15 +165,30 @@ export class CommandProcessor {
     }
   }
 
+  async #present(command: Command, signal?: AbortSignal): Promise<void> {
+    const payload = messagePayload.safeParse(command.payload);
+    const expires = typeof command.expiresAt === 'string' ? Date.parse(command.expiresAt) : Number.NaN;
+    const remaining = Math.floor(expires - this.#hubTimeMs());
+    let outcome = ERROR;
+    if (!signal?.aborted && payload.success && remaining > 0) {
+      const ttl = AbortSignal.timeout(Math.min(remaining, 2_147_483_647));
+      const until = signal ? AbortSignal.any([signal, ttl]) : ttl;
+      try {
+        await this.#ui.showMessage(payload.data.text, until);
+        if (!until.aborted && this.#hubTimeMs() < expires) outcome = { status: 'succeeded' };
+      } catch {
+        // Oyna erta yopilsa yoki chizish tasdig'i kelmasa, failed/error saqlanadi.
+      }
+    }
+    // Hub ACK olgan xabarni qayta bermaydi. Chiqishda ham natija SQLite'da qoladi;
+    // keyingi ishga tushishda flushReceipts faqat shu natijani yuboradi.
+    this.#cache.recordOutcome(command.commandId, outcome, this.#now());
+    if (!signal?.aborted) await this.#sendFinal(command.commandId, outcome, signal);
+  }
+
   #execute(command: Command, unlockedLater: boolean): CommandOutcome {
     try {
       switch (command.type) {
-        case 'message.show': {
-          const payload = messagePayload.safeParse(command.payload);
-          if (!payload.success) return ERROR;
-          this.#ui.showMessage(payload.data.text);
-          return { status: 'succeeded' };
-        }
         case 'overlay.lock': {
           const payload = lockPayload.safeParse(command.payload);
           if (!payload.success) return ERROR;

@@ -6,6 +6,7 @@ import type { AgentStatus } from '../core/agent.ts';
 import { onOverlayGone, ReloadBudget } from '../core/reload-budget.ts';
 import { allowedShowUrl } from '../core/show.ts';
 import type { ShowMessage } from '../preload/show-bridge.ts';
+import { presentMessage } from './message-presentation.ts';
 import { allowScreenCaptureOnly, hardenContents, windowPreferences } from './security.ts';
 
 const MESSAGE_AUTO_CLOSE_MS = 30_000;
@@ -53,15 +54,18 @@ export class Windows {
     return this.#rendererDir;
   }
 
-  #create(page: string, options: Electron.BrowserWindowConstructorOptions): BrowserWindow {
-    const win = new BrowserWindow({ ...options, show: false, webPreferences: windowPreferences(this.#preload) });
+  #create(options: Electron.BrowserWindowConstructorOptions): BrowserWindow {
+    const win = new BrowserWindow({
+      ...options,
+      show: false,
+      webPreferences: { ...options.webPreferences, ...windowPreferences(this.#preload) },
+    });
     hardenContents(win.webContents);
     win.setMenu(null);
     // Har yangi sahifaga joriy holat beriladi (sahifa o'zi hodisani o'tkazib yubormasligi uchun).
     win.webContents.on('did-finish-load', () => {
       if (this.#status) win.webContents.send('status:update', this.#status);
     });
-    void win.loadFile(join(this.#rendererDir, page));
     return win;
   }
 
@@ -87,7 +91,7 @@ export class Windows {
     for (const display of screen.getAllDisplays()) {
       const existing = this.#overlays.get(display.id);
       if (existing && !existing.isDestroyed()) continue;
-      const win = this.#create('overlay.html', {
+      const win = this.#create({
         ...display.bounds,
         frame: false,
         alwaysOnTop: true,
@@ -133,6 +137,7 @@ export class Windows {
       });
       win.once('ready-to-show', () => this.#reveal(win));
       this.#overlays.set(display.id, win);
+      void win.loadFile(join(this.#rendererDir, 'overlay.html'));
     }
   }
 
@@ -247,9 +252,11 @@ export class Windows {
     this.#showWindow = null;
   }
 
-  showMessage(text: string): void {
+  async showMessage(text: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (this.#quitting) throw new Error('Companion yopilmoqda');
     const id = randomUUID();
-    const win = this.#create('message.html', {
+    const win = this.#create({
       width: 480,
       height: 260,
       alwaysOnTop: true,
@@ -259,12 +266,25 @@ export class Windows {
       skipTaskbar: true,
       center: true,
       backgroundColor: '#14181f',
+      webPreferences: { backgroundThrottling: !this.#hidden },
     });
     this.#messages.set(id, win);
-    win.webContents.once('did-finish-load', () => win.webContents.send('message:show', { id, text }));
-    win.once('ready-to-show', () => this.#reveal(win));
-    win.once('closed', () => this.#messages.delete(id));
-    setTimeout(() => this.dismissMessage(id), MESSAGE_AUTO_CLOSE_MS).unref();
+    const autoClose = setTimeout(() => this.dismissMessage(id), MESSAGE_AUTO_CLOSE_MS).unref();
+    win.once('closed', () => {
+      clearTimeout(autoClose);
+      this.#messages.delete(id);
+    });
+    try {
+      await presentMessage(win, this.#rendererDir, { id, text }, this.#hidden, signal);
+    } catch (err) {
+      if (!win.isDestroyed()) win.destroy();
+      throw err;
+    }
+  }
+
+  showNotice(text: string): void {
+    // Fayl yoki disk haqidagi bildirishnoma fayl yetkazish natijasini o'zgartirmaydi.
+    void this.showMessage(text).catch(() => {});
   }
 
   dismissMessage(id: string): void {
@@ -278,7 +298,7 @@ export class Windows {
       this.#reveal(this.#statusWindow);
       return;
     }
-    const win = this.#create('status.html', {
+    const win = this.#create({
       width: 380,
       height: 340,
       resizable: false,
@@ -294,5 +314,6 @@ export class Windows {
     });
     win.once('ready-to-show', () => this.#reveal(win));
     this.#statusWindow = win;
+    void win.loadFile(join(this.#rendererDir, 'status.html'));
   }
 }
