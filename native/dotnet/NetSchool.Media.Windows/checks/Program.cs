@@ -1,7 +1,7 @@
 using System.Runtime.Versioning;
 using NetSchool.Media.Windows;
 
-internal static class Program
+internal static partial class Program
 {
     private static int passed;
     private static readonly byte[] Header = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 1, 0x68, 0xce];
@@ -12,6 +12,7 @@ internal static class Program
     {
         if (args.Length != 0 && args is not ["--portable"]) return 2;
         Portable();
+        DecoderPortable();
         Console.WriteLine($"Platformadan mustaqil tekshiruvlar: {passed}.");
         if (args is ["--portable"]) return 0;
         if (!OperatingSystem.IsWindows())
@@ -29,7 +30,18 @@ internal static class Program
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { WindowsProfile(1280, 720, 15); WindowsProfile(1920, 1080, 30); }
+            try
+            {
+                var low = WindowsProfile(1280, 720, 15);
+                var high = WindowsProfile(1920, 1080, 30);
+                using var decoder = new H264Decoder();
+                var sizes = new List<(int, int)>();
+                void Show(int w, int h, byte[] _) => sizes.Add((w, h));
+                decoder.Decode(low, Show);
+                decoder.Decode(high, Show);
+                decoder.Drain(Show);
+                Check(sizes.SequenceEqual([(1280, 720), (1920, 1080)]));
+            }
             catch (Exception ex) { failure = ex; }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.MTA);
@@ -101,12 +113,25 @@ internal static class Program
     }
 
     [SupportedOSPlatform("windows")]
-    private static void WindowsProfile(int width, int height, int fps)
+    private static byte[] WindowsProfile(int width, int height, int fps)
     {
         int stride = width * 4 + 16;
         int frames = fps * 2 + 1, units = 0, keys = 0;
         var pixels = new byte[stride * height + 123];
         using var encoder = new H264Encoder(width, height, fps);
+        using var decoder = new H264Decoder();
+        int decoded = 0;
+        byte[]? previous = null, firstIdr = null;
+        void Show(int w, int h, byte[] bgra)
+        {
+            Check(w == width && h == height && bgra.Length == w * h * 4 && !ReferenceEquals(previous, bgra));
+            int bar = (8 * w + decoded * 8 + 16) * 4;
+            int blue = ((h - 4) * w + w - 16) * 4;
+            Check(bgra[bar] > 170 && bgra[bar + 3] == 255);
+            Check(bgra[blue] > 170 && bgra[blue + 2] < 70 && bgra[blue + 3] == 255);
+            previous = bgra;
+            decoded++;
+        }
         void Receive(byte[] unit)
         {
             var picture = AnnexB.Inspect(unit, false);
@@ -126,8 +151,10 @@ internal static class Program
                     }
                 }
                 Check(idr);
+                firstIdr ??= unit;
                 keys++;
             }
+            decoder.Decode(unit, Show);
             units++;
         }
         Reject<ArgumentException>(() => encoder.Encode(pixels.AsSpan(0, 3), stride, Receive));
@@ -137,17 +164,25 @@ internal static class Program
             for (int y = 0; y < height; y++)
             {
                 var row = pixels.AsSpan(y * stride, width * 4);
-                row.Fill((byte)(32 + (y / 32 % 2) * 96));
+                if (y >= height - 16)
+                    System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(row).Fill(0xff1030df);
+                else
+                    row.Fill((byte)(32 + (y / 32 % 2) * 96));
                 row.Slice((i * 8 % (width - 32)) * 4, 32 * 4).Fill(230);
             }
             encoder.Encode(pixels, stride, Receive);
         }
-        Check(units > 0);
+        Check(units > 0 && decoded > 0);
         encoder.Drain(Receive);
-        Check(units == frames && keys > 0 && keys < units);
+        decoder.Drain(Show);
+        Check(units == frames && keys > 0 && keys < units && decoded == frames);
+        Reject<InvalidOperationException>(() => decoder.Decode(Delta, Show));
+        decoder.Dispose();
+        Reject<ObjectDisposedException>(() => decoder.Decode(Delta, Show));
         Reject<InvalidOperationException>(() => encoder.Encode(pixels, stride, Receive));
         encoder.Dispose();
         Reject<ObjectDisposedException>(() => encoder.Encode(pixels, stride, Receive));
-        Console.WriteLine($"{width}×{height}/{fps}: {frames} kadr, {units} Annex B birligi, {keys} IDR.");
+        Console.WriteLine($"{width}×{height}/{fps}: {frames} kadr, {units} Annex B birligi, {keys} IDR, {decoded} BGRA.");
+        return firstIdr ?? throw new InvalidDataException("IDR kelmadi.");
     }
 }

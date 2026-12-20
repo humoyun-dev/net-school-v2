@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Vortice.MediaFoundation;
 using static Vortice.MediaFoundation.MediaFactory;
@@ -12,7 +11,6 @@ public sealed class H264Encoder : IDisposable
     private const int NeedMoreInput = unchecked((int)0xC00D6D72);
     private const int StreamChange = unchecked((int)0xC00D6D61);
     private const int MaxDelayedFrames = 16;
-    private const int MaxNativeBuffer = 8 << 20;
     private readonly int owner = Environment.CurrentManagedThreadId;
     private readonly int width, height, fps;
     private readonly IMFTransform transform;
@@ -28,36 +26,23 @@ public sealed class H264Encoder : IDisposable
         BgraFrames.CheckProfile(width, height, fps);
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows Media Foundation kerak.");
         (this.width, this.height, this.fps) = (width, height, fps);
-        Marshal.ThrowExceptionForHR(CoInitializeEx(0, 0)); // MTA; S_FALSE ham CoUninitialize talab qiladi.
+        transform = MfSoftware.Open(new Guid("6ca50344-051a-4ded-9779-a43305165e35")); // CMSH264EncoderMFT
         try
         {
-            MFStartup(useLightVersion: true).CheckError();
-            try
-            {
-                var clsid = new Guid("6ca50344-051a-4ded-9779-a43305165e35"); // CMSH264EncoderMFT
-                var iid = typeof(IMFTransform).GUID;
-                Marshal.ThrowExceptionForHR(CoCreateInstance(in clsid, 0, 1, in iid, out var pointer));
-                transform = new IMFTransform(pointer);
-                try
-                {
-                    using var output = CreateType(VideoFormatGuids.H264);
-                    output.Set(Keys.AvgBitrate, width == 1280 ? 3_000_000u : 6_000_000u).CheckError();
-                    output.Set(Keys.Mpeg2Profile, 66u).CheckError(); // H.264 Baseline
-                    transform.SetOutputType(0, output, 0);
-                    using var input = CreateType(VideoFormatGuids.NV12);
-                    input.Set(Keys.DefaultStride, (uint)width).CheckError();
-                    input.Set(Keys.SampleSize, (uint)Nv12Length).CheckError();
-                    transform.SetInputType(0, input, 0);
-                    inputInfo = transform.GetInputStreamInfo(0);
-                    outputInfo = transform.GetOutputStreamInfo(0);
-                    transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
-                    transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
-                }
-                catch { transform.Dispose(); throw; }
-            }
-            catch { MFShutdown(); throw; }
+            using var output = CreateType(VideoFormatGuids.H264);
+            output.Set(Keys.AvgBitrate, width == 1280 ? 3_000_000u : 6_000_000u).CheckError();
+            output.Set(Keys.Mpeg2Profile, 66u).CheckError(); // H.264 Baseline
+            transform.SetOutputType(0, output, 0);
+            using var input = CreateType(VideoFormatGuids.NV12);
+            input.Set(Keys.DefaultStride, (uint)width).CheckError();
+            input.Set(Keys.SampleSize, (uint)Nv12Length).CheckError();
+            transform.SetInputType(0, input, 0);
+            inputInfo = transform.GetInputStreamInfo(0);
+            outputInfo = transform.GetOutputStreamInfo(0);
+            transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
+            transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
         }
-        catch { CoUninitialize(); throw; }
+        catch { MfSoftware.Close(transform); throw; }
     }
 
     private int Nv12Length => width * height * 3 / 2;
@@ -88,7 +73,7 @@ public sealed class H264Encoder : IDisposable
         {
             if (pending >= MaxDelayedFrames) throw new InvalidDataException("Kodek juda ko'p kadr ushlab qoldi.");
             using (var sample = MFCreateSample())
-            using (var buffer = Allocate(Math.Max(Nv12Length, inputInfo.Size), inputInfo.Alignment))
+            using (var buffer = MfSoftware.Allocate(Math.Max(Nv12Length, inputInfo.Size), inputInfo.Alignment))
             {
                 WriteFrame(buffer, bgra, stride);
                 sample.AddBuffer(buffer);
@@ -141,33 +126,14 @@ public sealed class H264Encoder : IDisposable
         busy = true;
     }
 
-    private static IMFMediaBuffer Allocate(int size, int alignment)
-    {
-        if (size is <= 0 or > MaxNativeBuffer || alignment is < 0 or > 512)
-            throw new NotSupportedException("MFT bufer talabi chegaradan tashqarida.");
-        return MFCreateAlignedMemoryBuffer(size, 511); // MF_512_BYTE_ALIGNMENT
-    }
-
     private void Pull(Action<byte[]> emit)
     {
         // Sinxron MFT: har muvaffaqiyatli chiqishda pending kamayadi; ichki navbat tashqariga ko'chirilmaydi.
         bool formatRetried = false;
         while (pending > 0 || ended)
         {
-            bool provides = (outputInfo.Flags & (int)OutputStreamInfoFlags.OutputStreamProvidesSamples) != 0;
-            using var target = provides ? null : MFCreateSample();
-            if (target != null)
-            {
-                using var memory = Allocate(Math.Max(outputInfo.Size, AnnexB.MaxUnit), outputInfo.Alignment);
-                target.AddBuffer(memory);
-            }
-            var output = new OutputDataBuffer { Sample = target! };
-            var result = transform.ProcessOutput(0, 1, ref output, out _);
-            using var events = output.Events;
-            using var returned = output.Sample;
-            // Vortice 3.9 qaytgan pSample uchun yangi wrapper yaratadi. Biz bergan pSample uchun MFT AddRef qilmaydi.
-            if (returned != null && target != null && returned.NativePointer == target.NativePointer)
-                Marshal.AddRef(returned.NativePointer);
+            var result = MfSoftware.Output(transform, outputInfo, AnnexB.MaxUnit, out var sample);
+            using var returned = sample;
             if (result.Code == NeedMoreInput) return;
             if (result.Code == StreamChange && !formatRetried)
             {
@@ -222,18 +188,6 @@ public sealed class H264Encoder : IDisposable
         if (Environment.CurrentManagedThreadId != owner || busy)
             throw new InvalidOperationException("Kodlovchini chaqiruv tugagach egasi yopishi kerak.");
         disposed = true;
-        try { transform.Dispose(); }
-        finally
-        {
-            try { MFShutdown().CheckError(); }
-            finally { CoUninitialize(); }
-        }
+        MfSoftware.Close(transform);
     }
-
-    [DllImport("ole32.dll", ExactSpelling = true)]
-    private static extern int CoInitializeEx(nint reserved, uint coInit);
-    [DllImport("ole32.dll", ExactSpelling = true)]
-    private static extern void CoUninitialize();
-    [DllImport("ole32.dll", ExactSpelling = true)]
-    private static extern int CoCreateInstance(in Guid clsid, nint outer, uint context, in Guid iid, out nint result);
 }

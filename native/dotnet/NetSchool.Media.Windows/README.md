@@ -1,4 +1,4 @@
-# B02 · Windows uchun xotirada H.264 kodlash
+# B02 · Windows uchun xotirada H.264 kodlash va ochish
 
 `H264Encoder` chaqiruvchi bergan yuqoridan pastga joylashgan BGRA8 satrlarini BT.709 cheklangan diapazonli NV12 ga aylantiradi. Media Foundation’ning sinxron Microsoft H.264 MFT’i Baseline profilida kodlaydi. 1280×720 uchun 15 kadr/s va 3 Mbit/s, 1920×1080 uchun 30 kadr/s va 6 Mbit/s tanlangan. Bit tezligi sozlamasi o‘rtacha qiymat. Vaqt tamg‘alari qabul qilingan kadr tartib raqamidan 100 ns birliklarda hisoblanadi. [Microsoft H.264 encoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder)
 
@@ -24,6 +24,21 @@ Chiqishni tabiiy tugatishda `Drain(Action<byte[]> emit)` bir marta qolgan kadrla
 - Format o‘zgarishida ayni o‘lcham, kadr tezligi va H.264 turi bilan qayta kelishishga bir urinish beriladi. Sinxron COM chaqiruvini tashqaridan bekor qilish kafolatlanmagan.
 - **Apparat yo‘li ochiq.** Bu versiya bevosita `CMSH264EncoderMFT` dasturiy kodekini tanlaydi. GPU MFT’larini qidirish, asinxron `NeedInput`/`HaveOutput` hodisalari, qurilma menejeri hamda apparat ishga tushmasa dasturiy kodekka o‘tish amalga oshirilmagan. Windows media komponenti yo‘q bo‘lsa xato qaytadi.
 
+## Talaba ilovasida dekodlash
+
+`H264Decoder` Microsoft dasturiy H.264 transformini MTA ishchi oqimida ochadi. Konstruktor, sinxron `Decode(ReadOnlySpan<byte> annexB, Action<int,int,byte[]> onFrame)`, ixtiyoriy yakuniy `Drain(onFrame)` va `Dispose()` shu oqimda ketma-ket chaqiriladi. Har bir kirish bitta Annex B AU (ko‘pi bilan 2 MiB). Chiqish funksiyasi kenglik, ko‘rinadigan balandlik va egasi chaqiruvchiga o‘tadigan zich BGRA8 massivini oladi. Satr qadami `width * 4`, alfa 255. Bitta chaqiruvda nol yoki bir nechta kadr kelishi mumkin.
+
+```csharp
+using var decoder = new NetSchool.Media.Windows.H264Decoder();
+decoder.Decode(annexB, onFrame); // Har bir qabul qilingan to'liq AU uchun.
+```
+
+Birinchi kadr hamda har bir IDR o‘z SPS/PPS juftini olib keladi. Mahalliy kodlovchi uchun progressiv Baseline 4:2:0, I/P kesimlari, 720p/15 va 1080p/30 qabul qilinadi. SPS dagi kodlangan o‘lcham, crop, tayanch kadrlar, VUI va PPS bog‘lanishi MFT ga uzatishdan oldin tekshiriladi. VUI vaqt bazasini bermasa, kadr tezligi B02 o‘lcham profilidan olinadi. MFT chiqish turini o‘zgartirsa, NV12 qayta kelishiladi. Yangi IDR boshqa B02 profilini boshlasa, avvalgi kadrlar chiqarilib, transform yangidan ochiladi. [Microsoft H.264 dekoderi](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)
+
+Satr qadami ko‘pi bilan 4096 bayt, mahalliy namuna buferi 8 MiB, bir vaqtda chiqishi kutiladigan AU soni 16 ta. 1080p uchun 1088 tagacha Y satri bo‘lishi mumkin. UV tekisligi joyi kelishilgan geometriya va bufer uzunligidan aniqlanadi. Tashqariga faqat ko‘rinadigan 1920×1080 piksel cheklangan diapazonli BT.709 bo‘yicha o‘girib beriladi. `onFrame` qaytmaguncha keyingi kadrga o‘tilmaydi; interfeys o‘zida ushlab qolgan massivlar sonini cheklashi kerak.
+
+Namoyish tugaganda `Drain` kechikkan kadrlarni chiqaradi. Ruxsat bekor bo‘lsa, `Drain`siz `Dispose` ishlatiladi. Buzilgan AU, kodek yoki callback xatosidan keyin nusxa yopiladi; qayta ulanish yangi dekoder va SPS/PPS li IDR bilan boshlanadi. Jarayon ichidagi sinxron Windows kodek chaqiruvi uchun qat’iy vaqt chegarasi yo‘q.
+
 ## Tekshiruv
 
 Quyidagi buyruqlar loyiha katalogidan bajariladi. Linux arm64 Docker’da .NET SDK 10.0.405 bilan mustaqil sinovlar, Windows x64 Release yig‘ilishi va self-contained publish tekshirildi.
@@ -38,10 +53,10 @@ CHECK
 file checks/bin/Release/net10.0/win-x64/publish/EncoderCheck.exe
 ```
 
-`--portable` BGRA ranglari, satr qadami, profil va AU chegaralari, Annex B prefikslari, AUD va IDR uchun SPS/PPS qo‘shilishini tekshiradi. Windows’da self-contained publish katalogidagi fayllarni birga saqlab, quyidagi buyruq bilan haqiqiy kodek sinovi bajariladi:
+`--portable` rejimida 88 ta tekshiruv o‘tdi. Ular kodlovchi chegaralarini, sun’iy libx264 sarlavhalarini, noto‘g‘ri crop, DPB va vaqt bazasini, NV12 satr qadami hamda 1080/1088 tekisliklaridan BGRA ranglarini qamraydi. Windows’da self-contained publish katalogidagi fayllarni birga saqlab, quyidagi buyruq bilan haqiqiy kodek sinovi bajariladi:
 
 ```powershell
 .\checks\bin\Release\net10.0\win-x64\publish\EncoderCheck.exe
 ```
 
-Sinov alohida MTA oqimida 720p/15 uchun 31 ta, 1080p/30 uchun 61 ta harakatli sun’iy kadr beradi. Birinchi IDR, SPS/PPS tartibi, oraliq kadr, jonli chiqish, drain’dan so‘ng jami kadr soni va yopilgan obyekt tekshiriladi. Kutish chegarasi 90 soniya. Windows’da bajarilish, dekoder bilan tasvir sifati, GPU va p95 kechikish o‘lchovi hali tasdiqlanmagan.
+Windows tekshiruvi bitta MTA oqimida 720p/15 uchun 31 ta, 1080p/30 uchun 61 ta sun’iy kadrni haqiqiy kodlovchidan dekoderga uzatadi. Chiqishda siljigan ustun, pastki ko‘k tasma, alfa, o‘lcham, massiv egaligi va drain’dan keyin kadrlar soni tekshiriladi. Keyin bitta dekoder ketma-ket ikki profildagi IDR ni ochishi sinaladi. Kutish chegarasi 90 soniya. Linux arm64 da Windows x64 Release publish bajarildi. Windows Media Foundation bilan ushbu sinovning bajarilishi va p95 kechikish hali tasdiqlanmagan.

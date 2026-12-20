@@ -29,19 +29,11 @@ internal static class AnnexB
         if (bytes.IsEmpty || bytes.Length > (header ? MaxHeader : MaxUnit)) throw Invalid();
         bool sps = false, pps = false, idr = false, delta = false;
         int afterDelimiter = 0;
-        ReadOnlySpan<byte> start = [0, 0, 1];
         int offset = 0;
         while (offset < bytes.Length)
         {
-            var rest = bytes[offset..];
-            int prefix = rest.StartsWith(start) ? 3 : rest.StartsWith((ReadOnlySpan<byte>)[0, 0, 0, 1]) ? 4 : 0;
-            if (prefix == 0) throw Invalid();
-            var payload = rest[prefix..];
-            int end = payload.IndexOf(start);
-            if (end > 0 && payload[end - 1] == 0) end--; // Keyingi prefiks to'rt baytli.
-            var nal = end < 0 ? payload : payload[..end];
-            if (nal.Length < 2 || (nal[0] & 0x80) != 0) throw Invalid();
-            int next = offset + prefix + nal.Length;
+            var nal = ReadNal(bytes[offset..], out int consumed);
+            int next = offset + consumed;
             switch (nal[0] & 31)
             {
                 case 7 when !delta && !idr: sps = true; break;
@@ -56,6 +48,20 @@ internal static class AnnexB
         }
         if (header ? !sps || !pps : !idr && !delta) throw Invalid();
         return new Picture(idr, sps && pps, afterDelimiter);
+    }
+
+    internal static ReadOnlySpan<byte> ReadNal(ReadOnlySpan<byte> rest, out int consumed)
+    {
+        ReadOnlySpan<byte> start = [0, 0, 1];
+        int prefix = rest.StartsWith(start) ? 3 : rest.StartsWith((ReadOnlySpan<byte>)[0, 0, 0, 1]) ? 4 : 0;
+        if (prefix == 0) throw Invalid();
+        var payload = rest[prefix..];
+        int end = payload.IndexOf(start);
+        if (end > 0 && payload[end - 1] == 0) end--; // Keyingi prefiks to'rt baytli.
+        var nal = end < 0 ? payload : payload[..end];
+        if (nal.Length < 2 || (nal[0] & 0x80) != 0) throw Invalid();
+        consumed = prefix + nal.Length;
+        return nal;
     }
 
     private static InvalidDataException Invalid() => new("H.264 Annex B birligi yoki parametrlar to'plami yaroqsiz.");
