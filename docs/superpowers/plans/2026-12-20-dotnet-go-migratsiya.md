@@ -98,6 +98,14 @@ Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi k
 
 B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli bajarildi. 2 428 ta test o‘tdi, bittasi o‘tkazib yuborildi.
 
+## B02. Talaba monitoriga chiqarish
+
+[NetSchool.Student.exe](../../../native/dotnet/NetSchool.Student.Windows/README.md) Windows x64 uchun .NET 10.0.16 bilan yig‘ildi. Talaba namoyishni mahalliy tugma bilan ochadi. [Go brokeri](../../../native/helper/cmd/netschool-watch/README.md) qurilmaning darsi, namoyish ID si va qulf holatini hubdan tekshiradi. `2bdce73` yoki mos yangiroq hub talab qilinadi. Ko‘ruvchi oynasi oxirgi dekodlangan kadrni xotirada saqlaydi. Windows sessiyasi qulflansa yoki uzilsa uni yopish yo‘li qo‘shildi. Bularning haqiqiy Windows ish stolidagi tekshiruvi ochiq.
+
+- **Hub va video.** Vaqtinchalik PGlite bazasida ro‘yxatga olingan sintetik qurilma haqiqiy Go brokeri bilan faqat o‘z namoyishiga ulandi. NestJS va LiveKit orqali 720p/15 profilida dastlabki 14 kadr o‘tgach, qolgan 46 tasi tartib bilan dekodlandi. Yakuniy 1 → 1 sinovida birinchi kadr 1,082 s, kanal → kanal p95 38 ms bo‘ldi. O‘qituvchi namoyishni yopgach, broker navbatdagi tekshiruvda chiqdi.
+- **Dekoder va oyna.** Format, profil, rang, satr qadami va bufer chegaralari bo‘yicha 88 ta portativ tekshiruv o‘tdi. Kechikkan callback, 20 soniyalik jimlik va navbatda faqat eng yangi kadr qolishi tekshirildi. Windows uchun sintetik kodlash → dekodlash, rasm chizish va qulf sinovlari yig‘ildi.
+- **Regressiya.** PostgreSQL 17 da 191 faylda 2 430 ta unit test o‘tdi, bittasi o‘tkazib yuborildi. Hubning media testlari PGlite’da ham o‘tdi. [Jismoniy kechikish sinovi](../../poc/migration-display-latency.md) ikkala monitordagi bir xil raqamni bitta kamera soati bilan o‘lchaydi. Bu sinov bo‘yicha kampus o‘lchovi hali yo‘q.
+
 ## Navbatdagi qabul
 
 1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.
