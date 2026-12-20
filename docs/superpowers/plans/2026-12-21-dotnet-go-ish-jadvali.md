@@ -2,7 +2,7 @@
 
 Maqsad — 100 xonadagi 3 000 talaba va 100 o‘qituvchi kompyuteriga xizmat ko‘rsatish. Go hubi, .NET mijozlari va brauzerdagi React paneli bir xil dars, ruxsat va yetkazish qoidalarini saqlashi kerak. Taklif etilgan sakkiz kishilik jamoa bilan muddat 28 hafta.
 
-Vazifalar va limitlar foydalanuvchi taqdim etgan `NetSchool_DotNet_Go_ish_rejasi.xlsx` kitobidan olindi. Kitob `dbb4a09` uchun tuzilgan. Amaldagi taqqoslash bazasi `9e9137c`. Quyidagi haftalar ish ketma-ketligini bildiradi. [Amaliy natijalar va ochiq tekshiruvlar](2026-12-20-dotnet-go-migratsiya.md)
+Vazifalar va limitlar foydalanuvchi taqdim etgan `NetSchool_DotNet_Go_ish_rejasi.xlsx` kitobidan olindi. Kitob `dbb4a09` uchun tuzilgan. Amaldagi taqqoslash bazasi `9e9137c`. Haftalar ish ketma-ketligini bildiradi. Har bir qatorda vazifani qabul qilish uchun talab etiladigan natija yozilgan. B prototiplarining qabul sinovlari davom etmoqda. [Amaliy natijalar va ochiq tekshiruvlar](2026-12-20-dotnet-go-migratsiya.md)
 
 ## A. Tahlil va o‘lchov · 1–2-haftalar
 
@@ -23,7 +23,7 @@ Vazifalar va limitlar foydalanuvchi taqdim etgan `NetSchool_DotNet_Go_ish_rejasi
 | B02 | 3–5 | Media | A03, A05 | **Mahalliy video prototipini tekshirish.** O‘qituvchi ruxsati bilan tasvir uzatiladi. Dasturda Electron va WebView2 ishlamaydi. |
 | B03 | 3–4 | .NET | A02 | **Windows xizmatini solishtirish.** .NET 10 xizmatining odatiy va mos bo‘lsa Native AOT talqinida CPU va RAM o‘lchandi. |
 | B04 | 3–5 | DevOps | A02 | **Oflayn o‘rnatishni sinash.** Setup.exe va MSI .NET o‘rnatilmagan Windows x64 tizimida ishladi. Yangilashda qurilma identifikatori saqlandi. |
-| B05 | 3–5 | .NET | A01, A02 | **Linux va macOS prototipini tekshirish.** Mahalliy .NET oynasi Unix Go Helper bilan ishlaydi. Platforma farqlari qayd etildi. |
+| B05 | 3–5 | .NET | A01, A02 | **Linux va macOS prototipini tekshirish.** Mahalliy .NET oynasi Unix Go Helper bilan ishlaydi. Platforma farqlari qayd etildi. [B05 sinov natijalari](2026-12-20-dotnet-go-migratsiya.md#b05-unix-talaba-ilovasi) |
 | B06 | 5 | QA | B01, B02, B03, B04, B05 | **Prototip bo‘yicha qaror.** Video, mijoz va o‘rnatish sinovi o‘tdi. Video ishlamasa, keyingi bosqich kutiladi. |
 
 ## C. Go serveri · 6–10-haftalar

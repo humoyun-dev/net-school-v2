@@ -112,7 +112,7 @@ B01 bitta shlyuz va sintetik oluvchilar bilan tasdiqlandi. Rejadagi 50 ms uchun 
 
 [B03 o‘lchagichi](../../poc/migration-service-idle.md) bir xil Windows x64 mashinasida LocalService ostida ikkita 15 daqiqalik o‘lchovni bajarishga tayyor. Linux ARM64 da self-contained xizmatni ishga tushirish, besh intervalli namuna olish va toza to‘xtatish tekshirildi. Windows SCM, AOT bog‘lash va 1% CPU / 80 MB chegaralari ochiq.
 
-[B05 Avalonia oynasi](../../../native/dotnet/NetSchool.Student.Unix/README.md) Linux ARM64/Xvfb da haqiqiy Go helper versiyasi va to‘rtta xato holatini ko‘rsatdi. macOS ARM64 hostida ayni .NET so‘rovi yangi yig‘ilgan Darwin helper’dan versiya oldi. Aqua oynasi, fizik Linux sessiyasi va ishlayotgan xizmat bilan dars amallari alohida sinaladi.
+B05 dastlab Linux ARM64/Xvfb oynasida va macOS ARM64 buyruq satrida helper versiyasini o‘qidi. Keyingi grafik va paket sinovlari quyida keltirilgan.
 
 B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli bajarildi. 2 428 ta test o‘tdi, bittasi o‘tkazib yuborildi.
 
@@ -131,8 +131,19 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 
 `0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun MSI, xizmat va mavjud qurilma identifikatorini saqlash alohida ish.
 
+## B05. Unix talaba ilovasi
+
+.NET oynasi Go helper’ning versiyasi va tizim xizmatining joriy holatini alohida ko‘rsatadi. Imtiyozsiz foydalanuvchi Linux’da `systemctl show`, macOS’da `launchctl print` orqali faqat NetSchool xizmatini so‘raydi. Helper versiyasi, fayl yo‘qligi, o‘qish xatosi, noma’lum format va javob kechikishi oynada tekshirildi. Xizmat javoblarini talqin qilish uchun systemd bo‘yicha 21, launchd bo‘yicha 23 va jarayon chegaralari bo‘yicha 4 tekshiruv o‘tdi. [Oyna va tekshiruvlar](../../../native/dotnet/NetSchool.Student.Unix/README.md)
+
+- **macOS 15.8.3, Apple Silicon.** Aqua sessiyasida `b05-aqua.1` versiyasi va ro‘yxatda yo‘q xizmat uchun «topilmadi» ko‘rindi. Dastlabki PKG ichidagi ilova o‘z runtime’ini topolmadi. Paketda runtime va DLL fayllarini bitta katalogga joylagach, Launch Services orqali ochilgan nusxa .NET o‘rnatilmagan fizik Mac’da 420 × 217 oyna ochdi. Tizimga PKG o‘rnatish, yangilash, Developer ID imzosi va notarizatsiya alohida qabul qilinadi. [PKG va Aqua sinovi](../../../packaging/macos/student/README.md)
+- **Ubuntu 24.04.5, ARM64.** Weston 13 va XWayland bilan beshta oyna sinovi o‘tdi. Weston oyna nomini, X11 esa xuddi shu jarayon ID sini va oynaning ko‘rinishini tasdiqladi. XWayland va `DISPLAY` bo‘lmagan alohida Weston sessiyasida dastur oyna ochishdan oldin `XOpenDisplay failed` bilan tugadi. Bu versiya uchun X11 yoki XWayland kerak. [Wayland sinovi](../../../scripts/migration/test-student-wayland.sh)
+- **DEB va RPM.** Ubuntu 24.04 va Fedora 44 konteynerlarida ARM64 hamda emulyatsiyadagi x64 paketlari tayyor mahalliy qaramliklar bilan, tarmoq uzilgan holda o‘rnatildi. Har to‘rt muhitda `0.1.0 → 0.1.1` yangilanishi, menyudan oynani ochish va paketni olib tashlash o‘tdi. Go helper va Companion sinov faylining xeshlari saqlandi. [Paketlar va sinov natijalari](../../../packaging/linux/student/README.md)
+
+Haqiqiy Linux ish stoli, Intel Mac, ro‘yxatdan o‘tgan qurilmada hubga ulanish va dars amallari hali sinaladi.
+
 ## Navbatdagi qabul
 
 1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.
 2. A05 uchun faqat ruxsatli darsdagi ko‘rinadigan indikatorni, oflayn kirishni, dars tugashini va qayta ishga tushishni pilot Windows qurilmasida tekshirish.
-3. B02–B05 uchun mahalliy video, Windows xizmati sarfi, oflayn o‘rnatish va Unix oynasi bo‘yicha dalil yig‘ish. B06 qaroridan so‘ng C bosqichiga o‘tiladi.
+3. B02–B04 uchun fizik Windows x64 mashinasida ekrandan ekrangacha kechikishni, xizmatning 15 daqiqalik CPU/RAM sarfini, imzolangan paketning oflayn o‘rnatilishi va avvalgi versiyaga qaytishini tekshirish.
+4. B06 qarori ochiq. Unix oynasi va Linux paketlash sinovlari qayd etildi. C bosqichiga o‘tish uchun rejadagi video, mijoz va o‘rnatish sinovlarining qabul natijalari kerak.
