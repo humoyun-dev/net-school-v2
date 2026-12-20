@@ -51,6 +51,16 @@ pnpm exec vitest run --project migration
 
 Bu ikki himoyalangan marshrutga hozir NestJS xizmat qiladi. Go serveridagi sessiya, ruxsat tekshiruvi va o‘qish yo‘llari ko‘chirilgach, ayni ssenariylar yangi serverga ham qo‘llanadi.
 
+## A04. V1 marshrutlari va xonalar ro‘yxati
+
+Ikkita tarixiy hub o‘z commitidagi bog‘liqliklar va alohida PGlite bilan ishga tushirildi. Express ro‘yxatida `dbb4a09` uchun 140 ta, pilot `9e9137c` uchun 141 ta v1 HTTP usuli va yo‘li bor. Yagona qo‘shimcha — `DELETE /api/v1/device/files/:fileId`. [Pilot marshrutlari](../../../tests/migration/v1-routes.txt) va [moslik sinovi](../../../apps/api/test/migration/routes.e2e.ts) eski yo‘l yo‘qolsa yoki bir xil yo‘l ikki marta ro‘yxatga olinsa xato beradi. Yangi yo‘llarni qo‘shish mumkin. WebSocket va javob tanalari alohida sinaladi.
+
+`GET /api/v1/sites` va `GET /api/v1/sites/:siteId/rooms` uchun ikkala tarixiy hubdan o‘nta HTTPS javobi olindi. Sinov UUIDlari nomlar bilan almashtirilgach, HTTP kodlari va JSON tanalari aynan mos keldi. O‘qituvchi boshqa binodagi nomdosh xonani o‘z IDsi bilan oldi. IT xodimi o‘z binosidagi qo‘shimcha xonani ham ko‘rdi. Sessiyasi bekor qilingan foydalanuvchiga `401`, paroli almashtirilishi kerak bo‘lgan foydalanuvchiga xona so‘rovida `403` qaytdi. Begona va mavjud bo‘lmagan bino bir xil `403 scope_denied` javobini berdi.
+
+[Xonalar bo‘yicha 21 ssenariy](../../../apps/api/test/migration/room-directory.e2e.ts) har ikki tarixiy hubda uch yo‘l bilan bajarildi. Bevosita Nest HTTPS javobi, Go sinov mijozi va .NET mijozi bir xil natija berdi. Sinov nomlar tartibini, ichki tab va satr almashishini, `meshDomainId` ning uch ko‘rinishini, bo‘sh ro‘yxatlarni, aralash rollarni va qaysi rad javobi auditga yozilishini tekshiradi. Migratsiya shoxida shu to‘plam va sessiya/faol darsning 11 ssenariysi PGlite va PostgreSQL 17 da ikkitadan takrorlandi. TLS orqali PostgreSQL 17.12 ga ulangan mahalliy muhitda migratsiyaning barcha 17 testi o‘tdi. Bu sinovga HAProxy orqali Go shlyuzini almashtirish ham kirdi. Shu bazada 191 fayldagi 2 430 ta unit test o‘tdi, bittasi o‘tkazib yuborildi.
+
+[Windows o‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md) biriktirilgan xonalarni bino va xona nomi bilan ko‘rsatadi. Bir xil ko‘rinadigan nomlarga xona IDsi qo‘shiladi. Katalog muvaffaqiyatli o‘qilganidan keyin nomi topilmagan eski xona IDsi orqali ko‘rsatiladi. Katalogni yuklash uzilsa, qayta urinish mumkin. Namoyishni tasdiqlashda bino, xona va dars IDlari hamda oluvchilar soni qayta tekshiriladi.
+
 ## A01 va A03. Inventar va amaldagi tezlik
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.
@@ -184,6 +194,8 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 `0.1.4` laboratoriya paketiga ikkala namoyish profili va tayanch kadr so‘rovini qabul qiladigan Go jarayoni kirdi. MSI’dan chiqarilgan barcha 412 fayl win-x64 publish bilan mos. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 87 900 672 bayt, SHA-256 `96b58257eeaf41007b769e8a6eb08589a703aa96604da0984c0d23686ff6c5c3`. Wine’da `--verify-only` ichki MSI xeshini chiqardi, ikkala Authenticode imzosi uchun `0x800B0100` qaytdi va o‘rnatgich 3 kodi bilan yopildi.
 
 `0.1.5` o‘qituvchi paketiga apparat enkoderini tanlash, dasturiy zaxira va WPF oynasidagi enkoder belgisi kirdi. MSI ichidagi 414 fayl win-x64 publish bilan xesh bo‘yicha mos. Ikki yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 88 060 416 bayt, SHA-256 `1ea3ea2920a16ea4f11b94f646a1ee0ec78b77093486191deb2f150edac5f796`. Tarmoqsiz Wine’da `--verify-only` shu xeshni tasdiqladi va ikkala imzosiz faylni rad etdi (kod 3). Paket mahalliy laboratoriya uchun yig‘ildi.
+
+`0.1.6` o‘qituvchi paketida xona tanlash va namoyishni tasdiqlash yangilandi. 414 faylning xeshlari win-x64 publish bilan mos keldi. `0.1.5` bilan solishtirganda faqat `NetSchool.Client` va `NetSchool.Teacher` DLL va PDB fayllari o‘zgardi. Ikki yig‘ishda MSI va manifest baytlari takrorlandi. Setup ichidagi MSI 88 058 368 bayt, SHA-256 `2df2c08517a8b21318ab7866eadd5cfa2b9d51cfe292c3066439539f3abad4f0`. Oflayn Wine’da `--verify-only` xeshni tasdiqlab, imzosiz juftlikni rad etdi (kod 3). WPF’ni ishga tushirishda Wine/Rosetta paketda mavjud `System.Runtime.dll` kutubxonasini yuklay olmadi. Ro‘yxat xatti-harakatlari portativ sinovda tekshirildi, interaktiv Windows x64 sinovi ochiq.
 
 ## B04. Windows talaba paketi
 

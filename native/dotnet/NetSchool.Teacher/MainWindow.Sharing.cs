@@ -8,7 +8,8 @@ namespace NetSchool.Teacher;
 
 public partial class MainWindow
 {
-    private Lesson? offeredLesson;
+    private sealed record ShareOffer(AssignedRoom Room, Lesson Lesson);
+    private ShareOffer? offer;
     private BroadcastRun<TeacherBroadcast>? broadcast;
     private Task broadcastWork = Task.CompletedTask;
 
@@ -18,29 +19,31 @@ public partial class MainWindow
 
     private void OfferShare_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanOfferShare || offeredLesson != null) return;
-        var target = preview!.CurrentLesson!;
-        offeredLesson = target;
+        if (!CanOfferShare || offer != null || Rooms.SelectedItem is not AssignedRoom room ||
+            profile == null || preview?.CurrentLesson is not { } target || !room.Matches(profile, target)) return;
+        offer = new(room, target);
         ShareProfile.SelectedIndex = 0;
         ShareDestination.Text = $"Tanlangan tasvir shu darsga uzatilsinmi?\n" +
             $"Dars: {target.Title ?? "Faol dars"} ({target.Id:D})\n" +
-            $"Xona: {target.RoomId:D} · Darsga biriktirilgan qurilmalar: {target.DeviceIds.Length}";
+            $"{room.Label}\nFilial ID: {target.SiteId:D}\nXona ID: {target.RoomId:D}\n" +
+            $"Darsga biriktirilgan qurilmalar: {target.DeviceIds.Length}";
         UpdatePreviewControls();
     }
 
     private void CancelShare_Click(object sender, RoutedEventArgs e)
     {
-        offeredLesson = null;
+        offer = null;
         UpdatePreviewControls();
     }
 
     private void ConfirmShare_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanOfferShare || offeredLesson is not { } target || session is not { } hub || preview is not { } run ||
+        if (!CanOfferShare || offer is not { } shown || session is not { } hub || preview is not { } run ||
             ShareProfile.SelectedItem is not BroadcastProfile profile)
             return;
-        offeredLesson = null;
-        if (!run.ApproveRecipients(target))
+        offer = null;
+        if (!ReferenceEquals(Rooms.SelectedItem, shown.Room) || this.profile == null ||
+            !shown.Room.Matches(this.profile, shown.Lesson) || !run.ApproveRecipients(shown.Lesson))
         {
             PreviewStatus.Text = "Qabul qiluvchilar o‘zgardi. Ulashish uchun darsni qayta tasdiqlang.";
             UpdatePreviewControls();
@@ -50,18 +53,20 @@ public partial class MainWindow
         broadcast = attempt;
         PreviewStatus.Text = "Ulashish uchun dars tekshirilmoqda va ulanish o‘rnatilmoqda…";
         UpdatePreviewControls();
-        broadcastWork = ShareAsync(hub, run, target, profile, attempt);
+        broadcastWork = ShareAsync(hub, run, shown, profile, attempt);
     }
 
-    private async Task ShareAsync(TeacherSession hub, PreviewLease run, Lesson target, BroadcastProfile profile,
+    private async Task ShareAsync(TeacherSession hub, PreviewLease run, ShareOffer shown, BroadcastProfile profile,
         BroadcastRun<TeacherBroadcast> attempt)
     {
+        var target = shown.Lesson;
         var consent = run.Token;
         void UpdateStatus()
         {
-            if (broadcast != attempt || preview != run || attempt.Sender?.EncoderLabel is not { } label) return;
+            if (broadcast != attempt || preview != run || !ReferenceEquals(Rooms.SelectedItem, shown.Room) ||
+                attempt.Sender?.EncoderLabel is not { } label) return;
             PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +
-                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun · {profile} · {label}";
+                $"{shown.Room.Label} · {target.DeviceIds.Length} ta qurilma uchun · {profile} · {label}";
         }
         void BackendChanged() => Dispatcher.InvokeAsync(UpdateStatus, DispatcherPriority.Normal, consent);
 

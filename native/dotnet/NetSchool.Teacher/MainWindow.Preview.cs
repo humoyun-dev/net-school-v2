@@ -19,7 +19,7 @@ public partial class MainWindow
     {
         if (busy || preview != null || session == null || !CanPreview) return;
         var hub = session;
-        using var run = new PreviewLease(profile!.OrganizationId, profile.User.Id, lesson!.RoomId, lesson.Id);
+        using var run = new PreviewLease(profile!.OrganizationId, profile.User.Id, lesson!.SiteId, lesson.RoomId, lesson.Id);
         preview = run;
         stoppingPreview = false;
         mediaEnabled = false;
@@ -121,7 +121,7 @@ public partial class MainWindow
     {
         if (preview != run || stoppingPreview) return;
         stoppingPreview = true;
-        offeredLesson = null;
+        offer = null;
         run.Stop();
         if (broadcast != null) _ = broadcast.StopAsync();
         PreviewImage.Source = null;
@@ -138,10 +138,10 @@ public partial class MainWindow
     private void UpdatePreviewControls()
     {
         PreviewPanel.Visibility = session == null && preview == null ? Visibility.Collapsed : Visibility.Visible;
-        SharePreview.Visibility = mediaEnabled && PreviewImage.Source != null && offeredLesson == null && broadcast == null
+        SharePreview.Visibility = mediaEnabled && PreviewImage.Source != null && offer == null && broadcast == null
             ? Visibility.Visible : Visibility.Collapsed;
         SharePreview.IsEnabled = CanOfferShare;
-        ShareConfirmation.Visibility = offeredLesson == null ? Visibility.Collapsed : Visibility.Visible;
+        ShareConfirmation.Visibility = offer == null ? Visibility.Collapsed : Visibility.Visible;
         ConfirmShare.IsEnabled = CanOfferShare;
         StopLocalPreview.Content = broadcast == null ? "Ko‘rikni to‘xtatish" : "Ulashish va ko‘rikni to‘xtatish";
         StartPreview.IsEnabled = !busy && preview == null && CanPreview;

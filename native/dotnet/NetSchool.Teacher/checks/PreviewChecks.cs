@@ -13,7 +13,7 @@ internal static class PreviewChecks
         var me = new SessionProfile(teacher, org, [new("teacher", site)], [room]);
         var lesson = new Lesson(Guid.NewGuid(), site, room, teacher.Id, null, "active", now, now.AddHours(1),
             null, null, []);
-        PreviewLease NewRun() => new(org, teacher.Id, room, lesson.Id);
+        PreviewLease NewRun() => new(org, teacher.Id, site, room, lesson.Id);
 
         await BroadcastChecks.RunAsync();
         using (var run = NewRun())
@@ -24,12 +24,14 @@ internal static class PreviewChecks
             var changed = lesson with { DeviceIds = [one, Guid.NewGuid()] };
             if (!run.Confirm(me, lesson, now) || run.ApproveRecipients(lesson) ||
                 !run.Confirm(me, changed, now) || run.ApproveRecipients(offered) ||
-                !run.Confirm(me, offered, now) || !run.ApproveRecipients(offered) ||
+                !run.Confirm(me, offered, now) || run.ApproveRecipients(offered with { SiteId = Guid.NewGuid() }) ||
+                !run.ApproveRecipients(offered) ||
                 !run.Confirm(me, lesson with { DeviceIds = [two, one] }, now) ||
                 run.Confirm(me, changed, now) || !run.Token.IsCancellationRequested)
                 throw new Exception("Ulashish faqat tasdiqlangan dars qurilmalariga ruxsat etiladi.");
         }
 
+        var otherSite = Guid.NewGuid();
         (SessionProfile Account, Lesson? Lesson)[] revoked =
         [
             (me, null),
@@ -37,6 +39,7 @@ internal static class PreviewChecks
             (me, lesson with { ScheduledEndAt = now }),
             (me, lesson with { Id = Guid.NewGuid() }),
             (me, lesson with { RoomId = Guid.NewGuid() }),
+            (me with { Assignments = [new("teacher", site), new("teacher", otherSite)] }, lesson with { SiteId = otherSite }),
             (me, lesson with { TeacherUserId = Guid.NewGuid() }),
             (me with { OrganizationId = Guid.NewGuid() }, lesson),
             (me with { RoomIds = [] }, lesson),

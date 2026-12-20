@@ -13,21 +13,23 @@ O‘qituvchi ilovasi nashr so‘rovida `keyframeFeedback: true` yuboradi. Uni sh
 
 ## Darsda ishlatish
 
-1. Ishonchli HTTPS hub manzilini kiriting va o‘qituvchi hisobiga kiring. Biriktirilgan xonani tanlang. Faol darsda matnli xabar yuborish va qurilmalarning javob sonini yangilash mumkin.
+1. Ishonchli HTTPS hub manzilini kiriting va o‘qituvchi hisobiga kiring. «Filial · xona» ro‘yxatidan biriktirilgan xonani tanlang. Faol darsda matnli xabar yuborish va qurilmalarning javob sonini yangilash mumkin.
 2. Mahalliy ko‘rikni oching va Windows tanlash oynasida ko‘rsatmoqchi bo‘lgan manbani tanlang. Ko‘rikda tasvir faqat o‘qituvchi oynasida ko‘rinadi.
-3. Sinfga uzatish uchun ulashish tugmasini bosing. Dars, xona va oluvchilar sonini tekshiring. Tasvir sifatini tanlab tasdiqlang. Tanlov o‘zgarsa yoki hub ruxsatni tasdiqlamasa uzatish ochilmaydi.
+3. Sinfga uzatish uchun ulashish tugmasini bosing. Tanlangan nom, filial va xona ID lari, dars ID si va oluvchilar sonini tekshiring. Tasvir sifatini tanlab tasdiqlang. Tanlov o‘zgarsa yoki hub ruxsatni tasdiqlamasa uzatish ochilmaydi.
 4. To‘xtatish tugmasi ko‘rik va uzatishni yopadi. Manba yopilishi, o‘qituvchi oynasining kichraytirilishi, dars yoki sessiya almashishi ham uzatishni to‘xtatadi. Origin, xona va nashr ruxsati shu namoyish ID siga bog‘langan.
 
-Faol namoyishda tasvir sifati yonida ishlayotgan H.264 enkoderi ko‘rinadi. Apparat enkoderi shu dars davomida dasturiy enkoderga o‘tsa, holat yozuvi yangilanadi. Bu ma’lumot faqat o‘qituvchi oynasida ko‘rsatiladi.
+Ro‘yxat faqat o‘qituvchi roli bor filiallardagi katalog va hisobga biriktirilgan xona ID lari asosida tuziladi. Nomlar bir qatorda ko‘rsatiladi. Bir xil ko‘rinadigan nomlarga ID qo‘shiladi. Katalog to‘liq yuklangach, nomi topilmagan eski xona yoki filial ID bilan ko‘rinadi. Yuklashda xato bo‘lsa, «Xonalar ro‘yxatini qayta yuklash» orqali yana urinib ko‘ring. Sessiya muddati tugasa, qayta kiring.
+
+Faol namoyishda tanlangan filial va xona nomi, tasvir sifati yonida ishlayotgan H.264 enkoderi ko‘rinadi. Apparat enkoderi shu dars davomida dasturiy enkoderga o‘tsa, holat yozuvi yangilanadi. Bu ma’lumot faqat o‘qituvchi oynasida ko‘rsatiladi.
 
 Ulashishni tasdiqlashdan oldin 1280 × 720, 15 kadr/s yoki 1920 × 1080, 30 kadr/s profilini tanlash mumkin. Manbaning tomonlar nisbati saqlanadi. Enkoder ulgurmasa navbatda eng yangi xom kadr qoladi. Go jarayoni trek ochilganini tasdiqlaydi. Talaba ekranidagi birinchi kadr va tasvir kechikishi qabul qiluvchida alohida o‘lchanadi. [Kanal formati va sintetik LiveKit sinovi](../../media/README.md)
 
 ## Tekshirish
 
-Media javoblari, bo‘lingan bloklar, so‘rovlarning birlashishi va kutayotgan kanalning yopilishini ekransiz sinash:
+Katalog doirasi, bir xil nomlar, eski ID lar, xatodan keyin qayta yuklash, ko‘rik ruxsati va media javoblarini ekransiz tekshirish uchun:
 
 ```sh
-dotnet run -c Release --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj -- --feedback
+dotnet run -c Release --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj -- --portable
 ```
 
 Windows x64 sinov muhitida quyidagi buyruq haqiqiy Media Foundation enkoderiga sun’iy tasvir beradi. Ish stolini tanlash talab qilinmaydi. Boshqa OS da `-- --portable` parametrini qo‘shish rang konversiyasi va kadr formatiga oid tekshiruvlarni bajaradi.

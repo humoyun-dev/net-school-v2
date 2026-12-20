@@ -2,7 +2,7 @@ using NetSchool.Client;
 
 namespace NetSchool.Teacher;
 
-internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roomId, Guid lessonId) : IDisposable
+internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid siteId, Guid roomId, Guid lessonId) : IDisposable
 {
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan MaxSilence = TimeSpan.FromSeconds(10);
@@ -16,7 +16,7 @@ internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roo
     {
         var recipients = shown.DeviceIds.ToHashSet();
         if (Token.IsCancellationRequested || approvedRecipients != null || CurrentLesson is not { } current ||
-            shown.Id != lessonId || shown.RoomId != roomId || recipients.Count == 0 ||
+            shown.Id != lessonId || shown.SiteId != siteId || shown.RoomId != roomId || recipients.Count == 0 ||
             recipients.Count != shown.DeviceIds.Length || recipients.Count != current.DeviceIds.Length ||
             !recipients.SetEquals(current.DeviceIds))
             return false;
@@ -53,7 +53,7 @@ internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roo
     public bool Confirm(SessionProfile profile, Lesson? active, DateTimeOffset now)
     {
         if (Token.IsCancellationRequested) return false;
-        if (active == null || !AcceptsRecipients(active) || active.Id != lessonId || active.RoomId != roomId ||
+        if (active == null || !AcceptsRecipients(active) || active.Id != lessonId || active.SiteId != siteId || active.RoomId != roomId ||
             active.TeacherUserId != teacherId || active.Status != "active" || active.EndedAt != null ||
             active.ScheduledEndAt <= now || profile.OrganizationId != organizationId ||
             profile.User.Id != teacherId || profile.User.MustChangePassword || !profile.RoomIds.Contains(roomId) ||

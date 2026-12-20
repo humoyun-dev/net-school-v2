@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private MessageAttempt? pendingMessage;
     private Guid? commandId;
     private bool busy;
+    private CancellationTokenSource? loadingRooms;
 
     public MainWindow()
     {
@@ -50,33 +51,58 @@ public partial class MainWindow : Window
         SignInPanel.Visibility = Visibility.Collapsed;
         ClassroomPanel.Visibility = Visibility.Visible;
         Account.Text = session.Origin.Authority;
-        profile = await session.Classroom.GetSessionAsync();
-        Account.Text = $"{profile.User.DisplayName} · {session.Origin.Authority}";
+        await LoadRoomsAsync();
+    });
+
+    private async void RetryRooms_Click(object sender, RoutedEventArgs e) => await RunAsync(LoadRoomsAsync);
+
+    private async Task LoadRoomsAsync()
+    {
+        var hub = session!;
+        ClearLesson();
+        Rooms.ItemsSource = null;
+        profile = null;
+        RetryRooms.Visibility = Visibility.Visible;
+        using var request = new CancellationTokenSource();
+        loadingRooms = request;
+        SessionProfile account;
+        AssignedRoom[] rooms;
+        try
+        {
+            account = await hub.Classroom.GetSessionAsync(request.Token);
+            rooms = await AssignedRoom.LoadAsync(hub.Classroom, account, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (session != hub) return;
+        }
+        finally { loadingRooms = null; }
+        profile = account;
+        Account.Text = $"{account.User.DisplayName} · {hub.Origin.Authority}";
+        RetryRooms.Visibility = Visibility.Collapsed;
         if (profile.User.MustChangePassword)
         {
             Notice.Text = "Parolingizni hubning veb-panelida almashtiring va qayta kiring.";
             return;
         }
-        if (!profile.Assignments.Any(a => a.Role == "teacher"))
+        if (!profile.Assignments.Any(a => a.Role == "teacher" && a.SiteId.HasValue))
         {
             Notice.Text = "Bu hisobga o‘qituvchi roli berilmagan.";
             return;
         }
 
-        Rooms.ItemsSource = profile.RoomIds;
-        if (profile.RoomIds.Length == 0)
+        Rooms.ItemsSource = rooms;
+        if (rooms.Length == 0)
         {
             Notice.Text = "Sizga biriktirilgan xona yo‘q.";
             return;
         }
-        if (profile.RoomIds.Length > 1)
+        if (rooms.Length > 1)
         {
             LessonDetails.Text = "Darsni ko‘rish uchun xonani tanlang.";
             return;
         }
         Rooms.SelectedIndex = 0;
         await LoadLessonAsync();
-    });
+    }
 
     private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
@@ -89,12 +115,14 @@ public partial class MainWindow : Window
 
     private async Task EndSessionAsync()
     {
+        loadingRooms?.Cancel();
         StopPreview("Sessiya tugadi.");
         await broadcastWork;
         session?.Dispose();
         session = null;
         profile = null;
         Rooms.ItemsSource = null;
+        RetryRooms.Visibility = Visibility.Collapsed;
         ClearLesson();
         Account.Text = "";
         Username.Clear();
@@ -107,19 +135,24 @@ public partial class MainWindow : Window
     {
         if (busy) return;
         ClearLesson();
-        if (Rooms.SelectedItem is Guid) await RunAsync(LoadLessonAsync);
+        if (Rooms.SelectedItem is AssignedRoom) await RunAsync(LoadLessonAsync);
     }
 
     private async void RefreshLesson_Click(object sender, RoutedEventArgs e) => await RunAsync(LoadLessonAsync);
 
     private async Task LoadLessonAsync()
     {
+        if (Rooms.SelectedItem is not AssignedRoom selected || session is not { } hub || profile is not { } account) return;
+        bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub && profile == account;
         lessonVerified = false;
         LessonDetails.Text = "Faol dars tekshirilmoqda…";
         try
         {
-            var current = await session!.Classroom.GetActiveLessonAsync((Guid)Rooms.SelectedItem);
-            if (current?.Id != lesson?.Id) ClearLesson();
+            var current = await hub.Classroom.GetActiveLessonAsync(selected.Id);
+            if (!IsCurrent()) return;
+            if (current != null && !selected.Matches(account, current))
+                throw new InvalidDataException("Dars tanlangan xona yoki o‘qituvchining filialiga mos kelmadi.");
+            if (current?.Id != lesson?.Id || current?.SiteId != lesson?.SiteId) ClearLesson();
             lesson = current;
             lessonVerified = true;
             LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
@@ -131,7 +164,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (!lessonVerified)
+            if (IsCurrent() && !lessonVerified)
             {
                 StopPreview("Dars holati tasdiqlanmadi.");
                 LessonDetails.Text = "Dars holati tekshirilmadi. Darsni yangilang.";
@@ -152,8 +185,7 @@ public partial class MainWindow : Window
     }
 
     private bool CanSend => lessonVerified && lesson != null && profile != null &&
-        lesson.TeacherUserId == profile.User.Id &&
-        profile.Assignments.Any(a => a.Role == "teacher" && a.SiteId == lesson.SiteId);
+        lesson.TeacherUserId == profile.User.Id && Rooms.SelectedItem is AssignedRoom selected && selected.Matches(profile, lesson);
 
     private async void Send_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
@@ -216,7 +248,7 @@ public partial class MainWindow : Window
     private void UpdateControls()
     {
         UpdatePreviewControls();
-        RefreshLesson.IsEnabled = Rooms.SelectedItem is Guid;
+        RefreshLesson.IsEnabled = Rooms.SelectedItem is AssignedRoom;
         Message.IsEnabled = CanSend;
         Message.IsReadOnly = pendingMessage != null;
         Send.IsEnabled = CanSend && !string.IsNullOrWhiteSpace(Message.Text);
@@ -258,8 +290,12 @@ public partial class MainWindow : Window
             StopPreview("Hub javobini kutish vaqti tugadi.");
             Notice.Text = "Hub javobini kutish vaqti tugadi.";
         }
-        catch (JsonException) { Notice.Text = "Hub javobi kutilgan formatga mos kelmadi."; }
-        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException)
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            StopPreview("Hub javobi tasdiqlanmadi.");
+            Notice.Text = ex is InvalidDataException ? ex.Message : "Hub javobi kutilgan formatga mos kelmadi.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
         {
             Notice.Text = ex.Message;
         }
@@ -279,6 +315,7 @@ public partial class MainWindow : Window
         if (!e.Cancel) return;
         if (busy)
         {
+            loadingRooms?.Cancel();
             Notice.Text = "Joriy so‘rov tugagach oynani yopishingiz mumkin.";
             return;
         }

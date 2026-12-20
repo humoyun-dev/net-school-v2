@@ -52,8 +52,10 @@
                             <Button DockPanel.Dock="Right" Content="Chiqish" Click="SignOut_Click"/>
                             <TextBlock x:Name="Account" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </DockPanel>
-                        <Label Content="Biriktirilgan _xona" Target="{Binding ElementName=Rooms}" Margin="0,16,0,0"/>
-                        <ComboBox x:Name="Rooms" SelectionChanged="Room_Changed" Padding="6,4"/>
+                        <Label Content="Biriktirilgan _xona (filial · xona)" Target="{Binding ElementName=Rooms}" Margin="0,16,0,0"/>
+                        <ComboBox x:Name="Rooms" DisplayMemberPath="Label" SelectionChanged="Room_Changed" Padding="6,4"/>
+                        <Button x:Name="RetryRooms" Content="Xonalar ro‘yxatini qayta yuklash" Click="RetryRooms_Click"
+                                Visibility="Collapsed" Margin="0,6,0,0"/>
                         <TextBlock x:Name="LessonDetails" TextWrapping="Wrap" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,6"/>
                         <Button x:Name="RefreshLesson" Content="Darsni yangilash" Click="RefreshLesson_Click"/>
                         <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
