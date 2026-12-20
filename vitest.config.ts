@@ -36,6 +36,16 @@ export default defineConfig({
         },
       },
       {
+        // A03: alohida virtual ekranda haqiqiy o‘qituvchi va talaba ilovalarini sinash.
+        test: {
+          name: 'classroom-lab',
+          include: ['apps/companion/e2e/*.load.ts'],
+          testTimeout: 300_000,
+          hookTimeout: 120_000,
+          fileParallelism: false,
+        },
+      },
+      {
         // Headless Chromium + panel build: `pnpm test`ga kirmaydi (pnpm test:e2e:web).
         test: {
           name: 'web-e2e',

@@ -26,6 +26,7 @@
     "test:e2e:web": "pnpm --filter @netschool/web build && vitest run --project web-e2e",
     "test:e2e:chromeos": "vitest run --project chromeos-e2e",
     "test:load": "vitest run --project load",
+    "test:load:classroom-ui": "pnpm build:web && NETSCHOOL_COMPANION_TEST_BUILD=1 pnpm --filter @netschool/companion build && NETSCHOOL_A03_MESSAGE_LATENCY=1 vitest run --project classroom-lab",
     "test:e2e:desktop": "pnpm --filter @netschool/web build && vitest run --project desktop-e2e"
   },
   "devDependencies": {

@@ -83,6 +83,33 @@ pnpm exec vitest run --project load apps/api/load/classroom.load.ts -t '30 compu
 
 Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi kerak. Kampusning 50 ms talabi 3 000 ta ulangan qurilma va bir xonadagi 30 ta oluvchi bilan o‘lchanadi.
 
+### A03. Xabar talaba oynasida qachon ko‘rinadi?
+
+Pilot `9e9137c` da xabar sahifasining yuklanishi to‘xtatib turildi. Oyna bo‘sh turganida ham hub `succeeded` yozdi. Tuzatilgan Companion avval `acknowledged` yuboradi. Oyna yuklangach, talaba oynasining o‘zi tegishli matn joylanganini ikki animatsiya kadridan keyin tasdiqlaydi. Shundan keyin hubga `succeeded` yuboriladi. Sahifa yuklanmasa, natija `failed/error`. [Qayta tekshirish sinovi](../../../apps/companion/e2e/companion.e2e.ts)
+
+Linux ARM64 laboratoriyasida haqiqiy React panelidan bitta Electron 45.2.1 talabaga to‘rt marta 20 tadan xabar yuborildi. Xvfb konteyneriga 4 CPU va 3 GiB xotira ajratildi. 80 ta xabarning har biriga bitta buyruq, bitta talaba oynasi va bitta yakuniy natija to‘g‘ri keldi. Jadvaldagi p95 — panel tugmasidagi dasturiy `click` hodisasidan boshlab o‘lchangan yuqori vaqt chegaralarining 95-persentili. Pilot ikkala yurishda ham `9e9137c`. Birinchi tuzatilgan yig‘ma kadr tasdig‘ini, yakuniy `fa73e9e` esa chiqish paytida natijani saqlash va xabar muddatini tekshirishni ham qamraydi. [80 ta o‘lchov](../../poc/results/a03-xabar-2026-12-21.csv)
+
+| Panel tugmasidan boshlab, p95 | Pilot 1 | Tuzatilgan 1 | Pilot 2 | Yakuniy |
+| --- | ---: | ---: | ---: | ---: |
+| Hubda qabul tasdig‘i saqlanishi | 151,7 ms | 120,1 ms | 147,2 ms | 119,0 ms |
+| Matn talaba sahifasiga joylanishi | 178,0 ms | 153,2 ms | 174,2 ms | 162,5 ms |
+| Matnli ko‘rinadigan oynada ikkinchi animatsiya kadri | 204,9 ms | 186,1 ms | 206,6 ms | 195,6 ms |
+| Hubda yakuniy natija saqlanishi | 162,3 ms | 199,8 ms | 158,4 ms | 207,2 ms |
+
+Pilotda 40 holatning barchasida yakuniy natija matndan oldin, tuzatilgan ikkala yig‘mada 40 holatning barchasida matndan keyin saqlandi. Eng sekin kadr jadvaldagi ustunlar tartibida 225,1 / 343,1 / 229,4 / 226,4 ms bo‘ldi. PostgreSQL 17 dagi tasdiqlar 10 ms tanaffus bilan so‘raldi. Yakuniy yig‘mada 18 holatda yakuniy tasdiq va ikkinchi kadrning vaqt oraliqlari ustma-ust tushdi, ikkitasida tasdiq keyin saqlandi. Monitor piksellarining yangilanishi va 30 ta fizik PC hali alohida o‘lchanadi.
+
+Teacher 0.1.7 MSI ichidagi `NetSchool.Client.dll` ikkala hubga bir xil kalit bilan ikki marta xabar yubordi va muvaffaqiyatli natijani o‘qidi. Har ikki talqinda bittadan oyna ochildi. Alohida Xvfb sinovida shu oyna tasviridan ikkita harf va o‘rtadagi bo‘shliq tekshirildi. [Aralash versiyalar sinovi](../../../apps/companion/e2e/native-teacher.load.ts)
+
+`b3d1ee6` talqinida talaba oynasi xabar chizilishidan oldin odatiy tartibda yopildi. Companion `failed/error` natijasini SQLite keshida saqladi. Qayta ishga tushgach ayni natijani hubga yubordi va keyingi buyruqni bajardi. Birinchi xabar oynasi qayta ochilmadi. Yakuniy yig‘mada 30 ta sintetik talaba uchun 20 ta xabarning 600 ta qabul tasdig‘i ham yetib keldi.
+
+Takrorlash uchun Linux muhitida oddiy foydalanuvchi, Playwright Chromium, Electron, Xvfb, OpenSSL va NSS `certutil` kerak. `TEST_DATABASE_URL` ni alohida sinov PostgreSQL bazasiga yo‘naltiring. Sinov vaqtinchalik CA ni faqat o‘z Chromium profiliga kiritadi. Tarixiy pilotni o‘lchashda sinov yordamchisiga vaqtinchalik sertifikatni qabul qilish qo‘shildi. Hub, panel va talaba ilovasi pilot kodidan yig‘ildi. [O‘lchash kodi](../../../apps/companion/e2e/message-latency.load.ts)
+
+```sh
+NETSCHOOL_A03_XVFB=1 NETSCHOOL_A03_VISIBLE=1 xvfb-run -a pnpm test:load:classroom-ui
+```
+
+Shu buyruqqa `NETSCHOOL_A03_NATIVE_TEACHER=1` qo‘shilsa, .NET 10 SDK bilan o‘qituvchi mijozining sinovi ham bajariladi. Har bir o‘lchovning quyi va yuqori chegaralari `A03_MESSAGE_LATENCY` satrida chiqadi.
+
 ## A04 va B01. Xabar, tasdiq va hodisalar
 
 [.NET mijozi](../../../native/dotnet/NetSchool.Client/ClassroomMessages.cs) darsga matnli xabar yuboradi va natijani buyruq IDsi bilan o‘qiydi. Bitta yuborishga bitta `Idempotency-Key` beriladi. Ikki talaba qurilmasi bilan [moslik sinovi](../../../apps/api/test/migration/message.e2e.ts) birining muvaffaqiyati, ikkinchisining xatosi, yakuniy tasdiqni takrorlash va boshqa xonadan murojaatni qamraydi. Go va .NET mijozlari kursordan so‘ng bir xil yettita hodisani ko‘rdi. Yangilangan kursordan so‘ralganda ro‘yxat bo‘sh qaytdi. PostgreSQL 17 va PGlite sinovlarida bu marshrutlarga NestJS xizmat qildi.
