@@ -156,6 +156,8 @@ Nest bilan birga ishga tushirilgan lokal sinovda avval bitta tomoshabin jonli ta
 
 29 ta tomoshabin birga qo‘shilganda ayrimlari dastlabki tayanch kadrni o‘tkazib yubordi. Talaba transporti dekodlash boshlanmaguncha ayni trekdan yangi kadr so‘raydi. Tuzatishdan so‘ng 29/29 jarayon beshtadan ketma-ket kadrni manba bilan tekshirdi. Ishga tushishdan birinchi mustaqil dekodgacha p95 **1 895 ms**, tayanch kadr so‘rovidan to‘liq kadr kelguncha p95 **87 ms**. Ekrandan ekrangacha 150 ms mezoni uchun haqiqiy Windows sinovi kerak. [Sinf sinovi va o‘lchov chegaralari](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)
 
+Talaba `0.1.3` oldingi kadrning oxirgi belgisi kelmaganda ham ketma-ket yetgan keyingi to‘liq tayanch kadrni qabul qiladi. Uchta sintetik sinf sinovida har safar 29/29 talaba mustaqil dekodladi. Ulanishdan birinchi kadr yetguncha p95 **770–827 ms**, mustaqil FFmpeg dekodigacha **842–912 ms** bo‘ldi. Oldingi talaba bilan ayni uch sinovda birinchi kadrgacha p95 **1 886–2 168 ms** edi.
+
 ## B04. O‘qituvchi paketi
 
 Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.
@@ -173,6 +175,8 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 - **Imzo va identifikator.** Wine’da imzosiz Setup va ichki MSI ikkalasi ham rad etildi (chiqish kodi 3). Profil bo‘yicha 56 ta .NET sinovi o‘tdi. Alohida tranzaksiya sinovida Wine muvaffaqiyat kodini berdi, lekin N−1 fayli qaytmadi. Tashkilot imzosi, Windows SCM orqali LocalService ishga tushishi, haqiqiy Windows’dagi tranzaksiya orqali qaytish va hub qabul qilgan qurilma tasdig‘i ochiq. [Windows sinovi](../../../packaging/windows/student/check-windows.ps1)
 
 `0.1.2` talaba paketida tayanch kadrni takror so‘raydigan Go transporti bor. U o‘qituvchi `0.1.4` paketidagi `NetSchool.Media.exe` bilan baytma-bayt bir xil. MSI’dan chiqarilgan 505 fayl publish bilan mos. Setup ichidagi MSI 117 556 736 bayt, SHA-256 `dd6b87a7ebdadf7bf475757c78ac21968ac2447e164c21aa5bece176fb1bb5c3`. Tarmoqsiz Wine sinovida `--verify-only` kutilgan xeshni chiqardi va ikkala imzosiz faylni rad etdi (kod 3).
+
+`0.1.3` talaba paketi bilan `0.1.2` orasida faqat `NetSchool.Media.exe` o‘zgardi. 505 fayl yangi publish bilan tekshirildi. Win-x64 Setup ichidagi 117 580 288 baytli MSI xeshi `1dd8eb8d79290b2d782e5795240a12e9b05af13c8dad875814008cc6ef9688e0`. O‘qituvchi `0.1.4` nashr yo‘li va yangi talaba transporti birga ikki marta sinaldi. Birinchi kadrgacha p95 825 va 827 ms bo‘ldi. Tarmoqsiz Wine’da `0.1.3` Setup ikkala imzosiz faylni ham rad etdi (kod 3).
 
 ## B05. Unix talaba ilovasi
 

@@ -6,6 +6,10 @@
 
 ### Sinalgan mahalliy fayllar
 
+`out/0.1.3/` ichida `NetSchool-Student-Setup.exe`, `NetSchool-Student.msi` va `manifest.json` bor. 505 faylli imzosiz mahalliy paket o‘qituvchining `0.1.4` talqini bilan kech qo‘shilgan talaba uchun yangilangan qabul qiluvchini ishlatadi. [Sinf sinovi](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)
+
+#### 0.1.1 o‘rnatish sinovi
+
 | `out/lab/` ichidagi yo‘l | Bayt | SHA-256 |
 | --- | ---: | --- |
 | `bootstrap/NetSchool-Student-Setup.exe` | 191 145 035 | `6330f3555e0aa66020ef55e285969c861b01e02a2be545473ba5a02b17dc5904` |

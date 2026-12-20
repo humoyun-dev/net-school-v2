@@ -135,6 +135,16 @@ Birinchi AU bo‘yicha p95 **1 267 ms**, eng kech olgan jarayon **watch-13** (1 
 
 `./native/media/test-interop.sh` bitta faol tomoshabinga yana bittasini qo‘shadi. `--classroom` rejimida bitta faol tomoshabinga bir vaqtda yana 29 tasi qo‘shiladi. Sinov 720p/15 da ishlaydi. Har bir so‘rovdan keyin FFmpeg yangi raqamli tasvirdan SPS/PPS/IDR yaratadi. Har bir kech qo‘shilgan jarayonning birinchi kadri mustaqil ochiladi. Keyin beshta ketma-ket kadr ochilib, piksel qiymatlari manba bilan solishtiriladi.
 
-2026-12-21 dagi sinf sinovida 29/29 tomoshabin odatiy 12 soniyalik tayanch kadr oralig‘i tugashidan oldin tasvir oldi. Tomoshabin ishga tushishidan birinchi to‘liq AU gacha p95 **1 838 ms**, birinchi mustaqil FFmpeg dekodigacha p95 **1 895 ms** bo‘ldi. Tegishli tayanch kadr so‘rovidan AU kelguncha p95 **87 ms** bo‘ldi. Bu hisobga Windows’da ekrandan olish va monitorga chizish kirmaydi.
+Talaba `0.1.2` bilan 2026-12-21 dagi sinf sinovida 29/29 tomoshabin odatiy 12 soniyalik tayanch kadr oralig‘i tugashidan oldin tasvir oldi. Tomoshabin ishga tushishidan birinchi to‘liq AU gacha p95 **1 838 ms**, birinchi mustaqil FFmpeg dekodigacha p95 **1 895 ms** bo‘ldi. Tegishli tayanch kadr so‘rovidan AU kelguncha p95 **87 ms** bo‘ldi. Bu hisobga Windows’da ekrandan olish va monitorga chizish kirmaydi.
 
 Oldingi `85bc3c2` talaba transporti yangi nashriyotchi bilan ham alohida sinaldi. Bitta talaba yangi tayanch kadrni so‘rovdan 40 ms o‘tib oldi. Ishga tushishdan birinchi mustaqil dekodgacha 233 ms o‘tdi. 29 talabaning birga qo‘shilish natijasi yangilangan talaba transporti bilan olingan.
+
+Talaba `0.1.3` RTP vaqt belgisi almashganda oldingi chala kadrni tashlaydi. Paketlar ketma-ket kelgan bo‘lsa, keyingi to‘liq SPS/PPS/IDR darhol qabul qilinadi. Haqiqiy paket yo‘qotilishi, chala FU-A yoki tayanch kadrsiz kelgan P kadr dekoderga berilmaydi. Bir xil 720p/15 sinf sinovi har bir qabul qiluvchi bilan uch martadan o‘tkazildi. Har safar bitta tomoshabin oqimni ko‘rayotganda 29 tasi kech qo‘shildi. Jadval uch sinovdagi p95 qiymatlarining eng kichigi va eng kattasini ko‘rsatadi.
+
+| Kech qo‘shilgan 29 tomoshabin | Talaba 0.1.2 | Talaba 0.1.3 |
+| --- | ---: | ---: |
+| Ishga tushishdan birinchi to‘liq AU gacha | 1 886–2 168 ms | 770–827 ms |
+| Ishga tushishdan birinchi mustaqil FFmpeg dekodigacha | 1 904–2 207 ms | 842–912 ms |
+| Tayanch kadr so‘rovidan birinchi AU gacha | 70–83 ms | 48–85 ms |
+
+Yangilangan qabul qiluvchi bilan dastlabki sinovda nashriyotchi ham shu manbadan yig‘ildi. Keyingi ikki sinovda faqat talaba yangilandi. O‘qituvchi `0.1.4` dagi `3a0cb1d` nashr yo‘lida birinchi AU gacha p95 825 va 827 ms, mustaqil dekodgacha 912 va 901 ms bo‘ldi.

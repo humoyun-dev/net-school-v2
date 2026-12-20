@@ -101,21 +101,26 @@ func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h h
 
 // Bitta RTP vaqt belgisi — bitta AU. Uzilgan ketma-ketlikni dekoderga bermaymiz.
 type assembler struct {
-	packet                                     codecs.H264Packet
-	next                                       uint16
-	ts                                         uint32
-	started, ended, broken, fragmented, synced bool
-	total                                      int
-	body                                       []byte
+	packet                         codecs.H264Packet
+	next                           uint16
+	ts                             uint32
+	started, ended, broken, synced bool
+	fuHeader                       byte
+	total                          int
+	body                           []byte
 }
 
 func (a *assembler) push(p *rtp.Packet) []byte {
 	newFrame := !a.started || a.ts != p.Timestamp
-	lost := a.started && (p.SequenceNumber != a.next || (newFrame && !a.ended))
+	lost := a.started && p.SequenceNumber != a.next
 	if newFrame {
+		// Marker yo‘qligi avvalgi AUni bekor qiladi. Yangi AU to‘liq IDR bo‘lsa, sinxronlik tiklanadi.
+		if a.started && !a.ended {
+			a.synced = false
+		}
 		a.body = a.body[:0]
 		a.total = 0
-		a.broken, a.ended, a.fragmented = false, false, false
+		a.broken, a.ended, a.fuHeader = false, false, 0
 		a.packet = codecs.H264Packet{}
 	}
 	if lost || a.ended {
@@ -131,12 +136,11 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 		return nil
 	}
 	if p.Payload[0]&31 == 28 {
-		if len(p.Payload) < 3 || (p.Payload[1]&0x80 != 0) == a.fragmented {
+		if !a.acceptFragment(p.Payload) {
 			a.broken, a.synced = true, false
 			return nil
 		}
-		a.fragmented = p.Payload[1]&0x40 == 0
-	} else if a.fragmented {
+	} else if a.fuHeader != 0 {
 		a.broken, a.synced = true, false
 		return nil
 	}
@@ -150,11 +154,36 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 		return nil
 	}
 	video, key := inspectAU(a.body)
-	a.synced = !a.fragmented && video && (a.synced || key)
+	a.synced = a.fuHeader == 0 && video && (a.synced || key)
 	if !a.synced {
 		return nil
 	}
 	return a.body
+}
+
+// Bitta FU-A ichida NAL sarlavhasi bir xil bo‘lishi va ikki uchi alohida kelishi kerak.
+func (a *assembler) acceptFragment(payload []byte) bool {
+	if len(payload) < 3 || payload[0]&0x80 != 0 {
+		return false
+	}
+	nalType := payload[1] & 31
+	if nalType == 0 || nalType >= 24 {
+		return false
+	}
+	header := payload[0]&0x60 | nalType
+	start, end := payload[1]&0x80 != 0, payload[1]&0x40 != 0
+	if start {
+		if end || a.fuHeader != 0 {
+			return false
+		}
+		a.fuHeader = header
+	} else if a.fuHeader != header {
+		return false
+	}
+	if end {
+		a.fuHeader = 0
+	}
+	return true
 }
 
 type subscribedTrack struct {
