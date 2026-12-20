@@ -10,6 +10,8 @@ import * as schema from '../../src/db/schema.ts';
 export interface TestDb {
   db: Db;
   driver: DbDriver;
+  // Faqat shu sinov uchun yaratilgan PG bazasi.
+  databaseUrl?: string;
   reset(): Promise<void>;
   close(): Promise<void>;
 }
@@ -48,6 +50,7 @@ export async function createTestDb(): Promise<TestDb> {
   return {
     db: conn.db,
     driver: 'pg',
+    databaseUrl: target.toString(),
     reset: async () => {
       await conn.db.execute(sql.raw(`truncate ${TABLES} cascade`));
     },

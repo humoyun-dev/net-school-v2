@@ -1,0 +1,147 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { commandSchema, deviceCommandSchema, eventsResponseSchema } from '@netschool/contracts';
+import { eq } from 'drizzle-orm';
+import { expect } from 'vitest';
+import { devices } from '../../src/db/schema.ts';
+import type { TestApp } from '../support/app.ts';
+import { deviceRequest, makeDeviceKey } from '../support/device.ts';
+import { idem, issueCommand, startLesson } from '../support/lesson.ts';
+import { binary, classroom, migration, receiptPath } from './go-message-fixture.ts';
+import { dropSocket, type MessageSocket, type SignedDevice, sockets } from './go-message-sockets.ts';
+
+async function sendText(nest: TestApp, teacher: string, lessonId: string, ids: string[], text: string) {
+  const issued = await issueCommand(nest, teacher, lessonId, {
+    type: 'message.show',
+    payload: { text },
+    targetDeviceIds: ids,
+  });
+  expect(issued.status).toBe(202);
+  return commandSchema.parse(issued.json);
+}
+
+async function frame(
+  socket: MessageSocket,
+  index: number,
+  command: Awaited<ReturnType<typeof sendText>>,
+  device: SignedDevice,
+  text: string,
+) {
+  await expect.poll(() => socket.frames.length, { timeout: 4000, interval: 15 }).toBeGreaterThan(index);
+  const item = socket.frames[index];
+  if (!item) throw socket.error ?? new Error('Xabar kelmadi');
+  expect(item.binary).toBe(false);
+  const body: unknown = JSON.parse(item.text);
+  expect(deviceCommandSchema.parse(body)).toEqual(body);
+  expect(body).toEqual({
+    commandId: command.id,
+    sequence: command.sequence,
+    lessonId: command.lessonId,
+    issuedAt: command.issuedAt,
+    expiresAt: command.expiresAt,
+    targetDeviceId: device.id,
+    type: 'message.show',
+    payload: { text },
+  });
+}
+
+migration.skipIf(!binary)(
+  'WSS pushes text after issue, resumes the same ID, and respects room and lesson release',
+  async ({ hub: { nest, go } }) => {
+    const { room, otherRoom, teacher, otherTeacher, enroll, stamp } = await classroom(nest);
+    const a = await enroll('ws-a');
+    const b = await enroll('ws-b', otherRoom);
+    const lesson = await startLesson(nest, teacher, room);
+    const otherLesson = await startLesson(nest, otherTeacher, otherRoom);
+    expect([lesson.status, otherLesson.status]).toEqual([201, 201]);
+    const lessonId: string = lesson.json.id;
+    const journal = `/api/v1/events?roomId=${room}`;
+    const before = eventsResponseSchema.parse((await nest.request('GET', journal, { cookie: teacher })).json);
+    const clients = sockets(go, stamp);
+    try {
+      await expect(clients.connect({ id: a.id, key: b.key })).rejects.toThrow('401');
+      const live = await clients.connect(a);
+      const other = await clients.connect(b);
+      expect(
+        (await issueCommand(nest, teacher, lessonId, { type: 'overlay.unlock', payload: {}, targetDeviceIds: [a.id] }))
+          .status,
+      ).toBe(202);
+      const first = await sendText(nest, teacher, lessonId, [a.id], 'Birinchi xabar');
+      await frame(live, 0, first, a, 'Birinchi xabar');
+      await dropSocket(live.ws);
+      const resumed = await clients.reconnect(a);
+      await frame(resumed, 0, first, a, 'Birinchi xabar');
+      for (const status of ['acknowledged', 'succeeded']) {
+        const receipt = await deviceRequest(go, a.key, a.id, 'POST', receiptPath(first.id), { status }, stamp());
+        expect(receipt.status).toBe(204);
+      }
+      const second = await sendText(nest, teacher, lessonId, [a.id], 'Ikkinchi xabar');
+      await frame(resumed, 1, second, a, 'Ikkinchi xabar');
+      const history = eventsResponseSchema.parse(
+        (await nest.request('GET', `${journal}&after=${before.cursor}`, { cookie: teacher })).json,
+      );
+      expect(history.events.filter((e) => e.type === 'command.target_updated').map((e) => e.data)).toEqual([
+        ...['sent', 'acknowledged', 'succeeded'].map((status) => ({ commandId: first.id, deviceId: a.id, status })),
+        { commandId: second.id, deviceId: a.id, status: 'sent' },
+      ]);
+
+      // Ikkinchi xabar hali tasdiqlanmagan. Orqadagi xabar dars yopilgach hech qaysi ulanishga chiqmasin.
+      const queued = await sendText(nest, teacher, lessonId, [a.id], 'Navbatda');
+      const ended = await nest.request('POST', `/api/v1/lessons/${lessonId}/end`, {
+        cookie: teacher,
+        body: { restart: false },
+        headers: idem(),
+      });
+      expect(ended.status).toBe(200);
+      for (const id of [second.id, queued.id]) {
+        const status = await nest.request('GET', `/api/v1/commands/${id}`, { cookie: teacher });
+        expect(commandSchema.parse(status.json).summary.cancelled).toBe(1);
+      }
+      await dropSocket(resumed.ws);
+      const released = await clients.reconnect(a);
+      const local = await sendText(nest, otherTeacher, otherLesson.json.id, [b.id], 'Faqat 102');
+      await frame(other, 0, local, b, 'Faqat 102');
+      await delay(5500);
+      expect([live.frames.length, resumed.frames.length, other.frames.length, released.frames.length]).toEqual([
+        1, 2, 1, 0,
+      ]);
+    } finally {
+      clients.close();
+    }
+  },
+);
+
+migration.skipIf(!binary)(
+  'an already connected socket loses delivery when its enrolled key changes',
+  async ({ hub: { nest, go } }) => {
+    const { room, teacher, enroll, stamp } = await classroom(nest);
+    const a = await enroll('key-a');
+    const control = await enroll('key-b');
+    const lesson = await startLesson(nest, teacher, room);
+    expect(lesson.status).toBe(201);
+    const clients = sockets(go, stamp);
+    try {
+      const stale = await clients.connect(a);
+      const live = await clients.connect(control);
+      // Faqat fixture bazasida kalit almashgan holat: ID, faol dars, a’zolik va xonani saqlaymiz.
+      const key = makeDeviceKey();
+      const der = Buffer.from(key.publicKey, 'base64url');
+      await nest.db.db
+        .update(devices)
+        .set({ publicKey: der, keyFingerprint: createHash('sha256').update(der).digest('hex'), lastSignedTs: null })
+        .where(eq(devices.id, a.id));
+      const cmd = await sendText(nest, teacher, lesson.json.id, [a.id, control.id], 'Yangi kalit');
+      await frame(live, 0, cmd, control, 'Yangi kalit');
+      await delay(5500);
+      const read = await nest.request('GET', `/api/v1/commands/${cmd.id}`, { cookie: teacher });
+      expect(commandSchema.parse(read.json).targets.find((t) => t.deviceId === a.id)?.status).toBe('pending');
+      expect(stale.frames).toHaveLength(0);
+      await dropSocket(stale.ws);
+      await expect(clients.connect(a)).rejects.toThrow('401');
+      const replacement = await clients.reconnect({ id: a.id, key });
+      await frame(replacement, 0, cmd, a, 'Yangi kalit');
+    } finally {
+      clients.close();
+    }
+  },
+);

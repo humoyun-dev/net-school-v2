@@ -51,7 +51,12 @@ jobs:
           dotnet-version: "10.0.x"
       - run: dotnet run --file tests/migration/HealthContract.cs -- tests/migration/healthz.json
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
+      - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
+        working-directory: apps/hub-go
       - run: pnpm exec vitest run --project migration
+        env:
+          MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
+          PGSSLMODE: disable # Lokal test bazasi.
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos
       # Capability matrix: dalilsiz `passed` yo'q (spec §7).

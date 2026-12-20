@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,7 +22,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 const correlationHeader = "X-Correlation-Id"
@@ -79,7 +80,7 @@ func sendJSON(w http.ResponseWriter, r *http.Request, status int, body []byte) {
 	}
 }
 
-func routes(db *sql.DB) http.Handler {
+func routes(db *sql.DB, channels *messageChannels) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +97,10 @@ func routes(db *sql.DB) http.Handler {
 		check(&res, r.WithContext(ctx))
 		sendJSON(w, r, res.status, bytes.TrimSuffix(res.Bytes(), []byte("\n")))
 	})
+	if channels != nil {
+		mux.HandleFunc("/api/v1/device/commands/{commandId}/receipt", receiptHandler(db))
+		mux.HandleFunc("/api/v1/device/messages/ws", channels.stream(db))
+	}
 	return mux
 }
 
@@ -118,8 +123,24 @@ func run(ctx context.Context) error {
 	if addr == "" {
 		addr = "127.0.0.1:9443"
 	}
+	var channels *messageChannels
+	if os.Getenv("HUB_MESSAGE_PROTOTYPE") == "1" {
+		db.SetMaxOpenConns(16)
+		db.SetMaxIdleConns(8)
+		listener := pq.NewListener(dsn, time.Second, 10*time.Second, nil)
+		defer listener.Close()
+		stop := context.AfterFunc(ctx, func() { listener.Close() })
+		defer stop()
+		if err := listener.Listen("ns_message_target"); err != nil {
+			return errors.New("xabar kanali uchun PostgreSQL LISTEN ochilmadi")
+		}
+		channels = &messageChannels{devices: make(map[string]*messageSession)}
+		go channels.listen(listener.Notify)
+	}
 	server := &http.Server{
-		Addr: addr, Handler: routes(db),
+		Addr: addr, Handler: routes(db, channels),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       30 * time.Second,

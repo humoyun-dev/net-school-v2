@@ -46,7 +46,7 @@ func TestHealthMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	mux := routes(db)
+	mux := routes(db, nil)
 	for _, want := range []struct {
 		status int
 		length int
@@ -99,7 +99,7 @@ func TestHealthMethods(t *testing.T) {
 }
 
 func TestUnsupportedHealthMethods(t *testing.T) {
-	mux := routes(nil)
+	mux := routes(nil, nil)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"} {
 		r := httptest.NewRequest(method, "/api/v1/healthz", nil)
 		w := httptest.NewRecorder()

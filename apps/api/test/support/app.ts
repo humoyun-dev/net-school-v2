@@ -1,7 +1,7 @@
 import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 import type { INestApplication, Type } from '@nestjs/common';
-import { makeCert } from '@netschool/test-support';
+import { makeCert, type TestCert } from '@netschool/test-support';
 import { createApp } from '../../src/app.ts';
 import type { ApiConfig, CampusConfig } from '../../src/config/config.ts';
 import type { DeviceManagementFactory } from '../../src/modules/devices/mesh.ts';
@@ -27,14 +27,21 @@ export interface TestApp {
     method: string,
     path: string,
     // raw — ikkilik tana (paket yuklash); body bilan birga berilmaydi.
-    init?: { body?: unknown; raw?: Buffer; cookie?: string; headers?: Record<string, string>; origin?: string | null },
+    init?: {
+      body?: unknown;
+      raw?: Buffer;
+      cookie?: string;
+      headers?: Record<string, string>;
+      origin?: string | null;
+      signal?: AbortSignal;
+    },
   ): Promise<TestResponse>;
   // Nest provider'iga to'g'ridan-to'g'ri kirish (workerlar, notifier).
   get<T>(token: unknown): T;
   close(): Promise<void>;
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -50,6 +57,7 @@ function freePort(): Promise<number> {
 export async function startTestApp(
   opts: {
     now?: () => number;
+    tls?: TestCert;
     controllers?: Type[];
     db?: TestDb;
     deviceManagement?: DeviceManagementFactory | null;
@@ -79,7 +87,7 @@ export async function startTestApp(
   } = {},
 ): Promise<TestApp> {
   const db = opts.db ?? (await createTestDb());
-  const cert = await makeCert('localhost');
+  const cert = opts.tls ?? (await makeCert('localhost'));
   const port = await freePort();
   const origin = `https://localhost:${port}`;
   const remote = opts.remote ?? null;
@@ -123,9 +131,24 @@ export async function startTestApp(
   await app.listen(port, '127.0.0.1');
 
   return {
-    origin,
     db,
-    ca: cert.cert,
+    ...localHttps(port, cert.cert),
+    get<T>(token: unknown): T {
+      return app.get(token as never, { strict: false }) as T;
+    },
+    async close() {
+      await app.close();
+      // Tashqaridan berilgan DB'ni chaqiruvchi yopadi.
+      if (!opts.db) await db.close().catch(() => {});
+    },
+  };
+}
+
+export function localHttps(port: number, ca: string): Pick<TestApp, 'origin' | 'ca' | 'request'> {
+  const origin = `https://localhost:${port}`;
+  return {
+    origin,
+    ca,
     request(method, path, init = {}) {
       const body = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
       const headers: Record<string, string> = { ...init.headers };
@@ -137,7 +160,7 @@ export async function startTestApp(
       if (init.origin !== null && !('origin' in headers)) headers.origin = init.origin ?? origin;
       return new Promise((resolve, reject) => {
         const req = httpsRequest(
-          { host: '127.0.0.1', port, servername: 'localhost', ca: cert.cert, method, path, headers },
+          { host: '127.0.0.1', port, servername: 'localhost', ca, method, path, headers, signal: init.signal },
           (res) => {
             const chunks: Buffer[] = [];
             res.on('data', (c: Buffer) => chunks.push(c));
@@ -162,14 +185,6 @@ export async function startTestApp(
         req.on('error', reject);
         req.end(body);
       });
-    },
-    get<T>(token: unknown): T {
-      return app.get(token as never, { strict: false }) as T;
-    },
-    async close() {
-      await app.close();
-      // Tashqaridan berilgan DB'ni chaqiruvchi yopadi.
-      if (!opts.db) await db.close().catch(() => {});
     },
   };
 }

@@ -23,7 +23,7 @@ export function signingInput(method: string, path: string, timestamp: number, ra
 }
 
 export function deviceRequest(
-  app: TestApp,
+  app: Pick<TestApp, 'request'>,
   key: DeviceKey,
   deviceId: string,
   method: string,
