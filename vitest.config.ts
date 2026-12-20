@@ -16,6 +16,14 @@ export default defineConfig({
         },
       },
       {
+        test: {
+          name: 'migration',
+          include: ['apps/api/test/migration/**/*.e2e.ts'],
+          testTimeout: 120_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
         // Haqiqiy Electron (xvfb/ekran kerak): `pnpm test`ga kirmaydi, alohida ishga tushiriladi.
         test: {
           name: 'companion-e2e',

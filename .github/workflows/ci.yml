@@ -50,6 +50,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: dotnet run --file tests/migration/HealthContract.cs -- tests/migration/healthz.json
+      - run: pnpm exec vitest run --project migration
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos
       # Capability matrix: dalilsiz `passed` yo'q (spec §7).

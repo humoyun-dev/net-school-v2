@@ -33,8 +33,24 @@ Boshlang‘ich versiya `9e9137c`, 2026-12-20/21. NestJS health sinovlari PGlite 
 
 A05 uchun `apps/api/test/{recordings-admin,recordings-device}.test.ts` va `apps/companion/test/{recording,recorder-indicator}.test.ts` to‘plamlaridagi 74 ta test o‘tdi. Ekrandagi belgini haqiqiy darsda ko‘rish alohida qabul dalilini talab qiladi.
 
+## A04. Sessiya va faol dars
+
+`GET /api/v1/me` sessiyadagi foydalanuvchi, tashkilot, rollar va xonalarni qaytaradi. `GET /api/v1/rooms/{roomId}/lessons/active` uchun dars tugagach `200` va `{"lesson": null}` keladi. Sessiya yo‘q yoki bekor qilingan bo‘lsa `401 unauthenticated` qaytadi. Parolni almashtirishi kerak bo‘lgan o‘qituvchi profilini o‘qiy oladi, dars so‘rovida `403 password_change_required` oladi.
+
+[Jonli sinov](../../../apps/api/test/migration/classroom.e2e.ts) ikkita maktab, xona a’zoliklari, haqiqiy login sessiyalari va sinov darslarini yaratadi. Go sinov klienti HTTP kodi, sarlavhalar va JSON tanasini tekshirish uchun namunalarni o‘qiydi. [.NET mijozi](../../../native/dotnet/NetSchool.Client/ClassroomClient.cs) xuddi shu NestJS hubidan profil va darsni o‘qiydi. Har biri 11 holatdan o‘tadi. Biriktirilmagan, boshqa maktabdagi va noma’lum xona uchun tashqi javob bir xil `403 scope_denied`; har bir rad etish auditda tegishli aktyor, tashkilot, xona va so‘rov identifikatori bilan tekshiriladi.
+
+Repo ildizidan Go 1.26 va .NET 10 SDK bilan ishga tushiring. CI alohida PostgreSQL 17 bazasini ishlatadi. Lokal muhitda `TEST_DATABASE_URL` berilmasa, sinov PGlite yaratadi.
+
+```sh
+pnpm exec vitest run --project migration
+```
+
+2026-12-21 kuni bu sinov PostgreSQL 17 va PGlite bilan o‘tdi. .NET mijozida boshqa xonaning darsi, tugagan dars va `lesson` maydoni tushib qolgan javob ham alohida rad etildi.
+
+Bu ikki himoyalangan marshrutga hozir NestJS xizmat qiladi. Go serveridagi sessiya, ruxsat tekshiruvi va o‘qish yo‘llari ko‘chirilgach, ayni ssenariylar yangi serverga ham qo‘llanadi.
+
 ## Keyingi dalillar
 
 - **A01 va A03.** Xona inventari hamda real 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU va RAM o‘lchovlari kerak.
-- **A04.** Keyingi namunalar sessiyasiz va xona doirasidan tashqaridagi so‘rovlar, faol dars, buyruq tasdig‘i va hodisa tartibini qamrashi kerak. Namunalarda `9e9137c` ruxsat qoidalarini saqlash zarur.
+- **A04.** Keyingi umumiy namunalar qurilma xabarni olgani, uni bajargani, takroriy tasdiq va xona hodisalarining cursor bo‘yicha tartibini qamrashi kerak. Namunalarda `9e9137c` ruxsat qoidalarini saqlash zarur.
 - **A05 va A06.** Ekran yozuvi uchun API va Companion regressiyalari mavjud. Fizik Windows’da ruxsatli dars indikatori, oflayn kirish va qayta ishga tushishni alohida tekshirish hamda 24 bandga dalillarni bog‘lash kerak.
