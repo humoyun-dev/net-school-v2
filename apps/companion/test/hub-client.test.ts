@@ -1,5 +1,5 @@
 import { createPrivateKey, randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import type { RequestListener, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -164,6 +164,29 @@ describe('hub client requests', () => {
     await expect(
       clientFor(server.origin).json('GET', '/x', undefined, z.object({ n: z.number() })),
     ).rejects.toMatchObject({ kind: 'http', status: 200, code: 'invalid_response' });
+  });
+
+  test('a reset after response headers is retryable and local write errors retain their code', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hub-reset-'));
+    try {
+      const server = await localServer(cert, (req, res) => {
+        res.writeHead(200, { 'content-length': 4 });
+        if (req.url === '/cut') res.write('ab', () => setTimeout(() => res.destroy(), 20));
+        else res.end('abcd');
+      });
+      const hub = clientFor(server.origin);
+      await expect(hub.download('/cut', join(dir, 'partial'), 4)).rejects.toMatchObject({
+        name: 'HubError',
+        kind: 'network',
+      });
+      const path = join(dir, 'saved');
+      await hub.download('/whole', path, 4);
+      expect(readFileSync(path, 'utf8')).toBe('abcd');
+      await expect(hub.download('/whole', path, 4)).rejects.toMatchObject({ code: 'EEXIST' });
+      await expect(hub.download('/whole', join(dir, 'large'), 2)).rejects.toThrow('larger than declared');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('connection refused is a network error and silence is a timeout', async () => {

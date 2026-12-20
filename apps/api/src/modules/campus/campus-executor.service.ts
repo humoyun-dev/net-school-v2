@@ -10,7 +10,7 @@ import {
   type SoftwareAction,
 } from '@netschool/contracts';
 import type { Actor, PowerTargetStatus } from '@netschool/domain';
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { canonical } from '../../common/canonical-json.ts';
 import { ApiError } from '../../common/errors.ts';
 import type { RequestContext } from '../../common/request-context.ts';
@@ -37,7 +37,12 @@ const REJECTED_CODES = new Set(['scope_denied', 'confirmation_required']);
 // `validation_failed`: hujjat bu hub'da yo'q oboi rasmiga ishora qiladi (hech narsa qo'llanmadi).
 const BASELINE_REJECTED_CODES = new Set([...REJECTED_CODES, 'conflict', 'validation_failed']);
 // Dasturda — paket turi va noshirlar ro'yxati ham kampusning o'z qoidasi (kod — ApiError reason'i).
-const SOFTWARE_REJECTED_CODES = new Set([...REJECTED_CODES, 'package_kind', 'publishers_not_configured']);
+const SOFTWARE_REJECTED_CODES = new Set([
+  ...REJECTED_CODES,
+  'package_kind',
+  'publishers_not_configured',
+  'no_eligible_devices',
+]);
 
 type Receipt = typeof campusActionReceipts.$inferSelect;
 type Outcome = Pick<Receipt, 'status' | 'code' | 'localRef'> & { summary: Record<string, unknown> };
@@ -45,6 +50,7 @@ type Outcome = Pick<Receipt, 'status' | 'code' | 'localRef'> & { summary: Record
 const rejected = (code: string): Outcome => ({ status: 'rejected', code, summary: {}, localRef: null });
 const toResult = (r: Receipt): CampusActionResult => ({
   id: r.id,
+  ...(r.action ? { version: r.resultVersion } : {}),
   status: r.status as CampusActionResult['status'],
   code: r.code,
   summary: r.summary as Record<string, unknown>,
@@ -153,6 +159,7 @@ export class CampusExecutor {
           receivedAt: new Date(now),
           ...outcome,
           action: deploy ? action : null,
+          needsRefresh: false,
         })
         .returning();
       if (!inserted) throw new Error('receipt insert failed');
@@ -241,7 +248,12 @@ export class CampusExecutor {
     await this.db.transaction(async (tx) => {
       const [row] = await tx
         .update(campusActionReceipts)
-        .set({ ...outcome, reportedAt: null })
+        .set({
+          ...outcome,
+          reportedAt: null,
+          needsRefresh: !!outcome.localRef,
+          resultVersion: sql`${campusActionReceipts.resultVersion} + 1`,
+        })
         .where(and(eq(campusActionReceipts.id, action.id), eq(campusActionReceipts.status, 'running')))
         .returning({ id: campusActionReceipts.id });
       if (row && outcome.status === 'rejected') await this.#auditRejected(tx, actor, action, outcome.code);
@@ -264,8 +276,12 @@ export class CampusExecutor {
   // qurilma bajargan yoki natijasi noma'lum) yoki failed (hammasi xato yoki amal yakunlanmagan). Software rollout'i
   // hali yo'q bo'lsa (yuklash uzilgan) — yuklash qaytadan boshlanadi, 24 soatdan keyin esa amal failed.
   async refresh(now: number): Promise<void> {
-    const running = await this.db.select().from(campusActionReceipts).where(eq(campusActionReceipts.status, 'running'));
-    for (const r of running) {
+    const t = campusActionReceipts;
+    const receipts = await this.db
+      .select()
+      .from(t)
+      .where(or(eq(t.status, 'running'), and(eq(t.needsRefresh, true), isNotNull(t.action), isNotNull(t.localRef))));
+    for (const r of receipts) {
       if (r.action) {
         if (r.localRef) await this.#update(r, rolloutOutcome(await this.rollouts.view(this.db, r.localRef)));
         // Ishlayotgan yuklash to'xtatilmaydi: u tugab rollout yaratsa, kampus o'rnatar, markaz esa failed ko'rardi.
@@ -288,7 +304,13 @@ export class CampusExecutor {
   async #giveUp(id: string): Promise<void> {
     await this.db
       .update(campusActionReceipts)
-      .set({ status: 'failed', code: 'download_failed', summary: {}, reportedAt: null })
+      .set({
+        status: 'failed',
+        code: 'download_failed',
+        summary: {},
+        reportedAt: null,
+        resultVersion: sql`${campusActionReceipts.resultVersion} + 1`,
+      })
       .where(
         and(
           eq(campusActionReceipts.id, id),
@@ -299,19 +321,34 @@ export class CampusExecutor {
   }
 
   async #update(r: Receipt, next: Pick<Outcome, 'status' | 'code' | 'summary'>): Promise<void> {
-    if (next.status === r.status && canonical(next.summary) === canonical(r.summary)) return;
+    if (
+      !r.needsRefresh &&
+      next.status === r.status &&
+      next.code === r.code &&
+      canonical(next.summary) === canonical(r.summary)
+    )
+      return;
     const { status, code, summary } = next;
     await this.db
       .update(campusActionReceipts)
-      .set({ status, code, summary, reportedAt: null })
-      .where(eq(campusActionReceipts.id, r.id));
+      .set({ status, code, summary, reportedAt: null, needsRefresh: false, resultVersion: r.resultVersion + 1 })
+      .where(and(eq(campusActionReceipts.id, r.id), eq(campusActionReceipts.resultVersion, r.resultVersion)));
   }
 
   async unreported(): Promise<CampusActionResult[]> {
     const rows = await this.db
       .select()
       .from(campusActionReceipts)
-      .where(isNull(campusActionReceipts.reportedAt))
+      .where(
+        and(
+          isNull(campusActionReceipts.reportedAt),
+          or(
+            eq(campusActionReceipts.needsRefresh, false),
+            isNull(campusActionReceipts.action),
+            isNull(campusActionReceipts.localRef),
+          ),
+        ),
+      )
       .orderBy(asc(campusActionReceipts.receivedAt), asc(campusActionReceipts.id))
       .limit(MAX_RESULTS);
     return rows.map(toResult);
@@ -328,7 +365,12 @@ export class CampusExecutor {
       .where(
         or(
           ...sent.map((r) =>
-            and(eq(t.id, r.id), eq(t.status, r.status), sql`${t.summary} = ${JSON.stringify(r.summary)}::jsonb`),
+            and(
+              eq(t.id, r.id),
+              eq(t.status, r.status),
+              r.version === undefined ? undefined : eq(t.resultVersion, r.version),
+              sql`${t.summary} = ${JSON.stringify(r.summary)}::jsonb`,
+            ),
           ),
         ),
       );

@@ -1,12 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CapabilityReport, HelperLockState, HelperStatus } from '@netschool/contracts';
+import {
+  type CapabilityReport,
+  type HelperLockState,
+  type HelperStatus,
+  RECORDING_LEASE_MS,
+} from '@netschool/contracts';
 import { HEARTBEAT_INTERVAL_MS, THUMBNAIL_INTERVAL_MS, THUMBNAIL_MAX_WIDTH } from '@netschool/domain';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { canonical } from '../../common/canonical-json.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { deviceCapabilities, devices, lessonDevices, lessons } from '../../db/schema.ts';
+import { deviceCapabilities, devices, lessonDevices, lessonRecordingGrants, lessons } from '../../db/schema.ts';
 import { pendingAccountActionOf } from '../accounts/accounts.service.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { HelpRequestsService } from '../help-requests/help-requests.service.ts';
@@ -107,14 +112,63 @@ export class PresenceService {
       .where(and(eq(devices.id, device.id), isNull(devices.retiredAt)));
   }
 
+  // Faqat tutash ruxsatlarni uzaytiramiz. Oflayn bo‘shliq bitta ruxsatga qo‘shilib ketmaydi.
+  async #grantRecording(deviceId: string, lessonId: string) {
+    return this.db.transaction(async (tx) => {
+      const [member] = await tx
+        .select({ org: lessons.organizationId, site: lessons.siteId, end: lessons.scheduledEndAt })
+        .from(lessonDevices)
+        .innerJoin(lessons, eq(lessons.id, lessonDevices.lessonId))
+        .where(
+          and(
+            eq(lessonDevices.deviceId, deviceId),
+            eq(lessons.id, lessonId),
+            isNull(lessonDevices.releasedAt),
+            eq(lessons.status, 'active'),
+            eq(lessons.recordingAuthorized, true),
+          ),
+        )
+        .for('update', { of: lessonDevices });
+      const now = this.now();
+      if (!member || member.end.getTime() <= now) return undefined;
+      const expires = Math.min(now + RECORDING_LEASE_MS, member.end.getTime());
+      const at = new Date(now);
+      const expiresAt = new Date(expires);
+      const pair = and(eq(lessonRecordingGrants.lessonId, lessonId), eq(lessonRecordingGrants.deviceId, deviceId));
+      const [last] = await tx
+        .select()
+        .from(lessonRecordingGrants)
+        .where(pair)
+        .orderBy(desc(lessonRecordingGrants.startsAt))
+        .limit(1);
+      if (last && last.startsAt <= at && last.expiresAt >= at) {
+        await tx
+          .update(lessonRecordingGrants)
+          .set({ expiresAt })
+          .where(and(pair, eq(lessonRecordingGrants.startsAt, last.startsAt)));
+      } else {
+        // Hub soati orqaga sakrasa ruxsatlar muddati chalkashmasligi uchun kutamiz.
+        if (last && last.startsAt > at) return undefined;
+        await tx
+          .insert(lessonRecordingGrants)
+          .values({ organizationId: member.org, siteId: member.site, lessonId, deviceId, startsAt: at, expiresAt });
+      }
+      return { ...RECORDING_DIRECTIVE, leaseMs: expires - now, expiresAt: expiresAt.toISOString() };
+    });
+  }
+
   // Javob qurilmaning faol darsini va overlay lease'ini beradi: lease yangilanmasa overlay o'zi tushadi (spec §10).
-  async heartbeat(device: AuthenticatedDevice) {
+  async heartbeat(device: AuthenticatedDevice, visibleRecorder = false) {
     const now = this.now();
     await this.db
       .update(devices)
       .set({ lastHeartbeatAt: new Date(now) })
       .where(eq(devices.id, device.id));
     const joined = await this.#activeLock(device.id);
+    const lease =
+      joined && visibleRecorder && this.config.recordings?.captureEnabled
+        ? await this.#grantRecording(device.id, joined.lessonId)
+        : undefined;
     return {
       heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000,
       lesson: joined
@@ -127,8 +181,7 @@ export class PresenceService {
               leaseSeconds: joined.leaseSeconds,
             },
             thumbnails: { intervalMs: THUMBNAIL_INTERVAL_MS, maxWidth: THUMBNAIL_MAX_WIDTH },
-            // config.recordings yo'q bo'lsa funksiya o'chiq.
-            recording: this.config.recordings ? RECORDING_DIRECTIVE : null,
+            ...(lease ? { recordingLease: lease } : {}),
             helpRequest: await this.help.openOfDevice(this.db, joined.lessonId, device.id),
             show: joined.show,
           }
@@ -137,8 +190,6 @@ export class PresenceService {
       ...(!joined && this.watch.isWatched(device.id)
         ? { thumbnails: { intervalMs: THUMBNAIL_INTERVAL_MS, maxWidth: THUMBNAIL_MAX_WIDTH } }
         : {}),
-      // Darssiz ham doimiy yozuv (egasi, 2026-12-20): darsda yo'riqnoma `lesson.recording`da.
-      ...(!joined && this.config.recordings ? { recording: RECORDING_DIRECTIVE } : {}),
       policy: await this.policy.hintOf(device, joined?.lessonId ?? null),
     };
   }

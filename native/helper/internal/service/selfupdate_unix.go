@@ -18,31 +18,6 @@ import (
 	"github.com/humoyun-dev/net-school/native/helper/internal/update"
 )
 
-// unixBooted jarayon boshlanganda o'qilgan o'zini yangilash natijasi (Windows `newSoftwareAgent` bilan bir xil).
-func unixBooted(p layout.Paths) func() (string, software.Result, bool) {
-	return func() (string, software.Result, bool) {
-		_, own, ok := update.Own()
-		pending, found := update.ReadPending(p.UpdatePending)
-		if !ok || !found {
-			return "", software.Result{}, false
-		}
-		r := pending.Result(own)
-		return pending.ID, software.Result{Outcome: r.Outcome, Code: r.Code}, true
-	}
-}
-
-// unixAlive helper hub bilan gaplasha olgach o'rnatuvchiga tasdiq beradi va kutilayotgan yozuvni o'chiradi.
-func unixAlive(p layout.Paths, warn Logger) func() {
-	return func() {
-		if _, own, ok := update.Own(); ok {
-			if err := update.Confirm(p.UpdateAlive, own); err != nil && warn != nil {
-				warn("%v", err)
-			}
-			_ = os.Remove(p.UpdatePending)
-		}
-	}
-}
-
 // runUnixUpdate o'zini yangilash: paketni yuklab tekshiradi va start bilan undagi o'rnatuvchini ishga tushiradi
 // (Windows `runUpdate` bilan bir xil mantiq, Unix yo'llari).
 func runUnixUpdate(ctx context.Context, p layout.Paths, h SoftwareHub, a hub.SoftwareAction, fetch software.Fetcher, start func(dir string) error) (software.Result, error) {

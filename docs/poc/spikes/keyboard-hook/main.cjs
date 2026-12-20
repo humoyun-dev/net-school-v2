@@ -124,7 +124,7 @@ app.whenReady().then(() => {
     console.log("  Ctrl+Alt+Del va Win+L: hook bilan to'silmaydi (kutilgan; siyosat bilan to'siladi)");
     setTimeout(() => finish(0), RUN_MS);
   } catch (e) {
-    report.error = String(e && e.stack ? e.stack : e);
+    report.error = String(e?.stack || e);
     console.error(report.error);
     finish(1);
   }

@@ -4,7 +4,7 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable } from '@nestjs/common';
-import type { DeclareFileRequest, LessonFile } from '@netschool/contracts';
+import type { DeclareFileRequest, DeclareFileResponse, LessonFile } from '@netschool/contracts';
 import { authorize } from '@netschool/domain';
 import { and, asc, desc, eq, isNull, lt, or, sql, sum } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
@@ -78,6 +78,7 @@ export class LessonFilesService {
       const { size, sha256, tooLarge } = await receiveFile(body, temp, maxBytes);
       if (tooLarge || size === 0) throw new ApiError('validation_failed', 'File is empty or too large');
       const row = await this.db.transaction(async (tx) => {
+        await lockQuota(tx, lesson.organizationId);
         const created = await this.#insert(tx, lesson, { id, kind: 'material', name, size, sha256, status: 'ready' });
         const [live] = await tx
           .select({ status: lessons.status })
@@ -204,23 +205,87 @@ export class LessonFilesService {
     return this.#open(file);
   }
 
-  async declare(device: AuthenticatedDevice, input: DeclareFileRequest): Promise<{ id: string }> {
+  async declare(device: AuthenticatedDevice, input: DeclareFileRequest): Promise<DeclareFileResponse> {
     const { maxBytes } = this.#store();
     if (input.size > maxBytes) throw new ApiError('validation_failed', 'File is too large');
-    const lessonId = await this.#activeLesson(device.id);
-    if (!lessonId) throw new ApiError('scope_denied');
-    const [lesson] = await this.db.select().from(lessons).where(eq(lessons.id, lessonId));
-    if (!lesson) throw new ApiError('scope_denied');
-    const row = await this.db.transaction((tx) =>
-      this.#insert(tx, lesson, {
+    return this.db.transaction(async (tx) => {
+      await lockQuota(tx, device.organizationId);
+      const lesson = await this.#requireMember(tx, device.id, input.lessonId);
+      const [existing] = await tx
+        .select()
+        .from(lessonFiles)
+        .where(
+          and(
+            eq(lessonFiles.lessonId, lesson.id),
+            eq(lessonFiles.deviceId, device.id),
+            eq(lessonFiles.kind, 'submission'),
+            eq(lessonFiles.name, input.name),
+            eq(lessonFiles.size, input.size),
+            eq(lessonFiles.sha256, input.sha256),
+          ),
+        )
+        .orderBy(desc(sql`${lessonFiles.status} = 'ready'`), asc(lessonFiles.createdAt))
+        .limit(1)
+        .for('update');
+      if (existing) {
+        if (existing.status === 'ready') return { id: existing.id, status: 'ready' };
+        // Qayta urinishga ham to'liq yuklash muddati beriladi.
+        await tx
+          .update(lessonFiles)
+          .set({ createdAt: new Date(this.now()) })
+          .where(eq(lessonFiles.id, existing.id));
+        return { id: existing.id, status: 'pending' };
+      }
+      const row = await this.#insert(tx, lesson, {
         id: randomUUID(),
         kind: 'submission',
         deviceId: device.id,
         status: 'pending',
         ...input,
-      }),
-    );
-    return { id: row.id };
+      });
+      return { id: row.id, status: 'created' };
+    });
+  }
+
+  // Dars tugashi bilan bir xil qulf tartibi: avval dars, keyin a'zolik. Ikkalasi ham commit'gacha faol qoladi.
+  async #requireMember(tx: Db, deviceId: string, lessonId: string): Promise<LessonRow> {
+    const [lesson] = await tx
+      .select()
+      .from(lessons)
+      .where(and(eq(lessons.id, lessonId), eq(lessons.status, 'active')))
+      .for('share');
+    if (!lesson) throw new ApiError('scope_denied');
+    const [member] = await tx
+      .select({ id: lessonDevices.deviceId })
+      .from(lessonDevices)
+      .where(
+        and(
+          eq(lessonDevices.lessonId, lessonId),
+          eq(lessonDevices.deviceId, deviceId),
+          isNull(lessonDevices.releasedAt),
+        ),
+      )
+      .for('share');
+    if (!member) throw new ApiError('scope_denied');
+    return lesson;
+  }
+
+  async discard(device: AuthenticatedDevice, lessonId: string, fileId: string): Promise<void> {
+    if (typeof lessonId !== 'string' || !isUuid(lessonId) || !isUuid(fileId)) throw new ApiError('scope_denied');
+    await this.db.transaction(async (tx) => {
+      await this.#requireMember(tx, device.id, lessonId);
+      // Qayta so'rov xavfsiz: boshqa qurilmaning yoki allaqachon tayyor bo'lgan fayli o'chmaydi.
+      await tx
+        .delete(lessonFiles)
+        .where(
+          and(
+            eq(lessonFiles.id, fileId),
+            eq(lessonFiles.deviceId, device.id),
+            eq(lessonFiles.lessonId, lessonId),
+            eq(lessonFiles.status, 'pending'),
+          ),
+        );
+    });
   }
 
   async receive(device: AuthenticatedDevice, fileId: string, length: number, body: Readable): Promise<void> {
@@ -230,10 +295,10 @@ export class LessonFilesService {
           .select()
           .from(lessonFiles)
           .where(
-            and(eq(lessonFiles.id, fileId), eq(lessonFiles.deviceId, device.id), eq(lessonFiles.status, 'pending')),
+            and(eq(lessonFiles.id, fileId), eq(lessonFiles.deviceId, device.id), eq(lessonFiles.kind, 'submission')),
           )
       : [];
-    if (!file) throw new ApiError('scope_denied');
+    if (!file || (await this.#activeLesson(device.id)) !== file.lessonId) throw new ApiError('scope_denied');
     // Uzunlik oldindan aniq bo'lishi shart (chunked rad etiladi).
     if (length !== file.size) throw new ApiError('validation_failed', 'Size does not match the declaration');
     await mkdir(dir, { recursive: true });
@@ -244,12 +309,20 @@ export class LessonFilesService {
         throw new ApiError('validation_failed', 'Content does not match the declaration');
       }
       await this.db.transaction(async (tx) => {
+        await this.#requireMember(tx, device.id, file.lessonId);
         const [done] = await tx
           .update(lessonFiles)
           .set({ status: 'ready' })
           .where(and(eq(lessonFiles.id, file.id), eq(lessonFiles.status, 'pending')))
           .returning();
-        if (!done) return;
+        if (!done) {
+          const [ready] = await tx
+            .select({ id: lessonFiles.id })
+            .from(lessonFiles)
+            .where(and(eq(lessonFiles.id, file.id), eq(lessonFiles.status, 'ready')));
+          if (!ready) throw new ApiError('scope_denied');
+          return;
+        }
         await this.audit.write(
           tx,
           {
@@ -295,7 +368,6 @@ export class LessonFilesService {
     values: Pick<FileRow, 'id' | 'kind' | 'name' | 'size' | 'sha256' | 'status'> & { deviceId?: string },
   ): Promise<FileRow> {
     const { quotaBytes, maxBytes } = this.#store();
-    await lockQuota(tx, lesson.organizationId);
     const inLesson = sql`${lessonFiles.lessonId} = ${lesson.id}`;
     const mine = values.deviceId ? sql`${inLesson} and ${lessonFiles.deviceId} = ${values.deviceId}` : sql`false`;
     const [used] = await tx

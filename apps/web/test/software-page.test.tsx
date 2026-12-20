@@ -141,6 +141,33 @@ describe('software page', () => {
     expect(sent[1]).toMatchObject({ path: '/api/v1/software/actions', body: { confirmDeviceCount: 40 } });
   });
 
+  test('zero eligible devices shows the mismatch counts and blocks confirmation', async () => {
+    const { sent } = renderPage(<SoftwarePage />, orgAdmin, {
+      ...fake,
+      send: () => ({
+        deviceCount: 3,
+        eligibleCount: 0,
+        osMismatch: 2,
+        archMismatch: 1,
+        offline: 0,
+        outdated: 0,
+        noHelper: 0,
+      }),
+    });
+    await screen.findByRole('option', { name: '7-Zip 24.9' });
+    fireEvent.click(screen.getByLabelText('Butun universitet'));
+    fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText('Mos qurilmalar: 0')).toBeTruthy();
+    expect(dialog.getByText('Operatsion tizimi mos emas: 2')).toBeTruthy();
+    expect(dialog.getByText('Protsessori mos emas: 1')).toBeTruthy();
+    expect(dialog.getByRole('alert')).toBeTruthy();
+    const confirm = dialog.getByRole<HTMLButtonElement>('button', { name: 'Tasdiqlash' });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(sent).toHaveLength(1);
+  });
+
   test('a paused deployment shows why and can continue or be cancelled', async () => {
     const { sent } = renderPage(<SoftwarePage />, orgAdmin, fake);
     fireEvent.click(await screen.findByRole('button', { name: /7-Zip 24\.9.*To'xtatilgan/ }));

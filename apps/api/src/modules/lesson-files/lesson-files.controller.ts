@@ -73,6 +73,13 @@ export class DeviceFilesController {
     return this.files.declare(authenticatedDevice(req), parseBody(declareFileRequestSchema, body));
   }
 
+  @Delete(':fileId')
+  @UseGuards(DeviceAuthGuard)
+  @HttpCode(204)
+  discard(@Param('fileId') fileId: string, @Query('lessonId') lessonId: string, @Req() req: Request) {
+    return this.files.discard(authenticatedDevice(req), lessonId, fileId);
+  }
+
   @Put(':fileId/content')
   @UseGuards(DeviceUploadGuard)
   @HttpCode(204)

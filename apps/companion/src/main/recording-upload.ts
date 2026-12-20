@@ -20,14 +20,15 @@ export class HubRecordingUploader implements RecordingUploader {
   }
 
   async upload(seg: RecordingSegment, signal?: AbortSignal): Promise<void> {
+    if (seg.lessonId === null) throw Object.assign(new Error('Lesson required'), { permanent: true });
     const started = new Date(seg.startedAt);
     if (Number.isNaN(started.getTime())) throw new Error('invalid recording startedAt');
     const { id } = await this.#hub.json(
       'POST',
       '/api/v1/device/recordings',
       {
-        // Darssiz bo'lakda lessonId yuborilmaydi (hub uni kompyuterga bog'laydi).
-        ...(seg.lessonId === null ? {} : { lessonId: seg.lessonId }),
+        lessonId: seg.lessonId,
+        captureMode: 'visible-lesson',
         seq: seg.seq,
         startedAt: started.toISOString(),
         durationMs: seg.durationMs,

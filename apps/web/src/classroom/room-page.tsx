@@ -17,7 +17,8 @@ import { CommandBar } from './command-bar.tsx';
 import { CommandResults } from './command-results.tsx';
 import { DeviceTile } from './device-tile.tsx';
 import { LessonFilesPanel } from './lesson-files-panel.tsx';
-import { latestResultFor } from './lesson-state.ts';
+import { type LessonState, latestResultFor } from './lesson-state.ts';
+import { useRemoteViewer } from './remote-panel.tsx';
 import { RestartBanner } from './restart-banner.tsx';
 import { ShowControl } from './show-control.tsx';
 import { StudentShow } from './student-show.tsx';
@@ -39,31 +40,19 @@ const defaultFeed: FeedFactory = (streamPath, onFrame, accept) =>
     onUnauthenticated: () => location.assign(`/login?next=${encodeURIComponent(location.pathname)}`),
   });
 
-export function RoomPage(props: {
+interface RoomProps {
   createFeed?: FeedFactory;
   renderActions?: (deviceId: string, lessonId: string | null, hostname: string) => ReactNode;
-}) {
+}
+
+export function RoomPage(props: RoomProps) {
   const { roomId = '' } = useParams();
-  const roomName = (useLocation().state as { name?: string } | null)?.name;
-  const api = useApi();
   const me = useMe();
   const rooms = useRooms();
-  const t = useT();
-  const errorText = useErrorText();
-  const [state, update] = useLessonEvents(roomId);
+  const [state, refresh] = useLessonEvents(roomId);
   const devices = useRoomDevices(roomId);
-  const policyStatus = usePolicyStatus(roomId);
-  const [selected, setSelected] = useState<string[]>([]);
   const [frames, setFrames] = useState<Record<string, string>>({});
-  const [title, setTitle] = useState('');
-  const [duration, setDuration] = useState(45);
-  const [confirmEnd, setConfirmEnd] = useState(false);
-  const [chosen, setPresenting] = useState<{ lessonId: string; id: string; hostname: string } | null>(null);
-  const [showingMine, setShowingMine] = useState(false);
-  const media = useLoad('media', (signal) => api.get('/api/v1/media', mediaInfoSchema, signal));
   const lesson = state.lesson?.status === 'active' ? state.lesson : null;
-  // Tanlov faqat shu darsniki: keyingi dars boshlanganda oldingi o'quvchi ekrani o'zi ko'rsatilib ketmaydi.
-  const presenting = chosen && chosen.lessonId === lesson?.id ? chosen : null;
   const members = useMemo(() => new Set(lesson?.deviceIds ?? []), [lesson?.deviceIds]);
   const membersRef = useRef(members);
   membersRef.current = members;
@@ -99,12 +88,64 @@ export function RoomPage(props: {
     };
   }, [streamPath, isAdmin, createFeed]);
 
+  const shown = lesson && !isAdmin ? devices.filter((d) => members.has(d.id)) : devices;
+  return (
+    <LessonView
+      key={lessonId ?? 'idle'}
+      renderActions={props.renderActions}
+      roomId={roomId}
+      state={state}
+      refresh={refresh}
+      shown={shown}
+      frames={frames}
+      canCommand={canCommand}
+      isAdmin={isAdmin}
+      members={members}
+    />
+  );
+}
+
+function LessonView(props: {
+  roomId: string;
+  renderActions: RoomProps['renderActions'];
+  state: LessonState;
+  refresh(): void;
+  shown: ReturnType<typeof useRoomDevices>;
+  frames: Record<string, string>;
+  canCommand: boolean;
+  isAdmin: boolean;
+  members: Set<string>;
+}) {
+  const { roomId, state, refresh, shown, frames, canCommand, isAdmin, members } = props;
+  const roomName = (useLocation().state as { name?: string } | null)?.name;
+  const api = useApi();
+  const rooms = useRooms();
+  const t = useT();
+  const errorText = useErrorText();
+  const policyStatus = usePolicyStatus(roomId);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [title, setTitle] = useState('');
+  const recordingChoice = useRef<HTMLInputElement>(null);
+  const [duration, setDuration] = useState(45);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [presenting, setPresenting] = useState<{ id: string; hostname: string } | null>(null);
+  const [showingMine, setShowingMine] = useState(false);
+  const media = useLoad('media', (signal) => api.get('/api/v1/media', mediaInfoSchema, signal));
+  const lesson = state.lesson?.status === 'active' ? state.lesson : null;
+  const viewer = useRemoteViewer();
+  const renderActions = props.renderActions ?? viewer.actions;
+
   const start = useIntent(async (key) => {
-    const body = { ...(title.trim() ? { title: title.trim() } : {}), durationMinutes: duration };
+    const body = {
+      ...(title.trim() ? { title: title.trim() } : {}),
+      durationMinutes: duration,
+      ...(recordingChoice.current?.checked ? { recordingAuthorized: true } : {}),
+    };
     const started = await api.send('POST', `/api/v1/rooms/${roomId}/lessons`, body, lessonSchema, {
       idempotencyKey: key,
     });
-    update((s) => ({ ...s, lesson: started }));
+    if (recordingChoice.current) recordingChoice.current.checked = false;
+    refresh();
     return started;
   });
   const endWith = async (restart: boolean, key: string) => {
@@ -112,7 +153,7 @@ export function RoomPage(props: {
     const ended = await api.send('POST', `/api/v1/lessons/${lesson.id}/end`, { restart }, lessonSchema, {
       idempotencyKey: key,
     });
-    update((s) => ({ ...s, lesson: ended }));
+    refresh();
     setConfirmEnd(false);
     return ended;
   };
@@ -124,22 +165,15 @@ export function RoomPage(props: {
   const clearHelp = (helpId: string) =>
     api
       .send('DELETE', `/api/v1/help-requests/${helpId}`, undefined, null)
-      .then(() =>
-        update((s) => {
-          const help = new Map(s.help);
-          help.delete(helpId);
-          return { ...s, help };
-        }),
-      )
+      .then(refresh)
       .catch(() => {});
 
-  // Admin dars paytida ham xonadagi hamma kompyuterni ko'radi; darsdan tashqaridagilar faqat masofaviy boshqaruvga.
-  const shown = lesson && !isAdmin ? devices.filter((d) => members.has(d.id)) : devices;
   const helpByDevice = new Map([...state.help.values()].map((h) => [h.deviceId, h]));
   const name = roomName ?? rooms.data?.flatMap((s) => s.rooms).find((r) => r.id === roomId)?.name ?? t('room.title');
 
   return (
     <div className="room flex min-h-full flex-col">
+      {viewer.panel}
       <Toolbar
         title={name}
         subtitle={lesson ? <span className="lesson-title">{lesson.title}</span> : undefined}
@@ -187,10 +221,11 @@ export function RoomPage(props: {
         <RestartBanner roomId={roomId} lessonStatus={state.lesson?.status} />
         {!lesson && (
           <form
+            key={roomId}
             className="start-lesson mx-auto mb-8 w-full max-w-[440px] rounded-[var(--radius-window)] bg-card p-5 text-foreground shadow-window"
             onSubmit={(e) => {
               e.preventDefault();
-              void start.run();
+              void start.run(JSON.stringify([roomId, title.trim(), duration, recordingChoice.current?.checked]));
             }}
           >
             <h2 className="font-display text-[15px] font-semibold">
@@ -212,6 +247,10 @@ export function RoomPage(props: {
                 />
               </Field>
             </div>
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input ref={recordingChoice} type="checkbox" disabled={start.pending} />
+              {t('lesson.authorizeRecording')}
+            </label>
             {start.error ? (
               <p className="mt-3 text-[12px] text-destructive" role="alert">
                 {errorText(start.error)}
@@ -261,21 +300,21 @@ export function RoomPage(props: {
                   lesson && commandable ? (
                     <>
                       {/* MeshAgent'siz (bog'lanmagan) kompyuterni ko'rib/boshqarib bo'lmaydi: tugma ko'rsatilmaydi. */}
-                      {d.agent !== 'unbound' && props.renderActions?.(d.id, isAdmin ? null : lesson.id, d.hostname)}
+                      {d.agent !== 'unbound' && renderActions(d.id, isAdmin ? null : lesson.id, d.hostname)}
                       {media.data?.enabled && !showingMine && !presenting && (
                         <Button
                           variant="ghost"
                           size="icon"
                           aria-label={`${t('show.student.start')}: ${d.hostname}`}
                           title={t('show.student.start')}
-                          onClick={() => setPresenting({ lessonId: lesson.id, id: d.id, hostname: d.hostname })}
+                          onClick={() => setPresenting({ id: d.id, hostname: d.hostname })}
                         >
                           <ScreenShare />
                         </Button>
                       )}
                     </>
                   ) : isAdmin && d.agent !== 'unbound' ? (
-                    props.renderActions?.(d.id, null, d.hostname)
+                    renderActions(d.id, null, d.hostname)
                   ) : null
                 }
               />

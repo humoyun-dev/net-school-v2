@@ -3,6 +3,7 @@ import {
   createPowerActionRequestSchema,
   createPowerScheduleRequestSchema,
   powerScopeSchema,
+  previewPowerRequestSchema,
   updatePowerScheduleRequestSchema,
   weeklyRuleSchema,
 } from '../src/index.ts';
@@ -47,6 +48,17 @@ describe('power contracts', () => {
     expect(weeklyRuleSchema.safeParse({ ...rule, daysOfWeek: [0] }).success).toBe(false);
     expect(weeklyRuleSchema.safeParse({ ...rule, daysOfWeek: [] }).success).toBe(false);
     expect(weeklyRuleSchema.safeParse({ ...rule, timezone: 'Mars/Base' }).success).toBe(false);
+  });
+
+  test('a preview describes one action or one weekly schedule', () => {
+    const base = { type: 'wake', scope: { kind: 'organization' } };
+    const runAt = '2026-12-21T09:00:00+05:00';
+    for (const fields of [{}, { runAt }, { rule }]) {
+      expect(previewPowerRequestSchema.parse({ ...base, ...fields })).toEqual({ ...base, ...fields });
+    }
+    for (const fields of [{ runAt, rule }, { previewToken: id(1) }, { confirmDeviceCount: 1 }]) {
+      expect(previewPowerRequestSchema.safeParse({ ...base, ...fields }).success).toBe(false);
+    }
   });
 
   test('schedule create carries a rule', () => {

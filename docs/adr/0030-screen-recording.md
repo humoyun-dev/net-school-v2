@@ -2,7 +2,19 @@
 
 Sana: 2026-12-17 · Holat: qabul qilingan (egasi tekshiruvini kutmoqda) · Kontekst: spec §13 (screen recording), P2i · Dizayn: [screen-recording-design](../superpowers/specs/2026-12-17-screen-recording-design.md)
 
-## Qaror
+## Amaldagi qaror (2026-12-20, audit 22–24)
+
+Yangi yozuv standart holatda o‘chiq. Hubda `RECORDINGS_ENABLED=true` bo‘lishi va darsni boshlayotgan vakolatli foydalanuvchi aynan shu dars uchun yozuvni belgilashi shart. Oldingi darslar ruxsatsiz hisoblanadi. Faol a’zoga imzolangan heartbeat orqali ko‘pi bilan 20 soniyalik ruxsat beriladi. Ruxsat darsning belgilangan yakunidan o‘tmaydi. Eski protokolga yozuv yo‘riqnomasi berilmaydi.
+
+Companion har safar yangi ruxsat kutadi. Windows’da ekranning yuqori burchagidagi yozuv belgisi chizilib, ko‘ringach olish boshlanadi. Belgi yo‘qolsa, aloqa xatosi aniqlansa yoki ruxsat tugasa yozuvchi oyna darhol yopiladi. Renderer video treklarini to‘xtatib, oxirgi qisqa bo‘lakni spool’ga beradi. IPC javob bermasa asosiy jarayon 500 ms ichida oynani yopadi. Tugallangan bo‘lak darsdan keyin ham yuklanadi. Hub boshlanishidan oxirigacha bitta uzluksiz ruxsat, dars va qurilma a’zoligi bo‘lganini tekshiradi.
+
+`RECORDINGS_DIR` arxiv joyini bildiradi. Yangi yozuv o‘chiq bo‘lsa ham avvalgi darsli va darssiz yozuvlarga administrator kirishi, audit, saqlash muddati va kvota ishlaydi. O‘chirilayotgan segment `deleting` holatida turadi. Disk xatosidan keyin hub yana urinadi. Keyingi qadamlar va eski oflayn klientlar cheklovi [o‘rnatish yo‘riqnomasida](../../infra/compose/README.md#dars-ekran-yozuvi-monitoring).
+
+## Tarixiy qarorlar
+
+Quyidagi yozuvlar avvalgi versiyalarning rivojlanishini hujjatlashtiradi. Joriy ruxsat, indikator va retention uchun yuqoridagi qaror amal qiladi.
+
+### Dastlabki qaror
 
 - **Standart o'chiq.** `RECORDINGS_DIR` o'rnatilmasa direktiva, endpoint'lar va panel sahifasi ma'lumoti yo'q. Compose'da `RECORDINGS_DIR` o'rnatilgan (qatorni olib tashlash o'chiradi).
 - Hub yoqilgan bo'lsa, dars paytida har o'quvchi kompyuteridagi Companion ekranini ~60 s li WebM segmentlarga yozadi: VP8, 2 fps, eni 1280 px, ~250 kbps, **faqat video: ovoz ham, kamera ham yo'q**.

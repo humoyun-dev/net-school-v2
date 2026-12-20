@@ -6,7 +6,7 @@ import type { CommandProcessor } from './commands.ts';
 import { type HubClient, HubError } from './hub-client.ts';
 import type { OverlayController, OverlayView } from './overlay.ts';
 import type { PolicySync } from './policy-sync.ts';
-import type { ScreenRecorder, SpoolUploaderState } from './recording.ts';
+import { RECORDING_STOP_TIMEOUT_MS, type ScreenRecorder, type SpoolUploaderState } from './recording.ts';
 import type { ThumbnailUploader } from './thumbnails.ts';
 
 export type HubState = 'connecting' | 'online' | 'offline' | 'tls_error' | 'rejected';
@@ -93,8 +93,8 @@ export class CompanionAgent {
   #directive: Directive | null = null;
   // undefined — hali heartbeat bo'lmagan: birinchi heartbeat oqimni qayta ulamaydi.
   #lessonId: string | null | undefined;
-  // Keshdagi yozuv yo'riqnomasi (JSON): har heartbeat'da diskka yozmaslik uchun.
-  #savedRecording: string | undefined;
+  #recordingTimer?: ReturnType<typeof setTimeout>;
+  #disconnects = 0;
 
   constructor(deps: AgentDeps, opts: AgentOptions = {}) {
     this.#deps = deps;
@@ -121,9 +121,6 @@ export class CompanionAgent {
     this.#abort = new AbortController();
     this.#deps.overlay.restore();
     this.#deps.recordingUploader?.start();
-    // Doimiy yozuv: hub javobini kutmasdan oxirgi yo'riqnoma bilan boshlanadi (kirishda hub'ga ulanib bo'lmasa ham).
-    const cached = this.#deps.recording ? this.#deps.cache.loadRecordingDirective() : null;
-    if (cached) void this.#deps.recording?.start({ ...cached, lessonId: null });
     this.#emit();
     this.#loops = [this.#heartbeatLoop(), this.#pollLoop(), this.#capabilityLoop(), this.#overlayLoop()];
   }
@@ -134,7 +131,7 @@ export class CompanionAgent {
     this.#abort.abort();
     for (const wake of [...this.#sleepers]) wake();
     this.#deps.thumbnails?.stop();
-    await this.#deps.recording?.stop();
+    await this.#stopRecording();
     await this.#deps.recordingUploader?.stop();
     await Promise.allSettled(this.#loops);
     this.#loops = [];
@@ -157,6 +154,10 @@ export class CompanionAgent {
     return { recording: 'capture_failed', recordingFailure: recorder.failure?.() ?? null };
   }
 
+  get lessonId(): string | null {
+    return this.#status.lessonId;
+  }
+
   async raiseHelp(): Promise<void> {
     const help = await this.#deps.hub.json('POST', '/api/v1/device/help-request', {}, helpRequestSchema);
     this.#status = { ...this.#status, help: { id: help.id, raisedAt: help.raisedAt } };
@@ -173,27 +174,44 @@ export class CompanionAgent {
     let backoff = this.#opts.backoffMinMs;
     while (this.#running) {
       try {
-        const hb = await this.#deps.hub.json('POST', '/api/v1/device/heartbeat', {}, heartbeatResponseSchema, {
+        const requested = performance.now();
+        const disconnects = this.#disconnects;
+        const path = this.#deps.recording
+          ? '/api/v1/device/heartbeat?recording=visible-lesson'
+          : '/api/v1/device/heartbeat';
+        const hb = await this.#deps.hub.json('POST', path, {}, heartbeatResponseSchema, {
           signal: this.#abort.signal,
         });
         this.#unauthorized = 0;
         backoff = this.#opts.backoffMinMs;
         // Overlay hub javobi bilan bir vaqtda yangilanadi: 'online' paytida eskirgan lock ko'rinmaydi.
         this.#deps.overlay.applyHeartbeat(hb.lesson);
+        const lease = hb.lesson?.recordingLease;
+        const lessonId = hb.lesson?.id ?? null;
+        if (!this.#running) return;
+        const recorder = this.#deps.recording;
+        if (recorder) {
+          const remaining = lease
+            ? Math.min(Date.parse(lease.expiresAt) - Date.now(), lease.leaseMs - (performance.now() - requested))
+            : 0;
+          // IPC orqali treklarni yopish uchun ruxsat oxirida qisqa vaqt qoldiramiz.
+          const stopIn = remaining - RECORDING_STOP_TIMEOUT_MS;
+          if (lessonId && lease && stopIn > 0 && disconnects === this.#disconnects) {
+            clearTimeout(this.#recordingTimer);
+            this.#recordingTimer = setTimeout(() => void this.#stopRecording(), stopIn);
+            const { expiresAt: _, leaseMs: __, ...options } = lease;
+            void recorder.start({ ...options, lessonId });
+          } else await this.#stopRecording();
+        }
+
         // Siyosatni olish xatosi heartbeat'ni buzmaydi: keyingi ishorada qayta urinadi, kesh qoladi.
         await this.#deps.policy?.onHint(hb.policy).catch(() => undefined);
         await this.#deps.show?.onHeartbeat(hb.lesson?.show ?? null);
         // Dars yo'riqnomasi birinchi; darssiz admin kuzatuvi yuqori darajadagi yo'riqnoma beradi.
         this.#directive = hb.lesson?.thumbnails ?? hb.thumbnails ?? null;
-        const lessonId = hb.lesson?.id ?? null;
         // Hub soketni eski doiraga bog'lagan: start() ishlab turgan oqimda no-op, shuning uchun avval stop().
         if (this.#directive && this.#lessonId !== undefined && lessonId !== this.#lessonId)
           this.#deps.thumbnails?.stop();
-        // Darsda — darsga bog'langan yozuv; darssiz — hub yoqqan bo'lsa doimiy yozuv (lessonId null).
-        const recordingDirective = hb.lesson?.recording ?? hb.recording ?? null;
-        const recordingLesson = hb.lesson?.recording ? lessonId : null;
-        // Yangi dars — yangi yozuv sessiyasi (seq noldan): avval to'xtatamiz.
-        if (this.#lessonId !== undefined && lessonId !== this.#lessonId) await this.#deps.recording?.stop();
         this.#lessonId = lessonId;
         this.#status = {
           ...this.#status,
@@ -203,29 +221,15 @@ export class CompanionAgent {
           help: hb.lesson?.helpRequest ?? null,
         };
         this.#syncThumbnails();
-        // Yuqoridagi kutishlar paytida agent to'xtatilgan bo'lishi mumkin: to'xtatilgan agent yozuvni boshlamasin.
-        if (!this.#running) return;
-        const recorder = this.#deps.recording;
-        if (recorder) {
-          // start() kutilmaydi: ekranni ochish sekin bo'lsa heartbeat sikli to'xtamasin (xatoni o'zi 'unsupported'ga aylantiradi).
-          if (recordingDirective) void recorder.start({ ...recordingDirective, lessonId: recordingLesson });
-          else await recorder.stop();
-          this.#saveRecording(recordingDirective);
-        }
-        this.#status = { ...this.#status, recording: this.#recordingStatus() };
         this.#emit();
         await this.#sleep(this.#opts.heartbeatMs);
       } catch (err) {
         if (!this.#running) return;
+        await this.#stopRecording();
         const hub = this.#classify(err);
         // Hub bilan aloqa yo'q: o'qituvchi ekrani oynasi o'quvchini to'sib turmasin.
         await this.#deps.show?.onHeartbeat(null);
         this.#status = { ...this.#status, hub };
-        // Hub qurilmani rad etdi (chiqarilgan): yozuv to'xtaydi va keyingi ishga tushishda ham boshlanmaydi.
-        if (hub === 'rejected') {
-          await this.#deps.recording?.stop();
-          this.#saveRecording(null);
-        }
         this.#emit();
         await this.#sleep(hub === 'rejected' ? this.#opts.rejectedProbeMs : backoff);
         backoff = Math.min(backoff * 2, this.#opts.backoffMaxMs);
@@ -233,11 +237,9 @@ export class CompanionAgent {
     }
   }
 
-  #saveRecording(d: { segmentSeconds: number; fps: number; maxWidth: number; bitrateKbps: number } | null): void {
-    const json = JSON.stringify(d);
-    if (json === this.#savedRecording) return;
-    this.#savedRecording = json;
-    this.#deps.cache.saveRecordingDirective(d);
+  #stopRecording(): Promise<void> | undefined {
+    clearTimeout(this.#recordingTimer);
+    return this.#deps.recording?.stop();
   }
 
   // TLS xatosi ishonchni yumshatmaydi: holat ko'rsatiladi va urinish davom etadi. Ketma-ket ikki 401 (HubClient bir marta
@@ -262,6 +264,7 @@ export class CompanionAgent {
         continue;
       }
       try {
+        await this.#deps.commands.flushReceipts(this.#abort.signal);
         const wait = this.#opts.pollWaitSeconds;
         const res = await this.#deps.hub.json('GET', `/api/v1/device/commands?wait=${wait}`, undefined, pullSchema, {
           lane: 'poll',
@@ -275,6 +278,8 @@ export class CompanionAgent {
         }
       } catch {
         if (!this.#running) return;
+        this.#disconnects++;
+        await this.#stopRecording();
         await this.#sleep(backoff);
         backoff = Math.min(backoff * 2, this.#opts.backoffMaxMs);
       }
@@ -299,6 +304,8 @@ export class CompanionAgent {
         await this.#sleep(this.#opts.capabilityCheckMs);
       } catch {
         if (!this.#running) return;
+        this.#disconnects++;
+        await this.#stopRecording();
         await this.#sleep(Math.min(backoff, this.#opts.capabilityCheckMs));
         backoff = Math.min(backoff * 2, this.#opts.backoffMaxMs);
       }
@@ -333,6 +340,7 @@ export class CompanionAgent {
     this.#status = {
       ...this.#status,
       overlay: this.#deps.overlay.view(),
+      recording: this.#recordingStatus(),
       overlayEnforcement: this.#deps.enforcement?.() ?? 'soft',
     };
     const json = JSON.stringify(this.#status);

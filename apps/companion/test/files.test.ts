@@ -2,7 +2,7 @@ import { createPrivateKey, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 import { commandTargets } from '../../api/src/db/schema.ts';
 import { startTestApp, type TestApp } from '../../api/test/support/app.ts';
@@ -151,13 +151,37 @@ describe('with a hub', () => {
       .toContain('succeeded');
   });
 
+  test('the student can keep or discard an interrupted declaration and later start again', async () => {
+    const path = join(temp('ns-work-'), 'chala.txt');
+    writeFileSync(path, randomBytes(123));
+    const choice = vi
+      .fn<() => Promise<'retry' | 'discard' | 'keep'>>()
+      .mockResolvedValueOnce('keep')
+      .mockResolvedValueOnce('discard');
+    const upload = vi.spyOn(hub, 'upload').mockRejectedValueOnce(new HubError('network', 'disconnected'));
+    try {
+      await expect(files.submit(lessonId, path, choice)).rejects.toMatchObject({ kind: 'network' });
+      expect(await files.submit(lessonId, path, choice)).toBe(false);
+      expect(await files.submit(lessonId, path, choice)).toBe(false);
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(await files.submit(lessonId, path, choice)).toBe(true);
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload.mock.calls[1]?.[0]).not.toBe(upload.mock.calls[0]?.[0]);
+      expect(choice).toHaveBeenCalledTimes(2);
+    } finally {
+      upload.mockRestore();
+    }
+  });
+
   test('submitted work reaches the teacher', async () => {
     const path = join(temp('ns-work-'), 'Mening ishim.txt');
     const body = randomBytes(200_000);
     writeFileSync(path, body);
-    await files.submit(path);
+    await files.submit(lessonId, path, async () => 'retry');
     const list = await app.request('GET', `/api/v1/rooms/${roomId}/lesson-files`, { cookie: teacher });
-    const sent = list.json.files.find((f: { kind: string }) => f.kind === 'submission');
+    const sent = list.json.files.find(
+      (f: { kind: string; name: string }) => f.kind === 'submission' && f.name === 'Mening ishim.txt',
+    );
     expect(sent).toMatchObject({ name: 'Mening ishim.txt', size: body.length });
     const got = await app.request('GET', `/api/v1/lesson-files/${sent.id}/content`, { cookie: teacher });
     expect(got.bytes.equals(body)).toBe(true);

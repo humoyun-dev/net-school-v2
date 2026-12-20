@@ -134,6 +134,42 @@ describe('web policy', () => {
     expect(hub.policyFetches).toBe(1);
   });
 
+  test.each(['hub', 'device', 'site', 'legacy', 'claim'])(
+    'drops old DNR rules and receipts across a %s change',
+    async (change) => {
+      const { hub, fx, dnr, beats } = setup();
+      await wake();
+      await receipts(hub);
+      const rule = must(dnr.dynamic.rules[0], 'old policy rule');
+      const unrelated = { ...rule, id: 42 };
+      dnr.dynamic.rules.push(unrelated);
+      if (change === 'hub') fx.chrome.storage.managed.data.hubOrigin = 'https://new.school.example';
+      if (change === 'claim') delete fx.local.enrollment;
+      if (change === 'legacy') delete fx.local.policyOwner;
+      if (change === 'site' || change === 'device') {
+        const enrollment = fx.local.enrollment as { hubOrigin: string; siteId: string; deviceId: string };
+        const old = { ...enrollment, [change === 'site' ? 'siteId' : 'deviceId']: crypto.randomUUID() };
+        fx.local.policyOwner = `${old.hubOrigin}/${old.siteId}/${old.deviceId}`;
+      }
+      const previous = hub.policy;
+      hub.policy = null;
+      vi.advanceTimersByTime(10_000);
+      await until(() => beats() === 2, 'heartbeat without policy');
+      await settle();
+      expect(dnr.dynamic.rules).toEqual([unrelated]);
+      expect(fx.local).not.toHaveProperty('policyApplied');
+      expect(fx.local).not.toHaveProperty('policySent');
+      expect(fx.local).not.toHaveProperty('policy');
+
+      hub.policy = previous;
+      vi.advanceTimersByTime(10_000);
+      await receipts(hub, 2);
+      expect(hub.policyFetches).toBe(2);
+      expect(hub.policyReceipts[1]).toEqual(hub.policyReceipts[0]);
+      expect(dnr.dynamic.rules).toContainEqual(rule);
+    },
+  );
+
   test('rewrites the rules when the browser lost them', async () => {
     const { hub, fx, beats, dnr } = setup();
     await wake();

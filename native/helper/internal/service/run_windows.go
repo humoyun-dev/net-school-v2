@@ -257,24 +257,9 @@ func newSoftwareAgent(p paths, h SoftwareHub, warn func(string, ...any)) *Softwa
 		Report: func(ctx context.Context, id string, r software.Result) error {
 			return h.ReportSoftwareResult(ctx, id, r)
 		},
-		Open: func() (*software.Journal, error) { return software.OpenJournal(p.softwareJournal) },
-		Booted: func() (string, software.Result, bool) {
-			_, own, ok := update.Own()
-			pending, found := update.ReadPending(p.updatePending)
-			if !ok || !found {
-				return "", software.Result{}, false
-			}
-			r := pending.Result(own)
-			return pending.ID, software.Result{Outcome: r.Outcome, Code: r.Code}, true
-		},
-		Alive: func() {
-			if _, own, ok := update.Own(); ok {
-				if err := update.Confirm(p.updateAlive, own); err != nil {
-					warn("%v", err)
-				}
-				_ = os.Remove(p.updatePending)
-			}
-		},
+		Open:          func() (*software.Journal, error) { return software.OpenJournal(p.softwareJournal) },
+		UpdatePending: p.updatePending,
+		UpdateAlive:   p.updateAlive,
 		Run: func(ctx context.Context, a hub.SoftwareAction) (software.Result, error) {
 			// Unix paketi (deb, rpm, pkg) Windows'da yuklanmasdan rad etiladi.
 			if r := software.RefuseOnWindows(a.Format); r != nil {

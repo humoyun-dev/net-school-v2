@@ -173,7 +173,7 @@ func TestApplyStartsTheInstallerOnlyForAVerifiedWantedPackage(t *testing.T) {
 	if err != nil || r.Outcome != "failed" || r.Code != "install_failed" || len(*started) != 1 {
 		t.Fatalf("%+v %v %v", r, err, *started)
 	}
-	if _, ok := ReadPending(pending); ok {
+	if _, err := ReadPending(pending); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("kutilayotgan yozuv qoldi")
 	}
 	r, err, started, _ = apply(t, bundle(t, priv, zipOf(t, map[string]string{"x.txt": "x"}), nil), nil)
@@ -201,9 +201,9 @@ func TestApplyKeepsThePendingMarkerWhenTheServiceStops(t *testing.T) {
 	if _, err := Apply(ctx, "a1", bundle(t, priv, good(t), nil), d); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
-	p, ok := ReadPending(d.Pending)
-	if !ok || p != (Pending{ID: "a1", Sequence: target}) {
-		t.Fatalf("%+v %v", p, ok)
+	p, err := ReadPending(d.Pending)
+	if err != nil || p != (Pending{ID: "a1", Sequence: target}) {
+		t.Fatalf("%+v %v", p, err)
 	}
 	if r := p.Result(target); r.Outcome != "done" {
 		t.Fatalf("yangi helper: %+v", r)
@@ -215,14 +215,20 @@ func TestApplyKeepsThePendingMarkerWhenTheServiceStops(t *testing.T) {
 
 func TestAliveMarker(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alive")
-	if Confirmed(path, 5) {
-		t.Fatal("yo'q fayl")
+	if ok, err := SignalAlive(path, 5); ok || err != nil {
+		t.Fatalf("signal: %v %v", ok, err)
 	}
-	if err := Confirm(path, 5); err != nil {
-		t.Fatal(err)
+	if ok, err := AcceptAlive(path, 6); ok || err != nil {
+		t.Fatalf("boshqa reliz: %v %v", ok, err)
 	}
-	if !Confirmed(path, 5) || Confirmed(path, 6) {
-		t.Fatal("belgi mos emas")
+	if ok, err := SignalAlive(path, 5); ok || err != nil {
+		t.Fatalf("tasdiqdan oldin: %v %v", ok, err)
+	}
+	if ok, err := AcceptAlive(path, 5); !ok || err != nil {
+		t.Fatalf("tasdiq: %v %v", ok, err)
+	}
+	if ok, err := SignalAlive(path, 5); !ok || err != nil {
+		t.Fatalf("tasdiqdan keyin: %v %v", ok, err)
 	}
 }
 

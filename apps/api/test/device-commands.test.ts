@@ -152,7 +152,6 @@ describe('device command channel', () => {
           leaseSeconds: 120,
         },
         thumbnails: { intervalMs: 1000, maxWidth: 480 },
-        recording: null,
         helpRequest: null,
         show: null,
       },

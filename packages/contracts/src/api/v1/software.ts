@@ -43,6 +43,10 @@ export type CreateSoftwareActionRequest = z.infer<typeof createSoftwareActionReq
 
 export const softwarePreviewSchema = z.object({
   deviceCount: z.int(),
+  // Eski hub bu uchta sonni yubormaydi.
+  eligibleCount: z.int().nonnegative().optional(),
+  osMismatch: z.int().nonnegative().optional(),
+  archMismatch: z.int().nonnegative().optional(),
   noHelper: z.int(),
   // Helper bor, lekin o'rnatishni bilmaydigan eski versiya.
   outdated: z.int(),
@@ -59,6 +63,8 @@ export const softwareActionSchema = z.object({
   status: z.enum(['running', 'paused', 'completed', 'cancelled']),
   packageName: z.string(),
   packageVersion: z.string(),
+  packageOs: z.string().nullable().optional(),
+  packageArch: z.string().nullable().optional(),
   batchSize: z.int(),
   createdAt: timestamp,
   summary: z.record(softwareTargetStatusSchema, z.int()),

@@ -21,7 +21,7 @@ export interface RecordingOptions {
 }
 
 export interface RecordingStartOptions extends RecordingOptions {
-  lessonId: string | null;
+  lessonId: string;
 }
 
 // Bitta start()..stop() davomida har `segmentSeconds`da bitta bo'lak. seq qat'iy o'sadi va qayta ishga tushirishdan
@@ -72,6 +72,8 @@ export function isPermanentUploadError(e: unknown): boolean {
     e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 409 && e.status !== 429
   );
 }
+
+export const RECORDING_STOP_TIMEOUT_MS = 500;
 
 export type RecordingState = 'off' | 'on' | 'unsupported';
 

@@ -29,24 +29,47 @@ describe('state cache', () => {
     expect(second.outcomeOf('c-ok')).toEqual({ status: 'succeeded' });
     expect(second.outcomeOf('c-bad')).toEqual({ status: 'failed', reason: 'unsupported' });
     expect(second.outcomeOf('unknown')).toBeNull();
+    expect(second.pendingReceiptIds()).toEqual(['c-ok', 'c-bad']);
     second.close();
+  });
+
+  test('an old cache replays outcomes with unknown delivery status once', () => {
+    const file = tempFile();
+    const legacy = new DatabaseSync(file);
+    legacy.exec(`CREATE TABLE outcomes(command_id TEXT PRIMARY KEY, status TEXT, reason TEXT, at INTEGER);
+      INSERT INTO outcomes VALUES ('legacy', 'failed', 'error', 1)`);
+    legacy.close();
+    const upgraded = StateCache.open(file);
+    expect(upgraded.pendingReceiptIds()).toEqual(['legacy']);
+    upgraded.settleReceipt('legacy', 2);
+    upgraded.close();
+    const reopened = StateCache.open(file);
+    expect(reopened.pendingReceiptIds()).toEqual([]);
+    expect(reopened.outcomeOf('legacy')).toEqual({ status: 'failed', reason: 'error' });
+    reopened.close();
   });
 
   test('old outcomes are pruned', () => {
     const cache = StateCache.open(':memory:');
     cache.recordOutcome('old', { status: 'succeeded' }, 1_000);
+    cache.settleReceipt('old', 1_000);
     cache.recordOutcome('fresh', { status: 'succeeded' }, 1_000 + 24 * HOUR - 1);
     // 24 soatdan eski yozuv keyingi yozishda o'chadi, undan yangisi qoladi.
     expect(cache.outcomeOf('old')).toEqual({ status: 'succeeded' });
     cache.recordOutcome('newest', { status: 'succeeded' }, 1_000 + 24 * HOUR + 1);
+    cache.settleReceipt('newest', 1_000 + 24 * HOUR + 1);
     expect(cache.outcomeOf('old')).toBeNull();
+    expect(cache.pendingReceiptIds()).toEqual(['fresh']);
     expect(cache.outcomeOf('fresh')).toEqual({ status: 'succeeded' });
     cache.close();
   });
 
   test('only the newest thousand outcomes are kept', () => {
     const cache = StateCache.open(':memory:');
-    for (let i = 0; i < 1_005; i++) cache.recordOutcome(`c-${i}`, { status: 'succeeded' }, 10_000 + i);
+    for (let i = 0; i < 1_005; i++) {
+      cache.recordOutcome(`c-${i}`, { status: 'succeeded' }, 10_000 + i);
+      cache.settleReceipt(`c-${i}`, 10_000 + i);
+    }
     expect(cache.outcomeOf('c-0')).toBeNull();
     expect(cache.outcomeOf('c-4')).toBeNull();
     expect(cache.outcomeOf('c-5')).toEqual({ status: 'succeeded' });

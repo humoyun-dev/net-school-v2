@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { deviceBaselineSchema, type RecordingDirective, recordingDirectiveSchema } from '@netschool/contracts';
+import { deviceBaselineSchema } from '@netschool/contracts';
 import { z } from 'zod';
 import type { CachedBaseline } from './policy-sync.ts';
 
@@ -62,7 +62,8 @@ export class StateCache {
         command_id TEXT PRIMARY KEY,
         status TEXT NOT NULL,
         reason TEXT,
-        at INTEGER NOT NULL
+        at INTEGER NOT NULL,
+        pending INTEGER NOT NULL DEFAULT 1
       );
       CREATE INDEX IF NOT EXISTS outcomes_by_time ON outcomes (at);
       CREATE TABLE IF NOT EXISTS overlay (
@@ -77,11 +78,12 @@ export class StateCache {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         json TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS recording_directive (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        json TEXT NOT NULL
-      );
+      DROP TABLE IF EXISTS recording_directive;
     `);
+    // Eski kesh qabul tasdig'ini saqlamagan: natijalarni bir marta qayta yuborish idempotent.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('outcomes') WHERE name = 'pending'").get()) {
+      db.exec('ALTER TABLE outcomes ADD COLUMN pending INTEGER NOT NULL DEFAULT 1');
+    }
     return new StateCache(db);
   }
 
@@ -92,35 +94,28 @@ export class StateCache {
     return parsed.success ? parsed.data : null;
   }
 
-  // Oxirgi 1000 ta va 24 soatdan yangisi saqlanadi (`at` — chaqiruvchining vaqti).
-  recordOutcome(commandId: string, outcome: CommandOutcome, at: number): void {
-    this.#db
-      .prepare('INSERT OR REPLACE INTO outcomes (command_id, status, reason, at) VALUES (?, ?, ?, ?)')
-      .run(commandId, outcome.status, outcome.status === 'failed' ? outcome.reason : null, at);
-    this.#db.prepare('DELETE FROM outcomes WHERE at < ?').run(at - OUTCOME_TTL_MS);
+  pendingReceiptIds(): string[] {
+    return this.#db
+      .prepare('SELECT command_id FROM outcomes WHERE pending = 1 ORDER BY at, rowid LIMIT 32')
+      .all()
+      .map((row) => String(row.command_id));
+  }
+
+  settleReceipt(commandId: string, at: number): void {
+    this.#db.prepare('UPDATE outcomes SET pending = 0 WHERE command_id = ?').run(commandId);
+    this.#db.prepare('DELETE FROM outcomes WHERE pending = 0 AND at < ?').run(at - OUTCOME_TTL_MS);
     this.#db
       .prepare(
-        'DELETE FROM outcomes WHERE command_id NOT IN (SELECT command_id FROM outcomes ORDER BY at DESC, rowid DESC LIMIT ?)',
+        'DELETE FROM outcomes WHERE pending = 0 AND command_id NOT IN (SELECT command_id FROM outcomes WHERE pending = 0 ORDER BY at DESC, rowid DESC LIMIT ?)',
       )
       .run(MAX_OUTCOMES);
   }
 
-  // Doimiy yozuv: hubning oxirgi darssiz yozuv yo'riqnomasi. Kirishda hub'ga ulanib bo'lmasa ham yozuv shu bilan boshlanadi
-  // (kabelni uzib yozuvdan qochib bo'lmasin). Buzilgan qator — "yo'q".
-  saveRecordingDirective(d: RecordingDirective | null): void {
-    if (d === null) this.#db.exec('DELETE FROM recording_directive');
-    else this.#db.prepare('INSERT OR REPLACE INTO recording_directive (id, json) VALUES (1, ?)').run(JSON.stringify(d));
-  }
-
-  loadRecordingDirective(): RecordingDirective | null {
-    const row = this.#db.prepare('SELECT json FROM recording_directive WHERE id = 1').get();
-    if (!row) return null;
-    try {
-      const parsed = recordingDirectiveSchema.safeParse(JSON.parse(String(row.json)));
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
-    }
+  // Yuborilmagan natija tasdiqqacha qoladi; qolganlari 24 soat va 1000 ta bilan cheklangan.
+  recordOutcome(commandId: string, outcome: CommandOutcome, at: number): void {
+    this.#db
+      .prepare('INSERT OR REPLACE INTO outcomes (command_id, status, reason, at) VALUES (?, ?, ?, ?)')
+      .run(commandId, outcome.status, outcome.status === 'failed' ? outcome.reason : null, at);
   }
 
   saveOverlay(state: PersistedOverlay | null): void {

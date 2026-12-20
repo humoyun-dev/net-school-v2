@@ -8,6 +8,7 @@ import { isUniqueViolation, isUuid } from '../../common/db-errors.ts';
 import { ApiError } from '../../common/errors.ts';
 import { Idempotency } from '../../common/idempotency.ts';
 import type { RequestContext } from '../../common/request-context.ts';
+import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
 import { commands, commandTargets, devices, lessonDevices, lessons, powerActions, rooms } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
@@ -26,6 +27,7 @@ const OPEN_STATUSES = ['pending', 'sent', 'acknowledged'];
 @Injectable()
 export class LessonsService {
   constructor(
+    @Inject(API_CONFIG) private readonly config: ApiConfig,
     @Inject(DB) private readonly db: Db,
     @Inject(CLOCK) private readonly now: Clock,
     @Inject(Access) private readonly access: Access,
@@ -53,6 +55,8 @@ export class LessonsService {
     );
     return this.idempotency.run(ctx, `POST /rooms/${room.id}/lessons`, key, input, 201, async (tx) => {
       const now = this.now();
+      if (input.recordingAuthorized && !this.config.recordings?.captureEnabled)
+        throw new ApiError('capability_unavailable', 'Recording is disabled');
       let lesson: LessonRow | undefined;
       try {
         [lesson] = await tx
@@ -62,6 +66,7 @@ export class LessonsService {
             siteId: room.siteId,
             roomId: room.id,
             teacherUserId: actor.userId,
+            recordingAuthorized: input.recordingAuthorized === true,
             title: input.title ?? null,
             startedAt: new Date(now),
             scheduledEndAt: new Date(now + (input.durationMinutes ?? DEFAULT_DURATION_MINUTES) * 60_000),
@@ -109,7 +114,10 @@ export class LessonsService {
         data: { teacherUserId: lesson.teacherUserId, deviceIds },
       });
       await this.#notify(tx, lesson, deviceIds);
-      await this.#audit(tx, lesson, actor.userId, 'lesson.start', ctx.correlationId, { deviceCount: deviceIds.length });
+      await this.#audit(tx, lesson, actor.userId, 'lesson.start', ctx.correlationId, {
+        deviceCount: deviceIds.length,
+        recordingAuthorized: lesson.recordingAuthorized,
+      });
       return this.#view(lesson, deviceIds);
     });
   }

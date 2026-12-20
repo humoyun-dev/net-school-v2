@@ -72,3 +72,23 @@ export function backupsToPrune(names, keep) {
   const auto = names.filter((n) => /^backup-netschool-auto-.+\.sql$/.test(n)).sort();
   return auto.slice(0, Math.max(0, auto.length - keep));
 }
+
+// Faqat yangi amal qamragan va hali bajarilmagan qurilmalarni almashtiramiz.
+export function replacesUpdate(current, old) {
+  if (
+    current.id === old.id ||
+    old.type !== 'update' ||
+    old.packageName !== 'NetSchool' ||
+    !['running', 'paused'].includes(old.status) ||
+    !current.packageOs ||
+    !current.packageArch ||
+    old.packageOs !== current.packageOs ||
+    old.packageArch !== current.packageArch
+  )
+    return false;
+  const covered = new Set(
+    current.targets?.filter((t) => ['pending', 'queued', 'done'].includes(t.status)).map((t) => t.deviceId),
+  );
+  const pending = old.targets?.filter((t) => ['pending', 'queued'].includes(t.status));
+  return Boolean(pending?.length && pending.every((t) => covered.has(t.deviceId)));
+}

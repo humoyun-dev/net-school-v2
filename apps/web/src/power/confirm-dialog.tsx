@@ -8,7 +8,7 @@ import { Field, Input } from '../ui/input.tsx';
 // Ko'p qurilmali amal: admin sonni qo'lda yozadi, faqat aynan teng bo'lsa tasdiqlash yoqiladi (spec §7.1).
 export function ConfirmDialog(props: {
   title: string;
-  preview: { deviceCount: number };
+  preview: { deviceCount: number; eligibleCount?: number | undefined };
   // Sondan keyingi qo'shimcha qatorlar (<li>).
   facts: ReactNode;
   pending: boolean;
@@ -25,8 +25,9 @@ export function ConfirmDialog(props: {
     setSeen(preview);
     setTyped('');
   }
-  const many = preview.deviceCount > 1;
-  const ready = preview.deviceCount > 0 && (!many || typed.trim() === String(preview.deviceCount));
+  const many = preview.deviceCount > 1 && preview.eligibleCount !== 0;
+  const ready =
+    preview.eligibleCount !== 0 && preview.deviceCount > 0 && (!many || typed.trim() === String(preview.deviceCount));
   return (
     <Dialog open onOpenChange={(open) => !open && props.onCancel()}>
       <DialogContent aria-describedby={undefined} className="modal flex flex-col items-center text-center">

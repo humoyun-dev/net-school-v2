@@ -8,6 +8,9 @@ export const showAccessSchema = z.object({
   // publish — shu tomon ekranini uzatadi; watch — faqat ko'radi.
   role: z.enum(['publish', 'watch']),
 });
+export const showIdRequestSchema = z.strictObject({ showId: z.uuid() });
+export const startedShowSchema = showAccessSchema.extend(showIdRequestSchema.shape);
+export type StartedShow = z.infer<typeof startedShowSchema>;
 export type ShowAccess = z.infer<typeof showAccessSchema>;
 
 // deviceId berilsa o'qituvchi emas, shu o'quvchi kompyuterining ekrani ko'rsatiladi.

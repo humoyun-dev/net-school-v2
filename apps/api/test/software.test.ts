@@ -180,28 +180,26 @@ describe('unix package formats', () => {
 
   test('a deb is not rolled out to a windows or macOS device (os_mismatch)', async () => {
     const d = (await upload(deb(), boss, 'name=Tool&version=1&fileName=tool.deb')).json;
-    const run = async (os: string) => {
-      const a = await pc(`pc-${os}`);
-      await setCapabilities(app.db.db, orgId, a.id, {}, os);
-      const res = await call(
-        'POST',
-        '/software/actions',
-        boss,
-        {
-          type: 'install',
-          packageId: d.id,
-          scope: { kind: 'devices', deviceIds: [a.id] },
-          batchSize: 1,
-          confirmDeviceCount: 1,
-        },
-        idem(),
-      );
-      expect(res.status).toBe(202);
-      return (await view(res.json.id)).targets[0];
-    };
-    expect(await run('windows')).toMatchObject({ status: 'failed', code: 'os_mismatch' });
-    expect(await run('macos')).toMatchObject({ status: 'failed', code: 'os_mismatch' });
-    expect(await run('linux')).toMatchObject({ status: 'pending' });
+    const pcs = [];
+    for (const os of ['windows', 'macos', 'linux']) {
+      const device = await pc(os);
+      pcs.push(device.id);
+      await setCapabilities(app.db.db, orgId, device.id, {}, os);
+    }
+    const body = { type: 'install', packageId: d.id, scope: { kind: 'devices', deviceIds: pcs }, batchSize: 1 };
+    expect((await call('POST', '/software/actions/preview', boss, body)).json).toMatchObject({
+      deviceCount: 3,
+      eligibleCount: 1,
+      osMismatch: 2,
+      archMismatch: 0,
+    });
+    const res = await call('POST', '/software/actions', boss, { ...body, confirmDeviceCount: 3 }, idem());
+    expect(res.status).toBe(202);
+    expect((await view(res.json.id)).targets).toMatchObject([
+      { hostname: 'linux', status: 'pending' },
+      { hostname: 'macos', code: 'os_mismatch' },
+      { hostname: 'windows', code: 'os_mismatch' },
+    ]);
   });
 });
 

@@ -96,17 +96,17 @@ func (u unix) logf(format string, args ...any) {
 }
 
 // do buyruqni toza muhitda ishga tushiradi; extra — qo'shimcha muhit o'zgaruvchilari.
-func (u unix) do(ctx context.Context, extra []string, tool string, args ...string) (string, int, error) {
+func (u unix) do(ctx context.Context, extra []string, tool string, args ...string) (string, string, int, error) {
 	path, err := u.lookup(tool)
 	if err != nil {
-		return "", -1, err
+		return "", "", -1, err
 	}
 	out, errOut, exit, err := u.run(ctx, append(append([]string{}, baseEnv...), extra...), path, args...)
 	if !ctxDone(err) && (err != nil || exit != 0) {
 		u.logf("%s %s: chiqish kodi %d, xato %v: %s %s", tool, strings.Join(args, " "), exit, err, truncate(out), truncate(errOut))
 	}
-	// Faqat stdout: stderr'dagi ogohlantirishlar (masalan, rpm NOKEY) nomni buzmasligi kerak.
-	return out, exit, err
+	// stderr alohida: noshir ogohlantirishi paket nomiga aralashmasin.
+	return out, errOut, exit, err
 }
 
 func (u unix) has(tool string) bool {
@@ -199,13 +199,13 @@ func (l linuxInstaller) Run(ctx context.Context, p Package, path string) (Result
 	var err error
 	switch m := l.rpmManager(); {
 	case p.Format == "deb":
-		_, exit, err = l.do(ctx, noninteractive, "apt-get", append(aptInstallArgs, path)...)
+		_, _, exit, err = l.do(ctx, noninteractive, "apt-get", append(aptInstallArgs, path)...)
 	case m == "dnf":
-		_, exit, err = l.do(ctx, nil, "dnf", "install", "-y", path)
+		_, _, exit, err = l.do(ctx, nil, "dnf", "install", "-y", path)
 	case m == "zypper":
-		_, exit, err = l.do(ctx, nil, "zypper", "--non-interactive", "install", path)
+		_, _, exit, err = l.do(ctx, nil, "zypper", "--non-interactive", "install", path)
 	case m == "rpm":
-		_, exit, err = l.do(ctx, nil, "rpm", "-U", path)
+		_, _, exit, err = l.do(ctx, nil, "rpm", "-U", path)
 	default:
 		return Result{Outcome: Failed, Code: "format_unsupported"}, nil
 	}
@@ -221,7 +221,7 @@ func (l linuxInstaller) uninstall(ctx context.Context, format, path string) (Res
 	if deb {
 		pattern, read = debName, []string{"dpkg-deb", "-f", path, "Package"}
 	}
-	out, exit, err := l.do(ctx, nil, read[0], read[1:]...)
+	out, _, exit, err := l.do(ctx, nil, read[0], read[1:]...)
 	name := strings.TrimSpace(out)
 	switch {
 	case ctxDone(err):
@@ -232,25 +232,41 @@ func (l linuxInstaller) uninstall(ctx context.Context, format, path string) (Res
 
 	check := []string{"rpm", "-q", name}
 	if deb {
-		check = []string{"dpkg-query", "-W", "-f=${db:Status-Abbrev}", name}
+		check = []string{"dpkg-query", "-W", "-f=${db:Status-Status}", name}
 	}
-	out, exit, err = l.do(ctx, nil, check[0], check[1:]...)
-	switch {
-	case err != nil:
+	out, diagnostic, exit, err := l.do(ctx, nil, check[0], check[1:]...)
+	if err != nil {
 		return result(exit, err, "uninstall_failed")
-	case exit != 0 || (deb && !strings.HasPrefix(out, "ii")):
-		return Result{Outcome: Done, Code: "not_installed"}, nil
+	}
+	out, diagnostic = strings.TrimSpace(out), strings.TrimSpace(diagnostic)
+	missing := Result{Outcome: Done, Code: "not_installed"}
+	if exit != 0 {
+		// rpm baza xatosida ham 1 qaytaradi. Faqat shu paketga oid aniq javob qabul qilinadi (LC_ALL=C).
+		if exit == 1 && ((deb && out == "" && diagnostic == "dpkg-query: no packages found matching "+name) ||
+			(!deb && out == "package "+name+" is not installed" && diagnostic == "")) {
+			return missing, nil
+		}
+		return Result{Outcome: Failed, Code: "uninstall_failed"}, nil
+	}
+	if deb {
+		switch out {
+		case "not-installed", "config-files":
+			return missing, nil
+		case "installed", "unpacked", "half-installed", "half-configured", "triggers-awaited", "triggers-pending":
+		default:
+			return Result{Outcome: Failed, Code: "uninstall_failed"}, nil
+		}
 	}
 
 	switch m := l.rpmManager(); {
 	case deb:
-		out, exit, err = l.do(ctx, noninteractive, "apt-get", "remove", "-y", name)
+		_, _, exit, err = l.do(ctx, noninteractive, "apt-get", "remove", "-y", name)
 	case m == "dnf":
-		out, exit, err = l.do(ctx, nil, "dnf", "remove", "-y", name)
+		_, _, exit, err = l.do(ctx, nil, "dnf", "remove", "-y", name)
 	case m == "zypper":
-		out, exit, err = l.do(ctx, nil, "zypper", "--non-interactive", "remove", name)
+		_, _, exit, err = l.do(ctx, nil, "zypper", "--non-interactive", "remove", name)
 	default:
-		out, exit, err = l.do(ctx, nil, "rpm", "-e", name)
+		_, _, exit, err = l.do(ctx, nil, "rpm", "-e", name)
 	}
 	return result(exit, err, "uninstall_failed")
 }
@@ -277,7 +293,7 @@ func (d darwinInstaller) Refuse(p Package) *Result {
 
 func (d darwinInstaller) Run(ctx context.Context, _ Package, path string) (Result, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
-	out, exit, err := d.do(checkCtx, nil, "pkgutil", "--check-signature", path)
+	out, _, exit, err := d.do(checkCtx, nil, "pkgutil", "--check-signature", path)
 	cancel()
 	switch {
 	case ctx.Err() != nil:
@@ -288,7 +304,7 @@ func (d darwinInstaller) Run(ctx context.Context, _ Package, path string) (Resul
 	case exit != 0 || !developerIDInstaller(out):
 		return Result{Outcome: Failed, Code: "untrusted_publisher"}, nil
 	}
-	_, exit, err = d.do(ctx, nil, "installer", "-pkg", path, "-target", "/")
+	_, _, exit, err = d.do(ctx, nil, "installer", "-pkg", path, "-target", "/")
 	return result(exit, err, "install_failed")
 }
 

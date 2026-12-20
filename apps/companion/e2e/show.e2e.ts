@@ -15,12 +15,11 @@ import { runEnrollCli } from '../src/cli/enroll.ts';
 import { eventually, launch, windowsOf } from './harness.ts';
 
 const IMAGE = 'livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20';
-const NAME = 'ns-e2e-livekit';
 const KEY = 'APIe2e';
 const SECRET = 'e2e-secret-e2e-secret-e2e-secret-e2e';
 const config = `
 port: 7880
-rtc: { tcp_port: 7881, udp_port: 7882, use_external_ip: false }
+rtc: { tcp_port: 17881, udp_port: 17882, use_external_ip: false }
 room: { auto_create: false }
 keys: { ${KEY}: ${SECRET} }
 `;
@@ -30,30 +29,29 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
   let browser: Browser;
   let electron: ElectronApplication;
   let panel: Page;
+  let container: string | undefined;
 
   beforeAll(async () => {
-    try {
-      execFileSync('docker', ['rm', '-f', NAME], { stdio: 'ignore' });
-    } catch {
-      // oldingi konteyner yo'q
-    }
-    execFileSync('docker', [
-      'run',
-      '-d',
-      '--name',
-      NAME,
-      '-p',
-      '127.0.0.1:17880:7880',
-      '-p',
-      '127.0.0.1:7881:7881',
-      '-p',
-      '127.0.0.1:7882:7882/udp',
-      '-e',
-      `LIVEKIT_CONFIG=${config}`,
-      IMAGE,
-      '--node-ip',
-      '127.0.0.1',
-    ]);
+    container = execFileSync(
+      'docker',
+      [
+        'run',
+        '-d',
+        '--rm',
+        '-p',
+        '127.0.0.1:17880:7880',
+        '-p',
+        '127.0.0.1:17881:17881',
+        '-p',
+        '127.0.0.1:17882:17882/udp',
+        '-e',
+        `LIVEKIT_CONFIG=${config}`,
+        IMAGE,
+        '--node-ip',
+        '127.0.0.1',
+      ],
+      { encoding: 'utf8' },
+    ).trim();
     await eventually(async () => (await fetch('http://127.0.0.1:17880').catch(() => null))?.ok);
     app = await startTestApp({
       workers: true,
@@ -120,7 +118,7 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
     await electron?.close().catch(() => {});
     await browser?.close().catch(() => {});
     await app?.close();
-    execFileSync('docker', ['rm', '-f', NAME], { stdio: 'ignore' });
+    if (container) execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
   });
 
   test('the student sees the picture, and it closes when the teacher stops', async () => {

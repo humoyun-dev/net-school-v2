@@ -1,8 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { campusClaimResultSchema } from '@netschool/contracts';
-import { asc } from 'drizzle-orm';
-import { centralLink, organizations } from '../db/schema.ts';
+import { asc, eq } from 'drizzle-orm';
+import { auditEvents, centralLink, organizations } from '../db/schema.ts';
 import { ensureServiceUser } from '../modules/campus/campus-executor.service.ts';
 import { centralError, postCentral } from '../modules/campus/central-client.ts';
 import type { CliEnv, ExitCode } from './types.ts';
@@ -53,7 +53,11 @@ export async function joinCentral(env: CliEnv, { token }: { token: string }): Pr
       return 2;
     }
     const claimed = campusClaimResultSchema.parse(res.json);
-    await env.db.insert(centralLink).values({ id: 1, hubId: claimed.hubId, joinedAt: new Date(), serviceUserId });
+    await env.db.transaction(async (tx) => {
+      await tx.insert(centralLink).values({ id: 1, hubId: claimed.hubId, joinedAt: new Date(), serviceUserId });
+      // Qayta bog'langan kampus auditi yangi hub ID'si bilan boshidan yuboriladi.
+      await tx.update(auditEvents).set({ campusPending: true }).where(eq(auditEvents.campusPending, false));
+    });
     env.stdout.write(`joined ${claimed.organizationName} as campus hub ${claimed.hubId}\n`);
     return 0;
   } catch (err) {

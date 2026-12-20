@@ -16,7 +16,7 @@ import type {
   CampusSyncResult,
   CreateCampusPairing,
 } from '@netschool/contracts';
-import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
@@ -323,22 +323,25 @@ export class CampusService {
   }
 
   // Natija faqat shu hub'ning yetkazilgan (yoki javobsiz deb yopilgan — amal baribir bajarilgan bo'lishi mumkin)
-  // amaliga: begona yoki noma'lum ID, terminal amalga qayta kelgan natija — e'tiborsiz (kampus 200 olguncha qayta
-  // yuboradi). running — oraliq summary, holat delivered, audit yo'q (har daqiqada yozilardi).
+  // amaliga qo'llanadi. running — oraliq summary, holat delivered, audit yo'q.
   async #applyResults(tx: Db, hub: AuthenticatedHub, results: CampusActionResult[], now: Date, correlationId: string) {
     for (const r of results) {
       const terminal = r.status !== 'running';
+      const mine = and(eq(campusActions.id, r.id), eq(campusActions.hubId, hub.id));
+      const newer =
+        r.version === undefined ? eq(campusActions.resultVersion, 0) : lt(campusActions.resultVersion, r.version);
       const [row] = await tx
         .update(campusActions)
         .set({
           status: terminal ? r.status : 'delivered',
+          resultVersion: r.version ?? 0,
           result: { code: r.code, summary: r.summary },
           updatedAt: now,
         })
         .where(
           and(
-            eq(campusActions.id, r.id),
-            eq(campusActions.hubId, hub.id),
+            mine,
+            newer,
             or(
               eq(campusActions.status, 'delivered'),
               and(eq(campusActions.status, 'expired'), sql`${campusActions.result}->>'code' = 'no_answer'`),
@@ -346,6 +349,25 @@ export class CampusService {
           ),
         )
         .returning({ id: campusActions.id });
+      // Yopilgan rollout uchun faqat shu yakunning yangiroq sonlari qabul qilinadi. Audit bir marta yoziladi.
+      if (
+        !row &&
+        r.version !== undefined &&
+        (r.status === 'done' || (r.status === 'failed' && r.code === 'cancelled'))
+      ) {
+        await tx
+          .update(campusActions)
+          .set({ result: { code: r.code, summary: r.summary }, resultVersion: r.version, updatedAt: now })
+          .where(
+            and(
+              mine,
+              newer,
+              eq(campusActions.kind, 'software'),
+              eq(campusActions.status, r.status),
+              sql`${campusActions.result}->>'code' is not distinct from ${r.code}::text`,
+            ),
+          );
+      }
       if (!row || !terminal) continue;
       await this.audit.write(
         tx,

@@ -407,7 +407,6 @@ export function lesson(
     id: LESSON_ID,
     overlay: { ...overlay, leaseExpiresAt: new Date(Date.now() + 120_000).toISOString(), leaseSeconds: 120 },
     thumbnails,
-    recording: null,
     helpRequest: null,
     show: null,
   };

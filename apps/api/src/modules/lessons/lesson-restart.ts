@@ -88,7 +88,7 @@ export async function withdrawWarnings(tx: Db, lessonIds: string[], now: number)
 }
 
 // Yangi dars: shu xonaning va shu qurilmalarning (boshqa xonadan ko'chirilgan) dars-tugashi qayta yuklashi to'xtaydi.
-// Boshlanmagan amal bekor qilinadi; boshlanganida hali yuborilmagan target'lar. Yuborilgan buyruqni qaytarib bo'lmaydi.
+// Boshlanmagan amal bekor qilinadi; boshlanganida ham yumshoq, ham majburiy bosqichning qolgan yuborishlari to'xtaydi.
 export async function cancelRestarts(
   tx: Db,
   room: { id: string; organizationId: string },
@@ -116,7 +116,9 @@ export async function cancelRestarts(
       await tx
         .update(powerActionTargets)
         .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
-        .where(and(eq(powerActionTargets.actionId, action.id), eq(powerActionTargets.status, 'pending')));
+        .where(
+          and(eq(powerActionTargets.actionId, action.id), inArray(powerActionTargets.status, ['pending', 'sent'])),
+        );
     }
   }
   await withdrawWarnings(

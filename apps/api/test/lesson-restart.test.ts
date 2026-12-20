@@ -8,9 +8,13 @@ import { setCapabilities, setHeartbeat } from './support/caps.ts';
 import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from './support/device.ts';
 import { idem, issueCommand, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
+import { FakeMesh } from './support/mesh.ts';
+import { setSiteDomain } from './support/power.ts';
+import { seedBinding } from './support/remote.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
 let now = 1_800_000_000_000;
+const mesh = new FakeMesh();
 let app: TestApp;
 let orgId: string;
 let siteId: string;
@@ -22,7 +26,7 @@ let a: { id: string; key: DeviceKey };
 const warning = (n: number) => `Dars tugadi. Ishingizni saqlang: kompyuter ${n} daqiqadan keyin qayta yuklanadi.`;
 
 beforeAll(async () => {
-  app = await startTestApp({ now: () => now });
+  app = await startTestApp({ now: () => now, deviceManagement: mesh.factory, mesh: { connected: true } });
 });
 beforeEach(async () => {
   await app.db.reset();
@@ -238,6 +242,91 @@ describe('no unintended reboot', () => {
     await start();
     const [target] = await app.db.db.select().from(powerActionTargets);
     expect(target?.status).toBe('cancelled');
+  });
+
+  async function sentReboot() {
+    mesh.powerRequests.length = 0;
+    mesh.forcedRequests.length = 0;
+    await setSiteDomain(app.db.db, siteId, '');
+    await seedBinding(app.db.db, {
+      orgId,
+      siteId,
+      deviceId: a.id,
+      meshDomainId: '',
+      meshNodeId: a.id,
+      boundBy: teacherId,
+    });
+    mesh.nodes.set(a.id, { domain: '', name: 'pc', online: true });
+    await endRestart();
+    const power = app.get<PowerWorker>(PowerWorker);
+    now += 60_000;
+    await power.tick(now);
+    expect(mesh.powerRequests.map((r) => r.type)).toEqual(['reboot']);
+    return power;
+  }
+
+  test('a soft reboot cannot escalate in the next lesson', async () => {
+    const power = await sentReboot();
+    now += 30_000;
+    expect(await start()).toBeTruthy();
+    now += 31_000;
+    await power.tick(now);
+    expect(mesh.forcedRequests).toEqual([]);
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled', forcedAt: null }]);
+  });
+
+  test('a legacy sent row cannot escalate after the device moves to another active lesson', async () => {
+    const power = await sentReboot();
+    const other = await seedRoom(app.db.db, orgId, siteId, '102');
+    await seedUser(app.db.db, orgId, 'teacher2', [{ role: 'teacher', siteId }], { roomIds: [other] });
+    await app.db.db.update(devices).set({ roomId: other }).where(eq(devices.id, a.id));
+    teacher = await loginAs(app, 'teacher2');
+    expect(await start(other)).toBeTruthy();
+    // Oldingi versiya dars ochilganda yuborilgan targetni bekor qilmagan.
+    await app.db.db
+      .update(powerActionTargets)
+      .set({ status: 'sent', finishedAt: null })
+      .where(eq(powerActionTargets.deviceId, a.id));
+    now += 61_000;
+    await power.tick(now);
+    expect(mesh.forcedRequests).toEqual([]);
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled', forcedAt: null }]);
+  });
+
+  test('a force observation already in flight cannot override a new lesson', async () => {
+    const power = await sentReboot();
+    now += 61_000;
+    let reached!: () => void;
+    let release!: () => void;
+    const observing = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mesh.beforeList = async () => {
+      reached();
+      await gate;
+    };
+    const tick = power.tick(now);
+    try {
+      await observing;
+      expect(await start()).toBeTruthy();
+    } finally {
+      mesh.beforeList = null;
+      release();
+      await tick;
+    }
+    expect(mesh.forcedRequests).toEqual([]);
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled', forcedAt: null }]);
+  });
+
+  test('without a new lesson the stalled reboot still escalates once', async () => {
+    const power = await sentReboot();
+    now += 61_000;
+    await power.tick(now);
+    await power.tick(now + 5_000);
+    expect(mesh.forcedRequests.map((r) => r.nodeId)).toEqual([a.id]);
   });
 
   test('a device moved to another room is not rebooted during that lesson', async () => {

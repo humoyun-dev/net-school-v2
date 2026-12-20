@@ -22,7 +22,7 @@ export class DeviceChannelController {
   @HttpCode(200)
   heartbeat(@Body() body: unknown, @Req() req: Request) {
     parseBody(heartbeatRequestSchema, body);
-    return this.presence.heartbeat(authenticatedDevice(req));
+    return this.presence.heartbeat(authenticatedDevice(req), req.query.recording === 'visible-lesson');
   }
 
   @Put('capabilities')

@@ -77,15 +77,17 @@ afterAll(async () => {
   livekit?.close();
 });
 
-const show = (method: 'POST' | 'DELETE', cookie = teacher) =>
-  app.request(method, `/api/v1/lessons/${lessonId}/show`, { cookie, body: method === 'POST' ? {} : undefined });
+const show = (cookie = teacher) => app.request('POST', `/api/v1/lessons/${lessonId}/show`, { cookie, body: {} });
+const stop = (showId: string, cookie = teacher) =>
+  app.request('DELETE', `/api/v1/lessons/${lessonId}/show?showId=${showId}`, { cookie });
 const asDevice = (method: string, path: string, body?: unknown) => {
   now += 1;
   return deviceRequest(app, pc.key, pc.id, method, path, body, now);
 };
 const heartbeat = async () => (await asDevice('POST', '/api/v1/device/heartbeat', {})).json.lesson;
 const drain = () => app.get<OutboxWorker>(OutboxWorker).tick(now);
-const renew = () => app.request('POST', `/api/v1/lessons/${lessonId}/show/renew`, { cookie: teacher, body: {} });
+const renew = (showId: string) =>
+  app.request('POST', `/api/v1/lessons/${lessonId}/show/renew?showId=${showId}`, { cookie: teacher, body: {} });
 // Har ko'rsatuvning o'z xonasi: nomi token ichida.
 const roomOf = (token: string) => (claims(token).video as { room: string }).room;
 
@@ -95,7 +97,7 @@ describe('teacher show', () => {
   });
 
   test('the owner starts it: the room is created and the token may only publish the screen', async () => {
-    const res = await show('POST');
+    const res = await show();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.json.url).toBe(app.origin.replace('https:', 'wss:'));
@@ -121,7 +123,7 @@ describe('teacher show', () => {
   test('computers of the lesson see it and get a watch-only token', async () => {
     expect((await heartbeat()).show).toBeNull();
     expect((await asDevice('GET', '/api/v1/device/show')).status).toBe(409);
-    const room = roomOf((await show('POST')).json.token);
+    const room = roomOf((await show()).json.token);
     expect((await heartbeat()).show).toBe(room);
     const res = await asDevice('GET', '/api/v1/device/show');
     expect(claims(res.json.token)).toMatchObject({
@@ -131,16 +133,16 @@ describe('teacher show', () => {
   });
 
   test('only the lesson owner starts or stops it', async () => {
-    expect((await show('POST', other)).status).toBe(403);
-    const room = roomOf((await show('POST')).json.token);
-    expect((await show('DELETE', other)).status).toBe(403);
+    expect((await show(other)).status).toBe(403);
+    const room = roomOf((await show()).json.token);
+    expect((await stop(room, other)).status).toBe(403);
     expect((await heartbeat()).show).toBe(room);
   });
 
   test('stopping removes the room so that old tokens are useless', async () => {
-    const room = roomOf((await show('POST')).json.token);
+    const room = roomOf((await show()).json.token);
     calls.length = 0;
-    expect((await show('DELETE')).status).toBe(204);
+    expect((await stop(room)).status).toBe(204);
     expect((await heartbeat()).show).toBeNull();
     await drain();
     expect(calls).toMatchObject([
@@ -149,7 +151,7 @@ describe('teacher show', () => {
   });
 
   test('ending the lesson removes the room, retrying until the media server answers', async () => {
-    await show('POST');
+    await show();
     calls.length = 0;
     failTwirp = true;
     expect((await endLesson(app, teacher, lessonId)).status).toBe(200);
@@ -162,27 +164,49 @@ describe('teacher show', () => {
 
   test('a media server that is down fails the start and shows nothing', async () => {
     failTwirp = true;
-    expect((await show('POST')).status).toBe(503);
+    expect((await show()).status).toBe(503);
     expect((await heartbeat()).show).toBeNull();
   });
 
   // Tez qayta boshlash: kompyuter yangi ko'rsatuvni eskisidan farqlay olishi kerak, kechikkan o'chirish yangisiga
   // tegmasligi kerak.
   test('a restarted show gets a new room', async () => {
-    const first = roomOf((await show('POST')).json.token);
-    await show('DELETE');
-    const second = roomOf((await show('POST')).json.token);
+    const first = roomOf((await show()).json.token);
+    await stop(first);
+    const second = roomOf((await show()).json.token);
     expect(second).not.toBe(first);
     calls.length = 0;
     await drain();
     expect(calls.map((c) => c.body)).toEqual([{ room: first }]);
   });
 
+  test('late renew and stop from the replaced show leave the new show and lease intact', async () => {
+    const first = (await show()).json.showId;
+    const second = (await show()).json.showId;
+    expect(first).not.toBe(second);
+    now += 20_000;
+    expect((await renew(first)).status).toBe(409);
+    expect((await stop(first)).status).toBe(204);
+    for (const [method, suffix] of [
+      ['DELETE', ''],
+      ['POST', '/renew'],
+    ] as const) {
+      expect(
+        (await app.request(method, `/api/v1/lessons/${lessonId}/show${suffix}`, { cookie: teacher, body: {} })).status,
+      ).toBe(400);
+    }
+    expect((await heartbeat()).show).toBe(second);
+    await drain();
+    expect(calls.filter((c) => c.path.endsWith('DeleteRoom')).map((c) => c.body)).toEqual([{ room: first }]);
+    now += 11_000;
+    expect((await heartbeat()).show).toBeNull();
+  });
+
   // O'qituvchi tabni yopsa yoki aloqasi uzilsa ko'rsatuv o'zi tugaydi: o'quvchi ekrani qotib qolmaydi.
   test('a show the teacher stops renewing ends by itself', async () => {
-    const room = roomOf((await show('POST')).json.token);
+    const room = roomOf((await show()).json.token);
     now += 20_000;
-    expect((await renew()).status).toBe(204);
+    expect((await renew(room)).status).toBe(204);
     now += 20_000;
     expect((await heartbeat()).show).toBe(room);
     now += 11_000;
@@ -192,7 +216,7 @@ describe('teacher show', () => {
     await app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
     await drain();
     expect(calls.map((c) => c.body)).toEqual([{ room }]);
-    expect((await renew()).status).toBe(409);
+    expect((await renew(room)).status).toBe(409);
   });
 
   const signal = (path: string) => `${app.origin.replace('https:', 'wss:')}${path}`;
@@ -312,15 +336,15 @@ describe('student presentation', () => {
 
   test('showing the teacher screen again replaces the presenter', async () => {
     await present(pc.id);
-    const mine = await show('POST');
+    const mine = await show();
     expect(mine.json.role).toBe('publish');
     expect((await watchAs(pc)).json.role).toBe('watch');
   });
 
   test('ends when the presenting computer goes away', async () => {
-    await present(pc.id);
+    const room = (await present(pc.id)).json.showId;
     now += 20_000;
-    await renew();
+    await renew(room);
     await setHeartbeat(app.db.db, pc.id, now - 100_000);
     await app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
     expect((await watchAs(mate)).status).toBe(409);

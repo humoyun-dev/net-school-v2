@@ -54,6 +54,7 @@ const admin = asAdmin(null);
 
 function fakeApi(opts: {
   activeLesson: Lesson | null;
+  events?: (path: string) => unknown;
   devices?: Device[];
   restart?: { lessonId: string; runAt: string; deviceCount: number; canManage: boolean };
 }) {
@@ -63,6 +64,8 @@ function fakeApi(opts: {
     get: vi.fn(async (path: string, _schema: unknown, signal?: AbortSignal) => {
       if (path.endsWith('/devices')) return { devices: opts.devices ?? [device(10, 'pc-01'), device(11, 'pc-02')] };
       if (path.startsWith('/api/v1/events')) {
+        const page = opts.events?.(path);
+        if (page) return page;
         if (!path.includes('after=')) {
           return {
             cursor: '1',
@@ -134,7 +137,18 @@ describe('room page', () => {
     expect(await screen.findByText('pc-01')).toBeTruthy();
     expect(screen.getByText('pc-02')).toBeTruthy();
     const start = sent.find((s) => s.path === `/api/v1/rooms/${ROOM}/lessons`);
+    expect(start?.body).not.toHaveProperty('recordingAuthorized');
     expect(start?.key).toMatch(/^[A-Za-z0-9_-]{8,}$/);
+  });
+
+  test('recording requires an explicit choice at lesson start', async () => {
+    const { api, sent } = fakeApi({ activeLesson: null });
+    renderRoom(api);
+    const choice = await screen.findByRole('checkbox', { name: 'Shu darsda ekran yozuviga ruxsat berish' });
+    expect((choice as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(choice);
+    fireEvent.click(screen.getByRole('button', { name: 'Darsni boshlash' }));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ recordingAuthorized: true }));
   });
 
   test('sending a message to selected devices posts their ids', async () => {
@@ -147,6 +161,59 @@ describe('room page', () => {
     await waitFor(() => expect(sent.some((s) => s.path.endsWith('/commands'))).toBe(true));
     const cmd = sent.find((s) => s.path === `/api/v1/lessons/${lesson.id}/commands`);
     expect(cmd?.body).toEqual({ type: 'message.show', payload: { text: 'Salom' }, targetDeviceIds: [id(11)] });
+  });
+
+  test('a new lesson replaces results, selections, drafts and end confirmation in the open room', async () => {
+    let second = false;
+    let transition!: (page: unknown) => void;
+    const command = {
+      id: id(20),
+      lessonId: lesson.id,
+      type: 'message.show',
+      sequence: '1',
+      targets: [{ deviceId: id(10), status: 'succeeded' }],
+      summary: {},
+    };
+    const { api } = fakeApi({
+      activeLesson: lesson,
+      events: (path) => {
+        if (!path.includes('after='))
+          return {
+            cursor: second ? '3' : '1',
+            resync: true,
+            events: [],
+            snapshot: {
+              lesson: second ? { ...lesson, id: id(5), title: 'B' } : lesson,
+              commands: second ? [] : [command],
+              remoteSessions: [],
+              helpRequests: [],
+            },
+          };
+        if (!second)
+          return new Promise((resolve) => {
+            transition = resolve;
+          });
+      },
+    });
+    renderRoom(api);
+    fireEvent.click(await screen.findByLabelText('pc-01 tanlash'));
+    fireEvent.change(screen.getByLabelText('Xabar matni'), { target: { value: 'A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Darsni tugatish' }));
+    expect(document.querySelector('.result')).toBeTruthy();
+    second = true;
+    transition({
+      cursor: '3',
+      resync: false,
+      events: [
+        { seq: '2', type: 'lesson.ended', lessonId: lesson.id, data: {}, at: AT },
+        { seq: '3', type: 'lesson.started', lessonId: id(5), data: {}, at: AT },
+      ],
+    });
+    await screen.findByText('B');
+    expect(document.querySelector('.result')).toBeNull();
+    expect((screen.getByLabelText('pc-01 tanlash') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('Xabar matni') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByRole('button', { name: 'Faqat tugatish' })).toBeNull();
   });
 
   test('without a selection the command goes to the whole lesson', async () => {

@@ -9,12 +9,15 @@ export const fileNameSchema = z
   .regex(/^[^\p{Cc}\p{Cf}]+$/u);
 export const shareFileQuerySchema = z.object({ name: fileNameSchema });
 export const declareFileRequestSchema = z.strictObject({
+  lessonId: z.uuid(),
   name: fileNameSchema,
   size: z.int().positive(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type DeclareFileRequest = z.infer<typeof declareFileRequestSchema>;
-export const declareFileResponseSchema = z.object({ id: z.uuid() });
+export const declareFileResponseSchema = z.object({ id: z.uuid(), status: z.enum(['created', 'pending', 'ready']) });
+
+export type DeclareFileResponse = z.infer<typeof declareFileResponseSchema>;
 
 export const lessonFileSchema = z.object({
   id: z.uuid(),

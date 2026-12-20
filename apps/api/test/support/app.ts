@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import type { INestApplication, Type } from '@nestjs/common';
 import { makeCert } from '@netschool/test-support';
 import { createApp } from '../../src/app.ts';
-import type { CampusConfig } from '../../src/config/config.ts';
+import type { ApiConfig, CampusConfig } from '../../src/config/config.ts';
 import type { DeviceManagementFactory } from '../../src/modules/devices/mesh.ts';
 import type { MeshAgentSource } from '../../src/modules/devices/mesh-agent-source.ts';
 import type { MeshLink } from '../../src/modules/health/health.controller.ts';
@@ -71,7 +71,7 @@ export async function startTestApp(
     // P2b: dars fayllari; berilmasa o'chiq.
     files?: { dir: string; maxBytes: number; quotaBytes: number; retentionDays: number };
     // Ekran yozuvi segmentlari; berilmasa o'chiq.
-    recordings?: { dir: string; quotaBytes: number; retentionDays: number; maxSegmentBytes: number };
+    recordings?: NonNullable<ApiConfig['recordings']>;
     // Gateway public origin'i (CSP frame-src); remote berilmasa ham config'ga yoziladi.
     gatewayOrigin?: string;
     // P3c: kampus hub'i (markaz manzili, CA pin, kalit fayli); berilmasa standalone.

@@ -6,7 +6,7 @@ import { PowerWorker } from '../src/modules/power/power.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
-import { retireDevice, seedBoundDevice, setSiteDomain } from './support/power.ts';
+import { confirmedPower, retireDevice, seedBoundDevice, setSiteDomain } from './support/power.ts';
 import { seedOrg, seedUser } from './support/seed.ts';
 
 // Dushanba 18:00 Toshkent vaqti.
@@ -45,8 +45,9 @@ const worker = () => app.get<PowerWorker>(PowerWorker);
 const bound = (site = siteId) =>
   seedBoundDevice(app.db.db, mesh, { orgId, siteId: site, domain: site === siteId ? '' : 'dom-b', boundBy: adminId });
 async function schedule(count: number, site = siteId, cookie = admin) {
+  const request = { type: 'shutdown', scope: { kind: 'sites', siteIds: [site] }, rule };
   return app.request('POST', '/api/v1/power-schedules', {
-    body: { type: 'shutdown', scope: { kind: 'sites', siteIds: [site] }, rule, confirmDeviceCount: count },
+    body: await confirmedPower(app, cookie, request, count),
     cookie,
     headers: { 'idempotency-key': randomUUID() },
   });
@@ -64,6 +65,29 @@ describe('power schedules', () => {
     const [audit] = await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'power.schedule_create'));
     expect(audit?.targetId).toBe(res.json.id);
     expect((await schedule(3)).json.error.code).toBe('confirmation_required');
+  });
+
+  test('a schedule confirmation binds the full weekly rule and expires', async () => {
+    await bound();
+    const request = { type: 'wake', scope: { kind: 'sites', siteIds: [siteId] }, rule };
+    const create = (body: unknown, path = 'power-schedules') =>
+      app.request('POST', `/api/v1/${path}`, {
+        body,
+        cookie: admin,
+        headers: { 'idempotency-key': randomUUID() },
+      });
+    const confirmed = await confirmedPower(app, admin, request, 1);
+    for (const edit of [{ daysOfWeek: [1] }, { timeOfDay: '20:00' }, { timezone: 'UTC' }]) {
+      const res = await create({ ...confirmed, rule: { ...rule, ...edit } });
+      expect(res.json.error.code).toBe('confirmation_required');
+    }
+    expect((await create({ ...confirmed, rule: undefined }, 'power-actions')).json.error.code).toBe(
+      'confirmation_required',
+    );
+    now += 10 * 60_000;
+    expect((await create(confirmed)).json.error.code).toBe('confirmation_required');
+    expect(await app.db.db.select().from(powerSchedules)).toHaveLength(0);
+    expect((await create(await confirmedPower(app, admin, request, 1))).status).toBe(201);
   });
 
   test('a due schedule creates one running action and advances', async () => {
@@ -164,7 +188,15 @@ describe('power schedules', () => {
     expect((await app.request('DELETE', `/api/v1/power-schedules/${foreign.json.id}`, { cookie: it })).status).toBe(
       403,
     );
-    expect((await schedule(1, otherSiteId, it)).status).toBe(403);
+    expect(
+      (
+        await app.request('POST', '/api/v1/power-schedules', {
+          body: { type: 'shutdown', scope: { kind: 'sites', siteIds: [otherSiteId] }, rule },
+          cookie: it,
+          headers: { 'idempotency-key': randomUUID() },
+        })
+      ).status,
+    ).toBe(403);
     const denials = await app.db.db
       .select()
       .from(auditEvents)

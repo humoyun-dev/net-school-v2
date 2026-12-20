@@ -351,7 +351,7 @@ Backup: NetSchool DB, MeshCentral DB, MeshCentral data/identity sertifikatlari, 
 
 Yangilash expand/contract DB migration bilan, darsdan tashqari maintenance oynasida amalga oshiriladi. Binary rollback har doim DB downgrade degani emas; mos oldingi app yoki snapshot restore yo‘li oldindan tekshiriladi. Installer/service signing, canary va rollback real OS’da sinovdan o‘tadi.
 
-Log/metric: online MeshAgent/Companion soni, stale device, command latency/error, active session, media drop, adapter reconnect, DB/queue lag va backup yoshi. Audit actor/device/lesson/action/result/correlation ID’ni saqlaydi. Screen recording default o‘chiq; yoqilsa u maktab mulki bo‘lgan qurilmalarda vakolatli monitoring bo‘ladi va asosi yozma qabul qilingan foydalanish qoidasi / kirish xabari (sessiya bo‘yicha ekrandagi belgi emas); alohida `recording.view` admin ruxsati, auditlanadigan kirish, retention va storage kvotasi belgilanadi ([ADR 0030](../adr/0030-screen-recording.md)).
+Log/metric: online MeshAgent/Companion soni, stale device, command latency/error, active session, media drop, adapter reconnect, DB/queue lag va backup yoshi. Audit actor/device/lesson/action/result/correlation ID’ni saqlaydi. Ekran yozuvi standart holatda o‘chiq. U faqat hub ruxsati, faol dars egasining aniq tanlovi va o‘quvchiga ko‘rinadigan indikator bilan ishlaydi. Arxivga kirish `recording.view` orqali auditlanadi. Retention va kvota yozuv o‘chirilganda ham ishlaydi ([ADR 0030](../adr/0030-screen-recording.md)).
 
 ## 14. Eski prototipdan ko‘chirish
 

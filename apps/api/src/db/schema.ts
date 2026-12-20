@@ -171,6 +171,8 @@ export const auditEvents = pgTable(
     result: text('result').notNull(),
     correlationId: text('correlation_id').notNull(),
     details: jsonb('details').notNull().default({}),
+    // Eski yozuvlar ham tasdiqlanmagandan boshlanadi: markaz takrorlarni (hub_id, id) bo'yicha taniydi.
+    campusPending: boolean('campus_pending').notNull().default(true),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -179,6 +181,7 @@ export const auditEvents = pgTable(
       'audit_events_org_required',
       sql`${t.organizationId} is not null or ${t.action} like 'auth.%' or ${t.action} = 'device.claim'`,
     ),
+    index('audit_events_campus_pending').on(t.at, t.id).where(sql`${t.campusPending}`),
     index('audit_events_org_at').on(t.organizationId, t.at.desc()),
   ],
 );
@@ -362,6 +365,7 @@ export const lessons = pgTable(
     siteId: uuid('site_id').notNull(),
     roomId: uuid('room_id').notNull(),
     teacherUserId: uuid('teacher_user_id').notNull(),
+    recordingAuthorized: boolean('recording_authorized').notNull().default(false),
     title: text('title'),
     status: text('status').notNull().default('active'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
@@ -427,6 +431,27 @@ export const lessonDevices = pgTable(
     }),
     // Spec §8: bitta qurilmada bitta faol dars biriktirmasi.
     uniqueIndex('lesson_devices_active').on(t.deviceId).where(sql`${t.releasedAt} is null`),
+  ],
+);
+
+// Qurilmaga berilgan uzluksiz yozuv ruxsatlari. Oradagi uzilishlar keyingi yuklashda ham saqlanadi.
+export const lessonRecordingGrants = pgTable(
+  'lesson_recording_grants',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    lessonId: uuid('lesson_id').notNull(),
+    deviceId: uuid('device_id').notNull(),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.lessonId, t.deviceId, t.startsAt] }),
+    foreignKey({
+      columns: [t.lessonId, t.deviceId],
+      foreignColumns: [lessonDevices.lessonId, lessonDevices.deviceId],
+    }).onDelete('cascade'),
+    index('lesson_recording_grants_expiry').on(t.expiresAt),
   ],
 );
 
@@ -1202,7 +1227,7 @@ export const lessonRecordings = pgTable(
       columns: [t.organizationId, t.lessonId],
       foreignColumns: [lessons.organizationId, lessons.id],
     }),
-    check('lesson_recordings_status', sql`${t.status} in ('pending', 'ready')`),
+    check('lesson_recordings_status', sql`${t.status} in ('pending', 'ready', 'deleting')`),
     // Takroriy e'lon bir xil qatorni qaytaradi (idempotent).
     uniqueIndex('lesson_recordings_segment').on(t.lessonId, t.deviceId, t.seq),
     // NULL'lar o'zaro teng emas: darssiz bo'laklar uchun alohida noyoblik.
@@ -1329,6 +1354,7 @@ export const campusActions = pgTable(
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
     status: text('status').notNull(),
     // { code, summary } — kampus natijasi (running'da oraliq summary).
+    resultVersion: integer('result_version').notNull().default(0),
     result: jsonb('result'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
   },
@@ -1383,6 +1409,9 @@ export const campusActionReceipts = pgTable(
     status: text('status').notNull(),
     code: text('code'),
     summary: jsonb('summary').notNull(),
+    resultVersion: integer('result_version').notNull().default(1),
+    // Migratsiyadan avval yopilgan rollout'lar ham birinchi sync'da qayta hisoblanadi.
+    needsRefresh: boolean('needs_refresh').notNull().default(true),
     localRef: uuid('local_ref'),
     reportedAt: timestamp('reported_at', { withTimezone: true }),
     action: jsonb('action'),

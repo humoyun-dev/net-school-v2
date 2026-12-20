@@ -1,4 +1,4 @@
-import { mediaInfoSchema, type ShowAccess, showAccessSchema } from '@netschool/contracts';
+import { mediaInfoSchema, type ShowAccess, startedShowSchema } from '@netschool/contracts';
 import { ScreenShare, ScreenShareOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLoad } from '../admin/common.tsx';
@@ -84,12 +84,13 @@ export function ShowControl(props: {
     }
     if (!track) return setState('idle');
     const screen = track;
-    const end = () => api.send('DELETE', url, undefined, null, { keepalive: true }).catch(() => {});
-    let started = false;
+    const end = () =>
+      api.send('DELETE', `${url}?showId=${showId}`, undefined, null, { keepalive: true }).catch(() => {});
+    let showId: string | undefined;
     let lost = false;
     try {
-      const access = await api.send('POST', url, {}, showAccessSchema);
-      started = true;
+      const access = await api.send('POST', url, {}, startedShowSchema);
+      showId = access.showId;
       let stop = () => {
         lost = true;
       };
@@ -113,14 +114,14 @@ export function ShowControl(props: {
       screen.onended = stop;
       renew = setInterval(() => {
         // Hub ko'rsatuvni tugatgan bo'lsa (eskirgan, dars yopilgan) panel ham to'xtaydi.
-        api.send('POST', `${url}/renew`, {}, null).catch((err: unknown) => {
+        api.send('POST', `${url}/renew?showId=${access.showId}`, {}, null).catch((err: unknown) => {
           if (err instanceof ApiFailure && err.status < 500) stop();
         });
       }, RENEW_MS);
       setState('showing');
     } catch (err) {
       screen.stop();
-      if (started) void end();
+      if (showId) void end();
       setFailed(errorText(err));
       setState('idle');
     }

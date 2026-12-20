@@ -40,6 +40,7 @@ export const CONFLICT_REASONS = [
   'mesh_node_ambiguous',
   'package_exists',
   'publishers_not_configured',
+  'no_eligible_devices',
   'package_kind',
   'not_in_lesson',
   'action_not_paused',

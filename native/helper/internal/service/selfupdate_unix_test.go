@@ -138,7 +138,7 @@ func TestRunUnixUpdateStartsTheInstallerOnlyForAVerifiedPackage(t *testing.T) {
 	if !slices.Equal(dirs, []string{p.UpdateDir}) || pendingAtStart != (update.Pending{ID: "u1", Sequence: 2000}) {
 		t.Fatalf("dirs=%q pending=%+v", dirs, pendingAtStart)
 	}
-	if _, ok := update.ReadPending(p.UpdatePending); ok {
+	if _, err := update.ReadPending(p.UpdatePending); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("kutilayotgan yozuv qoldi")
 	}
 	// Eskirgan, boshqa kalit bilan imzolangan va binary'siz paket rad etiladi: o'rnatuvchi chaqirilmaydi.
@@ -153,38 +153,6 @@ func TestRunUnixUpdateStartsTheInstallerOnlyForAVerifiedPackage(t *testing.T) {
 		if err != nil || r != (software.Result{Outcome: software.Failed, Code: code}) || len(dirs) != 0 {
 			t.Fatalf("%s: %+v %v dirs=%q", code, r, err, dirs)
 		}
-	}
-}
-
-func TestUnixBootedAndAliveReportTheUpdate(t *testing.T) {
-	releaseKey(t, "2000")
-	p := updatePaths(t)
-	a := newUnixSoftwareAgent(unixEnv{Paths: p}, &unixHub{})
-	if _, _, ok := a.d.Booted(); ok {
-		t.Fatal("Pending yo'q: natija bo'lmasligi kerak")
-	}
-	// Yangi helper (o'z tartib raqami = Pending'niki) — done.
-	if err := os.WriteFile(p.UpdatePending, []byte(`{"id":"u1","sequence":2000}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	id, r, ok := a.d.Booted()
-	if !ok || id != "u1" || r != (software.Result{Outcome: software.Done}) {
-		t.Fatalf("%q %+v %v", id, r, ok)
-	}
-	// Eski helper qaytgan (boshqa raqam) — rolled_back.
-	if err := os.WriteFile(p.UpdatePending, []byte(`{"id":"u1","sequence":3000}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, r, _ := a.d.Booted(); r != (software.Result{Outcome: software.Failed, Code: "rolled_back"}) {
-		t.Fatalf("%+v", r)
-	}
-	// Alive: o'rnatuvchi kutayotgan tasdiq (o'z tartib raqami) yoziladi va Pending o'chadi.
-	a.d.Alive()
-	if !update.Confirmed(p.UpdateAlive, 2000) {
-		t.Fatal("update-alive yozilmadi")
-	}
-	if _, err := os.Stat(p.UpdatePending); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Pending qoldi: %v", err)
 	}
 }
 

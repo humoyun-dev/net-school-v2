@@ -3,15 +3,16 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, lessonFiles } from '../src/db/schema.ts';
-import { lockQuota } from '../src/modules/lesson-files/lesson-files.service.ts';
+import { auditEvents, lessonDevices, lessonFiles } from '../src/db/schema.ts';
+import { LessonFilesService, lockQuota } from '../src/modules/lesson-files/lesson-files.service.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
 import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, signingInput } from './support/device.ts';
-import { startLesson } from './support/lesson.ts';
+import { endLesson, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
@@ -65,7 +66,13 @@ const asDevice = (d: typeof pc, method: string, path: string, body?: unknown) =>
   return deviceRequest(app, d.key, d.id, method, path, body, now);
 };
 const declare = (d: typeof pc, body: Buffer, over: Record<string, unknown> = {}) =>
-  asDevice(d, 'POST', '/api/v1/device/files', { name: 'ish.zip', size: body.length, sha256: sha(body), ...over });
+  asDevice(d, 'POST', '/api/v1/device/files', {
+    lessonId,
+    name: 'ish.zip',
+    size: body.length,
+    sha256: sha(body),
+    ...over,
+  });
 
 // Ikkilik PUT: imzo bo'sh tana ustida (yozuv id'si yo'lda).
 function put(d: typeof pc, id: string, body: Buffer, chunked = false) {
@@ -149,6 +156,69 @@ describe('a computer submits work', () => {
     expect((await app.request('GET', `/api/v1/lesson-files/${file.id}/content`, { cookie: other })).status).toBe(403);
   });
 
+  test('a declaration from a chooser opened in the previous lesson is rejected', async () => {
+    const body = randomBytes(32);
+    await endLesson(app, teacher, lessonId);
+    const next = await startLesson(app, teacher, roomId);
+    expect(next.status).toBe(201);
+    expect((await declare(pc, body)).status).toBe(403);
+    expect((await declare(pc, body, { lessonId: undefined })).status).toBe(400);
+    expect((await declare(pc, body, { lessonId: next.json.id })).status).toBe(201);
+  });
+
+  test.each(['lesson ends', 'device leaves'])('an upload cannot finish after %s mid-stream', async (change) => {
+    const body = randomBytes(32);
+    const { json } = await declare(pc, body);
+    const chunks = Readable.from(
+      (async function* () {
+        yield body.subarray(0, 1);
+        if (change === 'lesson ends') await endLesson(app, teacher, lessonId);
+        else
+          await app.db.db
+            .update(lessonDevices)
+            .set({ releasedAt: new Date(now) })
+            .where(eq(lessonDevices.deviceId, pc.id));
+        yield body.subarray(1);
+      })(),
+    );
+    await expect(
+      app
+        .get<LessonFilesService>(LessonFilesService)
+        .receive({ id: pc.id, organizationId: orgId, siteId }, json.id, body.length, chunks),
+    ).rejects.toMatchObject({ code: 'scope_denied' });
+    expect((await list()).json.files).toEqual([]);
+    expect(readdirSync(dir)).not.toContain(json.id);
+    expect(await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'lesson.file_submit'))).toEqual([]);
+  });
+
+  test('two interrupted uploads and a lost success response use one slot and one audit entry', async () => {
+    const body = randomBytes(100);
+    const { json } = await declare(pc, body);
+    for (let i = 0; i < 2; i++) {
+      const interrupted = Readable.from(
+        (async function* () {
+          yield body.subarray(0, 1);
+          throw new Error('disconnected');
+        })(),
+      );
+      await expect(
+        app
+          .get<LessonFilesService>(LessonFilesService)
+          .receive({ id: pc.id, organizationId: orgId, siteId }, json.id, body.length, interrupted),
+      ).rejects.toThrow('disconnected');
+      expect((await declare(pc, body)).json.id).toBe(json.id);
+    }
+    expect(await put(pc, json.id, body)).toBe(204);
+    expect((await declare(pc, body)).json).toEqual({ id: json.id, status: 'ready' });
+    expect(await put(pc, json.id, body)).toBe(204);
+    expect((await asDevice(pc, 'DELETE', `/api/v1/device/files/${json.id}?lessonId=${lessonId}`)).status).toBe(204);
+    expect(await app.db.db.select().from(lessonFiles)).toHaveLength(1);
+    expect((await list()).json.files).toHaveLength(1);
+    expect(await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'lesson.file_submit'))).toHaveLength(
+      1,
+    );
+  });
+
   test('a body that does not match the declaration leaves nothing', async () => {
     const body = randomBytes(2000);
     const { json } = await declare(pc, body);
@@ -206,20 +276,30 @@ describe('review fixes', () => {
     expect(await pull()).toEqual([]);
   });
 
+  test('simultaneous declarations of the same work reserve one slot', async () => {
+    const files = app.get<LessonFilesService>(LessonFilesService);
+    const body = randomBytes(64);
+    const input = { lessonId, name: 'ish.zip', size: body.length, sha256: sha(body) };
+    const device = { id: pc.id, organizationId: orgId, siteId };
+    const [first, second] = await Promise.all([files.declare(device, input), files.declare(device, input)]);
+    expect(first.id).toBe(second.id);
+    expect(await app.db.db.select().from(lessonFiles)).toHaveLength(1);
+  });
+
   test('one computer cannot fill the storage', async () => {
     const body = randomBytes(1000);
     const first = await declare(pc, body);
-    expect((await declare(pc, body)).status).toBe(201);
+    expect((await declare(pc, body, { name: 'other.zip' })).status).toBe(201);
     // Bir vaqtda ko'pi bilan ikkita ochiq e'lon.
-    expect((await declare(pc, body)).json.error.reason).toBe('quota_exceeded');
+    expect((await declare(pc, randomBytes(body.length))).json.error.reason).toBe('quota_exceeded');
     expect(await put(pc, first.json.id, body)).toBe(204);
-    expect((await declare(pc, body)).status).toBe(201);
+    expect((await declare(pc, randomBytes(body.length))).status).toBe(201);
   });
 
   test('submissions leave room for the teacher', async () => {
     const body = randomBytes(5000);
     expect((await declare(pc, body)).status).toBe(201);
-    expect((await declare(pc, body)).json.error.reason).toBe('quota_exceeded');
+    expect((await declare(pc, randomBytes(body.length))).json.error.reason).toBe('quota_exceeded');
     expect((await share(randomBytes(5000))).status).toBe(201);
   });
 

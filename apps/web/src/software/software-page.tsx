@@ -133,6 +133,10 @@ function DeployForm(props: { packages: SoftwarePackage[]; orgWide: boolean; onCr
         t('software.confirm.title', { type: t(`software.type.${body.type}`), name: label(body.packageId) }),
       facts: (p) => (
         <>
+          {p.eligibleCount !== undefined && <li>{t('software.confirm.eligible', { n: p.eligibleCount })}</li>}
+          {p.eligibleCount === 0 && <li role="alert">{t('error.conflict.no_eligible_devices')}</li>}
+          {p.osMismatch !== undefined && <li>{t('software.confirm.osMismatch', { n: p.osMismatch })}</li>}
+          {p.archMismatch !== undefined && <li>{t('software.confirm.archMismatch', { n: p.archMismatch })}</li>}
           <li className="text-muted-foreground">{t('software.confirm.noHelper', { n: p.noHelper })}</li>
           <li className="text-muted-foreground">{t('software.confirm.outdated', { n: p.outdated })}</li>
           <li className="text-muted-foreground">{t('software.confirm.offline', { n: p.offline })}</li>

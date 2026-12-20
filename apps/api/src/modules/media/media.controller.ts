@@ -1,5 +1,18 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { startShowRequestSchema } from '@netschool/contracts';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { showIdRequestSchema, startShowRequestSchema } from '@netschool/contracts';
 import type { Request } from 'express';
 import { requestContext } from '../../common/request-context.ts';
 import { DeviceRoute } from '../../common/route-flags.ts';
@@ -26,14 +39,14 @@ export class MediaController {
 
   @Post('lessons/:lessonId/show/renew')
   @HttpCode(204)
-  async renew(@Param('lessonId') lessonId: string, @Req() req: Request): Promise<void> {
-    await this.media.renew(requestContext(req), lessonId);
+  async renew(@Param('lessonId') lessonId: string, @Query() query: unknown, @Req() req: Request): Promise<void> {
+    await this.media.renew(requestContext(req), lessonId, parseBody(showIdRequestSchema, query).showId);
   }
 
   @Delete('lessons/:lessonId/show')
   @HttpCode(204)
-  async stop(@Param('lessonId') lessonId: string, @Req() req: Request): Promise<void> {
-    await this.media.stop(requestContext(req), lessonId);
+  async stop(@Param('lessonId') lessonId: string, @Query() query: unknown, @Req() req: Request): Promise<void> {
+    await this.media.stop(requestContext(req), lessonId, parseBody(showIdRequestSchema, query).showId);
   }
 }
 

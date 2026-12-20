@@ -59,7 +59,13 @@ function setup(me: MeResponse, h: Handlers = {}) {
   const api = {
     get: vi.fn(async (path: string) => {
       if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
-      if (path === `/api/v1/sites/${SITE}/rooms`) return { rooms: [{ id: id(3), siteId: SITE, name: '101' }] };
+      if (path === `/api/v1/sites/${SITE}/rooms`)
+        return {
+          rooms: [
+            { id: id(3), siteId: SITE, name: '101' },
+            { id: id(5), siteId: SITE, name: '102' },
+          ],
+        };
       if (path.startsWith('/api/v1/power-actions?')) return { actions: h.actions ?? [] };
       if (path.startsWith('/api/v1/power-actions/')) return h.detail?.() ?? action();
       if (path === '/api/v1/power-schedules') return { schedules: [] };
@@ -68,7 +74,7 @@ function setup(me: MeResponse, h: Handlers = {}) {
     send: vi.fn(async (method: string, path: string, body: unknown) => {
       sent.push({ method, path, body });
       if (path === '/api/v1/power-actions/preview')
-        return h.preview?.() ?? { deviceCount: 12, unbound: 1, agentOnline: 9, agentOffline: 2 };
+        return h.preview?.() ?? { previewToken: id(30), deviceCount: 12, unbound: 1, agentOnline: 9, agentOffline: 2 };
       if (path === '/api/v1/power-actions') return h.create?.(body) ?? action();
       if (path === '/api/v1/power-schedules') return body;
       return null;
@@ -111,13 +117,102 @@ describe('power page', () => {
       type: 'shutdown',
       scope: { kind: 'sites', siteIds: [SITE] },
       confirmDeviceCount: 12,
+      previewToken: id(30),
     });
+  });
+
+  test.each(['action', 'room', 'runAt', 'days', 'time', 'timezone'])(
+    'changing %s discards a delayed preview',
+    async (field) => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const schedule = ['days', 'time', 'timezone'].includes(field);
+      const preview = { deviceCount: 1, unbound: 0, agentOnline: 1, agentOffline: 0 };
+      const { sent } = setup(orgAdmin, {
+        preview: vi
+          .fn()
+          .mockImplementationOnce(async () => {
+            await gate;
+            return { ...preview, previewToken: id(31) };
+          })
+          .mockResolvedValue({ ...preview, previewToken: id(32) }),
+      });
+      if (schedule) {
+        fireEvent.click(await screen.findByRole('tab', { name: 'Jadvallar' }));
+        fireEvent.click(screen.getByLabelText('Du'));
+      }
+      fireEvent.click(await screen.findByLabelText('Xonalar'));
+      fireEvent.click(await screen.findByLabelText('101'));
+      fireEvent.click(screen.getByLabelText('Yoqish'));
+      const next = screen.getByRole('button', { name: 'Davom etish' });
+      fireEvent.click(next);
+      if (field === 'action') fireEvent.click(screen.getByLabelText("O'chirish"));
+      if (field === 'room') {
+        fireEvent.click(screen.getByLabelText('101'));
+        fireEvent.click(screen.getByLabelText('102'));
+      }
+      if (field === 'runAt') {
+        fireEvent.click(screen.getByLabelText('Belgilangan vaqtda'));
+        const input = document.querySelector('input[type="datetime-local"]');
+        if (!input) throw new Error('missing scheduled time input');
+        fireEvent.change(input, { target: { value: '2026-12-25T19:30' } });
+      }
+      if (field === 'days') fireEvent.click(screen.getByLabelText('Se'));
+      if (field === 'time') fireEvent.change(screen.getByLabelText('Vaqt'), { target: { value: '07:30' } });
+      if (field === 'timezone')
+        fireEvent.change(screen.getByLabelText('Vaqt mintaqasi'), { target: { value: 'Asia/Tokyo' } });
+      await act(async () => {
+        release();
+      });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(sent).toHaveLength(1);
+      fireEvent.click(next);
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Tasdiqlash' }));
+      await waitFor(() => expect(sent).toHaveLength(3));
+      expect(sent[1]?.body).not.toEqual(sent[0]?.body);
+      expect(sent[2]).toMatchObject({
+        path: schedule ? '/api/v1/power-schedules' : '/api/v1/power-actions',
+        body: { ...(sent[1]?.body as object), confirmDeviceCount: 1, previewToken: id(32) },
+      });
+    },
+  );
+
+  test('an earlier response cannot replace a newer confirmation', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const preview = { deviceCount: 1, unbound: 0, agentOnline: 1, agentOffline: 0 };
+    const { sent } = setup(orgAdmin, {
+      preview: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          await gate;
+          return { ...preview, previewToken: id(31) };
+        })
+        .mockResolvedValue({ ...preview, previewToken: id(32) }),
+    });
+    await chooseSite();
+    const next = screen.getByRole('button', { name: 'Davom etish' });
+    fireEvent.click(next);
+    fireEvent.click(screen.getByLabelText('Yoqish'));
+    fireEvent.click(next);
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      release();
+    });
+    expect(within(dialog).getByText('Tasdiqlang: Yoqish')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tasdiqlash' }));
+    await waitFor(() => expect(sent[2]?.body).toMatchObject({ type: 'wake', previewToken: id(32) }));
   });
 
   test('a confirmation_required reply refreshes the preview', async () => {
     let count = 12;
     const { sent } = setup(orgAdmin, {
-      preview: () => ({ deviceCount: count, unbound: 0, agentOnline: null, agentOffline: null }),
+      preview: () => ({ previewToken: id(30), deviceCount: count, unbound: 0, agentOnline: null, agentOffline: null }),
       create: () => {
         count = 13;
         throw new ApiFailure(409, 'confirmation_required', 'x', null);
@@ -207,6 +302,7 @@ describe('power page', () => {
       scope: { kind: 'sites', siteIds: [SITE] },
       rule: { daysOfWeek: [1, 2, 3], timeOfDay: '19:30', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       confirmDeviceCount: 12,
+      previewToken: id(30),
     });
   });
 });

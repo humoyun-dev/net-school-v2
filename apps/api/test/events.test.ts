@@ -1,7 +1,8 @@
 import { remoteSessionSchema } from '@netschool/contracts';
 import { eq, lte } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { events, sites } from '../src/db/schema.ts';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { events, lessons, sites } from '../src/db/schema.ts';
+import { EventLog } from '../src/modules/events/event-log.ts';
 import { type Notifier, ROOM_NOTIFIER } from '../src/modules/events/notifier.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
@@ -52,8 +53,26 @@ afterAll(async () => {
 });
 
 const poll = (query: string, cookie = teacher) => app.request('GET', `/api/v1/events?${query}`, { cookie });
-const message = (lessonId: string, cookie = teacher) =>
-  issueCommand(app, cookie, lessonId, { type: 'message.show', payload: { text: 'x' } }).then((r) => r.json);
+// Yozishni kutuvchi ro'yxatga kirgandan keyin boshlaymiz: sekin DB'da ham birinchi o'qishga tushib qolmaydi.
+async function whileWaiting(cursor: string, write: () => Promise<void>) {
+  const notifier = app.get<Notifier>(ROOM_NOTIFIER);
+  const wait = vi.spyOn(notifier, 'wait');
+  const response = poll(`roomId=${roomId}&after=${cursor}&wait=25`);
+  try {
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledWith(roomId, 25_000, expect.anything()), { timeout: 10_000 });
+    await write();
+  } finally {
+    notifier.wake([roomId]);
+    wait.mockRestore();
+  }
+  return response;
+}
+
+async function message(lessonId: string, cookie = teacher) {
+  const res = await issueCommand(app, cookie, lessonId, { type: 'message.show', payload: { text: 'x' } });
+  expect(res.status).toBe(202);
+  return res.json;
+}
 
 // MeshCentral'da bog'langan, online qurilma; remote sessiya ochishga tayyor.
 async function remoteDevice(room: string) {
@@ -105,6 +124,65 @@ describe('events', () => {
     expect(again.json.cursor).toBe(res.json.cursor);
   });
 
+  test('an empty room snapshots once after retention and receives its first update', async () => {
+    const other = (await startLesson(app, admin, otherRoomId)).json;
+    await app.db.db.delete(events);
+    await message(other.id, admin);
+    const { cursor } = (await poll(`roomId=${roomId}`)).json;
+    let lessonId: string | undefined;
+    const res = await whileWaiting(cursor, async () => {
+      const lesson = await startLesson(app, teacher, roomId);
+      expect(lesson.status).toBe(201);
+      lessonId = lesson.json.id;
+    });
+    expect(res.json).toMatchObject({ resync: false, events: [{ type: 'lesson.started', lessonId }] });
+  });
+
+  test.skipIf(!process.env.TEST_DATABASE_URL)(
+    'the global snapshot cursor cannot skip an uncommitted room update',
+    async () => {
+      const lesson = (await startLesson(app, teacher, roomId)).json;
+      const log = app.get<EventLog>(EventLog);
+      let ready!: () => void;
+      let release!: () => void;
+      const inserted = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const commit = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const writing = app.db.db.transaction(async (tx) => {
+        await tx.update(lessons).set({ title: 'Yangilandi' }).where(eq(lessons.id, lesson.id));
+        await log.append(tx, {
+          organizationId: orgId,
+          siteId,
+          roomId,
+          lessonId: lesson.id,
+          type: 'lesson.started',
+          data: {},
+        });
+        ready();
+        await commit;
+      });
+      let snapshot: ReturnType<typeof poll>;
+      try {
+        await Promise.race([inserted, writing]);
+        await startLesson(app, admin, otherRoomId);
+        snapshot = poll(`roomId=${roomId}`);
+        await Promise.race([snapshot, new Promise((r) => setTimeout(r, 250))]);
+      } finally {
+        release();
+        await writing;
+      }
+      const { json } = await snapshot;
+      const next = await poll(`roomId=${roomId}&after=${json.cursor}`);
+      expect(
+        json.snapshot.lesson.title === 'Yangilandi' ||
+          next.json.events.some((e: { lessonId: string }) => e.lessonId === lesson.id),
+      ).toBe(true);
+    },
+  );
+
   test('purged cursor forces a resync', async () => {
     const lesson = (await startLesson(app, teacher, roomId)).json;
     const { cursor } = (await poll(`roomId=${roomId}`)).json;
@@ -119,15 +197,26 @@ describe('events', () => {
     expect((await poll(`roomId=${roomId}&after=not-a-number`)).status).toBe(400);
   });
 
+  test('retention during a long poll returns a fresh snapshot', async () => {
+    const lesson = (await startLesson(app, teacher, roomId)).json;
+    const { cursor } = (await poll(`roomId=${roomId}`)).json;
+    const res = await whileWaiting(cursor, async () => {
+      await message(lesson.id);
+      await app.db.db.delete(events);
+      await message(lesson.id);
+    });
+    expect(res.json.resync).toBe(true);
+    expect(res.json.snapshot.commands).toHaveLength(2);
+  });
+
   test('long poll wakes on a new event', async () => {
     const lesson = (await startLesson(app, teacher, roomId)).json;
     const { cursor } = (await poll(`roomId=${roomId}`)).json;
-    const waiting = poll(`roomId=${roomId}&after=${cursor}&wait=5`);
-    await new Promise((r) => setTimeout(r, 200));
-    await message(lesson.id);
-    const started = Date.now();
-    app.get<Notifier>(ROOM_NOTIFIER).wake([roomId]);
-    const res = await waiting;
+    let started = 0;
+    const res = await whileWaiting(cursor, async () => {
+      await message(lesson.id);
+      started = Date.now();
+    });
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(res.json.events.map((e: { type: string }) => e.type)).toEqual(['command.created']);
   });

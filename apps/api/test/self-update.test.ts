@@ -122,17 +122,17 @@ describe('update package os', () => {
 
   test('an update action is not created for devices whose os differs from the bundle os', async () => {
     const linux = (await upload(bundle(release.privateKey, 'lin', 'linux'))).json;
-    const windows = (await upload(bundle(release.privateKey, 'win'))).json;
-    const run = async (pkg: { id: string }, os: string) => {
-      await setCapabilities(app.db.db, orgId, pc.id, {}, os);
-      const res = await call('POST', '/software/actions', boss, { ...body(pkg.id), confirmDeviceCount: 1 }, idem());
-      expect(res.status).toBe(202);
-      return (await call('GET', `/software/actions/${res.json.id}`, boss)).json.targets[0];
-    };
-    expect(await run(linux, 'macos')).toMatchObject({ status: 'failed', code: 'os_mismatch' });
-    expect(await run(windows, 'linux')).toMatchObject({ status: 'failed', code: 'os_mismatch' });
-    expect(await run(windows, 'windows')).toMatchObject({ status: 'pending' });
-    expect(await run(linux, 'linux')).toMatchObject({ status: 'pending' });
+    await setCapabilities(app.db.db, orgId, pc.id, {}, 'macos');
+    const req = body(linux.id);
+    expect((await call('POST', '/software/actions/preview', boss, req)).json).toMatchObject({
+      deviceCount: 1,
+      eligibleCount: 0,
+      osMismatch: 1,
+    });
+    const res = await call('POST', '/software/actions', boss, { ...req, confirmDeviceCount: 1 }, idem());
+    expect(res.status).toBe(409);
+    expect(res.json.error.reason).toBe('no_eligible_devices');
+    expect(await app.db.db.select().from(softwareActions)).toHaveLength(0);
   });
 });
 
@@ -141,16 +141,25 @@ describe('update package arch', () => {
   test('an update action skips devices whose processor differs from the bundle arch (arch_mismatch)', async () => {
     const amd64 = (await upload(bundle(release.privateKey, 'mac-amd', 'darwin'))).json;
     const arm64 = (await upload(bundle(release.privateKey, 'mac-arm', 'darwin', 'arm64'))).json;
-    const run = async (pkg: { id: string }, architecture: string | null) => {
+    await seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey, { roomId, helperKey: makeDeviceKey() });
+    const run = async (pkg: { id: string }, architecture: string | null, mismatches = 0) => {
       if (architecture === null) await app.db.db.delete(deviceCapabilities);
       else await setCapabilities(app.db.db, orgId, pc.id, {}, 'macos', architecture);
-      const res = await call('POST', '/software/actions', boss, { ...body(pkg.id), confirmDeviceCount: 1 }, idem());
+      const req = body(pkg.id);
+      expect((await call('POST', '/software/actions/preview', boss, req)).json).toMatchObject({
+        deviceCount: 2,
+        eligibleCount: 2 - mismatches,
+        archMismatch: mismatches,
+      });
+      const res = await call('POST', '/software/actions', boss, { ...req, confirmDeviceCount: 2 }, idem());
       expect(res.status).toBe(202);
-      return (await call('GET', `/software/actions/${res.json.id}`, boss)).json.targets[0];
+      return (await call('GET', `/software/actions/${res.json.id}`, boss)).json.targets.find(
+        (target: { deviceId: string }) => target.deviceId === pc.id,
+      );
     };
     expect(await run(amd64, 'x64')).toMatchObject({ status: 'pending' });
-    expect(await run(amd64, 'arm64')).toMatchObject({ status: 'failed', code: 'arch_mismatch' });
-    expect(await run(arm64, 'x64')).toMatchObject({ status: 'failed', code: 'arch_mismatch' });
+    expect(await run(amd64, 'arm64', 1)).toMatchObject({ status: 'failed', code: 'arch_mismatch' });
+    expect(await run(arm64, 'x64', 1)).toMatchObject({ status: 'failed', code: 'arch_mismatch' });
     expect(await run(arm64, 'arm64')).toMatchObject({ status: 'pending' });
     expect(await run(amd64, 'ia32')).toMatchObject({ status: 'pending' });
     expect(await run(amd64, null)).toMatchObject({ status: 'pending' });
@@ -184,8 +193,11 @@ describe('update rollout', () => {
         },
       })
       .where(eq(devices.id, pc.id));
-    const id = (await deploy()).json.id as string;
-    expect((await call('GET', `/software/actions/${id}`, boss)).json.targets[0]).toMatchObject({ code: 'outdated' });
+    const pkg = (await upload(bundle())).json;
+    expect((await call('POST', '/software/actions/preview', boss, body(pkg.id))).json).toMatchObject({
+      eligibleCount: 0,
+      outdated: 1,
+    });
   });
 
   // Unix helper'da `features` bo'sh (outdated), lekin Windows `.nsu` uchun haqiqiy sabab — OS.
@@ -206,8 +218,12 @@ describe('update rollout', () => {
         },
       })
       .where(eq(devices.id, pc.id));
-    const id = (await deploy()).json.id as string;
-    expect((await call('GET', `/software/actions/${id}`, boss)).json.targets[0]).toMatchObject({ code: 'os_mismatch' });
+    const pkg = (await upload(bundle())).json;
+    expect((await call('POST', '/software/actions/preview', boss, body(pkg.id))).json).toMatchObject({
+      eligibleCount: 0,
+      osMismatch: 1,
+      outdated: 0,
+    });
   });
 
   // Yangilanish Companion'ni qayta ishga tushiradi: dars paytida bloklangan sinf ochilib qolmasin.

@@ -7,6 +7,7 @@ export interface CommandUi {
   showMessage(text: string): void;
   // P2b: o'qituvchi yuborgan fayl saqlandi.
   showFile?(name: string): void;
+  showDiskFull?(): void;
 }
 
 // Noma'lum `type` ham o'qiladi: yangi hub eski Companion'ga yangi buyruq yuborsa `unsupported` deb javob beriladi.
@@ -81,10 +82,24 @@ export class CommandProcessor {
     }
   }
 
+  async flushReceipts(signal?: AbortSignal): Promise<void> {
+    for (const id of this.#cache.pendingReceiptIds()) {
+      if (signal?.aborted) return;
+      const outcome = this.#cache.outcomeOf(id);
+      if (outcome) await this.#sendFinal(id, outcome, signal);
+      else this.#cache.settleReceipt(id, this.#now());
+    }
+  }
+
+  async #sendFinal(id: string, outcome: CommandOutcome, signal?: AbortSignal): Promise<void> {
+    await this.#send(id, receiptOf(outcome), signal);
+    this.#cache.settleReceipt(id, this.#now());
+  }
+
   async #handle(command: Command, unlockedLater: boolean, signal?: AbortSignal): Promise<void> {
     const stored = this.#cache.outcomeOf(command.commandId);
     if (stored) {
-      await this.#send(command.commandId, receiptOf(stored), signal);
+      await this.#sendFinal(command.commandId, stored, signal);
       return;
     }
     if (this.#downloading.has(command.commandId)) return;
@@ -97,7 +112,7 @@ export class CommandProcessor {
     }
     const outcome = this.#execute(command, unlockedLater);
     this.#cache.recordOutcome(command.commandId, outcome, this.#now());
-    await this.#send(command.commandId, receiptOf(outcome), signal);
+    await this.#sendFinal(command.commandId, outcome, signal);
   }
 
   async #deliver(command: Command, files: { receive(payload: unknown): Promise<string> }): Promise<void> {
@@ -105,15 +120,18 @@ export class CommandProcessor {
     try {
       let outcome: CommandOutcome = { status: 'succeeded' };
       try {
-        this.#ui.showFile?.(await files.receive(command.payload));
+        const name = await files.receive(command.payload);
+        this.#ui.showFile?.(name);
       } catch (err) {
         // Vaqtinchalik xato: natija yozilmaydi, hub buyruqni bir daqiqadan keyin qayta beradi.
         if (transient(err)) return;
         outcome = ERROR;
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === 'ENOSPC' || code === 'EDQUOT') this.#ui.showDiskFull?.();
       }
       this.#cache.recordOutcome(command.commandId, outcome, this.#now());
-      // Receipt yetmasa hub buyruqni keyinroq qayta beradi va saqlangan natija yuboriladi.
-      await this.#send(command.commandId, receiptOf(outcome)).catch(() => undefined);
+      // Tarmoq uzilsa yakuniy natija keshdagi navbatda qoladi.
+      await this.#sendFinal(command.commandId, outcome).catch(() => undefined);
     } finally {
       this.#downloading.delete(command.commandId);
     }
@@ -158,15 +176,14 @@ export class CommandProcessor {
     });
   }
 
-  // 4xx — hub shu receipt'ni qabul qilmaydi (terminal/bekor qilingan): qayta urinilmaydi. Tarmoq/5xx — qisqa qayta urinish,
-  // ack yetmasa xato ko'tariladi va buyruq qayta yetkaziladi.
+  // Terminal rad javobidan keyin qayta urinilmaydi. Vaqtinchalik xatoda ack yoki natija keyinroq yuboriladi.
   async #send(commandId: string, receipt: Receipt, signal?: AbortSignal): Promise<'ok' | 'refused'> {
     for (let attempt = 1; ; attempt++) {
       try {
         await this.#hub.json('POST', `/api/v1/device/commands/${commandId}/receipt`, receipt, null, { signal });
         return 'ok';
       } catch (err) {
-        if (err instanceof HubError && err.kind === 'http' && err.status !== null && err.status < 500) return 'refused';
+        if (err instanceof HubError && err.kind === 'http' && !transient(err)) return 'refused';
         if (attempt >= RECEIPT_ATTEMPTS || signal?.aborted) throw err;
         await sleep(this.#retryDelayMs * 2 ** (attempt - 1));
       }
@@ -179,4 +196,5 @@ function receiptOf(outcome: CommandOutcome): Receipt {
 }
 
 const transient = (err: unknown) =>
-  err instanceof HubError && (err.kind !== 'http' || err.status === 401 || (err.status ?? 0) >= 500);
+  err instanceof HubError &&
+  (err.kind !== 'http' || [401, 408, 425, 429].includes(err.status ?? 0) || (err.status ?? 0) >= 500);

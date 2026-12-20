@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/humoyun-dev/net-school/native/helper/internal/atomicfile"
 	"github.com/humoyun-dev/net-school/native/helper/internal/layout"
 )
 
@@ -295,23 +296,53 @@ func (p Pending) Result(own int64) Result {
 	return failed("rolled_back")
 }
 
-func ReadPending(path string) (Pending, bool) {
+func ReadPending(path string) (Pending, error) {
 	var p Pending
 	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &p) != nil || p.ID == "" {
-		return Pending{}, false
+	if err != nil {
+		return p, err
 	}
-	return p, true
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, err
+	}
+	if p.ID == "" || p.Sequence <= 0 {
+		return p, errors.New("yangilanish yozuvi yaroqsiz")
+	}
+	return p, nil
 }
 
-// Confirm helper hub bilan gaplasha olganini bildiradi: o'rnatuvchi shuni kutadi, kelmasa eskisini qaytaradi.
-func Confirm(path string, sequence int64) error {
-	return os.WriteFile(path, []byte(strconv.FormatInt(sequence, 10)), 0o600)
-}
-
-func Confirmed(path string, sequence int64) bool {
+// SignalAlive hub javobini bildiradi. Faqat o'rnatuvchi shu raqamni qabul qilganida true qaytadi.
+func SignalAlive(path string, sequence int64) (bool, error) {
+	seq := strconv.FormatInt(sequence, 10)
 	raw, err := os.ReadFile(path)
-	return err == nil && string(raw) == strconv.FormatInt(sequence, 10)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	switch string(raw) {
+	case "accepted:" + seq:
+		err := atomicfile.SyncParent(path)
+		return err == nil, err
+	case seq:
+		return false, nil
+	}
+	return false, atomicfile.Write(path, []byte(seq))
+}
+
+// AcceptAlive faqat ishlayotgan reliz raqami mos kelganda yakuniy tasdiqni yozadi.
+func AcceptAlive(path string, sequence int64) (bool, error) {
+	seq := strconv.FormatInt(sequence, 10)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || string(raw) != seq {
+		return false, err
+	}
+	if err := atomicfile.Publish(path, []byte("accepted:"+seq)); err != nil {
+		return false, err
+	}
+	// Ko'rinib bo'lgan tasdiqdan keyin rollback qilish mumkin emas. Helper ham katalogni sinxronlaydi.
+	return true, atomicfile.SyncParent(path)
 }
 
 type Deps struct {
@@ -355,7 +386,7 @@ func Apply(ctx context.Context, id, path string, d Deps) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := os.WriteFile(d.Pending, raw, 0o600); err != nil {
+	if err := atomicfile.Write(d.Pending, raw); err != nil {
 		return Result{}, err
 	}
 	// Chiqish xatosi muhim emas: bu yerga yetib, biz hali tirik bo'lsak, yangilanmagan.

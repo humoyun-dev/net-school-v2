@@ -99,7 +99,8 @@ services:
       PACKAGES_DIR: /var/lib/netschool/packages
       # P2b: dars fayllari (30 kundan keyin o'chiriladi).
       FILES_DIR: /var/lib/netschool/files
-      # Dars ekran yozuvi (monitoring). Bu qatorni olib tashlash yozuvni o'chiradi.
+      # Katalog arxiv uchun doim ulanadi. Yangi yozuvga alohida ruxsat kerak.
+      RECORDINGS_ENABLED: ${RECORDINGS_ENABLED:-false}
       RECORDINGS_DIR: /var/lib/netschool/recordings
       # Yozuvlar uchun hub bo'yicha jami joy (bayt); bo'sh — 1 TiB. Hub diskidan kichik qiling.
       RECORDINGS_QUOTA_BYTES: ${RECORDINGS_QUOTA_BYTES:-}

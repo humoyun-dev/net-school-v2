@@ -137,9 +137,9 @@ func newUnixSoftwareAgent(e unixEnv, h SoftwareHub) *SoftwareAgent {
 		Report: func(ctx context.Context, id string, r software.Result) error {
 			return h.ReportSoftwareResult(ctx, id, r)
 		},
-		Open:   func() (*software.Journal, error) { return software.OpenJournal(p.SoftwareJournal) },
-		Booted: unixBooted(p),
-		Alive:  unixAlive(p, e.Log),
+		Open:          func() (*software.Journal, error) { return software.OpenJournal(p.SoftwareJournal) },
+		UpdatePending: p.UpdatePending,
+		UpdateAlive:   p.UpdateAlive,
 		Run: func(ctx context.Context, a hub.SoftwareAction) (software.Result, error) {
 			fetch := func(ctx context.Context, w io.Writer) error { return h.Download(ctx, a.SHA256, w) }
 			if a.Type == "update" {

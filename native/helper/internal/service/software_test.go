@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -122,23 +124,120 @@ func TestStatusAnnouncesSoftwareSupport(t *testing.T) {
 
 // Yangilanish natijasi helper hub bilan gaplasha olgandan keyingina yoziladi: aks holda o'rnatuvchi qaytarib
 // yuboradigan yangi helper "bajarildi" deb qoldirishi mumkin.
-func TestUpdateResultWaitsUntilTheHubAnswers(t *testing.T) {
-	w := &softwareWorld{journal: filepath.Join(t.TempDir(), "s.json")}
-	a := w.agent()
-	defer a.Stop()
-	alive := 0
-	a.d.Booted = func() (string, software.Result, bool) { return "u1", software.Result{Outcome: software.Done}, true }
-	a.d.Alive = func() { alive++ }
-	settle(t, a, 0)
-	if alive != 0 || len(w.reports) != 0 {
-		t.Fatalf("hub javob bermasdan: alive=%d reports=%q", alive, w.reports)
+func TestUpdateResultSurvivesWriteFailureAndRestart(t *testing.T) {
+	for _, rollback := range []bool{false, true} {
+		dir := t.TempDir()
+		key, seq := update.PublicKey, update.Sequence
+		t.Cleanup(func() { update.PublicKey, update.Sequence = key, seq })
+		update.PublicKey, update.Sequence = base64.StdEncoding.EncodeToString(make([]byte, 32)), "2"
+		w := &softwareWorld{journal: filepath.Join(dir, "journal")}
+		pending, alive := filepath.Join(dir, "pending"), filepath.Join(dir, "signals", "alive")
+		newAgent := func() *SoftwareAgent {
+			a := w.agent()
+			a.d.UpdatePending, a.d.UpdateAlive = pending, alive
+			return a
+		}
+		if err := os.WriteFile(pending, []byte(`{"id":"a1","sequence":2}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Tasdiq faylining ota katalogini keyinroq yaratamiz: birinchi yozish muvaffaqiyatsiz.
+		a := newAgent()
+		settle(t, a, 0)
+		id := "a1"
+		a.Hint(&id)
+		settle(t, a, 0)
+		if len(w.reports) != 0 || w.runs != 0 {
+			t.Fatal("tasdiq yozilmasdan natija chiqdi")
+		}
+		if err := os.Mkdir(filepath.Dir(alive), 0700); err != nil {
+			t.Fatal(err)
+		}
+		settle(t, a, time.Second)
+		if len(w.reports) != 0 || w.runs != 0 {
+			t.Fatal("o'rnatuvchi qaroridan oldin natija chiqdi")
+		}
+		if rollback {
+			update.Sequence = "1"
+		} else {
+			if ok, err := update.AcceptAlive(alive, 2); !ok || err != nil {
+				t.Fatalf("tasdiq: %v %v", ok, err)
+			}
+			if err := os.Mkdir(w.journal, 0700); err != nil {
+				t.Fatal(err)
+			}
+			settle(t, a, time.Second)
+			if len(w.reports) != 0 {
+				t.Fatal("jurnalga yozilmasdan natija chiqdi")
+			}
+			if err := os.Remove(w.journal); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.Stop()
+		b := newAgent()
+		b.Hint(&id)
+		settle(t, b, time.Second)
+		b.Stop()
+		expected := "a1 done "
+		if rollback {
+			expected = "a1 failed rolled_back"
+		}
+		if !slices.Equal(w.reports, []string{expected}) || w.runs != 0 {
+			t.Fatalf("reports=%q runs=%d", w.reports, w.runs)
+		}
+		if _, err := os.Stat(pending); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("pending: %v", err)
+		}
 	}
-	a.Hint(nil)
-	settle(t, a, time.Second)
-	a.Hint(nil)
-	settle(t, a, 2*time.Second)
-	if alive != 1 || len(w.reports) != 1 || w.reports[0] != "u1 done " || w.runs != 0 {
-		t.Fatalf("alive=%d reports=%q runs=%d", alive, w.reports, w.runs)
+}
+
+func TestSoftwareStopPersistsCompletedResultBeforeNextStep(t *testing.T) {
+	w := &softwareWorld{journal: filepath.Join(t.TempDir(), "journal")}
+	a := w.agent()
+	id := "a1"
+	a.Hint(&id)
+	completed := make(chan struct{})
+	a.d.Run = func(context.Context, hub.SoftwareAction) (software.Result, error) {
+		w.runs++
+		close(completed)
+		return software.Result{Outcome: software.Done, RebootRequired: true}, nil
+	}
+	a.Step(context.Background(), 0)
+	<-completed
+	a.Stop()
+	j, err := software.OpenJournal(w.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Unreported()) != 1 || !j.Unreported()[0].Result.RebootRequired {
+		t.Fatal("natija saqlanmadi")
+	}
+	b := w.agent()
+	defer b.Stop()
+	b.Hint(&id)
+	settle(t, b, 0)
+	if !slices.Equal(w.reports, []string{"a1 done "}) || w.runs != 1 {
+		t.Fatalf("reports=%q runs=%d", w.reports, w.runs)
+	}
+}
+
+func TestCancelledInstallRemainsPendingAfterStop(t *testing.T) {
+	w := &softwareWorld{journal: filepath.Join(t.TempDir(), "journal")}
+	a := w.agent()
+	a.d.Run = func(ctx context.Context, _ hub.SoftwareAction) (software.Result, error) {
+		<-ctx.Done()
+		return software.Result{}, ctx.Err()
+	}
+	id := "a1"
+	a.Hint(&id)
+	a.Step(context.Background(), 0)
+	a.Stop()
+	b := w.agent()
+	defer b.Stop()
+	b.Hint(&id)
+	settle(t, b, 0)
+	if w.runs != 1 || !slices.Equal(w.reports, []string{"a1 done "}) {
+		t.Fatalf("runs=%d reports=%q", w.runs, w.reports)
 	}
 }
 

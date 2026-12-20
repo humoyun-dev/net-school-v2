@@ -31,13 +31,12 @@ export const createPowerActionRequestSchema = z.strictObject({
   scope: powerScopeSchema,
   runAt: timestamp.optional(),
   confirmDeviceCount,
+  previewToken: z.uuid().optional(),
 });
 export type CreatePowerActionRequest = z.infer<typeof createPowerActionRequestSchema>;
 
-export const previewPowerRequestSchema = z.strictObject({ type: powerActionTypeSchema, scope: powerScopeSchema });
-export type PreviewPowerRequest = z.infer<typeof previewPowerRequestSchema>;
-
 export const powerPreviewSchema = z.object({
+  previewToken: z.uuid(),
   deviceCount: z.int().min(0),
   unbound: z.int().min(0),
   // null — MeshCentral javob bermadi.
@@ -101,8 +100,15 @@ export const createPowerScheduleRequestSchema = z.strictObject({
   scope: powerScopeSchema,
   rule: weeklyRuleSchema,
   confirmDeviceCount,
+  previewToken: z.uuid().optional(),
 });
 export type CreatePowerScheduleRequest = z.infer<typeof createPowerScheduleRequestSchema>;
+
+export const previewPowerRequestSchema = z.union([
+  createPowerActionRequestSchema.omit({ confirmDeviceCount: true, previewToken: true }),
+  createPowerScheduleRequestSchema.omit({ confirmDeviceCount: true, previewToken: true }),
+]);
+export type PreviewPowerRequest = z.infer<typeof previewPowerRequestSchema>;
 
 // Ko'lam va tur o'zgarmaydi (yangisini yaratib, tasdiqlash kerak).
 export const updatePowerScheduleRequestSchema = z

@@ -73,14 +73,26 @@ export class LessonFiles {
     }
   }
 
-  async submit(path: string): Promise<void> {
+  async submit(
+    lessonId: string,
+    path: string,
+    onPending: () => Promise<'retry' | 'discard' | 'keep'>,
+  ): Promise<boolean> {
     const { size } = await stat(path);
     const declared = await this.#hub.json(
       'POST',
       '/api/v1/device/files',
-      { name: basename(path).slice(0, 200), size, sha256: await sha256Of(path) },
+      { lessonId, name: basename(path).slice(0, 200), size, sha256: await sha256Of(path) },
       declareFileResponseSchema,
     );
+    if (declared.status === 'ready') return true;
+    if (declared.status === 'pending') {
+      const choice = await onPending();
+      if (choice === 'discard')
+        await this.#hub.json('DELETE', `/api/v1/device/files/${declared.id}?lessonId=${lessonId}`, undefined, null);
+      if (choice !== 'retry') return false;
+    }
     await this.#hub.upload(`/api/v1/device/files/${declared.id}/content`, path, size);
+    return true;
   }
 }

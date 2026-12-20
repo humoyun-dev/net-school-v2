@@ -24,8 +24,14 @@ export interface ApiConfig {
   software?: { dir: string; maxBytes: number; publishers: string[]; updateKey?: string | null } | null;
   // P2b: dars fayllari (FILES_DIR); null — o'chiq.
   files?: { dir: string; maxBytes: number; quotaBytes: number; retentionDays: number } | null;
-  // Ekran yozuvi (RECORDINGS_DIR); null — o'chiq.
-  recordings?: { dir: string; quotaBytes: number; retentionDays: number; maxSegmentBytes: number } | null;
+  // Arxiv yo‘li va yangi yozuvga alohida ruxsat.
+  recordings?: {
+    captureEnabled: boolean;
+    dir: string;
+    quotaBytes: number;
+    retentionDays: number;
+    maxSegmentBytes: number;
+  } | null;
   // P2a: media server (LiveKit) — ichki HTTP manzili va API kaliti; null — o'qituvchi ekranini uzatish o'chiq.
   media?: { url: string; apiKey: string; apiSecret: string } | null;
   // P3c: kampus hub'i — markaz manzili, markaz CA'si (pin) va maxfiy kalit fayli; null — standalone.
@@ -141,7 +147,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
     retentionDays: number('FILES_RETENTION_DAYS', 30, 3650),
   };
 
-  const recordingsDir = read(env, 'RECORDINGS_DIR') || null;
+  const recordingsDir = read(env, 'RECORDINGS_DIR') || '/var/lib/netschool/recordings';
+  const enabled = read(env, 'RECORDINGS_ENABLED') || 'false';
+  if (!['true', 'false'].includes(enabled)) problems.push('RECORDINGS_ENABLED must be true or false');
   const recordingLimits = {
     // Egasi qarori (2026-12-20): yozuvlar 1 haftadan keyin o'chadi.
     retentionDays: number('RECORDINGS_RETENTION_DAYS', 7, 3650),
@@ -191,7 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
       ? { dir: packagesDir, maxBytes: Math.min(maxBytes, 2 ** 31 - 1), publishers, updateKey }
       : null,
     files: filesDir ? { dir: filesDir, ...fileLimits } : null,
-    recordings: recordingsDir ? { dir: recordingsDir, ...recordingLimits } : null,
+    recordings: { dir: recordingsDir, captureEnabled: enabled === 'true', ...recordingLimits },
     media,
     campus,
   };

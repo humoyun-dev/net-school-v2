@@ -72,13 +72,15 @@ function RecordingsPanel() {
   });
   const roomDevices = devices.data?.filter((d) => d.roomId === room?.id);
   const device = roomDevices?.find((d) => d.id === params.get('pc')) ?? roomDevices?.[0];
-  const day = params.get('day') ?? today();
+  const day = z.iso.date().safeParse(params.get('day')).data ?? today();
   const dayRecordings = useLoad(byComputer && device ? `device-rec:${device.id}:${day}` : null, (signal) => {
     const { from, to } = dayRange(day);
     const q = new URLSearchParams({ from, to });
     return api.get(`/api/v1/devices/${device?.id}/recordings?${q}`, deviceRecordingsSchema, signal);
   });
-  const [playing, setPlaying] = useState<Playlist | null>(null);
+  const [playing, setPlaying] = useState<(Playlist & { selection: string }) | null>(null);
+  const selection = JSON.stringify([site?.id, room?.id, byComputer, device?.id, day]);
+  const play = (playlist: Playlist) => setPlaying({ ...playlist, selection });
   const loadError = sitesError ?? rooms.error ?? lessons.error ?? devices.error ?? dayRecordings.error;
   const problem = loadError ? errorText(loadError) : null;
   const set = (over: Record<string, string>) => {
@@ -153,7 +155,7 @@ function RecordingsPanel() {
         {problem && <Notice tone="error">{problem}</Notice>}
         {!manage && site && <Notice>{t('common.forbidden')}</Notice>}
         {rooms.data?.length === 0 && <Notice>{t('recordings.noRooms')}</Notice>}
-        {playing && (
+        {playing && playing.selection === selection && (
           <Player
             playlist={playing}
             onEnded={() =>
@@ -171,7 +173,7 @@ function RecordingsPanel() {
                 <SegmentRow
                   name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
                   segments={dayRecordings.data.segments}
-                  onPlay={setPlaying}
+                  onPlay={play}
                 />
               </ul>
             )}
@@ -193,7 +195,7 @@ function RecordingsPanel() {
                     key={d.deviceId}
                     name={d.hostname ?? t('recordings.unknownDevice')}
                     segments={d.segments}
-                    onPlay={setPlaying}
+                    onPlay={play}
                   />
                 ))}
               </ul>

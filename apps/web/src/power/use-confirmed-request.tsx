@@ -1,14 +1,15 @@
-import { type PowerActionType, type PowerPreview, type PowerScope, powerPreviewSchema } from '@netschool/contracts';
+import { type PowerPreview, type PreviewPowerRequest, powerPreviewSchema } from '@netschool/contracts';
 import { type ReactNode, useRef, useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
 import { ApiFailure } from '../api/client.ts';
 import { createIntent } from '../api/intent.ts';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
+import type { StringKey } from '../i18n/strings.ts';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 
 interface Flow<R, P> {
   preview: (request: R) => Promise<P>;
-  submit: (request: R, count: number, key: string) => Promise<unknown>;
+  submit: (request: R, count: number, key: string, preview: P) => Promise<unknown>;
   title: (request: R) => string;
   facts: (preview: P, request: R) => ReactNode;
 }
@@ -17,49 +18,54 @@ interface Flow<R, P> {
 export function useConfirmedFlow<R, P extends { deviceCount: number }>(flow: Flow<R, P>, onDone: () => void) {
   const t = useT();
   const errorText = useErrorText();
-  const [open, setOpen] = useState<{ request: R; preview: P } | null>(null);
+  const [open, setOpen] = useState<{ request: R; preview: P; run: () => Promise<unknown> } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const flowRef = useRef(flow);
-  flowRef.current = flow;
-  const sendRef = useRef<{ request: R; count: number } | null>(null);
-  const newIntent = () =>
-    createIntent<unknown>(async (key) => {
-      const send = sendRef.current;
-      if (send) await flowRef.current.submit(send.request, send.count, key);
-    });
-  // Bitta tasdiq oynasi — bitta niyat: tarmoq xatosidan keyin qayta bosish o'sha Idempotency-Key bilan.
-  const intent = useRef(newIntent());
+  const generation = useRef(0);
+
+  function invalidate() {
+    generation.current++;
+    setOpen(null);
+    setError(null);
+    setPending(false);
+  }
 
   async function preview(request: R) {
+    const version = ++generation.current;
     setError(null);
     try {
-      const p = await flowRef.current.preview(request);
-      intent.current = newIntent();
-      setOpen({ request, preview: p });
+      const p = await flow.preview(request);
+      if (version !== generation.current) return;
+      const intent = createIntent((key) => flow.submit(request, p.deviceCount, key, p));
+      setOpen({ request, preview: p, run: intent.run });
     } catch (err) {
+      if (version !== generation.current) return;
+      setOpen(null);
       setError(errorText(err));
     }
   }
 
-  async function confirm(count: number) {
-    if (!open) return;
+  async function confirm() {
+    if (!open || pending) return;
+    let version = generation.current;
     setPending(true);
     setError(null);
-    sendRef.current = { request: open.request, count };
     try {
-      await intent.current.run();
+      await open.run();
+      if (version !== generation.current) return;
       setOpen(null);
       onDone();
     } catch (err) {
+      if (version !== generation.current) return;
       if (err instanceof ApiFailure && err.code === 'confirmation_required') {
+        version++;
         await preview(open.request);
-        setError(t('error.confirmation_required'));
+        if (generation.current === version) setError(t('error.confirmation_required'));
       } else {
         setError(errorText(err));
       }
     } finally {
-      setPending(false);
+      if (generation.current === version) setPending(false);
     }
   }
 
@@ -70,24 +76,41 @@ export function useConfirmedFlow<R, P extends { deviceCount: number }>(flow: Flo
       facts={flow.facts(open.preview, open.request)}
       pending={pending}
       error={error}
-      onConfirm={(count) => void confirm(count)}
-      onCancel={() => setOpen(null)}
+      onConfirm={() => void confirm()}
+      onCancel={invalidate}
     />
   ) : null;
-  return { preview, dialog, error: open ? null : error };
+  return { invalidate, preview, dialog, error: open ? null : error };
 }
 
 // Quvvat amali va jadvali uchun.
-export function useConfirmedRequest(submit: (count: number, key: string) => Promise<unknown>, onDone: () => void) {
+export function useConfirmedRequest(
+  scopeNames: string[],
+  submit: (request: PreviewPowerRequest, count: number, key: string, preview: PowerPreview) => Promise<unknown>,
+  onDone: () => void,
+) {
   const api = useApi();
   const t = useT();
-  const flow = useConfirmedFlow<{ type: PowerActionType; scope: PowerScope }, PowerPreview>(
+  return useConfirmedFlow<PreviewPowerRequest, PowerPreview & { scopeNames: string[] }>(
     {
-      preview: (request) => api.send('POST', '/api/v1/power-actions/preview', request, powerPreviewSchema),
-      submit: (_request, count, key) => submit(count, key),
+      preview: async (request) => ({
+        ...(await api.send('POST', '/api/v1/power-actions/preview', request, powerPreviewSchema)),
+        scopeNames,
+      }),
+      submit,
       title: ({ type }) => t('power.confirm.title', { type: t(`power.type.${type}`) }),
-      facts: (p) => (
+      facts: (p, request) => (
         <>
+          <li className="max-h-24 overflow-auto break-words">
+            {[t(`power.scope.${request.scope.kind}`), ...p.scopeNames].join(' · ')}
+          </li>
+          <li>
+            {'rule' in request
+              ? `${request.rule.daysOfWeek.map((d) => t(`power.day.${d}` as StringKey)).join(', ')} · ${request.rule.timeOfDay} (${request.rule.timezone})`
+              : request.runAt
+                ? new Date(request.runAt).toLocaleString()
+                : t('power.now')}
+          </li>
           {p.unbound > 0 && <li className="text-muted-foreground">{t('power.confirm.unbound', { n: p.unbound })}</li>}
           <li className="text-muted-foreground">
             {p.agentOnline === null || p.agentOffline === null
@@ -99,5 +122,4 @@ export function useConfirmedRequest(submit: (count: number, key: string) => Prom
     },
     onDone,
   );
-  return { ...flow, preview: (type: PowerActionType, scope: PowerScope) => flow.preview({ type, scope }) };
 }

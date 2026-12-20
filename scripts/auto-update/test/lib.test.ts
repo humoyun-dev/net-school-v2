@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { backupsToPrune, ciJobs, ciVerdict, decide, needsPcRelease, releaseArtifacts } from '../lib.mjs';
+import {
+  backupsToPrune,
+  ciJobs,
+  ciVerdict,
+  decide,
+  needsPcRelease,
+  releaseArtifacts,
+  replacesUpdate,
+} from '../lib.mjs';
 
 const BASE = {
   head: 'a',
@@ -119,4 +127,22 @@ test('ci job names are read from the workflow', () => {
     '    runs-on: y',
   ].join('\n');
   expect(ciJobs(yaml)).toEqual(['unit', 'helper-windows']);
+});
+
+test('an update supersedes only covered targets on the same OS and architecture', () => {
+  const old = {
+    id: 'old',
+    type: 'update',
+    packageName: 'NetSchool',
+    status: 'paused',
+    packageOs: 'linux',
+    packageArch: 'amd64',
+    targets: [{ deviceId: 'pc', status: 'pending' }],
+  };
+  const next = { ...old, id: 'new' };
+  expect(replacesUpdate(next, old)).toBe(true);
+  expect(replacesUpdate({ ...next, packageOs: 'windows' }, old)).toBe(false);
+  expect(replacesUpdate({ ...next, packageArch: 'arm64' }, old)).toBe(false);
+  expect(replacesUpdate({ ...next, targets: [{ deviceId: 'pc', status: 'failed' }] }, old)).toBe(false);
+  expect(replacesUpdate({ ...next, targets: [] }, old)).toBe(false);
 });

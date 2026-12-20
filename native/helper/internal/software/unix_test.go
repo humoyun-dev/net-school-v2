@@ -131,7 +131,7 @@ func TestInstallFailureIsAShortCodeNotTheOutput(t *testing.T) {
 
 func TestDebUninstallUsesThePackageNameFromTheFile(t *testing.T) {
 	f := &fakeRunner{have: []string{"apt-get", "dpkg-deb", "dpkg-query"},
-		out: map[string]string{"dpkg-deb -f /p/a.deb Package": "netschool-demo\n", "dpkg-query -W -f=${db:Status-Abbrev} netschool-demo": "ii "}}
+		out: map[string]string{"dpkg-deb -f /p/a.deb Package": "netschool-demo\n", "dpkg-query -W -f=${db:Status-Status} netschool-demo": "installed"}}
 	r, err := linux(f).Run(context.Background(), Package{Type: "uninstall", Format: "deb"}, "/p/a.deb")
 	if err != nil || r != (Result{Outcome: Done}) {
 		t.Fatalf("%+v %v", r, err)
@@ -172,7 +172,7 @@ func TestRpmNameIgnoresSignatureWarningsOnStderr(t *testing.T) {
 	}
 	// dpkg-deb ham: stderr nomga aralashmaydi.
 	f = &fakeRunner{have: []string{"apt-get", "dpkg-deb", "dpkg-query"},
-		out:    map[string]string{"dpkg-deb -f /p/a.deb Package": "demo", "dpkg-query -W -f=${db:Status-Abbrev} demo": "ii "},
+		out:    map[string]string{"dpkg-deb -f /p/a.deb Package": "demo", "dpkg-query -W -f=${db:Status-Status} demo": "installed"},
 		errOut: map[string]string{"dpkg-deb -f /p/a.deb Package": "dpkg-deb: warning: something\n"}}
 	r, err = linux(f).Run(context.Background(), Package{Type: "uninstall", Format: "deb"}, "/p/a.deb")
 	if err != nil || r != (Result{Outcome: Done}) || f.calls[len(f.calls)-1] != "apt-get remove -y demo" {
@@ -182,16 +182,35 @@ func TestRpmNameIgnoresSignatureWarningsOnStderr(t *testing.T) {
 
 func TestUninstallOfAMissingPackageIsDoneAndNothingIsRemoved(t *testing.T) {
 	f := &fakeRunner{have: []string{"apt-get", "dpkg-deb", "dpkg-query"},
-		out:  map[string]string{"dpkg-deb -f /p/a.deb Package": "demo"},
-		exit: map[string]int{"dpkg-query -W -f=${db:Status-Abbrev} demo": 1}}
+		out:    map[string]string{"dpkg-deb -f /p/a.deb Package": "demo"},
+		errOut: map[string]string{"dpkg-query -W -f=${db:Status-Status} demo": "dpkg-query: no packages found matching demo\n"},
+		exit:   map[string]int{"dpkg-query -W -f=${db:Status-Status} demo": 1}}
 	r, err := linux(f).Run(context.Background(), Package{Type: "uninstall", Format: "deb"}, "/p/a.deb")
 	if err != nil || r != (Result{Outcome: Done, Code: "not_installed"}) || f.ran("remove") {
 		t.Fatalf("%+v %v calls=%q", r, err, f.calls)
 	}
-	f = &fakeRunner{have: []string{"dnf", "rpm"}, out: map[string]string{"rpm -qp --nosignature --nodigest --qf %{NAME} /p/a.rpm": "demo"}, exit: map[string]int{"rpm -q demo": 1}}
+	f = &fakeRunner{have: []string{"dnf", "rpm"}, out: map[string]string{"rpm -qp --nosignature --nodigest --qf %{NAME} /p/a.rpm": "demo", "rpm -q demo": "package demo is not installed\n"}, exit: map[string]int{"rpm -q demo": 1}}
 	r, err = linux(f).Run(context.Background(), Package{Type: "uninstall", Format: "rpm"}, "/p/a.rpm")
 	if err != nil || r != (Result{Outcome: Done, Code: "not_installed"}) || f.ran("remove") {
 		t.Fatalf("%+v %v calls=%q", r, err, f.calls)
+	}
+}
+
+func TestPackageQueryErrorsAreNotReportedAsMissing(t *testing.T) {
+	for _, c := range []struct {
+		format, read, query, output, diagnostic string
+		exit                                    int
+	}{
+		{"deb", "dpkg-deb -f /p/a Package", "dpkg-query -W -f=${db:Status-Status} demo", "", "cannot read database", 2},
+		{"deb", "dpkg-deb -f /p/a Package", "dpkg-query -W -f=${db:Status-Status} demo", "", "", 0},
+		{"rpm", "rpm -qp --nosignature --nodigest --qf %{NAME} /p/a", "rpm -q demo", "package demo is not installed", "error: cannot open Packages database", 1},
+	} {
+		f := &fakeRunner{have: []string{"dpkg-deb", "dpkg-query", "rpm", "dnf", "apt-get"},
+			out: map[string]string{c.read: "demo", c.query: c.output}, errOut: map[string]string{c.query: c.diagnostic}, exit: map[string]int{c.query: c.exit}}
+		r, err := linux(f).Run(context.Background(), Package{Type: "uninstall", Format: c.format}, "/p/a")
+		if err != nil || r != (Result{Outcome: Failed, Code: "uninstall_failed"}) || len(f.calls) != 2 {
+			t.Errorf("%+v: %+v %v calls=%q", c, r, err, f.calls)
+		}
 	}
 }
 

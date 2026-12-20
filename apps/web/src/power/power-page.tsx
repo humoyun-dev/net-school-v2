@@ -57,14 +57,19 @@ function Actions(props: { orgWide: boolean }) {
   const [at, setAt] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [opened, setOpened] = useState<string | null>(null);
-  const onScope = useCallback((s: PowerScope | null) => setScope(s), []);
+  const [scopeNames, setScopeNames] = useState<string[]>([]);
+  const onScope = useCallback((s: PowerScope | null, names: string[]) => {
+    setScope(s);
+    setScopeNames(names);
+  }, []);
   const runAt = when === 'at' && at ? new Date(at).toISOString() : undefined;
   const request = useConfirmedRequest(
-    async (count, key) => {
+    scopeNames,
+    async (body, count, key, { previewToken }) => {
       const created = await api.send(
         'POST',
         '/api/v1/power-actions',
-        { type, scope, ...(runAt ? { runAt } : {}), confirmDeviceCount: count },
+        { ...body, confirmDeviceCount: count, previewToken },
         powerActionSchema,
         { idempotencyKey: key },
       );
@@ -79,9 +84,10 @@ function Actions(props: { orgWide: boolean }) {
       form={
         <form
           className="power-form flex flex-col gap-5"
+          onChangeCapture={request.invalidate}
           onSubmit={(e) => {
             e.preventDefault();
-            if (scope) void request.preview(type, scope);
+            if (scope) void request.preview({ type, scope, ...(runAt ? { runAt } : {}) });
           }}
         >
           <h2 className="font-display text-[15px] font-semibold">{t('power.tab.new')}</h2>

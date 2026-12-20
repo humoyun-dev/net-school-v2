@@ -116,7 +116,7 @@ describe('loadConfig', () => {
       extensionIds: { chrome: null, edge: null },
       software: null,
       files: null,
-      recordings: null,
+      recordings: expect.objectContaining({ dir: '/var/lib/netschool/recordings', captureEnabled: false }),
       media: null,
       campus: null,
     });

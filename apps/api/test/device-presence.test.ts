@@ -167,7 +167,7 @@ describe('heartbeat recording directive', () => {
     dir = mkdtempSync(join(tmpdir(), 'ns-presence-rec-'));
     recApp = await startTestApp({
       now: () => now,
-      recordings: { dir, maxSegmentBytes: 5000, quotaBytes: 12_000, retentionDays: 7 },
+      recordings: { captureEnabled: true, dir, maxSegmentBytes: 5000, quotaBytes: 12_000, retentionDays: 7 },
     });
   });
   afterAll(async () => {
@@ -184,17 +184,28 @@ describe('heartbeat recording directive', () => {
     const teacher = await loginAs(a, 'teacher1');
     const k = makeDeviceKey();
     const id = await seedDevice(a.db.db, org.orgId, org.siteId, k.publicKey, { roomId });
-    const beat = () => {
+    const beat = (visible = true) => {
       now += 1;
-      return deviceRequest(a, k, id, 'POST', '/api/v1/device/heartbeat', {}, now);
+      return deviceRequest(
+        a,
+        k,
+        id,
+        'POST',
+        visible ? '/api/v1/device/heartbeat?recording=visible-lesson' : '/api/v1/device/heartbeat',
+        {},
+        now,
+      );
     };
     return { teacher, roomId, beat };
   };
 
   test('active lesson with recordings configured carries the directive', async () => {
     const { teacher, roomId, beat } = await setup(recApp);
-    await startLesson(recApp, teacher, roomId);
-    expect((await beat()).json.lesson.recording).toEqual({
+    await startLesson(recApp, teacher, roomId, { recordingAuthorized: true });
+    const legacy = (await beat(false)).json;
+    expect(legacy.lesson.recordingLease ?? legacy.lesson.recording ?? legacy.recording).toBeUndefined();
+    expect((await beat()).json.lesson.recordingLease).toMatchObject({
+      leaseMs: 20_000,
       segmentSeconds: 60,
       fps: 2,
       maxWidth: 1920,
@@ -205,15 +216,14 @@ describe('heartbeat recording directive', () => {
   test('active lesson without recordings configured gets recording null', async () => {
     const { teacher, roomId, beat } = await setup(app);
     await startLesson(app, teacher, roomId);
-    expect((await beat()).json.lesson.recording).toBeNull();
+    expect((await beat()).json.lesson.recordingLease).toBeUndefined();
   });
 
-  // Doimiy yozuv (egasi, 2026-12-20): darssiz ham yozuv yo'riqnomasi, lekin faqat yozuv yoqilgan hubda.
-  test('no lesson means no lesson object and the top-level recording directive', async () => {
+  test('no lesson means no lesson object and no top-level recording directive', async () => {
     const { beat } = await setup(recApp);
     const res = await beat();
     expect(res.json.lesson).toBeNull();
-    expect(res.json.recording).toMatchObject({ segmentSeconds: 60, maxWidth: 1920 });
+    expect(res.json.recording ?? res.json.recordingLease).toBeUndefined();
   });
 
   test('no lesson and recordings not configured means no recording directive', async () => {

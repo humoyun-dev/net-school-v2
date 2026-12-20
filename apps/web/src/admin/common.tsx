@@ -22,7 +22,10 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
   useEffect(() => {
     if (key === null) return;
     // Boshqa kalit — eski natija ko'rsatilmasin; reload'da esa ekran miltillamaydi.
-    if (loaded.current !== key) setData(null);
+    if (loaded.current !== key) {
+      setData(null);
+      setError(null);
+    }
     loaded.current = key;
     const abort = new AbortController();
     loader.current(abort.signal).then(
@@ -36,7 +39,8 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
     return () => abort.abort();
   }, [key, version]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
-  return { data, error, reload };
+  const current = key !== null && loaded.current === key;
+  return { data: current ? data : null, error: current ? error : null, reload };
 }
 
 // Actor shu rollardan biriga ega bo'lgan binolar (UI darajasida; server baribir tekshiradi).

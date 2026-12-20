@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, opendir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { DeclareRecordingRequest, DeviceRecordings, LessonRecordings } from '@netschool/contracts';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isUuid } from '../../common/db-errors.ts';
@@ -14,35 +14,26 @@ import { receiveFile } from '../../common/receive-file.ts';
 import type { RequestContext } from '../../common/request-context.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { devices, lessonDevices, lessonRecordings, lessons, rooms } from '../../db/schema.ts';
+import { devices, lessonDevices, lessonRecordingGrants, lessonRecordings, lessons, rooms } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import type { AuthenticatedDevice } from '../devices/device-auth.guard.ts';
 
 // E'lon qilingan, lekin baytlari kelmagan segment.
 const PENDING_TTL_MS = 60 * 60_000;
+const ARCHIVE_PAGE = 500;
 
 // Ekran yozuvi segmentlari. Media baytlari faqat diskda; DB'da metadata. Audit yozilmaydi (yuklash — heartbeat
 // darajasidagi shovqin); faqat admin ko'rishi auditga tushadi (metadata, baytsiz).
 // Saqlash muddati ichidagi darslar ko'rsatiladi; bu — xonaga bitta so'rovda qaytadigan darslarning yuqori chegarasi.
 const MAX_LESSONS = 200;
 
-// A'zolik: qurilma shu darsda bo'lgan (lesson_devices qatori bor). Dars holati (faol/tugagan) va releasedAt hisobga olinmaydi:
-// disk buferidagi yozuv dars tugagach yoki o'quvchi chiqqach ham yuklanadi. Org/sayt dars qatoridan olinadi.
-export async function lessonMembershipOf(
-  db: Db,
-  deviceId: string,
-  lessonId: string,
-): Promise<{ organizationId: string; siteId: string; lessonId: string } | null> {
-  const [row] = await db
-    .select({ organizationId: lessons.organizationId, siteId: lessons.siteId, lessonId: lessons.id })
-    .from(lessonDevices)
-    .innerJoin(lessons, eq(lessons.id, lessonDevices.lessonId))
-    .where(and(eq(lessonDevices.deviceId, deviceId), eq(lessonDevices.lessonId, lessonId)));
-  return row ?? null;
-}
+// Kvota tekshiruvi va arxivga rename parallel qabul/tozalash bilan bitta tartibda bajariladi.
+const lockArchive = (tx: Db) => tx.execute(sql`select pg_advisory_xact_lock(7310002)`);
 
 @Injectable()
 export class RecordingsService {
+  readonly #log = new Logger('RecordingsService');
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CLOCK) private readonly now: Clock,
@@ -53,14 +44,25 @@ export class RecordingsService {
 
   // Takroriy e'lon (ack yo'qolganda) o'sha qatorning id'sini qaytaradi.
   async declare(device: AuthenticatedDevice, input: DeclareRecordingRequest): Promise<{ id: string }> {
-    const { maxSegmentBytes } = this.#store();
-    if (input.size > maxSegmentBytes) throw new ApiError('validation_failed', 'Segment is too large');
-    // Darssiz (doimiy) yozuv: bo'lak qurilmaning o'z tashkiloti va saytiga yoziladi (imzo bilan tasdiqlangan).
-    const lesson =
-      input.lessonId === undefined
-        ? { organizationId: device.organizationId, siteId: device.siteId, lessonId: null }
-        : await lessonMembershipOf(this.db, device.id, input.lessonId);
-    if (!lesson) throw new ApiError('scope_denied');
+    const { dir, maxSegmentBytes, quotaBytes } = this.#captureStore();
+    if (input.size > Math.min(maxSegmentBytes, quotaBytes))
+      throw new ApiError('validation_failed', 'Segment is too large');
+    const lesson = await this.#authorizedLesson(
+      this.db,
+      device.id,
+      input.lessonId,
+      new Date(input.startedAt),
+      input.durationMs,
+    );
+    try {
+      await stat(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      const [existing] = await this.db.select({ id: lessonRecordings.id }).from(lessonRecordings).limit(1);
+      // Ulanmagan arxiv o'rniga bo'sh katalog yaratish pending fayllarning ham hisobini buzadi.
+      if (existing) throw new ApiError('upstream_unavailable', 'Recording archive unavailable');
+      await mkdir(dir, { recursive: true });
+    }
     await this.db
       .insert(lessonRecordings)
       .values({
@@ -83,7 +85,7 @@ export class RecordingsService {
       .from(lessonRecordings)
       .where(
         and(
-          lesson.lessonId === null ? isNull(lessonRecordings.lessonId) : eq(lessonRecordings.lessonId, lesson.lessonId),
+          eq(lessonRecordings.lessonId, lesson.lessonId),
           eq(lessonRecordings.deviceId, device.id),
           eq(lessonRecordings.seq, input.seq),
         ),
@@ -93,7 +95,7 @@ export class RecordingsService {
   }
 
   async receive(device: AuthenticatedDevice, id: string, length: number, body: Readable): Promise<void> {
-    const { dir, quotaBytes } = this.#store();
+    const { dir, quotaBytes } = this.#captureStore();
     const [row] = isUuid(id)
       ? await this.db
           .select()
@@ -101,31 +103,38 @@ export class RecordingsService {
           .where(and(eq(lessonRecordings.id, id), eq(lessonRecordings.deviceId, device.id)))
       : [];
     if (!row) throw new ApiError('scope_denied');
+    await this.#authorizedLesson(this.db, device.id, row.lessonId, row.startedAt, row.durationMs);
     if (row.status === 'ready') return;
+    if (row.status !== 'pending') throw new ApiError('upstream_unavailable');
     // Uzunlik oldindan aniq bo'lishi shart (chunked rad etiladi).
     if (length !== row.size) throw new ApiError('validation_failed', 'Size does not match the declaration');
-    await mkdir(dir, { recursive: true });
+    await stat(dir).catch(() => {
+      throw new ApiError('upstream_unavailable', 'Recording archive unavailable');
+    });
     const temp = join(dir, `.upload-${randomUUID()}`);
     try {
       const got = await receiveFile(body, temp, row.size);
       if (got.tooLarge || got.size !== row.size || got.sha256 !== row.sha256) {
         throw new ApiError('validation_failed', 'Content does not match the declaration');
       }
-      // Disk yozish paytida cheklanadi: sig'im bo'lmasa eng eski `ready` yozuvlar o'chadi, yangisi (joriy dars) saqlanadi.
-      // shortcut: parallel qabul qilishda kvotadan yo'ldagi bo'laklar qadar oshishi mumkin (purge kabi); bitta bo'lak
-      // kvotadan katta bo'lsa (amalda maxSegmentBytes buni to'sadi) qolgan hammasi o'chib, u qabul qilinadi.
-      await this.#evictOldest(Math.max(0, quotaBytes - row.size));
-      // rename oxirgi: u xato bersa status ham qaytadi (qator `ready`, fayl yo'q bo'lib qolmaydi).
-      await this.db.transaction(async (tx) => {
-        const [done] = await tx
-          .update(lessonRecordings)
-          .set({ status: 'ready' })
-          .where(and(eq(lessonRecordings.id, row.id), eq(lessonRecordings.status, 'pending')))
-          .returning({ id: lessonRecordings.id });
-        // Qator purge tomonidan o'chirilgan: 204 qaytarsak mijoz segmentni tashlab yuboradi; qayta e'lon + yuklash kerak.
-        if (!done) throw new ApiError('upstream_unavailable', 'Recording declaration expired, retry');
-        await rename(temp, join(dir, row.id));
-      });
+      // Joy yetishmasa avval o'chirish navbati commit qilinadi. Keyingi urinish kvotani qayta tekshiradi.
+      const finish = () =>
+        this.db.transaction(async (tx) => {
+          await lockArchive(tx);
+          const [current] = await tx.select().from(lessonRecordings).where(eq(lessonRecordings.id, id)).for('update');
+          if (current?.status === 'ready') return true;
+          if (current?.status !== 'pending')
+            throw new ApiError('upstream_unavailable', 'Recording declaration expired');
+          await this.#authorizedLesson(tx, device.id, row.lessonId, row.startedAt, row.durationMs);
+          if (await this.#queueOverQuota(tx, quotaBytes - row.size)) return false;
+          await tx.update(lessonRecordings).set({ status: 'ready' }).where(eq(lessonRecordings.id, id));
+          await rename(temp, join(dir, id));
+          return true;
+        });
+      if (!(await finish())) {
+        await this.#drain(dir);
+        if (!(await finish())) throw new ApiError('upstream_unavailable', 'Recording quota exceeded');
+      }
     } finally {
       await rm(temp, { force: true });
     }
@@ -143,7 +152,6 @@ export class RecordingsService {
       : [];
     if (!room) return this.access.deny(ctx, 'recording.view', on);
     await this.access.require(ctx, 'recording.view', { organizationId: actor.organizationId, siteId: room.siteId }, on);
-    // Yozuv o'chirilgan (RECORDINGS_DIR yo'q): eski qatorlar ko'rsatilmaydi (standart — o'chiq).
     if (!this.config.recordings) return [];
     const since = new Date(this.now() - this.config.recordings.retentionDays * 86_400_000);
     const recent = await this.db
@@ -293,44 +301,175 @@ export class RecordingsService {
     };
   }
 
-  // Saqlash muddati o'tganlar, baytlari kelmagan e'lonlar, so'ng kvotadan oshgan eng eski segmentlar.
-  async purge(now: number): Promise<number> {
-    if (!this.config.recordings) return 0;
-    const { dir, retentionDays, quotaBytes } = this.config.recordings;
-    const expired = await this.db
-      .delete(lessonRecordings)
+  async #authorizedLesson(db: Db, deviceId: string, lessonId: string | null, start: Date, durationMs: number) {
+    const end = new Date(start.getTime() + durationMs);
+    const now = this.now();
+    if (!lessonId || end.getTime() > now || start.getTime() < now - this.#store().retentionDays * 86_400_000)
+      throw new ApiError('scope_denied');
+    const [lesson] = await db
+      .select({ lessonId: lessons.id, organizationId: lessons.organizationId, siteId: lessons.siteId })
+      .from(lessonDevices)
+      .innerJoin(lessons, eq(lessons.id, lessonDevices.lessonId))
+      .innerJoin(
+        lessonRecordingGrants,
+        and(eq(lessonRecordingGrants.lessonId, lessons.id), eq(lessonRecordingGrants.deviceId, lessonDevices.deviceId)),
+      )
       .where(
-        or(
-          lt(lessonRecordings.createdAt, new Date(now - retentionDays * 86_400_000)),
-          and(eq(lessonRecordings.status, 'pending'), lt(lessonRecordings.createdAt, new Date(now - PENDING_TTL_MS))),
+        and(
+          eq(lessons.id, lessonId),
+          eq(lessonDevices.deviceId, deviceId),
+          eq(lessons.recordingAuthorized, true),
+          lte(lessonRecordingGrants.startsAt, start),
+          gte(lessonRecordingGrants.expiresAt, end),
+          lte(lessonDevices.joinedAt, start),
+          or(isNull(lessonDevices.releasedAt), gte(lessonDevices.releasedAt, end)),
+          lte(lessons.startedAt, start),
+          gte(lessons.scheduledEndAt, end),
+          or(isNull(lessons.endedAt), gte(lessons.endedAt, end)),
         ),
       )
-      .returning({ id: lessonRecordings.id });
-    const over = await this.#evictOldest(quotaBytes);
-    const removed = [...expired.map((r) => r.id), ...over];
-    // Bitta fayl xatosi qolganlarini yetim qoldirmasin.
-    for (const id of expired.map((r) => r.id)) await rm(join(dir, id), { force: true }).catch(() => undefined);
-    return removed.length;
+      .limit(1);
+    if (!lesson) throw new ApiError('scope_denied');
+    return lesson;
   }
 
-  // `ready` jami hajm `limit`dan oshmaguncha eng eski (createdAt, id) yozuvlarni qator va fayl bilan o'chiradi.
-  async #evictOldest(limit: number): Promise<string[]> {
-    const { dir } = this.#store();
-    const ready = await this.db
-      .select({ id: lessonRecordings.id, size: lessonRecordings.size })
+  // Avval o'chirish niyati commit qilinadi. Fayl yo'qolgani tasdiqlanmaguncha qator va hajm qoladi.
+  async purge(now: number, scanArchive = true): Promise<number> {
+    if (!this.config.recordings) return 0;
+    const { dir, retentionDays, quotaBytes } = this.config.recordings;
+    await this.db.transaction(async (tx) => {
+      await lockArchive(tx);
+      await tx
+        .delete(lessonRecordingGrants)
+        .where(lt(lessonRecordingGrants.expiresAt, new Date(now - retentionDays * 86_400_000)));
+      await tx
+        .update(lessonRecordings)
+        .set({ status: 'deleting' })
+        .where(
+          or(
+            lt(lessonRecordings.startedAt, new Date(now - retentionDays * 86_400_000)),
+            and(eq(lessonRecordings.status, 'pending'), lt(lessonRecordings.createdAt, new Date(now - PENDING_TTL_MS))),
+          ),
+        );
+      await this.#queueOverQuota(tx, quotaBytes);
+    });
+    const removed = await this.#drain(dir);
+    const orphans = scanArchive ? await this.#reconcile(dir, now, retentionDays) : 0;
+    this.#log.log({ checkedAt: new Date(now).toISOString(), removed, orphans });
+    return removed + orphans;
+  }
+
+  async #queueOverQuota(tx: Db, limit: number): Promise<boolean> {
+    const usage = await tx
+      .select({ status: lessonRecordings.status, bytes: sql<number>`sum(${lessonRecordings.size})`.mapWith(Number) })
+      .from(lessonRecordings)
+      .where(inArray(lessonRecordings.status, ['ready', 'deleting']))
+      .groupBy(lessonRecordings.status);
+    if (usage.reduce((sum, r) => sum + r.bytes, 0) <= limit) return false;
+    if ((usage.find((r) => r.status === 'ready')?.bytes ?? 0) <= limit) return true;
+    // Yangisidan boshlab sig'adigan bo'laklar qoladi. ID ro'yxati bazadan chiqmaydi.
+    const ranked = tx
+      .select({
+        id: lessonRecordings.id,
+        bytes:
+          sql<number>`sum(${lessonRecordings.size}) over (order by ${lessonRecordings.createdAt} desc, ${lessonRecordings.id} desc)`.as(
+            'bytes',
+          ),
+      })
       .from(lessonRecordings)
       .where(eq(lessonRecordings.status, 'ready'))
-      .orderBy(asc(lessonRecordings.createdAt), asc(lessonRecordings.id));
-    let total = ready.reduce((sum, r) => sum + r.size, 0);
-    const over: string[] = [];
-    for (const r of ready) {
-      if (total <= limit) break;
-      over.push(r.id);
-      total -= r.size;
+      .as('ranked');
+    const over = tx.select({ id: ranked.id }).from(ranked).where(gt(ranked.bytes, limit));
+    await tx.update(lessonRecordings).set({ status: 'deleting' }).where(inArray(lessonRecordings.id, over));
+    return true;
+  }
+
+  async #drain(dir: string): Promise<number> {
+    let after: string | undefined;
+    let removed = 0;
+    for (;;) {
+      const queued: { id: string }[] = await this.db
+        .select({ id: lessonRecordings.id })
+        .from(lessonRecordings)
+        .where(and(eq(lessonRecordings.status, 'deleting'), after ? gt(lessonRecordings.id, after) : undefined))
+        .orderBy(asc(lessonRecordings.id))
+        .limit(ARCHIVE_PAGE);
+      for (const { id } of queued) {
+        const done = await this.db.transaction(async (tx) => {
+          const match = and(eq(lessonRecordings.id, id), eq(lessonRecordings.status, 'deleting'));
+          const [row] = await tx.select({ id: lessonRecordings.id }).from(lessonRecordings).where(match).for('update');
+          if (!row) return false;
+          try {
+            // Katalog ulanmagan bo'lsa ENOENT faylning o'chganini isbotlamaydi.
+            try {
+              await rm(join(dir, id));
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+              if (!(await stat(dir)).isDirectory()) throw err;
+            }
+          } catch (err) {
+            this.#log.warn({ recordingId: id, retry: true, code: (err as NodeJS.ErrnoException).code });
+            return false;
+          }
+          await tx.delete(lessonRecordings).where(match);
+          return true;
+        });
+        if (done) removed++;
+      }
+      if (queued.length < ARCHIVE_PAGE) return removed;
+      after = queued.at(-1)?.id;
     }
-    for (const id of over) await this.db.delete(lessonRecordings).where(eq(lessonRecordings.id, id));
-    for (const id of over) await rm(join(dir, id), { force: true }).catch(() => undefined);
-    return over;
+  }
+
+  // Eski versiya qatorsiz qoldirgan UUID fayllari va uzilgan yuklashning vaqtinchalik fayllari.
+  async #reconcile(dir: string, now: number, retentionDays: number): Promise<number> {
+    const files = await opendir(dir).catch((err) => {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    });
+    if (!files) return 0;
+    let removed = 0;
+    const batch: string[] = [];
+    const checkBatch = async () => {
+      const ids = batch.filter(isUuid);
+      const rows = ids.length
+        ? await this.db
+            .select({ id: lessonRecordings.id })
+            .from(lessonRecordings)
+            .where(inArray(lessonRecordings.id, ids))
+        : [];
+      const known = new Set(rows.map((r) => r.id));
+      for (const name of batch) {
+        if (known.has(name)) continue;
+        const temp = name.startsWith('.upload-');
+        try {
+          const path = join(dir, name);
+          const info = await stat(path);
+          if (!temp) this.#log.warn({ orphan: name });
+          if (now - info.mtimeMs < (temp ? PENDING_TTL_MS : retentionDays * 86_400_000)) continue;
+          await rm(path);
+          removed++;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+            this.#log.warn({ file: name, retry: true, code: (err as NodeJS.ErrnoException).code });
+        }
+      }
+      batch.length = 0;
+    };
+    for await (const file of files) {
+      if (!file.isFile() || !(isUuid(file.name) || (file.name.startsWith('.upload-') && isUuid(file.name.slice(8)))))
+        continue;
+      batch.push(file.name);
+      if (batch.length === ARCHIVE_PAGE) await checkBatch();
+    }
+    if (batch.length) await checkBatch();
+    return removed;
+  }
+
+  #captureStore() {
+    const store = this.#store();
+    if (!store.captureEnabled) throw new ApiError('capability_unavailable', 'Recording is disabled');
+    return store;
   }
 
   #store() {

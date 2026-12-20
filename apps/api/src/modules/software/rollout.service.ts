@@ -23,6 +23,7 @@ import type { RequestContext } from '../../common/request-context.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
 import {
+  campusActionReceipts,
   deviceCapabilities,
   devices,
   lessonDevices,
@@ -117,12 +118,15 @@ export class RolloutService {
 
   async preview(ctx: RequestContext, input: PreviewSoftwareActionRequest): Promise<SoftwarePreview> {
     await this.#authorize(ctx, input.scope);
-    await this.#requireDeployable(ctx, input);
-    const rows = await this.#scopeDevices(this.access.actor(ctx).organizationId, input.scope);
+    const pkg = await this.#requireDeployable(ctx, input);
+    const rows = await this.#candidates(ctx, input, pkg);
     return {
       deviceCount: rows.length,
-      noHelper: rows.filter((r) => !r.helperPublicKey).length,
-      outdated: rows.filter((r) => r.helperPublicKey && outdated(r.helperStatus, input.type)).length,
+      eligibleCount: rows.filter((r) => r.code === null).length,
+      osMismatch: rows.filter((r) => r.code === 'os_mismatch').length,
+      archMismatch: rows.filter((r) => r.code === 'arch_mismatch').length,
+      noHelper: rows.filter((r) => r.code === 'no_helper').length,
+      outdated: rows.filter((r) => r.code === 'outdated').length,
       offline: rows.filter((r) => r.helperPublicKey && !this.#online(r.helperStatusAt)).length,
     };
   }
@@ -138,28 +142,16 @@ export class RolloutService {
     const stored = await this.idempotency.replay<SoftwareAction>(ctx, route, key, input);
     if (stored) return stored;
     const pkg = await this.#requireDeployable(ctx, input);
-    const rows = await this.#scopeDevices(actor.organizationId, input.scope);
+    const rows = await this.#candidates(ctx, input, pkg);
     if (rows.length === 0) throw new ApiError('conflict', 'No devices in scope');
     requireConfirmation(rows.length, input.confirmDeviceCount);
     const at = new Date(this.now());
     // Hozir yoqiq kompyuterlar oldin: birinchi partiya haqiqiy sinov bo'lsin.
-    const mismatch = (r: (typeof rows)[number]) =>
-      osDiffers(r.os, pkg.os) ? 'os_mismatch' : archDiffers(r.architecture, pkg.arch) ? 'arch_mismatch' : null;
     const keyed = rows
-      .filter((r) => r.helperPublicKey && !outdated(r.helperStatus, input.type) && mismatch(r) === null)
+      .filter((r) => r.code === null)
       .sort((a, b) => Number(this.#online(b.helperStatusAt)) - Number(this.#online(a.helperStatusAt)));
-    // Amalni bajara olmaydiganlar darhol sababi bilan yakunlanadi.
-    const unable = [
-      ...rows.filter((r) => !r.helperPublicKey).map((d) => ({ ...d, code: 'no_helper' })),
-      // os_mismatch/arch_mismatch oldin tekshiriladi: helper `features`i yetishmasa ham (eski helper) foydalanuvchi haqiqiy sababni (OS/arxitektura mos emas) ko'radi.
-      ...rows.flatMap((r) => {
-        const code = r.helperPublicKey ? mismatch(r) : null;
-        return code ? [{ ...r, code }] : [];
-      }),
-      ...rows
-        .filter((r) => r.helperPublicKey && mismatch(r) === null && outdated(r.helperStatus, input.type))
-        .map((d) => ({ ...d, code: 'outdated' })),
-    ];
+    if (!keyed.length) throw new ApiError('conflict', 'No eligible devices in scope', 'no_eligible_devices');
+    const unable = rows.filter((r) => r.code !== null);
 
     return this.idempotency.run(ctx, route, key, input, 202, async (tx) => {
       const [action] = await tx
@@ -210,7 +202,6 @@ export class RolloutService {
         batchSize: input.batchSize,
         ...(ctx.centralActor ? { centralActor: ctx.centralActor } : {}),
       });
-      if (keyed.length === 0) await this.#setStatus(tx, action.id, 'completed', at);
       return this.view(tx, action.id);
     });
   }
@@ -346,6 +337,13 @@ export class RolloutService {
           updatedAt: at,
         })
         .where(mine);
+      if (target.status === 'cancelled' || target.status === 'expired') {
+        // Kampus yopilgan rollout sonlarini ham qayta yuboradi. Eski hisob shu versiyani tasdiqlay olmaydi.
+        await tx
+          .update(campusActionReceipts)
+          .set({ needsRefresh: true, resultVersion: sql`${campusActionReceipts.resultVersion} + 1` })
+          .where(eq(campusActionReceipts.localRef, actionId));
+      }
       await this.audit.write(
         tx,
         {
@@ -610,9 +608,13 @@ export class RolloutService {
     return authorizeScope(this.db, this.access, ctx, scope, on, 'software.deploy');
   }
 
-  async #scopeDevices(organizationId: string, scope: PowerScope) {
-    const found = await resolveScope(this.db, organizationId, scope);
-    return this.db
+  async #candidates(
+    ctx: RequestContext,
+    input: PreviewSoftwareActionRequest,
+    pkg: { os: string; arch: string | null },
+  ) {
+    const found = await resolveScope(this.db, this.access.actor(ctx).organizationId, input.scope);
+    const rows = await this.db
       .select({
         os: sql<string | null>`${deviceCapabilities.report} ->> 'os'`,
         architecture: sql<string | null>`${deviceCapabilities.report} ->> 'architecture'`,
@@ -631,6 +633,14 @@ export class RolloutService {
         ),
       )
       .orderBy(asc(devices.hostname), asc(devices.id));
+    return rows.map((r) => {
+      let code: string | null = null;
+      if (!r.helperPublicKey) code = 'no_helper';
+      else if (osDiffers(r.os, pkg.os)) code = 'os_mismatch';
+      else if (archDiffers(r.architecture, pkg.arch)) code = 'arch_mismatch';
+      else if (outdated(r.helperStatus, input.type)) code = 'outdated';
+      return { ...r, code };
+    });
   }
 
   #online(helperStatusAt: Date | null): boolean {
@@ -664,6 +674,8 @@ export class RolloutService {
         type: a.type as SoftwareAction['type'],
         status: a.status as SoftwareAction['status'],
         packageName: pkg?.name ?? '',
+        packageOs: pkg?.os ?? null,
+        packageArch: pkg?.arch ?? null,
         packageVersion: pkg?.version ?? '',
         batchSize: a.batchSize,
         createdAt: a.createdAt.toISOString(),

@@ -44,7 +44,6 @@ function heartbeat(
       leaseSeconds: over.leaseSeconds ?? 120,
     },
     thumbnails: { intervalMs: 1_000, maxWidth: 480 },
-    recording: null,
     helpRequest: null,
   };
 }

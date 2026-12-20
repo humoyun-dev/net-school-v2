@@ -14,8 +14,6 @@ export interface LessonState {
   remote: Map<string, RemoteSession>;
   // Voqeada faqat id keldi: hook GET /commands/{id} bilan to'ldiradi.
   missingCommands: string[];
-  // lesson.started: faol dars qayta o'qiladi.
-  needsLesson: boolean;
 }
 
 export function emptyLessonState(): LessonState {
@@ -27,7 +25,6 @@ export function emptyLessonState(): LessonState {
     help: new Map(),
     remote: new Map(),
     missingCommands: [],
-    needsLesson: false,
   };
 }
 
@@ -63,15 +60,15 @@ export function applyPage(prev: LessonState, page: EventsResponse): LessonState 
     if (seq <= s.lastSeq) continue;
     s.lastSeq = seq;
     const d = ev.data;
+    if (ev.type === 'lesson.started') {
+      // Yangi darsning barcha holati keyingi snapshot'dan olinadi.
+      if (s.lesson?.id !== ev.lessonId || s.lesson?.status !== 'active') return emptyLessonState();
+      continue;
+    }
+    if (s.lesson?.status !== 'active' || (ev.lessonId !== null && ev.lessonId !== s.lesson.id)) continue;
     switch (ev.type) {
-      case 'lesson.started':
-        s.needsLesson = true;
-        break;
       case 'lesson.ended':
-        if (s.lesson && (ev.lessonId === null || ev.lessonId === s.lesson.id)) {
-          s.lesson = { ...s.lesson, status: 'ended', endedAt: ev.at };
-        }
-        s.help.clear();
+        s = { ...emptyLessonState(), lastSeq: seq, lesson: { ...s.lesson, status: 'ended', endedAt: ev.at } };
         break;
       case 'command.created': {
         const commandId = str(d.commandId);

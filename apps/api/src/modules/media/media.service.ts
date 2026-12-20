@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import type { ShowAccess } from '@netschool/contracts';
+import type { ShowAccess, StartedShow } from '@netschool/contracts';
 import { companionPresence, STALE_AFTER_MS } from '@netschool/domain';
 import { and, eq, gt, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
@@ -51,7 +51,7 @@ export class MediaService {
     return Boolean(this.config.media);
   }
 
-  async start(ctx: RequestContext, lessonId: string, deviceId?: string): Promise<ShowAccess> {
+  async start(ctx: RequestContext, lessonId: string, deviceId?: string): Promise<StartedShow> {
     const lesson = await this.#owned(ctx, lessonId);
     const media = this.#media();
     if (lesson.status !== 'active') throw new ApiError('conflict', 'Lesson has ended', 'lesson_ended');
@@ -83,11 +83,13 @@ export class MediaService {
     if (!live) throw new ApiError('conflict', 'Lesson has ended', 'lesson_ended');
     const identity = this.access.actor(ctx).userId;
     // O'quvchi taqdim etsa o'qituvchi faqat ko'radi.
-    if (deviceId) return this.#access(identity, 'watch', watchGrant(showId));
-    return this.#access(identity, 'publish', publishGrant(showId, ['screen_share', 'screen_share_audio']));
+    const access = deviceId
+      ? this.#access(identity, 'watch', watchGrant(showId))
+      : this.#access(identity, 'publish', publishGrant(showId, ['screen_share', 'screen_share_audio']));
+    return { ...access, showId };
   }
 
-  async renew(ctx: RequestContext, lessonId: string): Promise<void> {
+  async renew(ctx: RequestContext, lessonId: string, showId: string): Promise<void> {
     const lesson = await this.#owned(ctx, lessonId);
     const [row] = await this.db
       .update(lessons)
@@ -96,7 +98,7 @@ export class MediaService {
         and(
           eq(lessons.id, lesson.id),
           eq(lessons.status, 'active'),
-          isNotNull(lessons.showId),
+          eq(lessons.showId, showId),
           gt(lessons.showSeenAt, new Date(this.now() - SHOW_LEASE_MS)),
         ),
       )
@@ -104,17 +106,16 @@ export class MediaService {
     if (!row) throw new ApiError('conflict', 'Nothing is being shown', 'not_showing');
   }
 
-  async stop(ctx: RequestContext, lessonId: string): Promise<void> {
+  async stop(ctx: RequestContext, lessonId: string, showId: string): Promise<void> {
     const lesson = await this.#owned(ctx, lessonId);
     await this.db.transaction(async (tx) => {
-      const [before] = await tx
-        .select({ showId: lessons.showId })
-        .from(lessons)
-        .where(eq(lessons.id, lesson.id))
-        .for('update');
-      if (!before?.showId) return;
-      await tx.update(lessons).set(NO_SHOW).where(eq(lessons.id, lesson.id));
-      await this.outbox.enqueue(tx, lesson.organizationId, 'media.close', { roomName: before.showId });
+      const [stopped] = await tx
+        .update(lessons)
+        .set(NO_SHOW)
+        .where(and(eq(lessons.id, lesson.id), eq(lessons.showId, showId)))
+        .returning({ id: lessons.id });
+      if (!stopped) return;
+      await this.outbox.enqueue(tx, lesson.organizationId, 'media.close', { roomName: showId });
       await this.#audit(tx, ctx, lesson, 'lesson.show_stop');
     });
     this.outbox.kick();

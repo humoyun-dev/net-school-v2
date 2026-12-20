@@ -125,14 +125,15 @@ describe('lesson state', () => {
   });
 
   test('lesson ended and started events update the lesson', () => {
-    let s = applyPage(emptyLessonState(), snapshotPage('1'));
+    let s = applyPage(emptyLessonState(), snapshotPage('1', { commands: [command(20, '1', [[id(10), 'succeeded']])] }));
     s = applyPage(s, { cursor: '2', resync: false, events: [ev(2, 'lesson.ended', { reason: 'teacher' })] });
     expect(s.lesson?.status).toBe('ended');
+    expect(latestResultFor(s, id(10))).toBeNull();
     s = applyPage(s, {
       cursor: '3',
       resync: false,
       events: [ev(3, 'lesson.started', { teacherUserId: id(4), deviceIds: [] })],
     });
-    expect(s.needsLesson).toBe(true);
+    expect(s).toEqual(emptyLessonState());
   });
 });

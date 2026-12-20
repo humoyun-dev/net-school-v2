@@ -330,6 +330,7 @@ describe('campus actions', () => {
       [sw(14, 'rejected', 'package_exists'), 'bu fayl kampus katalogida allaqachon bor; amalni qayta yuboring'],
       [sw(15, 'rejected', 'confirmation_required'), 'kampusdagi kompyuterlar soni tasdiqlangan sondan farq qiladi'],
       [sw(16, 'rejected', 'capability_unavailable'), "kampus hub'ida dastur katalogi sozlanmagan (PACKAGES_DIR)"],
+      [sw(20, 'rejected', 'no_eligible_devices'), 'Tanlangan qurilmalarning hech biri bu paketga mos kelmaydi.'],
       [sw(17, 'failed', 'conflict'), "kampusda bu ko'lamda kompyuter yo'q"],
       [
         action(19, { status: 'failed', result: { code: 'capability_unavailable', summary: {} } }),

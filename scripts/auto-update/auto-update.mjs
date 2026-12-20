@@ -7,19 +7,27 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
+  closeSync,
+  copyFileSync,
   existsSync,
+  fstatSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { backupsToPrune, ciJobs, ciVerdict, decide, needsPcRelease, releaseArtifacts } from './lib.mjs';
+import { backupsToPrune, ciJobs, ciVerdict, decide, needsPcRelease, releaseArtifacts, replacesUpdate } from './lib.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const composeDir = join(root, 'infra', 'compose');
@@ -55,8 +63,22 @@ const sql = (query) =>
 function readState() {
   return existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
 }
+
+// Nom almashtirish ham diskka yetib borsin: keyingi qadam Git HEAD'ni o'zgartirishi mumkin.
+function publishFile(tmp, dest) {
+  renameSync(tmp, dest);
+  const dir = openSync(dirname(dest), 'r');
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+}
+
 function writeState(s) {
-  writeFileSync(statePath, `${JSON.stringify(s, null, 2)}\n`);
+  const tmp = `${statePath}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600, flush: true });
+  publishFile(tmp, statePath);
 }
 
 function envValue(name) {
@@ -84,10 +106,20 @@ function healthy() {
   const deadline = Date.now() + HEALTH_TIMEOUT_MS;
   while (Date.now() < deadline) {
     try {
-      if (
-        run('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-m', '5', ...args, `${origin}/healthz`]) === '200'
-      )
-        return true;
+      const reply = run('curl', [
+        '-fsS',
+        '-w',
+        '\n%{http_code} %{content_type}',
+        '-m',
+        '5',
+        ...args,
+        `${origin}/api/v1/healthz`,
+      ]);
+      const split = reply.lastIndexOf('\n');
+      if (/^200 application\/json(?:;|$)/i.test(reply.slice(split + 1))) {
+        const body = JSON.parse(reply.slice(0, split));
+        if (body.status === 'ok' && body.db === 'ok') return true;
+      }
     } catch {}
     execFileSync('sleep', ['5']);
   }
@@ -98,10 +130,26 @@ function backup(sha) {
   const dir = join(composeDir, 'secrets');
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
   const file = join(dir, `backup-netschool-auto-${stamp}-${sha.slice(0, 7)}.sql`);
-  writeFileSync(file, compose(['exec', '-T', 'postgres', 'pg_dump', '-U', 'postgres', '-d', 'netschool']), {
-    mode: 0o600,
-  });
-  if (!readFileSync(file, 'utf8').includes('PostgreSQL database dump complete')) throw new Error("zaxira to'liq emas");
+  const tmp = `${file}.part`;
+  try {
+    const fd = openSync(tmp, 'w+', 0o600);
+    try {
+      execFileSync('docker', ['compose', 'exec', '-T', 'postgres', 'pg_dump', '-U', 'postgres', '-d', 'netschool'], {
+        cwd: composeDir,
+        stdio: ['ignore', fd, 'pipe'],
+      });
+      const tail = Buffer.alloc(Math.min(4096, fstatSync(fd).size));
+      const n = readSync(fd, tail, 0, tail.length, fstatSync(fd).size - tail.length);
+      if (!tail.toString('utf8', 0, n).includes('-- PostgreSQL database dump complete'))
+        throw new Error("zaxira to'liq emas");
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    publishFile(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   for (const old of backupsToPrune(readdirSync(dir), KEEP_BACKUPS)) rmSync(join(dir, old));
   return file;
 }
@@ -117,24 +165,28 @@ function safeRebuild() {
   return healthy();
 }
 
-function deploy(prev, sha, state) {
-  const file = backup(sha);
-  log(`deploy ${prev.slice(0, 7)} -> ${sha.slice(0, 7)} (zaxira ${file.split('/').pop()})`);
-  run('git', ['merge', '--ff-only', '-q', 'origin/main']);
-  if (safeRebuild()) {
-    log(`hub ${sha.slice(0, 7)} sog'lom`);
-    return true;
+function finishDeploy(state) {
+  const { prev, sha, base } = state.pendingDeploy;
+  if (!state.pendingDeploy.rollback) {
+    run('git', ['merge', '--ff-only', '-q', sha]);
+    if (safeRebuild()) {
+      state.deployed = sha;
+      const changed = run('git', ['diff', '--name-only', `${base}..${sha}`]).split('\n');
+      if (needsPcRelease(changed)) state.release = { base, sha, attempts: 0 };
+      delete state.pendingDeploy;
+      writeState(state);
+      log(`hub ${sha.slice(0, 7)} sog'lom`);
+      return;
+    }
+    state.pendingDeploy.rollback = true;
+    writeState(state);
   }
-  // Yiqildi: oldingi commit'ga qaytamiz. Migratsiyalar faqat oldinga: qo'shimcha ustunlar eski kodga xalaqit bermaydi.
-  log(`hub ${sha.slice(0, 7)} sog'lom emas: ${prev.slice(0, 7)} ga qaytilmoqda`);
-  run('git', ['reset', '--hard', '-q', prev]);
-  log(
-    safeRebuild()
-      ? `hub ${prev.slice(0, 7)} ga qaytdi`
-      : `DIQQAT: ${prev.slice(0, 7)} ham sog'lom emas, qo'lda tekshiring`,
-  );
+  // Qaytish ham uzilishi mumkin: eski konteyner sog'lom bo'lguncha bosqich saqlanadi.
+  run('git', ['reset', '--keep', prev]);
+  if (!safeRebuild()) throw new Error('oldingi hub tiklanmadi');
   state.failedSha = sha;
-  return false;
+  delete state.pendingDeploy;
+  writeState(state);
 }
 
 // Hub API (admin). Parol vaqtinchalik 0600 faylda, buyruq qatorida ham, log'da ham ko'rinmaydi.
@@ -201,15 +253,19 @@ function publishToHub({ nsu, version }) {
         `@${nsu}`,
       ]),
     );
-    // Yangi versiya eskisini almashtiradi: kutilayotgan eski NetSchool yangilanishlari bekor qilinadi.
-    for (const a of JSON.parse(api('GET', '/api/v1/software/actions')).actions)
-      if (a.type === 'update' && a.packageName === 'NetSchool' && ['running', 'paused'].includes(a.status))
-        json('POST', `/api/v1/software/actions/${a.id}/cancel`, {});
+    const old = JSON.parse(api('GET', '/api/v1/software/actions')).actions.filter(
+      (a) => a.type === 'update' && a.packageName === 'NetSchool' && ['running', 'paused'].includes(a.status),
+    );
     const req = { type: 'update', packageId: pkg.id, scope: { kind: 'organization' }, batchSize: 50 };
-    const { deviceCount } = json('POST', '/api/v1/software/actions/preview', req);
-    if (deviceCount === 0) return `paket ${version} yuklandi, kompyuter yo'q`;
-    json('POST', '/api/v1/software/actions', { ...req, confirmDeviceCount: deviceCount });
-    return `paket ${version} yuklandi, ${deviceCount} ta kompyuterga yangilanish navbatda`;
+    const { deviceCount, eligibleCount } = json('POST', '/api/v1/software/actions/preview', req);
+    if ((eligibleCount ?? deviceCount) === 0) return `paket ${version} yuklandi, mos kompyuter yo'q`;
+    const created = json('POST', '/api/v1/software/actions', { ...req, confirmDeviceCount: deviceCount });
+    const detail = (id) => JSON.parse(api('GET', `/api/v1/software/actions/${id}`));
+    const current = detail(created.id);
+    for (const a of old) {
+      if (replacesUpdate(current, detail(a.id))) json('POST', `/api/v1/software/actions/${a.id}/cancel`, {});
+    }
+    return `paket ${version} yuklandi, ${eligibleCount ?? deviceCount} ta kompyuterga yangilanish navbatda`;
   });
 }
 
@@ -217,50 +273,93 @@ function release(state) {
   const r = state.release;
   r.attempts = (r.attempts ?? 0) + 1;
   writeState(state);
-  run('pnpm', ['install', '--frozen-lockfile']);
-  const out = run('pnpm', ['release']);
-  const art = releaseArtifacts(out);
-  if (!art) throw new Error('reliz chiqishidan paket topilmadi');
-  log(publishToHub(art));
+  const checkout = mkdtempSync(join(tmpdir(), 'ns-release-'));
+  run('git', ['worktree', 'add', '--detach', checkout, r.sha]);
   try {
-    const notes = run('git', ['log', '--oneline', '--no-merges', `${r.base}..${r.sha}`]).slice(0, 20_000);
-    run('gh', [
-      'release',
-      'create',
-      `netschool-${art.version}`,
-      art.nsu,
-      art.zip,
-      '--target',
-      r.sha,
-      '--title',
-      `NetSchool ${art.version}`,
-      '--notes',
-      `Avtomatik reliz (ADR 0032).\n\n${notes}`,
-    ]);
-    log(`GitHub Release netschool-${art.version}`);
-  } catch (err) {
-    log(`GitHub Release chiqmadi (hub va kompyuterlar yangilandi): ${err.message.split('\n')[0]}`);
+    run('pnpm', ['install', '--frozen-lockfile'], { cwd: checkout });
+    const out = run('pnpm', ['release'], { cwd: checkout });
+    const art = releaseArtifacts(out);
+    if (!art) throw new Error('reliz chiqishidan paket topilmadi');
+    // Qo'lda o'rnatish uchun avvalgi chiqish papkasida ham tayyor nusxa qolsin.
+    const outDir = join(root, 'apps', 'companion', 'out');
+    mkdirSync(outDir, { recursive: true });
+    for (const file of [art.nsu, art.zip]) {
+      const dest = join(outDir, basename(file));
+      const tmp = `${dest}.${randomUUID()}.tmp`;
+      try {
+        copyFileSync(file, tmp);
+        renameSync(tmp, dest);
+      } finally {
+        rmSync(tmp, { force: true });
+      }
+    }
+    log(publishToHub(art));
+    try {
+      const notes = run('git', ['log', '--oneline', '--no-merges', `${r.base}..${r.sha}`]).slice(0, 20_000);
+      run('gh', [
+        'release',
+        'create',
+        `netschool-${art.version}`,
+        art.nsu,
+        art.zip,
+        '--target',
+        r.sha,
+        '--title',
+        `NetSchool ${art.version}`,
+        '--notes',
+        `Avtomatik reliz (ADR 0032).\n\n${notes}`,
+      ]);
+      log(`GitHub Release netschool-${art.version}`);
+    } catch (err) {
+      log(`GitHub Release chiqmadi (hub va kompyuterlar yangilandi): ${err.message.split('\n')[0]}`);
+    }
+  } finally {
+    run('git', ['worktree', 'remove', '--force', checkout]);
   }
   delete state.release;
 }
 
 function lock() {
+  // Eski skript birinchi yangilash paytida hali ishlayotgan bo'lishi mumkin.
+  if (existsSync(lockDir) && Date.now() - statSync(lockDir).mtimeMs < LOCK_STALE_MS) return null;
+  const db = new DatabaseSync(join(stateDir, 'lock.sqlite'));
   try {
-    mkdirSync(lockDir);
-    return true;
-  } catch {
-    if (Date.now() - statSync(lockDir).mtimeMs < LOCK_STALE_MS) return false;
-    log('eskirgan qulf olib tashlandi');
-    rmSync(lockDir, { recursive: true, force: true });
-    mkdirSync(lockDir);
-    return true;
+    db.exec('BEGIN IMMEDIATE');
+    return db;
+  } catch (err) {
+    db.close();
+    if (err.errcode === 5) return null; // SQLITE_BUSY: boshqa sikl ishlayapti.
+    throw err;
   }
 }
 
 function cycle() {
   const state = readState();
-  run('git', ['fetch', '--no-tags', '-q', 'origin', 'main']);
   const head = run('git', ['rev-parse', 'HEAD']);
+  if (state.pendingDeploy) {
+    const { prev, sha } = state.pendingDeploy;
+    if (
+      ![prev, sha].includes(head) ||
+      run('git', ['branch', '--show-current']) !== 'main' ||
+      run('git', ['status', '--porcelain', '--untracked-files=no'])
+    )
+      return;
+    if (dryRun) {
+      console.log(`chala deploy: ${sha}`);
+      return;
+    }
+    const pg = compose(['ps', '--status', 'running', '-q', 'postgres']);
+    if (pg) {
+      try {
+        if (Number(sql("select count(*) from lessons where status = 'active'")) > 0) return;
+      } catch {
+        log('chala deploy: baza javob bermadi, konteynerlar tiklanadi');
+      }
+    }
+    finishDeploy(state);
+    return;
+  }
+  run('git', ['fetch', '--no-tags', '-q', 'origin', 'main']);
   const remote = run('git', ['rev-parse', 'origin/main']);
   let verdict = { action: 'idle', reason: 'up_to_date' };
   if (head !== remote) {
@@ -299,15 +398,11 @@ function cycle() {
   }
 
   if (verdict.action === 'deploy') {
-    const base = state.release?.base ?? head;
-    if (deploy(head, remote, state)) {
-      state.deployed = remote;
-      const changed = run('git', ['diff', '--name-only', `${base}..${remote}`])
-        .split('\n')
-        .filter(Boolean);
-      if (needsPcRelease(changed)) state.release = { base, sha: remote, attempts: 0 };
-    }
+    const file = backup(remote);
+    log(`deploy ${head.slice(0, 7)} -> ${remote.slice(0, 7)} (zaxira ${file.split('/').pop()})`);
+    state.pendingDeploy = { prev: head, sha: remote, base: state.release?.base ?? head };
     writeState(state);
+    finishDeploy(state);
   }
 
   const r = state.release;
@@ -323,13 +418,14 @@ function cycle() {
 }
 
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-if (lock()) {
+const guard = lock();
+if (guard) {
   try {
     cycle();
   } catch (err) {
     log(`xato: ${err.message.split('\n')[0]}`);
     process.exitCode = 1;
   } finally {
-    rmSync(lockDir, { recursive: true, force: true });
+    guard.close();
   }
 }

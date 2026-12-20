@@ -15,8 +15,8 @@ import type { RequestContext } from '../../common/request-context.ts';
 import { DB, type Db } from '../../db/client.ts';
 import { powerActions, powerSchedules, sites } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
-import { PowerService, requireConfirmation } from './power.service.ts';
-import { authorizeScope, canManage, resolveScope, scopeSummary } from './power-scope.ts';
+import { PowerService } from './power.service.ts';
+import { authorizeScope, canManage, scopeSummary } from './power-scope.ts';
 
 type ScheduleRow = typeof powerSchedules.$inferSelect;
 const DUE_PER_TICK = 20;
@@ -54,10 +54,9 @@ export class PowerSchedulesService {
     const stored = await this.idempotency.replay<PowerSchedule>(ctx, scope, key, input);
     if (stored) return stored;
     // Bo'sh ko'lam ruxsat (yangi bino keyin to'ladi); ko'p qurilmada tasdiq.
-    const found = await resolveScope(this.db, actor.organizationId, input.scope);
-    requireConfirmation(found.length, input.confirmDeviceCount);
     const now = this.now();
     return this.idempotency.run(ctx, scope, key, input, 201, async (tx) => {
+      const found = await this.power.confirmedDevices(tx, ctx, input);
       const [row] = await tx
         .insert(powerSchedules)
         .values({

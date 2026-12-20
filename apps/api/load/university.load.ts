@@ -99,9 +99,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('university scale (synthetic)', 
     const [detailMs] = await timed(() => call('GET', `/software/actions/${created.json.id}`));
 
     const power = { type: 'reboot', scope: { kind: 'organization' } };
-    const [powerPreviewMs] = await timed(() => call('POST', '/power-actions/preview', power));
+    const [powerPreviewMs, powerPreview] = await timed(() => call('POST', '/power-actions/preview', power));
     const [powerCreateMs, powered] = await timed(() =>
-      call('POST', '/power-actions', { ...power, confirmDeviceCount: COMPUTERS }, idem()),
+      call(
+        'POST',
+        '/power-actions',
+        { ...power, confirmDeviceCount: COMPUTERS, previewToken: powerPreview.json.previewToken },
+        idem(),
+      ),
     );
     expect(powered.status).toBeLessThan(300);
 

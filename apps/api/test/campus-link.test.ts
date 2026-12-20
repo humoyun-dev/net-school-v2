@@ -5,11 +5,12 @@ import { join as joinPath } from 'node:path';
 import { campusSnapshotSchema } from '@netschool/contracts';
 import { makeCert } from '@netschool/test-support';
 import { eq, inArray, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { run } from '../src/cli/run.ts';
 import type { CliEnv } from '../src/cli/types.ts';
 import { loadCampusConfig } from '../src/config/config.ts';
 import { auditEvents, campusAuditEvents, centralLink, devices, rooms, sites } from '../src/db/schema.ts';
+import { CampusLinkService } from '../src/modules/campus/campus-link.service.ts';
 import { CampusSyncWorker } from '../src/modules/campus/campus-sync.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { deviceRequest, helperRequest, makeDeviceKey, seedDevice } from './support/device.ts';
@@ -248,15 +249,63 @@ describe('campus link', () => {
     expect((await link())?.auditCursorId).toBe(cursor?.auditCursorId);
   });
 
-  test('audit newer than 5 s is left for the next tick', async () => {
+  test('a late older row and a lost acknowledgement both converge behind the legacy cursor', async () => {
     await joinCampus();
-    // tick soatni 1 s suradi: yozuv yuborish paytida 4 s eski.
-    const [fresh] = await seedAudit(1, now - 3000);
+    const first = await seedAudit(1, now - 60_000);
     expect(await tick()).toBe('ok');
-    expect(await centralAudit()).not.toContain(fresh);
-    now += 5000;
+    const late = await seedAudit(1, now - 80_000);
+    const synced = vi
+      .spyOn(campus.get<CampusLinkService>(CampusLinkService), 'synced')
+      .mockRejectedValueOnce(new Error('lost acknowledgement'));
+    try {
+      expect(await tick()).toBe('failed');
+      expect(await tick()).toBe('ok');
+      const ids = (await centralAudit()).filter((id) => [...first, ...late].includes(id));
+      expect(ids.sort()).toEqual([...first, ...late].sort());
+    } finally {
+      synced.mockRestore();
+    }
+  });
+
+  test.skipIf(!process.env.TEST_DATABASE_URL)(
+    'a transaction commits its older audit row after another batch was acknowledged',
+    async () => {
+      await joinCampus();
+      const early = randomUUID();
+      const later = randomUUID();
+      const entry = { organizationId: campusOrg, action: 'power.request', result: 'succeeded', correlationId: early };
+      await campus.db.db.transaction(async (tx) => {
+        await tx.insert(auditEvents).values({ ...entry, id: early });
+        await campus.db.db.insert(auditEvents).values({ ...entry, id: later });
+        expect(await tick()).toBe('ok');
+        const delivered = await centralAudit();
+        expect(delivered).toContain(later);
+        expect(delivered).not.toContain(early);
+      });
+      expect(await tick()).toBe('ok');
+      const ids = await centralAudit();
+      expect(ids).toHaveLength(3);
+      expect(ids).toContain(early);
+      expect(new Set(ids).size).toBe(3);
+    },
+  );
+
+  test('pairing again delivers the full audit history under the new hub ID', async () => {
+    const first = await joinCampus();
+    const [event] = await seedAudit(1, now - 60_000);
     expect(await tick()).toBe('ok');
-    expect(await centralAudit()).toContain(fresh);
+    expect(
+      (await central.request('POST', `/api/v1/campus-hubs/${first}/revoke`, { cookie: centralAdmin })).status,
+    ).toBe(200);
+    await campus.db.db.delete(centralLink);
+    rmSync(keyFile);
+    const second = await joinCampus();
+    expect(await tick()).toBe('ok');
+    const hubs = await central.db.db
+      .select({ hubId: campusAuditEvents.hubId })
+      .from(campusAuditEvents)
+      .where(eq(campusAuditEvents.id, event as string));
+    expect(hubs.map((r) => r.hubId).sort()).toEqual([first, second].sort());
   });
 
   test('more than 500 audit rows drain over several ticks without duplicates', async () => {
@@ -272,6 +321,28 @@ describe('campus link', () => {
     }
     expect(counts).toEqual([500, 1000, 1204, 1204]);
     expect(new Set(await centralAudit())).toEqual(new Set(ids));
+  });
+
+  test('a full page of incompatible legacy rows stays pending without blocking newer audit', async () => {
+    await joinCampus();
+    // PostgreSQL bu UUID'ni saqlaydi, ammo simli shartnomada uning varianti yaroqsiz.
+    await campus.db.db.insert(auditEvents).values(
+      Array.from({ length: 500 }, () => ({
+        organizationId: campusOrg,
+        actorUserId: '11111111-1111-4111-1111-111111111111',
+        action: 'auth.login',
+        result: 'succeeded',
+        correlationId: 'eski',
+        at: new Date(now - 80_000),
+      })),
+    );
+    const [good] = await seedAudit(1, now - 60_000);
+    expect(await tick()).toBe('ok');
+    expect(await centralAudit()).toContain(good);
+    expect((await link())?.lastError).toContain('500 invalid audit rows pending');
+    expect(
+      await campus.db.db.select({ id: auditEvents.id }).from(auditEvents).where(eq(auditEvents.campusPending, true)),
+    ).toHaveLength(500);
   });
 
   test('an audit row with a 300-character target id is truncated and does not block the cursor', async () => {

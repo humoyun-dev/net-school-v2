@@ -86,6 +86,35 @@ describe('recordings page', () => {
     expect(screen.getByRole('button', { name: 'Keyingisi' })).toBeTruthy();
   });
 
+  test('switching to an empty room clears the previous recording list', async () => {
+    const emptyRoom = id(22);
+    renderPage(
+      <RecordingsPage />,
+      siteAdmin,
+      {
+        get(path) {
+          if (path.endsWith('/rooms'))
+            return {
+              rooms: [
+                { id: ROOM, siteId: SITE, name: '101' },
+                { id: emptyRoom, siteId: SITE, name: '102' },
+              ],
+            };
+          if (path.endsWith('/devices')) return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101' }] };
+          if (path.includes('/recordings?'))
+            return { deviceId: id(50), hostname: 'PC-101', segments: [seg(1, T0, 60000)] };
+          return fake.get(path);
+        },
+      },
+      '/?view=computers&day=invalid',
+    );
+    expect(await screen.findByRole('button', { name: 'Ijro etish' })).toBeTruthy();
+    expect((screen.getByLabelText('Sana') as HTMLInputElement).value).toBe(new Date().toLocaleDateString('sv'));
+    fireEvent.change(screen.getByLabelText('Xona'), { target: { value: emptyRoom } });
+    expect(await screen.findByText("Bu xonada kompyuter yo'q")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ijro etish' })).toBeNull();
+  });
+
   test('it_support is denied', async () => {
     const { gets } = renderPage(<RecordingsPage />, siteIt, fake);
     expect(await screen.findByText(/ruxsat|Ruxsat/)).toBeTruthy();

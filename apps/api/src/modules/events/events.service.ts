@@ -10,6 +10,7 @@ import { CommandsService } from '../commands/commands.service.ts';
 import { HelpRequestsService } from '../help-requests/help-requests.service.ts';
 import { LessonsService } from '../lessons/lessons.service.ts';
 import { RemoteSessionsService } from '../remote-sessions/remote-sessions.service.ts';
+import { EventLog } from './event-log.ts';
 import { type Notifier, ROOM_NOTIFIER } from './notifier.ts';
 
 const PAGE = 500;
@@ -27,6 +28,7 @@ export class EventsService {
     @Inject(CommandsService) private readonly commands: CommandsService,
     @Inject(RemoteSessionsService) private readonly remoteSessions: RemoteSessionsService,
     @Inject(HelpRequestsService) private readonly help: HelpRequestsService,
+    @Inject(EventLog) private readonly eventLog: EventLog,
     @Inject(ROOM_NOTIFIER) private readonly notifier: Notifier,
   ) {}
 
@@ -51,13 +53,18 @@ export class EventsService {
       { organizationId: room.organizationId, siteId: room.siteId, roomId: room.id },
       { targetType: 'room', targetId: room.id },
     );
-    if (after === undefined || (await this.#purgedPast(after))) return this.#snapshot(room.id);
+    if (after === undefined) return this.#snapshot(room.id);
 
-    let page = await this.#page(room.id, after);
-    if (page.length === 0 && waitSeconds > 0) {
-      await this.notifier.wait(room.id, waitSeconds * 1000, signal);
-      page = await this.#page(room.id, after);
-    }
+    const result = await this.#since(room.id, after);
+    if (result.resync || result.events.length > 0 || waitSeconds === 0) return result;
+    await this.notifier.wait(room.id, waitSeconds * 1000, signal);
+    return this.#since(room.id, after);
+  }
+
+  async #since(roomId: string, after: number): Promise<EventsResponse> {
+    const page = await this.#page(roomId, after);
+    // Kutish yoki sahifani o'qish paytida ham eski voqealar tozalanishi mumkin.
+    if (await this.#purgedPast(after)) return this.#snapshot(roomId);
     const last = page.at(-1);
     return { cursor: String(last ? last.seq : after), resync: false, events: page.map(toEvent) };
   }
@@ -80,11 +87,12 @@ export class EventsService {
 
   // Cursor snapshot'dan oldin olinadi: oraliqdagi voqea takrorlanishi mumkin, lekin yo'qolmaydi.
   async #snapshot(roomId: string): Promise<EventsResponse> {
-    const [top] = await this.db
-      .select({ max: max(events.seq) })
-      .from(events)
-      .where(eq(events.roomId, roomId));
-    const cursor = String(top?.max ?? 0);
+    const cursor = await this.db.transaction(async (tx) => {
+      // Boshqa xonada kattaroq seq oldin commit bo'lishi mumkin: avval shu xona yozuvchilarini kutamiz.
+      await this.eventLog.lockRooms(tx, [roomId]);
+      const [top] = await tx.select({ max: max(events.seq) }).from(events);
+      return String(top?.max ?? 0);
+    });
     const [lesson] = await this.db
       .select()
       .from(lessons)

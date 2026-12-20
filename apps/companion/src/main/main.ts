@@ -173,6 +173,7 @@ async function main(): Promise<void> {
       files,
       ui: {
         showMessage: (t) => windows.showMessage(t),
+        showDiskFull: () => windows.showMessage(text.fileDiskFull),
         showFile: (name) => windows.showMessage(text.fileReceived.replace('{name}', name)),
       },
     });
@@ -271,11 +272,21 @@ async function main(): Promise<void> {
     });
     ipcMain.handle('files:submit', async (event) => {
       if (!trusted(event.senderFrame?.url)) throw new Error('forbidden');
+      const lessonId = agent.lessonId;
+      if (!lessonId) return false;
       const picked = await dialog.showOpenDialog({ properties: ['openFile'] });
       const path = picked.canceled ? undefined : picked.filePaths[0];
       if (!path) return false;
-      await files.submit(path);
-      return true;
+      return files.submit(lessonId, path, async () => {
+        const { response } = await dialog.showMessageBox({
+          message: text.filePending,
+          buttons: [text.fileRetry, text.fileDiscard, text.fileKeep],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (response === 0) return 'retry';
+        return response === 1 ? 'discard' : 'keep';
+      });
     });
 
     // Oldingi ishga tushishdan qolgan siyosat qaytariladi; lock bo'lsa overlay tiklanishi uni qayta qo'llaydi.

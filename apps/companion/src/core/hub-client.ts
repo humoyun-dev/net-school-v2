@@ -132,7 +132,7 @@ export class HubClient {
       const limit = new Transform({
         transform(chunk: Buffer, _encoding, done) {
           size += chunk.length;
-          if (size > maxBytes) done(new HubError('network', 'file is larger than declared'));
+          if (size > maxBytes) done(new Error('file is larger than declared'));
           else done(null, chunk);
         },
       });
@@ -163,19 +163,28 @@ export class HubClient {
       res = await this.#open(method, path, body, signal);
     }
     const status = res.statusCode ?? 0;
-    if (status < 200 || status >= 300) {
-      // Xato konverti kichik: sababni (reason) o'qish uchun tana cheklangan hajmda yig'iladi.
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of res as AsyncIterable<Buffer>) {
-        size += chunk.length;
-        if (size > MAX_ERROR_BODY_BYTES) break;
-        chunks.push(chunk);
+    try {
+      if (status < 200 || status >= 300) {
+        // Xato konverti kichik: sababni (reason) o'qish uchun tana cheklangan hajmda yig'iladi.
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of res as AsyncIterable<Buffer>) {
+          size += chunk.length;
+          if (size > MAX_ERROR_BODY_BYTES) break;
+          chunks.push(chunk);
+        }
+        res.destroy();
+        throw httpError(status, Buffer.concat(chunks));
       }
-      res.destroy();
-      throw httpError(status, Buffer.concat(chunks));
+      await consume(res);
+    } catch (err) {
+      // Javob sarlavhalaridan keyingi uzilish ham vaqtinchalik; disk va hajm xatolari asl holicha qoladi.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code && ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'ERR_STREAM_PREMATURE_CLOSE', 'EPIPE'].includes(code)) {
+        throw toHubError(err);
+      }
+      throw err;
     }
-    await consume(res);
   }
 
   #open(

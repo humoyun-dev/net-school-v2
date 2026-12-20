@@ -30,7 +30,7 @@ IT admin markazdan kompyuterlarni o'chiradi, qayta yuklaydi, uxlatadi va (WoL qo
   - `POST /api/v1/power-actions/{id}/cancel`;
   - `POST|GET /api/v1/power-schedules`, `PATCH|DELETE /api/v1/power-schedules/{id}`.
   - Ko'lam: `organization | sites | rooms | devices`. Noma'lum yoki begona id — audited 403. Ro'yxat faqat ko'lamning hamma site'iga ruxsatli amallarni ko'rsatadi.
-- **Tasdiq.** Aniqlangan qurilmalar soni > 1 bo'lsa, `confirmDeviceCount` aynan shu songa teng bo'lishi shart. Aks holda 409 `confirmation_required` (yangi error kodi). 0 qurilmali amal — 409 `conflict`. Jadvalda bo'sh ko'lam ruxsat.
+- **Tasdiq.** Preview amal turi, ko'lam va belgilangan vaqtni (`runAt`) yoki haftalik qoidani (`rule`) qabul qilib, bir martalik `previewToken` qaytaradi. Panel forma tahrirlanganda eski tasdiqni bekor qiladi. Yaratishda server tokenni foydalanuvchi, to'liq so'rov va joriy qurilmalar tarkibi bilan solishtiradi. Token 10 daqiqa amal qiladi va yaratish tranzaksiyasida sarflanadi. Bir xil `Idempotency-Key` bilan takroriy so'rov saqlangan javobni oladi. Bir nechta qurilmada ham token, ham aniq `confirmDeviceCount` shart; bitta qurilmaga bevosita so'rovda ikkalasini ham tashlab ketish mumkin. Aks holda 409 `confirmation_required` (yangi error kodi). 0 qurilmali amal — 409 `conflict`. Jadvalda bo'sh ko'lam ruxsat.
 - **Targetlar** amal boshlanganda joriy ko'lamdan yaratiladi:
   - retired qurilma chiqariladi;
   - mesh binding'siz qurilma `failed: unbound`.
@@ -59,7 +59,7 @@ IT admin markazdan kompyuterlarni o'chiradi, qayta yuklaydi, uxlatadi va (WoL qo
 - **Izolyatsiya va hajm:**
   - Har jadval va har boshlanayotgan amal o'z tranzaksiyasida ishlaydi, bittasining xatosi boshqalarini to'smaydi.
   - Targetlar 1000 tadan bo'lib insert qilinadi (PostgreSQL parametr limiti, minglab qurilmali universitet).
-  - To'lqin `(site, device)` tartibida olinadi. Har site snapshot'i tick ichida bir marta olinadi (claim va kuzatuv umumiy). Site qatorlari tick boshida yuklanadi.
+  - To'lqin avval tekshirilmagan targetlarni, keyin eng eski `retry_at` egalarini oladi. Teng vaqtda tartib — `(site, device)`. Har site snapshot'i tick ichida bir marta olinadi (claim va kuzatuv umumiy). Site qatorlari tick boshida yuklanadi.
   - Rad etilgan wake faqat o'z amalining targetini o'zgartiradi.
 - **Ro'yxat** ruxsat bo'yicha SQL'da filtrlanadi:
   - org admin hammasini ko'radi;
@@ -86,7 +86,6 @@ IT admin markazdan kompyuterlarni o'chiradi, qayta yuklaydi, uxlatadi va (WoL qo
 - **Yakuniy review'dan keyin qoldirilgan mayda ishlar:**
   - node snapshot'da yo'q bo'lsa sabab `device_offline` (`node_missing` emas);
   - yakunlangan amalni bekor qilish 200 qaytaradi va audit yozadi; bekor qilingan running amal oxiri `completed`;
-  - tasdiqlangan son tranzaksiyadan tashqarida tekshiriladi;
   - MeshCentral holati har replikada alohida;
   - `running` amalda `next_wave_at` va target/amal `organization_id` mosligi uchun DB check yo'q;
   - fall-back (takrorlanadigan soat) vaqti uchun test yo'q.
@@ -110,5 +109,6 @@ P0c Windows sinovida yumshoq o'chirishni (`poweraction`, `forced=0`) ochiq dastu
 
 - MeshCentral `poweraction` `forced` ni agentga uzatmaydi, shuning uchun majburiy buyruq `runcommands` orqali (SYSTEM): Windows `shutdown /s|/r /f /t 0`, Linux/macOS `shutdown -h|-r now`. Buyruq qat'iy, foydalanuvchi matni yo'q; OS MeshCentral `osDescription` dan aniqlanadi, noma'lum bo'lsa majburiy bosqich yo'q.
 - Ko'pi bilan bir marta: `power_action_targets.forced_at` commit qilinadi, keyin yuboriladi; javob kelmasa qayta yuborilmaydi. Audit: `power.forced` (qurilma, platforma).
+- Dars oxiridagi qayta yuklashda yangi dars ochilishi eski amalning `pending` va `sent` targetlarini bekor qiladi. Yumshoq va majburiy buyruqni jo'natish oldidan worker targetni qulflab, xona va qurilmadagi faol darsni tekshiradi. Qulf adapter chaqiruvi tugaguncha saqlanadi.
 - Natijada `forcedAt` ko'rinadi (panelda "Majburan"): saqlanmagan ish yo'qolgan bo'lishi mumkin. Uxlatish va yoqish majburiy bosqichsiz.
 

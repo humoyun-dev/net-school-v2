@@ -191,7 +191,11 @@ func waitConfirmed(path string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "yangi helper hub bilan bog'lanishi kutilmoqda")
 	for deadline := time.Now().Add(confirmTimeout); time.Now().Before(deadline); time.Sleep(time.Second) {
-		if update.Confirmed(path, own) {
+		accepted, err := update.AcceptAlive(path, own)
+		if err != nil {
+			fmt.Fprintf(out, "tasdiq yozishda xato: %v\n", err)
+		}
+		if accepted {
 			return nil
 		}
 	}

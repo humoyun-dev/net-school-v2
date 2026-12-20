@@ -57,7 +57,11 @@ function setup(
     hub,
     cache,
     overlay,
-    ui: { showMessage: (text) => messages.push(text), showFile: (name) => messages.push(`file:${name}`) },
+    ui: {
+      showMessage: (text) => messages.push(text),
+      showFile: (name) => messages.push(`file:${name}`),
+      showDiskFull: () => messages.push('disk_full'),
+    },
     ...(receive ? { files: { receive } } : {}),
     now: () => 1_800_000_000_000,
     retryDelayMs: 1,
@@ -254,6 +258,18 @@ describe('file delivery', () => {
     await settle();
     expect(calls).toBe(2);
     expect(statusesOf(receipts, file.commandId).at(-1)).toBe('succeeded');
+  });
+
+  test('a full disk is reported once and does not request redelivery', async () => {
+    const { processor, receipts, messages } = setup([], async () => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    });
+    const file = command('file.deliver', '1');
+    await processor.handleBatch([file]);
+    await expect.poll(() => statusesOf(receipts, file.commandId)).toEqual(['acknowledged', 'failed:error']);
+    await processor.handleBatch([file]);
+    expect(messages).toEqual(['disk_full']);
+    expect(statusesOf(receipts, file.commandId)).toEqual(['acknowledged', 'failed:error', 'failed:error']);
   });
 
   test('a failed download is reported', async () => {

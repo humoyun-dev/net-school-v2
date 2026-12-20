@@ -23,6 +23,7 @@ export interface State {
   status: { online: boolean; help: boolean };
   // Qayta claim oldidan kutish (heartbeat 401 yoki rad etilgan claim): ketma-ket soni, oxirgisi vaqti va kutish chegarasi.
   rekey: { count: number; at: number; maxMs?: number };
+  policyOwner: string;
   // Hub'dan olingan siyosat (revision bo'yicha qayta olinadi); dars qatlamining lease'i `until` (devor soati) — hub
   // yo'qolsa dars cheklovi o'zi tugaydi, `leaseMs` soat orqaga surilishidan himoya (lock bilan bir xil).
   policy: {

@@ -20,7 +20,7 @@ interface Item {
 // kinds — taklif qilinadigan ko'lamlar (berilmasa orgWide bo'yicha); site — bino tayyor bo'lsa tanlagich ko'rsatilmaydi.
 export function ScopePicker(props: {
   orgWide: boolean;
-  onChange: (scope: PowerScope | null) => void;
+  onChange: (scope: PowerScope | null, names: string[]) => void;
   kinds?: Kind[];
   site?: string;
 }) {
@@ -60,17 +60,18 @@ export function ScopePicker(props: {
     return () => abort.abort();
   }, [api, kind, site]);
 
+  const list = kind === 'sites' ? sites : items;
   useEffect(() => {
-    if (kind === 'organization') onChange({ kind: 'organization' });
-    else if (chosen.length === 0) onChange(null);
-    else if (kind === 'sites') onChange({ kind, siteIds: chosen });
-    else if (kind === 'rooms') onChange({ kind, roomIds: chosen });
-    else onChange({ kind, deviceIds: chosen });
-  }, [kind, chosen, onChange]);
+    const names = list.filter((item) => chosen.includes(item.id)).map((item) => item.name);
+    if (kind === 'organization') onChange({ kind: 'organization' }, []);
+    else if (chosen.length === 0) onChange(null, []);
+    else if (kind === 'sites') onChange({ kind, siteIds: chosen }, names);
+    else if (kind === 'rooms') onChange({ kind, roomIds: chosen }, names);
+    else onChange({ kind, deviceIds: chosen }, names);
+  }, [kind, chosen, list, onChange]);
 
   const kinds: Kind[] =
     props.kinds ?? (props.orgWide ? ['organization', 'sites', 'rooms', 'devices'] : ['sites', 'rooms', 'devices']);
-  const list = kind === 'sites' ? sites : items;
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
   return (
     <fieldset className="scope-picker flex flex-col gap-3">

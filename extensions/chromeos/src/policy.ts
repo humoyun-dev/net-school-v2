@@ -96,6 +96,19 @@ async function write(web: EffectiveWeb, groupSize: number): Promise<number> {
 
 class NotApplied extends Error {}
 
+// Yangi ro'yxatdan o'tishda hatto revision teng bo'lsa ham eski qurilmaning qoida va tasdiqlari yaroqsiz.
+export async function bindPolicy(enrollment: State['enrollment'], newClaim = false): Promise<void> {
+  const owner = `${enrollment.hubOrigin}/${enrollment.siteId}/${enrollment.deviceId}`;
+  if (!newClaim && (await readState('policyOwner')) === owner) return;
+  await resetPolicy();
+  await writeState({ policyOwner: owner });
+}
+
+export async function resetPolicy(): Promise<void> {
+  await chrome.storage.local.remove(['policyOwner', 'policy', 'policyApplied', 'policySent']);
+  await clearOwn();
+}
+
 async function clearOwn(): Promise<void> {
   const own = (await chrome.declarativeNetRequest.getDynamicRules()).map((r) => r.id).filter(inRange);
   if (own.length > 0) await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: own });

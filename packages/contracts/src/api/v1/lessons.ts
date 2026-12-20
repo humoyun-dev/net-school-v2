@@ -7,6 +7,7 @@ export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9_-]{8,128}$/);
 
 export const startLessonRequestSchema = z.strictObject({
   title: z.string().trim().min(1).max(100).optional(),
+  recordingAuthorized: z.boolean().optional(),
   durationMinutes: z.int().min(5).max(480).optional(),
 });
 export type StartLessonRequest = z.infer<typeof startLessonRequestSchema>;

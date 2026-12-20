@@ -7,7 +7,7 @@ Sana: 2026-12-08 · Holat: qabul qilingan (egasi tekshiruvini kutmoqda) · Konte
 - **Standart o'rnatishda o'chiq.** LiveKit alohida `infra/compose/compose.media.yaml`da; usiz API'da media yo'q: panelda tugma, `/rtc` yo'li va ochiq portlar ham yo'q.
 - Signalizatsiya hub'ning o'z TLS'i orqali (`/rtc` WebSocket proxy, panel cookie'si media serverga uzatilmaydi); media to'g'ridan-to'g'ri (DTLS-SRTP, UDP yoki TCP 7881).
 - Token: HS256, 10 daqiqa, xona = dars. O'qituvchi faqat ekranini publish qiladi, kompyuter faqat tomosha qiladi. Xonani faqat hub yaratadi (`auto_create: false`); to'xtatish va dars tugashi xonani outbox orqali o'chiradi.
-- **Ko'rsatuv ijarasi:** har ko'rsatuvning o'z xonasi; panel 10 s da yangilaydi, 30 s jim bo'lsa hub tugatadi (tab yopilgan, aloqa uzilgan).
+- **Ko'rsatuv ijarasi:** har ko'rsatuvning o'z xonasi bor. Boshlash javobidagi `showId` yangilash va to'xtatish so'rovlarida majburiy query parametridir. Eski oynaning so'rovi yangi ko'rsatuvga ta'sir qilmaydi. Panel 10 s da yangilaydi, 30 s jim bo'lsa hub tugatadi (tab yopilgan, aloqa uzilgan).
 - **Qotib qolmaslik:** tomosha oynasi hub bilan aloqa uzilsa, ulanolmasa, 20 s video kelmasa yoki ekran bloklansa yopiladi.
 - **Companion:** faqat bitta alohida oyna va sessiya tarmoqqa chiqadi: sahifa so'rovlari faqat hub origin'iga, WebRTC media esa `LIVEKIT_NODE_IP` media portlariga (ommaviy STUN o'chirilgan). Sertifikat tekshiruvi **almashtirilmaydi** — hub CA'si Windows ishonch omboriga o'rnatiladi (fail-closed). Qolgan oynalar avvalgidek `connect-src 'none'`.
 - Kadrlar hech qayerga yozilmaydi.

@@ -17,7 +17,7 @@ import { and, asc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'dri
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { meshBindings, powerActions, powerActionTargets, sites } from '../../db/schema.ts';
+import { lessonDevices, lessons, meshBindings, powerActions, powerActionTargets, sites } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { DEVICE_MANAGEMENT, type DeviceManagementFactory, requirePort } from '../devices/mesh.ts';
 import { MESH_LINK, type MeshLink } from '../health/health.controller.ts';
@@ -187,7 +187,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
     for (let i = 0; i < ACTIONS_PER_TICK; i++) {
       const wave = await this.#claimWave(now, skipped, snapshots);
       if (!wave) return;
-      await this.#send(wave.actionId, wave.type, wave.targets, now);
+      await this.#send(wave.actionId, wave.lessonId, wave.type, wave.targets, now);
     }
   }
 
@@ -197,7 +197,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
     now: number,
     skipped: Set<string>,
     snapshots: SnapshotCache,
-  ): Promise<{ actionId: string; type: PowerActionType; targets: WaveTarget[] } | null> {
+  ): Promise<{ actionId: string; lessonId: string | null; type: PowerActionType; targets: WaveTarget[] } | null> {
     return this.db.transaction(async (tx) => {
       const [action] = await tx
         .select()
@@ -232,7 +232,12 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
             or(isNull(powerActionTargets.retryAt), lte(powerActionTargets.retryAt, at)),
           ),
         )
-        .orderBy(asc(powerActionTargets.siteId), asc(powerActionTargets.deviceId))
+        // Avval tekshirilmaganlar, keyin eng uzoq kutgan takroriy urinishlar.
+        .orderBy(
+          sql`${powerActionTargets.retryAt} asc nulls first`,
+          asc(powerActionTargets.siteId),
+          asc(powerActionTargets.deviceId),
+        )
         .limit(POWER_WAVE_SIZE)
         .for('update', { of: powerActionTargets, skipLocked: true });
       await tx
@@ -293,23 +298,31 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
         await set(awake, { status: 'succeeded', finishedAt: at });
         await set(sent, { status: 'sent', sentAt: at, retryAt: null, deferredSince: null });
       }
-      return { actionId: action.id, type, targets: toSend };
+      return { actionId: action.id, lessonId: action.lessonId, type, targets: toSend };
     });
   }
 
-  async #send(actionId: string, type: PowerActionType, targets: WaveTarget[], now: number): Promise<void> {
+  async #send(
+    actionId: string,
+    lessonId: string | null,
+    type: PowerActionType,
+    targets: WaveTarget[],
+    now: number,
+  ): Promise<void> {
     let next = 0;
     const lane = async () => {
       for (let t = targets[next++]; t; t = targets[next++]) {
         const target = t;
         try {
           const { port, scope } = this.#port(target.siteId, target.meshDomainId);
-          const result = await port.requestPowerAction({
-            siteId: target.siteId,
-            upstream: { ...scope, meshNodeId: target.nodeId },
-            type,
-          });
-          if (!result.accepted) {
+          const result = await this.#sendIfLessonFree(lessonId, actionId, target.deviceId, now, () =>
+            port.requestPowerAction({
+              siteId: target.siteId,
+              upstream: { ...scope, meshNodeId: target.nodeId },
+              type,
+            }),
+          );
+          if (result && !result.accepted) {
             const at = new Date(Math.max(now, this.now()));
             await this.db
               .update(powerActionTargets)
@@ -330,6 +343,44 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
       }
     };
     await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, targets.length) }, lane));
+  }
+
+  // Claim avval commit qilinadi. Dars amali adapterga ketayotganda cancelRestarts shu target qulfida kutadi.
+  async #sendIfLessonFree<T>(
+    lessonId: string | null,
+    actionId: string,
+    deviceId: string,
+    now: number,
+    send: (tx: Db) => Promise<T>,
+  ): Promise<T | undefined> {
+    if (!lessonId) return send(this.db);
+    return this.db.transaction(async (tx) => {
+      const target = and(eq(powerActionTargets.actionId, actionId), eq(powerActionTargets.deviceId, deviceId));
+      const [row] = await tx
+        .select({ status: powerActionTargets.status })
+        .from(powerActionTargets)
+        .where(target)
+        .for('update');
+      if (row?.status !== 'sent') return;
+      const originRoom = tx.select({ roomId: lessons.roomId }).from(lessons).where(eq(lessons.id, lessonId));
+      const deviceLesson = tx
+        .select({ id: lessonDevices.lessonId })
+        .from(lessonDevices)
+        .where(and(eq(lessonDevices.deviceId, deviceId), isNull(lessonDevices.releasedAt)));
+      const [busy] = await tx
+        .select({ id: lessons.id })
+        .from(lessons)
+        .where(
+          and(eq(lessons.status, 'active'), or(inArray(lessons.roomId, originRoom), inArray(lessons.id, deviceLesson))),
+        )
+        .limit(1);
+      if (busy) {
+        const at = new Date(now);
+        await tx.update(powerActionTargets).set({ status: 'cancelled', finishedAt: at, updatedAt: at }).where(target);
+        return;
+      }
+      return send(tx);
+    });
   }
 
   #port(siteId: string, meshDomainId: string) {
@@ -358,6 +409,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
         offlineSeenAt: powerActionTargets.offlineSeenAt,
         forcedAt: powerActionTargets.forcedAt,
         type: powerActions.type,
+        lessonId: powerActions.lessonId,
         nodeId: meshBindings.meshNodeId,
       })
       .from(powerActionTargets)
@@ -416,44 +468,55 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
   // Yumshoq amal to'sildi: bir marta majburiy buyruq. forcedAt avval commit qilinadi (ko'pi bilan bir marta, javob
   // kelmasa ham qayta yuborilmaydi), keyin MeshCentral'ga ketadi. OS noma'lum bo'lsa majburiy bosqich yo'q.
   async #force(
-    r: { actionId: string; deviceId: string; siteId: string; nodeId: string; type: string },
+    r: { actionId: string; lessonId: string | null; deviceId: string; siteId: string; nodeId: string; type: string },
     node: DeviceSnapshot,
     now: number,
   ): Promise<void> {
     const platform = powerPlatform(node.osDescription);
     if (!platform || (r.type !== 'shutdown' && r.type !== 'reboot')) return;
     const at = new Date(now);
+    const target = and(eq(powerActionTargets.actionId, r.actionId), eq(powerActionTargets.deviceId, r.deviceId));
+    const auditForce = async (tx: Db) => {
+      const [action] = await tx.select().from(powerActions).where(eq(powerActions.id, r.actionId));
+      if (!action) throw new Error('power action missing');
+      await this.#systemAudit(tx, action, 'power.forced', { deviceId: r.deviceId, platform });
+    };
     const claimed = await this.db.transaction(async (tx) => {
       const rows = await tx
         .update(powerActionTargets)
         .set({ forcedAt: at, updatedAt: at })
         .where(
           and(
-            eq(powerActionTargets.actionId, r.actionId),
-            eq(powerActionTargets.deviceId, r.deviceId),
+            target,
             eq(powerActionTargets.status, 'sent'),
             isNull(powerActionTargets.forcedAt),
+            r.type === 'reboot' ? isNull(powerActionTargets.offlineSeenAt) : undefined,
           ),
         )
         .returning({ deviceId: powerActionTargets.deviceId });
-      if (rows.length === 0) return false;
-      const [action] = await tx.select().from(powerActions).where(eq(powerActions.id, r.actionId));
-      if (action) await this.#systemAudit(tx, action, 'power.forced', { deviceId: r.deviceId, platform });
+      if (!rows.length) return false;
+      if (!r.lessonId) await auditForce(tx);
       return true;
     });
     if (!claimed) return;
-    try {
-      const { port, scope } = this.#port(r.siteId, node.upstream.meshDomainId);
-      await port.forcePowerAction({
-        siteId: r.siteId,
-        upstream: { ...scope, meshNodeId: r.nodeId },
-        type: r.type,
-        platform,
-      });
-    } catch (err) {
-      const code = (err as { code?: unknown }).code;
-      this.#log.warn(`forced power request failed${typeof code === 'string' ? `: ${code}` : ''}`);
-    }
+    const type = r.type;
+    const attempted = await this.#sendIfLessonFree(r.lessonId, r.actionId, r.deviceId, now, async (tx) => {
+      if (r.lessonId) await auditForce(tx);
+      try {
+        const { port, scope } = this.#port(r.siteId, node.upstream.meshDomainId);
+        await port.forcePowerAction({
+          siteId: r.siteId,
+          upstream: { ...scope, meshNodeId: r.nodeId },
+          type,
+          platform,
+        });
+      } catch (err) {
+        const code = (err as { code?: unknown }).code;
+        this.#log.warn(`forced power request failed${typeof code === 'string' ? `: ${code}` : ''}`);
+      }
+      return true;
+    });
+    if (!attempted) await this.db.update(powerActionTargets).set({ forcedAt: null }).where(target);
   }
 
   async #finish(now: number): Promise<void> {

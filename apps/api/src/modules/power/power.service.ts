@@ -1,6 +1,8 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   CreatePowerActionRequest,
+  CreatePowerScheduleRequest,
   PowerAction,
   PowerPreview,
   PowerScope,
@@ -14,8 +16,9 @@ import {
   POWER_TARGET_STATUSES,
   type PowerTargetStatus,
 } from '@netschool/domain';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
+import { canonical } from '../../common/canonical-json.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isUuid } from '../../common/db-errors.ts';
 import { ApiError } from '../../common/errors.ts';
@@ -23,12 +26,21 @@ import { Idempotency } from '../../common/idempotency.ts';
 import type { RequestContext } from '../../common/request-context.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { devices, meshBindings, powerActions, powerActionTargets, sites } from '../../db/schema.ts';
+import { devices, idempotencyKeys, meshBindings, powerActions, powerActionTargets, sites } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { DEVICE_MANAGEMENT, type DeviceManagementFactory, requirePort } from '../devices/mesh.ts';
 import { authorizeScope, canManage, resolveScope, type ScopeDevice, scopeSummary } from './power-scope.ts';
 
 type ActionRow = typeof powerActions.$inferSelect;
+const PREVIEW_SCOPE = 'POST /power-actions/preview';
+const PREVIEW_TTL_MS = 10 * 60_000;
+
+function previewHash(request: PreviewPowerRequest, found: ScopeDevice[]): string {
+  return createHash('sha256')
+    .update(canonical([request, found]))
+    .digest('hex');
+}
+
 const TARGET_INSERT_CHUNK = 1_000;
 
 // Ro'yxat SQL'da filtrlanadi: org admin — hammasi; site admin/IT — faqat ko'lami o'z site'larida bo'lganlar.
@@ -70,12 +82,50 @@ export class PowerService {
     const found = await resolveScope(this.db, actor.organizationId, input.scope);
     const unbound = found.filter((d) => !d.bound).length;
     const online = await this.#onlineCount(found.filter((d) => d.bound));
+    const previewToken = randomUUID();
+    await this.db.insert(idempotencyKeys).values({
+      actorUserId: actor.userId,
+      scope: PREVIEW_SCOPE,
+      key: previewToken,
+      requestHash: previewHash(input, found),
+      createdAt: new Date(this.now()),
+    });
     return {
+      previewToken,
       deviceCount: found.length,
       unbound,
       agentOnline: online,
       agentOffline: online === null ? null : found.length - unbound - online,
     };
+  }
+
+  // Tasdiq shu foydalanuvchi, so'rov va qurilmalar tarkibi uchun bir marta ishlaydi.
+  async confirmedDevices(
+    tx: Db,
+    ctx: RequestContext,
+    { confirmDeviceCount, previewToken, ...request }: CreatePowerActionRequest | CreatePowerScheduleRequest,
+  ): Promise<ScopeDevice[]> {
+    const actor = this.access.actor(ctx);
+    const found = await resolveScope(tx, actor.organizationId, request.scope);
+    requireConfirmation(found.length, confirmDeviceCount);
+    // ADR 0024: kampus markazdan tayyor amal oladi va mahalliy qurilmalar sonini tekshiradi.
+    if (ctx.centralActor || (found.length <= 1 && previewToken === undefined && confirmDeviceCount === undefined))
+      return found;
+    if (!previewToken || confirmDeviceCount !== found.length) throw new ApiError('confirmation_required');
+    const used = await tx
+      .delete(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.actorUserId, actor.userId),
+          eq(idempotencyKeys.scope, PREVIEW_SCOPE),
+          eq(idempotencyKeys.key, previewToken),
+          eq(idempotencyKeys.requestHash, previewHash(request, found)),
+          gt(idempotencyKeys.createdAt, new Date(this.now() - PREVIEW_TTL_MS)),
+        ),
+      )
+      .returning({ key: idempotencyKeys.key });
+    if (!used.length) throw new ApiError('confirmation_required');
+    return found;
   }
 
   // Bog'langan qurilmalardan nechtasining agenti online; MeshCentral javob bermasa null.
@@ -111,9 +161,6 @@ export class PowerService {
     const actor = this.access.actor(ctx);
     const now = this.now();
     const runAtMs = input.runAt === undefined ? now : Date.parse(input.runAt);
-    if (runAtMs > now + POWER_MAX_LEAD_MS) throw new ApiError('validation_failed', 'runAt is too far ahead');
-    // Eskirgan vaqt (masalan kechagi so'rovning qayta urinishi) hozir bajarilmaydi.
-    if (runAtMs < now - POWER_MISSED_GRACE_MS) throw new ApiError('validation_failed', 'runAt is in the past');
     const siteIds = await authorizeScope(this.db, this.access, ctx, input.scope, {
       targetType: 'power_scope',
       targetId: input.scope.kind,
@@ -121,11 +168,12 @@ export class PowerService {
     const scope = 'POST /power-actions';
     const stored = await this.idempotency.replay<PowerAction>(ctx, scope, key, input);
     if (stored) return stored;
-    const found = await resolveScope(this.db, actor.organizationId, input.scope);
-    if (found.length === 0) throw new ApiError('conflict', 'No devices in scope');
-    requireConfirmation(found.length, input.confirmDeviceCount);
-
+    if (runAtMs > now + POWER_MAX_LEAD_MS) throw new ApiError('validation_failed', 'runAt is too far ahead');
+    // Eskirgan vaqt (masalan kechagi so'rovning qayta urinishi) hozir bajarilmaydi.
+    if (runAtMs < now - POWER_MISSED_GRACE_MS) throw new ApiError('validation_failed', 'runAt is in the past');
     return this.idempotency.run(ctx, scope, key, input, 202, async (tx) => {
+      const found = await this.confirmedDevices(tx, ctx, input);
+      if (found.length === 0) throw new ApiError('conflict', 'No devices in scope');
       const scheduled = runAtMs > now;
       const [action] = await tx
         .insert(powerActions)
@@ -141,7 +189,7 @@ export class PowerService {
         })
         .returning();
       if (!action) throw new Error('power action insert failed');
-      if (!scheduled) await this.materialize(tx, action.id, now);
+      if (!scheduled) await this.materialize(tx, action.id, now, found);
       await this.audit.write(
         tx,
         {
@@ -167,10 +215,10 @@ export class PowerService {
   }
 
   // Amal boshlanadi: joriy ko'lam bo'yicha targetlar (unbound → failed), status running, birinchi to'lqin darhol.
-  async materialize(tx: Db, actionId: string, now: number): Promise<void> {
+  async materialize(tx: Db, actionId: string, now: number, confirmed?: ScopeDevice[]): Promise<void> {
     const [action] = await tx.select().from(powerActions).where(eq(powerActions.id, actionId));
     if (!action) throw new Error('power action missing');
-    const found = await resolveScope(tx, action.organizationId, action.scope as PowerScope);
+    const found = confirmed ?? (await resolveScope(tx, action.organizationId, action.scope as PowerScope));
     const at = new Date(now);
     // Bo'laklab: PostgreSQL bitta so'rovda ≤ 65 535 parametr (butun universitet — minglab qurilma).
     for (let i = 0; i < found.length; i += TARGET_INSERT_CHUNK) {

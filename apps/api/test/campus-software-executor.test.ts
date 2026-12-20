@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import type { CampusDeliveredAction } from '@netschool/contracts';
+import type { CampusActionResult, CampusDeliveredAction } from '@netschool/contracts';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { makeBundle, rawPublicKey } from '../../companion/scripts/bundle.mjs';
@@ -258,6 +258,67 @@ describe('campus software executor', { timeout: 30_000 }, () => {
     expect(await receipt(id)).toMatchObject({ status: 'done' });
   });
 
+  test.each(['cancelled', 'completed'] as const)(
+    'late success corrects a %s rollout once without reopening it',
+    async (closed) => {
+      const { hubId, deviceId } = await ready();
+      const id = await queue(hubId, (await upload(msi())).id);
+      await tick();
+      await deployed(id);
+      const rolloutId = (await receipt(id))?.localRef;
+      if (!rolloutId) throw new Error('missing rollout');
+      const service = campus.get<RolloutService>(RolloutService);
+      const device = { id: deviceId, organizationId: campusOrg, siteId: campusSite };
+      expect((await service.fetch(device)).action?.id).toBe(rolloutId);
+      if (closed === 'cancelled') {
+        const cookie = await loginAs(campus, 'admin1');
+        expect((await campus.request('POST', `/api/v1/software/actions/${rolloutId}/cancel`, { cookie })).status).toBe(
+          200,
+        );
+      } else {
+        now += DAY_MS + 1;
+        await service.advanceAll(now);
+      }
+      await tick();
+      const terminal = closed === 'cancelled' ? 'failed' : 'done';
+      const code = closed === 'cancelled' ? 'cancelled' : null;
+      const original = await receipt(id);
+      const old: CampusActionResult = {
+        id,
+        status: terminal,
+        code,
+        version: original?.resultVersion,
+        summary: { stage: 'deploying', total: 1, done: 0, failed: 1, pending: 0 },
+      };
+      expect(await centralAction(id)).toMatchObject({ status: terminal, result: { code, summary: old.summary } });
+
+      await service.report(device, rolloutId, { outcome: 'done' }, 'late');
+      expect(await service.view(campus.db.db, rolloutId)).toMatchObject({ status: closed, summary: { done: 1 } });
+      await tick();
+      const corrected = await centralAction(id);
+      expect(corrected).toMatchObject({
+        status: terminal,
+        result: { code, summary: { ...old.summary, done: 1, failed: 0 } },
+      });
+      expect(corrected?.resultVersion).toBeGreaterThan(old.version ?? 0);
+      expect(corrected?.result).toMatchObject({ summary: (await receipt(id))?.summary });
+
+      // Eski partiya, eski kampus natijasi va takroriy terminal tuzatish sanog'ni ortga qaytarmaydi.
+      vi.spyOn(campus.get<CampusExecutor>(CampusExecutor), 'unreported').mockResolvedValueOnce([
+        old,
+        { ...old, version: undefined },
+        { ...old, version: corrected?.resultVersion },
+        { ...old, status: 'running', version: (corrected?.resultVersion ?? 0) + 1 },
+      ]);
+      await tick();
+      expect(await centralAction(id)).toEqual(corrected);
+      expect(
+        await central.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'campus.action_result')),
+      ).toHaveLength(1);
+      expect(await rollouts()).toHaveLength(1);
+    },
+  );
+
   test('a package already in the campus catalog is not downloaded again', async () => {
     const { hubId } = await ready();
     const pkg = await upload(msi());
@@ -276,6 +337,20 @@ describe('campus software executor', { timeout: 30_000 }, () => {
     expect(downloads()).toBe(1);
     expect(await catalog()).toHaveLength(1);
     expect(await rollouts()).toHaveLength(3);
+  });
+
+  test('an ineligible campus scope reaches central as a rejection without creating a rollout', async () => {
+    const hubId = await joinCampus();
+    await seedDevice(campus.db.db, campusOrg, campusSite, makeDeviceKey().publicKey);
+    await tick();
+    const id = await queue(hubId, (await upload(msi())).id);
+    await tick();
+    await until(async () =>
+      expect(await receipt(id)).toMatchObject({ status: 'rejected', code: 'no_eligible_devices' }),
+    );
+    await tick();
+    expect(await centralAction(id)).toMatchObject({ status: 'rejected', result: { code: 'no_eligible_devices' } });
+    expect(await rollouts()).toHaveLength(0);
   });
 
   test('a hash mismatch fails the action and keeps the catalog clean', async () => {

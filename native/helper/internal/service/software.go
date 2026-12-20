@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/humoyun-dev/net-school/native/helper/internal/hub"
@@ -25,12 +26,9 @@ type SoftwareDeps struct {
 	Report func(ctx context.Context, id string, r software.Result) error
 	Open   func() (*software.Journal, error)
 	// Run paketni yuklab, tekshirib bajaradi (software.Execute); xato — qayta urinish mumkin.
-	Run func(ctx context.Context, a hub.SoftwareAction) (software.Result, error)
-	// Booted jarayon boshlanganda o'qilgan, o'zini yangilash natijasi (bo'lsa); Alive helper hub bilan gaplasha
-	// olganda bir marta chaqiriladi (o'rnatuvchi shuni kutadi). Ikkalasi ham ixtiyoriy.
-	Booted func() (string, software.Result, bool)
-	Alive  func()
-	Log    func(format string, args ...any)
+	Run                        func(ctx context.Context, a hub.SoftwareAction) (software.Result, error)
+	UpdatePending, UpdateAlive string
+	Log                        func(format string, args ...any)
 }
 
 // SoftwareAgent P2g dastur amallari: lock-state ishorasi bo'yicha amalni oladi, o'z worker'ida bajaradi (yuklash va
@@ -44,7 +42,7 @@ type SoftwareAgent struct {
 	want    string
 	// alive hub lock-state javob berdi; confirmed shundan keyingi ishlar bajarildi.
 	alive, confirmed bool
-	booted           *software.Entry
+	result           *software.Entry
 	// attempts yuklash urinishlari (xotirada: qayta ishga tushgan helper yana urinadi).
 	attempts          map[string]int
 	fetchAt, reportAt time.Duration
@@ -86,24 +84,22 @@ func (a *SoftwareAgent) Step(ctx context.Context, now time.Duration) {
 			return
 		}
 		a.journal = j
-		// Har qanday yangi yangilanishdan OLDIN o'qiladi: shu jarayon yozadigan belgi bilan aralashmasin.
-		if a.d.Booted != nil {
-			if id, r, ok := a.d.Booted(); ok {
-				a.booted = &software.Entry{ID: id, Result: r}
-			}
-		}
 	}
-	if a.alive && !a.confirmed {
+	if !a.confirmed {
+		if !a.alive {
+			return
+		}
+		ready, err := a.confirmUpdate()
+		if err != nil {
+			a.d.Log("yangilanish natijasi kutilmoqda: %v", err)
+		}
+		if !ready {
+			return
+		}
 		a.confirmed = true
-		if a.booted != nil && !a.journal.Done(a.booted.ID) {
-			if err := a.journal.Add(a.booted.ID, a.booted.Result); err != nil {
-				a.d.Log("%v", err)
-			}
-			a.reportAt = 0
-		}
-		if a.d.Alive != nil {
-			a.d.Alive()
-		}
+	}
+	if !a.saveResult() {
+		return
 	}
 	a.report(ctx, now)
 	if a.worker.Busy() || a.want == "" || a.journal.Done(a.want) || now < a.fetchAt {
@@ -126,8 +122,39 @@ func (a *SoftwareAgent) Step(ctx context.Context, now time.Duration) {
 	})
 }
 
+// Yangi amal olinishidan oldin tirik qolgan versiya natijasi saqlanadi.
+func (a *SoftwareAgent) confirmUpdate() (bool, error) {
+	_, own, ok := update.Own()
+	if !ok || a.d.UpdatePending == "" {
+		return true, nil
+	}
+	pending, err := update.ReadPending(a.d.UpdatePending)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		// Qo'lda install --confirm ham hub javobini kutadi.
+		_, err = update.SignalAlive(a.d.UpdateAlive, own)
+		return err == nil, err
+	}
+	result := pending.Result(own)
+	if result.Outcome == software.Done {
+		accepted, err := update.SignalAlive(a.d.UpdateAlive, own)
+		if !accepted {
+			return false, err
+		}
+	}
+	if !a.journal.Done(pending.ID) {
+		if err := a.journal.Add(pending.ID, software.Result{Outcome: result.Outcome, Code: result.Code}); err != nil {
+			return false, err
+		}
+	}
+	err = os.Remove(a.d.UpdatePending)
+	return err == nil, err
+}
+
 func (a *SoftwareAgent) finish(act hub.SoftwareAction, result software.Result, err error, started time.Duration) {
-	if errors.Is(err, update.ErrDeferred) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, update.ErrDeferred) {
 		a.fetchAt = started + SoftwareRetry
 		return
 	}
@@ -141,11 +168,21 @@ func (a *SoftwareAgent) finish(act hub.SoftwareAction, result software.Result, e
 		result = software.Result{Outcome: software.Failed, Code: "download_failed"}
 	}
 	delete(a.attempts, act.ID)
-	if jerr := a.journal.Add(act.ID, result); jerr != nil {
-		a.d.Log("%v", jerr)
-	}
+	a.result = &software.Entry{ID: act.ID, Result: result}
 	a.d.Log("dastur amali %s natijasi: %+v", act.ID, result)
 	a.reportAt = 0
+}
+
+func (a *SoftwareAgent) saveResult() bool {
+	if a.result == nil {
+		return true
+	}
+	if err := a.journal.Add(a.result.ID, a.result.Result); err != nil {
+		a.d.Log("%v", err)
+		return false
+	}
+	a.result = nil
+	return true
 }
 
 func (a *SoftwareAgent) report(ctx context.Context, now time.Duration) {
@@ -171,4 +208,6 @@ func (a *SoftwareAgent) report(ctx context.Context, now time.Duration) {
 func (a *SoftwareAgent) Stop() {
 	a.cancel()
 	a.worker.Stop(softwareStopTimeout)
+	a.worker.Poll()
+	a.saveResult()
 }

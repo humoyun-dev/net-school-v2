@@ -22,6 +22,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export const RETENTION = { idempotencyMs: DAY, outboxMs: DAY, eventsMs: 7 * DAY } as const;
 const INTERVAL_MS = 1_000;
 const PURGE_EVERY_MS = 60_000;
+const ARCHIVE_SCAN_MS = 60 * PURGE_EVERY_MS;
 const OPEN = ['pending', 'sent', 'acknowledged'];
 
 // Muddat va tozalash: eskirgan target'lar (buyruq va hisob amali), tugagan taqiq istisnolari va yetkazilmagan kampus amallari (audit), vaqti tugagan darslar, yangilanmagan masofaviy sessiyalar, eski yozuvlar.
@@ -90,7 +91,10 @@ export class MaintenanceWorker implements OnApplicationBootstrap, OnModuleDestro
     // Soat orqaga ketsa (now < oxirgi) ham tozalash to'xtab qolmaydi.
     const last = this.#lastPurge;
     if (last === undefined || now < last || now - last >= PURGE_EVERY_MS) {
-      purged = (await this.#purge(now)) + (await this.files.purge(now)) + (await this.recordings.purge(now));
+      const scanArchive =
+        last === undefined || now < last || Math.floor(last / ARCHIVE_SCAN_MS) !== Math.floor(now / ARCHIVE_SCAN_MS);
+      purged =
+        (await this.#purge(now)) + (await this.files.purge(now)) + (await this.recordings.purge(now, scanArchive));
       this.#lastPurge = now;
     }
     if (failures.length === 1) throw failures[0];

@@ -279,7 +279,9 @@ func Install(companionSrc string, confirm bool, out io.Writer) (err error) {
 		fmt.Fprintf(out, "ogohlantirish: eski autostart (HKLM Run) o'chirilmadi: %v\n", err)
 	}
 	if confirm {
-		_ = os.Remove(p.UpdateAlive)
+		if err := os.Remove(p.UpdateAlive); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("xizmat ishga tushmadi: %w", err)

@@ -149,7 +149,11 @@ export class MeshBindingService {
     // Faqat shu binoning NetSchool guruhi: domenning boshqa guruhidagi mos nom nomzod emas (ADR 0031).
     const groupId = await this.#siteGroupId(site);
     if (!groupId) throw new ApiError('conflict', 'No matching mesh node for this device', 'mesh_node_not_found');
-    const candidates = (await this.#snapshots(site)).filter(
+    const snapshots = await this.#snapshots(site);
+    // Inventar kelguncha boshqa so'rov shu qurilmani bog'lab bo'lishi mumkin.
+    const mine = snapshots.find((n) => n.boundDeviceId === row.id);
+    if (mine) return { meshNodeId: mine.snapshot.upstream.meshNodeId };
+    const candidates = snapshots.filter(
       (n) =>
         n.snapshot.meshGroupId === groupId &&
         n.boundDeviceId === null &&

@@ -97,11 +97,14 @@ describe('secret files', () => {
 
 describe('recordings', () => {
   test('RECORDINGS_DIR yo`q bo`lsa o`chiq', () => {
-    expect(loadConfig(base).recordings).toBeNull();
+    expect(loadConfig(base).recordings).toMatchObject({ dir: '/var/lib/netschool/recordings', captureEnabled: false });
+    expect(loadConfig({ ...base, RECORDINGS_ENABLED: 'true' }).recordings?.captureEnabled).toBe(true);
+    expect(problemsOf({ ...base, RECORDINGS_ENABLED: 'yes' })).toContain('RECORDINGS_ENABLED must be true or false');
   });
   test('default qiymatlar', () => {
     expect(loadConfig({ ...base, RECORDINGS_DIR: '/data/rec' }).recordings).toEqual({
       dir: '/data/rec',
+      captureEnabled: false,
       retentionDays: 7,
       quotaBytes: 2 ** 40,
       maxSegmentBytes: 32 * 1024 ** 2,

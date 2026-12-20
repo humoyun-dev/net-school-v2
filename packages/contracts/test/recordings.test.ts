@@ -3,6 +3,7 @@ import { declareRecordingRequestSchema, heartbeatLessonSchema, recordingDirectiv
 
 const directive = { segmentSeconds: 60, fps: 2, maxWidth: 1280, bitrateKbps: 250 };
 const declare = {
+  captureMode: 'visible-lesson',
   lessonId: '00000000-0000-4000-8000-000000000001',
   seq: 0,
   startedAt: '2026-12-17T10:00:00.000Z',
@@ -29,8 +30,8 @@ describe('recording contracts', () => {
     };
     const parsed = heartbeatLessonSchema.safeParse(lesson);
     expect(parsed.success).toBe(true);
-    expect(parsed.data?.recording).toBeUndefined();
-    expect(heartbeatLessonSchema.safeParse({ ...lesson, recording: directive }).success).toBe(true);
+    expect(parsed.data?.recordingLease).toBeUndefined();
+    expect(heartbeatLessonSchema.parse({ ...lesson, recording: directive }).recordingLease).toBeUndefined();
   });
 
   test('declare: sha256 va qo`shimcha maydon', () => {
@@ -40,9 +41,9 @@ describe('recording contracts', () => {
   });
 
   // Darssiz (doimiy) yozuvda lessonId yo'q; berilsa uuid bo'lishi shart.
-  test('declare: lessonId ixtiyoriy, berilsa uuid bo`lishi shart', () => {
+  test('declare: lessonId majburiy va uuid bo`lishi shart', () => {
     const { lessonId: _, ...withoutLesson } = declare;
-    expect(declareRecordingRequestSchema.safeParse(withoutLesson).success).toBe(true);
+    expect(declareRecordingRequestSchema.safeParse(withoutLesson).success).toBe(false);
     expect(declareRecordingRequestSchema.safeParse({ ...declare, lessonId: 'not-a-uuid' }).success).toBe(false);
     expect(declareRecordingRequestSchema.safeParse({ ...declare, lessonId: null }).success).toBe(false);
   });

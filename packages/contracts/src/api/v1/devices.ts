@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { capabilityReportSchema } from '../../capabilities.ts';
 import { policyHintSchema } from './policy.ts';
-import { recordingDirectiveSchema } from './recordings.ts';
+import { recordingLeaseSchema } from './recordings.ts';
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+$/);
 const timestamp = z.iso.datetime({ offset: true });
@@ -130,8 +130,8 @@ export const heartbeatLessonSchema = z.object({
   }),
   // Faqat faol darsda; null — miniatura so'ralmaydi. Interval va kenglikni server beradi.
   thumbnails: thumbnailDirectiveSchema.nullable(),
-  // Ekran yozuvi: faqat faol darsda va yoqilganda; null — yozilmaydi. Eski hub yubormaydi (undefined == null).
-  recording: recordingDirectiveSchema.nullable().optional(),
+  // Eski klient tanimaydigan maydon. Faqat ruxsatli darsdagi ko‘rinadigan yozuv uchun.
+  recordingLease: recordingLeaseSchema.optional(),
   // Qurilmaning ochiq yordam so'rovi (Task 2 to'ldiradi).
   helpRequest: z.object({ id: z.uuid(), raisedAt: timestamp }).nullable(),
   // P2a: joriy ko'rsatuv id'si (yo'q bo'lsa null) — qurilma `/device/show`dan tomosha tokenini oladi; id
@@ -144,8 +144,6 @@ export const heartbeatResponseSchema = z.object({
   lesson: heartbeatLessonSchema.nullable(),
   // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi).
   thumbnails: thumbnailDirectiveSchema.optional(),
-  // Darssiz doimiy ekran yozuvi (hubda yoqilgan bo'lsa); darsda yo'riqnoma `lesson.recording`da. Eski hub yubormaydi.
-  recording: recordingDirectiveSchema.optional(),
   // P2c: siyosat versiyalari ishorasi (eski hub yubormaydi).
   policy: policyHintSchema.optional(),
 });

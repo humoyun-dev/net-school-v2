@@ -2,6 +2,7 @@ import { type CapabilityReport, type ClaimRequest, claimResponseSchema } from '@
 import { loadConfig, TEST_BUILD } from './config.ts';
 import { Hub, HubError } from './hub.ts';
 import { DeviceIdentity } from './identity.ts';
+import { bindPolicy, resetPolicy } from './policy.ts';
 import { clearState, readState, writeState } from './state.ts';
 
 export type EnrollResult = { deviceId: string } | { error: string };
@@ -57,7 +58,11 @@ async function enroll(capabilities: CapabilityReport, sleep: (ms: number) => Pro
   if (!config) return fail('not_configured');
   const saved = await readState('enrollment');
   const existing = await DeviceIdentity.load();
-  if (existing && saved?.hubOrigin === config.hubOrigin) return { deviceId: saved.deviceId };
+  if (existing && saved?.hubOrigin === config.hubOrigin) {
+    await bindPolicy(saved);
+    return { deviceId: saved.deviceId };
+  }
+  if (saved && saved.hubOrigin !== config.hubOrigin) await resetPolicy();
 
   // Boshqariladigan Chromebook'ning Google Admin'dagi id'si; yo'q bo'lsa zaxira id o'ylab topilmaydi.
   const machineId = TEST_BUILD ? TEST_BUILD.machineId : await deviceAttribute('getDirectoryDeviceId');
@@ -86,7 +91,9 @@ async function enroll(capabilities: CapabilityReport, sleep: (ms: number) => Pro
   } catch (err) {
     return fail(err instanceof HubError ? err.code : 'invalid_response');
   }
-  await writeState({ enrollment: { deviceId, siteId, hubOrigin: config.hubOrigin } });
+  const enrollment = { deviceId, siteId, hubOrigin: config.hubOrigin };
+  await bindPolicy(enrollment, true);
+  await writeState({ enrollment });
   await clearState('enrollError');
   return { deviceId };
 }

@@ -80,9 +80,10 @@ const preview = async (scope: Scope) =>
 describe('central power management acceptance', () => {
   test('org admin shuts down the whole organization and sees each device', async () => {
     const scope = { kind: 'organization' };
-    expect(await preview(scope)).toEqual({ deviceCount: 3, unbound: 1, agentOnline: 2, agentOffline: 0 });
+    const { previewToken, ...counts } = await preview(scope);
+    expect(counts).toEqual({ deviceCount: 3, unbound: 1, agentOnline: 2, agentOffline: 0 });
     const from = spy.requests.length;
-    const id = await started({ type: 'shutdown', scope, confirmDeviceCount: 3 });
+    const id = await started({ type: 'shutdown', scope, previewToken, confirmDeviceCount: 3 });
     await outcome(id, farDevice, 'failed');
     expect((await targetOf(id, farDevice))?.reason).toBe('unbound');
     await outcome(id, first.deviceId, 'sent');
@@ -98,9 +99,10 @@ describe('central power management acceptance', () => {
 
   test('building and room scopes reach exactly their devices', async () => {
     const building = { kind: 'sites', siteIds: [api.siteId] };
-    expect((await preview(building)).deviceCount).toBe(2);
+    const { deviceCount, previewToken } = await preview(building);
+    expect(deviceCount).toBe(2);
     let from = spy.requests.length;
-    const wide = await started({ type: 'shutdown', scope: building, confirmDeviceCount: 2 });
+    const wide = await started({ type: 'shutdown', scope: building, previewToken, confirmDeviceCount: 2 });
     expect((await action(wide)).targets.map((t: Target) => t.deviceId).sort()).toEqual(
       [first.deviceId, second.deviceId].sort(),
     );

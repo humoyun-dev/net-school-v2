@@ -9,11 +9,12 @@ afterEach(cleanup);
 
 const LESSON = id(21);
 const DEVICE = id(31);
-const access = { url: 'wss://hub', token: 't', role: 'watch' };
+const access = { showId: id(42), url: 'wss://hub', token: 't', role: 'watch' };
 const URL = `/api/v1/lessons/${LESSON}/show`;
 
 describe('show a student screen to the class', () => {
   test('asks the hub for that computer, watches it, and stops when closed', async () => {
+    const timer = vi.spyOn(globalThis, 'setInterval');
     const close = vi.fn(async () => {});
     const watch = vi.fn(async () => ({ close }));
     const onClose = vi.fn();
@@ -29,10 +30,15 @@ describe('show a student screen to the class', () => {
     // StrictMode ikki marta o'rnatsa ham hub'ga bitta boshlash ketadi.
     expect(sent.map((s) => s.method)).toEqual(['POST']);
     expect(sent[0]).toMatchObject({ path: URL, body: { deviceId: DEVICE } });
+    const renew = timer.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+    timer.mockRestore();
+    if (typeof renew === 'function') renew();
     fireEvent.click(screen.getByRole('button', { name: "Ko'rsatishni to'xtatish" }));
     expect(onClose).toHaveBeenCalled();
     unmount();
-    await waitFor(() => expect(sent.map((s) => s.method)).toEqual(['POST', 'DELETE']));
+    await waitFor(() => expect(sent.map((s) => s.method)).toEqual(['POST', 'POST', 'DELETE']));
+    expect(sent[1]?.path).toBe(`/api/v1/lessons/${LESSON}/show/renew?showId=${access.showId}`);
+    expect(sent.at(-1)?.path).toBe(`/api/v1/lessons/${LESSON}/show?showId=${access.showId}`);
     expect(close).toHaveBeenCalled();
   });
 

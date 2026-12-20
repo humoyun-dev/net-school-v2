@@ -6,7 +6,7 @@ import {
   campusAuditEventSchema,
 } from '@netschool/contracts';
 import { companionPresence } from '@netschool/domain';
-import { and, asc, count, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import pkg from '../../../package.json' with { type: 'json' };
 import { DB, type Db } from '../../db/client.ts';
 import {
@@ -25,8 +25,6 @@ import { PolicyDeliveryService } from '../policy/policy-delivery.service.ts';
 import { utcMicros } from './campus.service.ts';
 import { ensureServiceUser } from './campus-executor.service.ts';
 
-// Shundan yangi audit yozuvi hali commit bo'lmagan qo'shnisidan oldin o'tib ketmasin (kursor ortga qaytmaydi).
-export const SETTLE_MS = 5_000;
 export const AUDIT_BATCH = 500;
 // Shartnoma (campusSnapshotSchema) chegaralari: oshgani tashlanadi va last_error'da qayd etiladi — bitta ortiqcha
 // qiymat butun sinxronlashni (audit bilan birga) to'xtatib qo'ymasin.
@@ -35,16 +33,6 @@ export const MAX_SNAPSHOT_ROOMS = 2000;
 export const MAX_SNAPSHOT_DEVICES = 5000;
 
 export type CentralLink = typeof centralLink.$inferSelect;
-export interface AuditCursor {
-  at: string;
-  id: string;
-}
-// Kursor har yozuvda bor; hodisa — markaz sxemasiga moslangan bo'lsa (aks holda yuborilmaydi, lekin kursor o'tadi).
-export interface AuditItem {
-  cursor: AuditCursor;
-  event: CampusAuditEvent | null;
-}
-
 type AuditRow = typeof auditEvents.$inferSelect;
 
 // Kampus audit maydonlari cheklanmagan (masalan rad etilgan so'rovning yo'l parametri): markaz chegarasiga qisqartiriladi.
@@ -71,8 +59,7 @@ function toCampusEvent(row: AuditRow, at: string): CampusAuditEvent | null {
   return parsed.success ? parsed.data : null;
 }
 
-// Kampus tomoni: markaz bilan bog' qatori, snapshot va audit partiyasi. Faqat o'qiydi; yozadi — central_link va
-// (bir marta) markaz xizmat foydalanuvchisi.
+// Kampus tomoni: markaz bilan bog' qatori, snapshot va audit partiyasi.
 @Injectable()
 export class CampusLinkService {
   constructor(
@@ -193,35 +180,63 @@ export class CampusLinkService {
     };
   }
 
-  // Kursordan keyingi, SETTLE_MS dan eski yozuvlar (at, id) tartibida. `at` mikrosekund aniqligida olinadi va
-  // solishtiriladi: millisekundli kursor chegaradagi yozuvlarni har tick'da qayta tanlardi.
-  async auditBatch(link: CentralLink, now: number): Promise<AuditItem[]> {
-    const rows = await this.db
-      .select({ row: auditEvents, at: utcMicros(auditEvents.at) })
-      .from(auditEvents)
-      .where(
-        and(
-          lt(auditEvents.at, new Date(now - SETTLE_MS)),
-          link.auditCursorAt && link.auditCursorId
-            ? sql`(${auditEvents.at}, ${auditEvents.id}) > (${link.auditCursorAt}::timestamptz, ${link.auditCursorId}::uuid)`
-            : undefined,
-        ),
-      )
-      .orderBy(asc(auditEvents.at), asc(auditEvents.id))
-      .limit(AUDIT_BATCH);
-    return rows.map(({ row, at }) => ({ cursor: { at, id: row.id }, event: toCampusEvent(row, at) }));
+  // Yozuv o'z tranzaksiyasi bilan navbatga tushadi. Tanlash va tasdiqlash vaqt kursoriga bog'liq emas.
+  async auditBatch(): Promise<{ audit: CampusAuditEvent[]; invalid: number }> {
+    const audit: CampusAuditEvent[] = [];
+    let invalid = 0;
+    // Kursor faqat shu chaqiruv ichida: mos kelmagan eski qator navbatda qoladi, keyingilarga to'sqinlik qilmaydi.
+    let after: { at: string; id: string } | undefined;
+    while (audit.length < AUDIT_BATCH) {
+      const rows = await this.db
+        .select({ row: auditEvents, at: utcMicros(auditEvents.at) })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.campusPending, true),
+            after
+              ? sql`(${auditEvents.at}, ${auditEvents.id}) > (${after.at}::timestamptz, ${after.id}::uuid)`
+              : undefined,
+          ),
+        )
+        .orderBy(asc(auditEvents.at), asc(auditEvents.id))
+        .limit(AUDIT_BATCH);
+      for (const { row, at } of rows) {
+        const event = toCampusEvent(row, at);
+        if (event) audit.push(event);
+        else invalid++;
+        if (audit.length === AUDIT_BATCH) break;
+      }
+      const last = rows.at(-1);
+      if (rows.length < AUDIT_BATCH || !last) break;
+      after = { at: last.at, id: last.row.id };
+    }
+    return { audit, invalid };
   }
 
-  // Markaz 200 qaytargandan keyingina: kursor yuborilgan partiyaning oxiriga siljiydi.
-  async synced(now: number, cursor: AuditCursor | null, note: string | null): Promise<void> {
-    await this.db
-      .update(centralLink)
-      .set({
-        lastSyncAt: new Date(now),
-        lastError: note,
-        ...(cursor ? { auditCursorAt: cursor.at, auditCursorId: cursor.id } : {}),
-      })
-      .where(eq(centralLink.id, 1));
+  async synced(hubId: string, now: number, batch: CampusAuditEvent[], note: string | null): Promise<void> {
+    const last = batch.at(-1);
+    await this.db.transaction(async (tx) => {
+      const [link] = await tx
+        .update(centralLink)
+        .set({
+          lastSyncAt: new Date(now),
+          lastError: note,
+          ...(last ? { auditCursorAt: last.at, auditCursorId: last.id } : {}),
+        })
+        .where(and(eq(centralLink.id, 1), eq(centralLink.hubId, hubId)))
+        .returning({ id: centralLink.id });
+      if (link && last) {
+        await tx
+          .update(auditEvents)
+          .set({ campusPending: false })
+          .where(
+            inArray(
+              auditEvents.id,
+              batch.map((e) => e.id),
+            ),
+          );
+      }
+    });
   }
 
   async failed(message: string): Promise<void> {

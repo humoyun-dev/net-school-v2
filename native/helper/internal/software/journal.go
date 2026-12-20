@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+
+	"github.com/humoyun-dev/net-school/native/helper/internal/atomicfile"
 )
 
 // keep jurnaldagi oxirgi amallar soni: hub yakunlangan target'ni qayta yubormaydi.
@@ -57,28 +59,29 @@ func (j *Journal) Unreported() []Entry {
 }
 
 func (j *Journal) Add(id string, r Result) error {
-	j.entries = append(j.entries, Entry{ID: id, Result: r})
-	if len(j.entries) > keep {
-		j.entries = j.entries[len(j.entries)-keep:]
+	entries := append(slices.Clone(j.entries), Entry{ID: id, Result: r})
+	if len(entries) > keep {
+		entries = entries[len(entries)-keep:]
 	}
-	return j.save()
+	return j.save(entries)
 }
 
 func (j *Journal) MarkReported(id string) error {
+	entries := slices.Clone(j.entries)
 	if i := j.index(id); i >= 0 {
-		j.entries[i].Reported = true
+		entries[i].Reported = true
 	}
-	return j.save()
+	return j.save(entries)
 }
 
-func (j *Journal) save() error {
-	raw, err := json.Marshal(j.entries)
+func (j *Journal) save(entries []Entry) error {
+	raw, err := json.Marshal(entries)
 	if err != nil {
 		return err
 	}
-	tmp := j.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	if err := atomicfile.Write(j.path, raw); err != nil {
 		return fmt.Errorf("dastur jurnali yozilmadi: %w", err)
 	}
-	return os.Rename(tmp, j.path)
+	j.entries = entries
+	return nil
 }

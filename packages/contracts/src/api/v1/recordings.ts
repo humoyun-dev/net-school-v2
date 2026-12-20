@@ -9,15 +9,20 @@ export const recordingDirectiveSchema = z.object({
   maxWidth: z.int().min(320).max(1920),
   bitrateKbps: z.int().min(50).max(4000),
 });
+export const RECORDING_LEASE_MS = 20_000;
+export const recordingLeaseSchema = recordingDirectiveSchema.extend({
+  expiresAt: timestamp,
+  leaseMs: z.int().positive().max(RECORDING_LEASE_MS),
+});
 export type RecordingDirective = z.infer<typeof recordingDirectiveSchema>;
 
 // Qurilma segmentni e'lon qiladi (seq bo'yicha idempotent); baytlar keyin yuklanadi.
-// `lessonId` — segment tegishli dars: disk buferidan dars tugagach ham yuklanadi, shuning uchun faol darsdan olinmaydi.
-// Yo'q — darssiz (doimiy) yozuv: bo'lak faqat kompyuterga bog'lanadi.
+// Faqat indikatorli Companion, ruxsat berilgan faol dars va a'zolik uchun.
 // Chegara — Postgres `integer` (int32): noto'g'ri qiymat 500 emas, aniq 400 bo'lsin.
 const INT32_MAX = 2_147_483_647;
 export const declareRecordingRequestSchema = z.strictObject({
-  lessonId: z.uuid().optional(),
+  lessonId: z.uuid(),
+  captureMode: z.literal('visible-lesson'),
   seq: z.int().nonnegative().max(INT32_MAX),
   startedAt: timestamp,
   durationMs: z.int().positive().max(INT32_MAX),

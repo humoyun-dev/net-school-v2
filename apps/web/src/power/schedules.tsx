@@ -32,7 +32,11 @@ export function Schedules(props: { orgWide: boolean }) {
   const [time, setTime] = useState('19:00');
   const [timezone, setTimezone] = useState(browserTimezone);
   const [error, setError] = useState<unknown>(null);
-  const onScope = useCallback((s: PowerScope | null) => setScope(s), []);
+  const [scopeNames, setScopeNames] = useState<string[]>([]);
+  const onScope = useCallback((s: PowerScope | null, names: string[]) => {
+    setScope(s);
+    setScopeNames(names);
+  }, []);
 
   const load = useCallback(
     () =>
@@ -47,11 +51,12 @@ export function Schedules(props: { orgWide: boolean }) {
   }, [load]);
 
   const request = useConfirmedRequest(
-    (count, key) =>
+    scopeNames,
+    (body, count, key, { previewToken }) =>
       api.send(
         'POST',
         '/api/v1/power-schedules',
-        { type, scope, rule: { daysOfWeek: [...days].sort(), timeOfDay: time, timezone }, confirmDeviceCount: count },
+        { ...body, confirmDeviceCount: count, previewToken },
         powerScheduleSchema,
         { idempotencyKey: key },
       ),
@@ -72,9 +77,11 @@ export function Schedules(props: { orgWide: boolean }) {
       form={
         <form
           className="power-form flex flex-col gap-5"
+          onChangeCapture={request.invalidate}
           onSubmit={(e) => {
             e.preventDefault();
-            if (scope && days.length > 0) void request.preview(type, scope);
+            if (scope && days.length > 0)
+              void request.preview({ type, scope, rule: { daysOfWeek: [...days].sort(), timeOfDay: time, timezone } });
           }}
         >
           <TypePicker value={type} onChange={setType} />

@@ -6,7 +6,7 @@ import { startTestApp, type TestApp } from './support/app.ts';
 import { makeDeviceKey, seedDevice } from './support/device.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
-import { retireDevice, seedBoundDevice, setSiteDomain } from './support/power.ts';
+import { confirmedPower, retireDevice, seedBoundDevice, setSiteDomain } from './support/power.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
 const mesh = new FakeMesh();
@@ -68,7 +68,9 @@ describe('power actions', () => {
       await bound(s);
       await bound(s);
     }
-    const res = await create({ type: 'shutdown', scope: { kind: 'organization' }, confirmDeviceCount: 6 });
+    const res = await create(
+      await confirmedPower(app, admin, { type: 'shutdown', scope: { kind: 'organization' } }, 6),
+    );
     expect(res.status).toBe(202);
     expect(res.json.status).toBe('running');
     expect(res.json.summary.pending).toBe(6);
@@ -87,6 +89,42 @@ describe('power actions', () => {
     const missing = await create({ type: 'shutdown', scope: { kind: 'organization' } });
     expect(missing.json.error.code).toBe('confirmation_required');
     expect(await app.db.db.select().from(powerActions)).toHaveLength(0);
+  });
+
+  test('confirmation binds actor, action, scope, run time and device membership', async () => {
+    const scope = { kind: 'sites', siteIds: [siteId] };
+    const old = await bound(siteId);
+    await bound(otherSiteId);
+    const runAt = new Date(NOW + 60_000).toISOString();
+    const request = { type: 'wake', scope, runAt };
+    const confirmed = await confirmedPower(app, admin, request, 1);
+    await seedUser(app.db.db, orgId, 'other', [{ role: 'school_admin', siteId: null }]);
+    expect((await create(confirmed, await loginAs(app, 'other'))).json.error.code).toBe('confirmation_required');
+    for (const edit of [
+      { type: 'shutdown' },
+      { scope: { kind: 'sites', siteIds: [otherSiteId] } },
+      { runAt: undefined },
+      { confirmDeviceCount: 2 },
+    ]) {
+      expect((await create({ ...confirmed, ...edit })).json.error.code).toBe('confirmation_required');
+    }
+    await retireDevice(app.db.db, old.deviceId);
+    await bound(siteId);
+    expect((await create(confirmed)).json.error.code).toBe('confirmation_required');
+    expect(await app.db.db.select().from(powerActions)).toHaveLength(0);
+    const fresh = await confirmedPower(app, admin, request, 1);
+    const key = randomUUID();
+    const res = await create(fresh, admin, key);
+    expect(res.status).toBe(202);
+    expect((await create(fresh, admin, key)).json.id).toBe(res.json.id);
+    expect((await create(fresh)).json.error.code).toBe('confirmation_required');
+  });
+
+  test('a correct multi-device count alone is insufficient', async () => {
+    await bound(siteId);
+    await bound(siteId);
+    const res = await create({ type: 'wake', scope: { kind: 'sites', siteIds: [siteId] }, confirmDeviceCount: 2 });
+    expect(res.json.error.code).toBe('confirmation_required');
   });
 
   test('a single device needs no confirmation', async () => {
@@ -149,7 +187,9 @@ describe('power actions', () => {
     const unboundId = await seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey);
     const retired = await bound(siteId);
     await retireDevice(app.db.db, retired.deviceId);
-    const res = await create({ type: 'shutdown', scope: { kind: 'sites', siteIds: [siteId] }, confirmDeviceCount: 2 });
+    const res = await create(
+      await confirmedPower(app, admin, { type: 'shutdown', scope: { kind: 'sites', siteIds: [siteId] } }, 2),
+    );
     expect(res.status).toBe(202);
     const targets = await targetsOf(res.json.id);
     expect(targets.map((t) => [t.deviceId, t.status, t.reason]).sort()).toEqual(
@@ -170,13 +210,25 @@ describe('power actions', () => {
       cookie: admin,
     });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ deviceCount: 3, unbound: 1, agentOnline: 1, agentOffline: 1 });
+    expect(res.json).toEqual({
+      previewToken: expect.any(String),
+      deviceCount: 3,
+      unbound: 1,
+      agentOnline: 1,
+      agentOffline: 1,
+    });
     mesh.failing = true;
     const down = await app.request('POST', '/api/v1/power-actions/preview', {
       body: { type: 'shutdown', scope },
       cookie: admin,
     });
-    expect(down.json).toEqual({ deviceCount: 3, unbound: 1, agentOnline: null, agentOffline: null });
+    expect(down.json).toEqual({
+      previewToken: expect.any(String),
+      deviceCount: 3,
+      unbound: 1,
+      agentOnline: null,
+      agentOffline: null,
+    });
   });
 
   test('the same Idempotency-Key returns the same action', async () => {
@@ -226,7 +278,7 @@ describe('power actions', () => {
     await create({ type: 'reboot', scope: { kind: 'devices', deviceIds: [own.deviceId] } });
     const other = await create({ type: 'reboot', scope: { kind: 'devices', deviceIds: [foreign.deviceId] } });
     await bound(thirdSiteId);
-    await create({ type: 'reboot', scope: { kind: 'organization' }, confirmDeviceCount: 3 });
+    await create(await confirmedPower(app, admin, { type: 'reboot', scope: { kind: 'organization' } }, 3));
     const list = await app.request('GET', '/api/v1/power-actions', { cookie: it });
     expect(list.status).toBe(200);
     expect(list.json.actions).toHaveLength(1);
@@ -253,7 +305,9 @@ describe('power actions', () => {
       insert into devices (organization_id, site_id, hostname, public_key, key_fingerprint)
       select ${orgId}, ${siteId}, 'bulk-' || g, convert_to('bulk-key-' || g, 'UTF8'), 'bulk-fp-' || g
       from generate_series(1, 9000) as g`);
-    const res = await create({ type: 'shutdown', scope: { kind: 'organization' }, confirmDeviceCount: 9000 });
+    const res = await create(
+      await confirmedPower(app, admin, { type: 'shutdown', scope: { kind: 'organization' } }, 9000),
+    );
     expect(res.status, JSON.stringify(res.json)).toBe(202);
     expect(res.json.summary.failed).toBe(9000);
   });

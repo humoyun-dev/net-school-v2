@@ -392,7 +392,12 @@ function ActionsList(props: {
   // Kod ma'nosi amal turiga bog'liq bo'lishi mumkin (software'da conflict — ko'lamda kompyuter yo'q, baseline'da —
   // versiya o'zgargan): avval tur bo'yicha matn.
   const codeText = (kind: CampusAction['kind'], code: string) => {
-    const keys = [`campuses.actions.code.${kind}.${code}`, `campuses.actions.code.${code}`, `error.${code}`];
+    const keys = [
+      `campuses.actions.code.${kind}.${code}`,
+      `campuses.actions.code.${code}`,
+      `error.${code}`,
+      `error.conflict.${code}`,
+    ];
     const key = keys.find((k) => k in strings.uz) as StringKey | undefined;
     return key ? t(key) : code;
   };

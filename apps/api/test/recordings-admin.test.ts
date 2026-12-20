@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deviceRecordingsSchema, lessonRecordingsSchema } from '@netschool/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { API_CONFIG, type ApiConfig } from '../src/config/config.ts';
 import { auditEvents, lessonRecordings, lessons } from '../src/db/schema.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { makeDeviceKey, seedDevice } from './support/device.ts';
@@ -28,7 +27,7 @@ let siteBAdmin: string;
 beforeAll(async () => {
   app = await startTestApp({
     now: () => now,
-    recordings: { dir, maxSegmentBytes: 5000, quotaBytes: 12_000, retentionDays: 7 },
+    recordings: { captureEnabled: false, dir, maxSegmentBytes: 5000, quotaBytes: 12_000, retentionDays: 7 },
   });
 });
 beforeEach(async () => {
@@ -90,18 +89,10 @@ describe('admin reads recordings', () => {
     expect(l?.devices[0]?.segments.map((s) => s.seq)).toEqual([1, 3]);
   });
 
-  test('a recording disabled after upload (no RECORDINGS_DIR) is no longer listed', async () => {
-    await seg(1);
-    const config = app.get<ApiConfig>(API_CONFIG);
-    const saved = config.recordings;
-    (config as { recordings: ApiConfig['recordings'] }).recordings = null;
-    try {
-      const res = await list(admin);
-      expect(res.status).toBe(200);
-      expect(res.json).toEqual([]);
-    } finally {
-      (config as { recordings: ApiConfig['recordings'] }).recordings = saved;
-    }
+  test('capture disabled preserves existing archive listing and download', async () => {
+    const id = await seg(1);
+    expect((await list(admin)).json[0].devices[0].segments[0].id).toBe(id);
+    expect((await app.request('GET', `/api/v1/recordings/${id}/content`, { cookie: admin })).status).toBe(200);
   });
 
   test('every lesson within the retention window is listed, not just the 20 newest', async () => {

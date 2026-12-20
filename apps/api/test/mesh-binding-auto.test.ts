@@ -226,6 +226,23 @@ describe('POST /api/v1/device/mesh-binding/auto', () => {
     expect(await app.db.db.select().from(meshBindings)).toHaveLength(1);
   });
 
+  test('a binding completed while inventory is loading is returned to the waiting caller', async () => {
+    const d = await pc();
+    node('pc-01');
+    const device = { id: d.id, organizationId: orgId, siteId };
+    const svc = app.get<MeshBindingService>(MeshBindingService);
+    mesh.beforeList = async () => {
+      mesh.beforeList = null;
+      expect(await svc.autoBind(device, 'concurrent')).toEqual({ meshNodeId: 'node-pc-01' });
+    };
+    try {
+      expect(await svc.autoBind(device, 'waiting')).toEqual({ meshNodeId: 'node-pc-01' });
+      expect(await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'device.bind'))).toHaveLength(1);
+    } finally {
+      mesh.beforeList = null;
+    }
+  });
+
   test('hostname match ignores case', async () => {
     const d = await pc('PC-01.LAN');
     node('pc-01');

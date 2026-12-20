@@ -6,7 +6,7 @@ import { PowerWorker } from '../src/modules/power/power.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
-import { seedBoundDevice, setSiteDomain } from './support/power.ts';
+import { confirmedPower, seedBoundDevice, setSiteDomain } from './support/power.ts';
 import { seedOrg, seedUser } from './support/seed.ts';
 
 const T0 = Date.parse('2026-11-02T10:00:00Z');
@@ -56,7 +56,7 @@ const bound = (online = true, site = siteId) =>
   });
 async function act(type: string, count: number, extra: Record<string, unknown> = {}) {
   const res = await app.request('POST', '/api/v1/power-actions', {
-    body: { type, scope: { kind: 'sites', siteIds: [siteId] }, confirmDeviceCount: count, ...extra },
+    body: await confirmedPower(app, admin, { type, scope: { kind: 'sites', siteIds: [siteId] }, ...extra }, count),
     cookie: admin,
     headers: { 'idempotency-key': randomUUID() },
   });
@@ -286,7 +286,7 @@ describe('power worker', () => {
     const b = await bound(true, otherSiteId);
     mesh.failingDomains.add('dom-b');
     const res = await app.request('POST', '/api/v1/power-actions', {
-      body: { type: 'shutdown', scope: { kind: 'organization' }, confirmDeviceCount: 2 },
+      body: await confirmedPower(app, admin, { type: 'shutdown', scope: { kind: 'organization' } }, 2),
       cookie: admin,
       headers: { 'idempotency-key': randomUUID() },
     });
@@ -301,6 +301,21 @@ describe('power worker', () => {
     mesh.failingDomains.clear();
     await worker().tick(T0 + 700_000);
     expect(mesh.powerRequests.map((r) => r.nodeId)).toEqual([a.nodeId]);
+  });
+
+  test('a failed 50-target wave yields to the other site on the next wave', async () => {
+    const [bad, good] = siteId < otherSiteId ? [siteId, otherSiteId] : [otherSiteId, siteId];
+    for (let i = 0; i < 50; i++) await bound(true, bad);
+    const healthy = await bound(true, good);
+    const id = await act('shutdown', 51, { scope: { kind: 'organization' } });
+    mesh.failingDomains.add(bad === siteId ? '' : 'dom-b');
+    await worker().tick(T0);
+    expect(mesh.powerRequests).toEqual([]);
+    await worker().tick(T0 + 5_000);
+    expect(mesh.powerRequests.map((r) => r.nodeId)).toEqual([healthy.nodeId]);
+    setOnline(healthy.nodeId, false);
+    await worker().tick(T0 + 6_000);
+    expect((await targets(id)).find((r) => r.deviceId === healthy.deviceId)?.status).toBe('succeeded');
   });
 
   test('a long action keeps sending past 10 minutes while waves progress', async () => {
@@ -333,11 +348,12 @@ describe('power worker', () => {
     for (let i = 0; i < 30; i++) await bound(true, siteId);
     for (let i = 0; i < 30; i++) await bound(true, otherSiteId);
     const res = await app.request('POST', '/api/v1/power-actions', {
-      body: { type: 'reboot', scope: { kind: 'organization' }, confirmDeviceCount: 60 },
+      body: await confirmedPower(app, admin, { type: 'reboot', scope: { kind: 'organization' } }, 60),
       cookie: admin,
       headers: { 'idempotency-key': randomUUID() },
     });
     expect(res.status).toBe(202);
+    mesh.listCalls.clear();
     const first = [siteId, otherSiteId].sort()[0];
     await worker().tick(T0);
     const sites = mesh.powerRequests.map((r) => r.siteId);

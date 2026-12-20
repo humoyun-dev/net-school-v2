@@ -19,7 +19,7 @@ import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from './supp
 import { endLesson, idem, issueCommand, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
-import { seedBoundDevice } from './support/power.ts';
+import { confirmedPower, seedBoundDevice } from './support/power.ts';
 import { FakeRemote, seedBinding } from './support/remote.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
@@ -307,7 +307,7 @@ describe.skipIf(!realPg)('concurrency on real PostgreSQL', () => {
       await seedBoundDevice(app.db.db, mesh, { orgId, siteId, domain: 'dom-a', boundBy: adminId });
     }
     const res = await app.request('POST', '/api/v1/power-actions', {
-      body: { type: 'reboot', scope: { kind: 'sites', siteIds: [siteId] }, confirmDeviceCount: 61 },
+      body: await confirmedPower(app, cookie, { type: 'reboot', scope: { kind: 'sites', siteIds: [siteId] } }, 61),
       cookie,
       headers: { 'idempotency-key': `power-${now}` },
     });

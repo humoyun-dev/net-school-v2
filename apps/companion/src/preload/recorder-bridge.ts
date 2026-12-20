@@ -8,10 +8,9 @@ export interface RecorderStart {
   segmentSeconds: number;
 }
 export interface NetschoolRecorderBridge {
-  onStart(cb: (opts: RecorderStart) => void): void;
-  // Main to'xtatishni so'raydi: oxirgi (to'liq bo'lmagan) bo'lak yuboriladi, so'ng stopped().
   onStop(cb: () => void): void;
   stopped(): void;
+  onStart(cb: (opts: RecorderStart) => void): void;
   // Ekran oqimi ochildi va birinchi bo'lak yozilmoqda.
   started(): void;
   // Ekran olinmadi, oqim uzildi yoki MediaRecorder yo'q. `reason` — qisqa kod (masalan `gum_NotReadableError`).

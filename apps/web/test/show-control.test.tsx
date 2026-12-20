@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 const LESSON = id(21);
-const access = { url: 'wss://hub', token: 't', role: 'publish' };
+const access = { showId: id(42), url: 'wss://hub', token: 't', role: 'publish' };
 
 function screenStream() {
   const track = { stop: vi.fn(), onended: null as null | (() => void) };
@@ -28,6 +28,7 @@ describe('show my screen', () => {
   });
 
   test('captures the screen, publishes it and stops', async () => {
+    const timer = vi.spyOn(globalThis, 'setInterval');
     const { track, capture } = screenStream();
     const close = vi.fn(async () => {});
     const publish = vi.fn(async () => ({ close }));
@@ -36,11 +37,17 @@ describe('show my screen', () => {
       send: () => access,
     });
     fireEvent.click(await screen.findByRole('button', { name: "Ekranni ko'rsatish" }));
-    fireEvent.click(await screen.findByRole('button', { name: "Ko'rsatishni to'xtatish" }));
+    const stop = await screen.findByRole('button', { name: "Ko'rsatishni to'xtatish" });
+    const renew = timer.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+    timer.mockRestore();
+    if (typeof renew === 'function') renew();
+    fireEvent.click(stop);
     expect(publish).toHaveBeenCalledWith(access, track, expect.any(Function));
-    await waitFor(() => expect(sent.map((s) => s.method)).toEqual(['POST', 'DELETE']));
+    await waitFor(() => expect(sent.map((s) => s.method)).toEqual(['POST', 'POST', 'DELETE']));
     expect(sent[0]?.path).toBe(`/api/v1/lessons/${LESSON}/show`);
     expect(track.stop).toHaveBeenCalled();
+    expect(sent[1]?.path).toBe(`/api/v1/lessons/${LESSON}/show/renew?showId=${access.showId}`);
+    expect(sent.at(-1)?.path).toBe(`/api/v1/lessons/${LESSON}/show?showId=${access.showId}`);
     expect(close).toHaveBeenCalled();
   });
 
@@ -195,6 +202,7 @@ describe('show my screen', () => {
       await screen.findByRole('button', { name: "Ekranni ko'rsatish" });
       await waitFor(() => expect(sent.map((s) => s.method)).toEqual(['POST', 'DELETE']));
       expect(track.stop).toHaveBeenCalled();
+      expect(sent.at(-1)?.path).toBe(`/api/v1/lessons/${LESSON}/show?showId=${access.showId}`);
       expect(close).toHaveBeenCalled();
     });
 

@@ -2,6 +2,7 @@ import { createPrivateKey } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { makeCert } from '@netschool/test-support';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ThumbnailWatch } from '../../api/src/modules/thumbnails/thumbnail-watch.ts';
@@ -15,7 +16,7 @@ import { StateCache } from '../src/core/cache.ts';
 import type { PlatformFacts } from '../src/core/capabilities.ts';
 import { type ClockSources, createClock } from '../src/core/clock.ts';
 import { CommandProcessor } from '../src/core/commands.ts';
-import { HubClient } from '../src/core/hub-client.ts';
+import { HubClient, HubError } from '../src/core/hub-client.ts';
 import { type DeviceIdentity, generateDeviceKey, RequestSigner } from '../src/core/identity.ts';
 import { OverlayController } from '../src/core/overlay.ts';
 import { hubPolicyDeps, PolicySync } from '../src/core/policy-sync.ts';
@@ -62,7 +63,17 @@ interface World {
 async function world(opts: { recordings?: boolean } = {}): Promise<World> {
   const recDir = opts.recordings ? mkdtempSync(join(tmpdir(), 'ns-agent-rec-')) : null;
   const app = await startTestApp(
-    recDir ? { recordings: { dir: recDir, maxSegmentBytes: 5000, quotaBytes: 12_000, retentionDays: 7 } } : {},
+    recDir
+      ? {
+          recordings: {
+            captureEnabled: true,
+            dir: recDir,
+            maxSegmentBytes: 5000,
+            quotaBytes: 12_000,
+            retentionDays: 7,
+          },
+        }
+      : {},
   );
   const { orgId, siteId } = await seedOrg(app.db.db);
   await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId }]);
@@ -90,7 +101,7 @@ async function world(opts: { recordings?: boolean } = {}): Promise<World> {
 let roomCounter = 0;
 
 // Yangi xona, unda qurilma va faol dars (admin ochgan).
-async function lessonWithDevice(w: World) {
+async function lessonWithDevice(w: World, recordingAuthorized = false) {
   const roomId = await seedRoom(w.app.db.db, w.orgId, w.siteId, `room-${++roomCounter}`);
   const key = generateDeviceKey();
   const deviceId = await seedDevice(w.app.db.db, w.orgId, w.siteId, key.publicKey, { roomId });
@@ -99,7 +110,7 @@ async function lessonWithDevice(w: World) {
     publicKey: key.publicKey,
     privateKey: createPrivateKey(key.privateKeyPem),
   };
-  const lesson = (await startLesson(w.app, w.admin, roomId)).json;
+  const lesson = (await startLesson(w.app, w.admin, roomId, { recordingAuthorized })).json;
   return { roomId, identity, lessonId: lesson.id as string };
 }
 
@@ -219,6 +230,44 @@ describe('companion agent', () => {
       const unlock = await issueCommand(w.app, w.admin, lessonId, { type: 'overlay.unlock', payload: {} });
       await eventually(() => !run.last().overlay.locked);
       await eventually(async () => (await commandOf(w, unlock.json.id)).targets[0].status === 'succeeded');
+    } finally {
+      await w.close();
+    }
+  });
+
+  test('an acknowledged message reaches succeeded after three lost final receipts without redelivery', async () => {
+    const w = await world();
+    try {
+      const { identity, lessonId } = await lessonWithDevice(w);
+      const run = makeAgent(w.app.origin, w.app.ca, identity);
+      const send = run.hub.json.bind(run.hub);
+      let finalAttempts = 0;
+      vi.spyOn(run.hub, 'json').mockImplementation((...args) => {
+        if (
+          args[1].endsWith('/receipt') &&
+          (args[2] as { status: string }).status === 'succeeded' &&
+          ++finalAttempts <= 3
+        ) {
+          throw new HubError('network', 'disconnected');
+        }
+        return send(...args);
+      });
+      await run.agent.start();
+      await eventually(
+        async () =>
+          JSON.stringify(
+            (await w.app.request('GET', `/api/v1/sites/${w.siteId}/devices`, { cookie: w.admin })).json,
+          ).includes('classroom.message') && run.last().hub === 'online',
+      );
+      const issued = await issueCommand(w.app, w.admin, lessonId, {
+        type: 'message.show',
+        payload: { text: 'Salom' },
+      });
+      expect(issued.status).toBe(202);
+      await eventually(async () => (await commandOf(w, issued.json.id)).targets[0].status === 'succeeded');
+      expect(finalAttempts).toBe(4);
+      expect(run.messages).toEqual(['Salom']);
+      await eventually(() => run.cache.pendingReceiptIds().length === 0);
     } finally {
       await w.close();
     }
@@ -420,7 +469,7 @@ describe('companion agent', () => {
   test('the recording directive starts the recorder with the lesson and stops it when the lesson ends', async () => {
     const w = await world({ recordings: true });
     try {
-      const { identity, lessonId } = await lessonWithDevice(w);
+      const { identity, lessonId } = await lessonWithDevice(w, true);
       let state = 'on';
       const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => state };
       const run = makeAgent(w.app.origin, w.app.ca, identity, { recording: recorder as unknown as ScreenRecorder });
@@ -445,66 +494,88 @@ describe('companion agent', () => {
       state = 'off';
       await eventually(() => run.last().recording === 'off' && run.last().lessonId === null);
       expect(recorder.stop).toHaveBeenCalled();
-      // Doimiy yozuv: dars tugagach darssiz yozuv davom etadi.
-      await eventually(() =>
-        recorder.start.mock.calls.some((c: unknown[]) => (c[0] as { lessonId: unknown }).lessonId === null),
-      );
+      expect(recorder.start).not.toHaveBeenCalledWith(expect.objectContaining({ lessonId: null }));
     } finally {
       await w.close();
     }
   });
 
-  test('without a lesson the always-on directive records with no lesson and is remembered', async () => {
-    const w = await world({ recordings: true });
-    try {
-      const roomId = await seedRoom(w.app.db.db, w.orgId, w.siteId, `room-${++roomCounter}`);
-      const key = generateDeviceKey();
-      const deviceId = await seedDevice(w.app.db.db, w.orgId, w.siteId, key.publicKey, { roomId });
-      const identity = { deviceId, publicKey: key.publicKey, privateKey: createPrivateKey(key.privateKeyPem) };
-      const cache = StateCache.open(':memory:');
-      const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => 'on' };
-      const run = makeAgent(w.app.origin, w.app.ca, identity, {
-        cache,
-        recording: recorder as unknown as ScreenRecorder,
-      });
-      await run.agent.start();
-      await eventually(() => recorder.start.mock.calls.length > 0);
-      expect(recorder.start).toHaveBeenCalledWith({
-        lessonId: null,
-        segmentSeconds: 60,
-        fps: 2,
-        maxWidth: 1920,
-        bitrateKbps: 600,
-      });
-      expect(cache.loadRecordingDirective()).toMatchObject({ maxWidth: 1920 });
-    } finally {
-      await w.close();
-    }
-  });
-
-  test('a remembered directive starts recording before the hub answers (cable unplugged at logon)', async () => {
+  test('an offline upgrade ignores the previous installation’s cached directive', async () => {
     const key = generateDeviceKey();
     const identity = {
       deviceId: crypto.randomUUID(),
       publicKey: key.publicKey,
       privateKey: createPrivateKey(key.privateKeyPem),
     };
-    const cache = StateCache.open(':memory:');
-    cache.saveRecordingDirective({ segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 });
-    const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => 'on' };
+    const dir = mkdtempSync(join(tmpdir(), 'ns-legacy-cache-'));
+    const file = join(dir, 'state.sqlite');
+    const legacy = new DatabaseSync(file);
+    legacy.exec('CREATE TABLE recording_directive(id INTEGER PRIMARY KEY, json TEXT)');
+    legacy
+      .prepare('INSERT INTO recording_directive VALUES(1,?)')
+      .run(JSON.stringify({ segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 }));
+    legacy.close();
+    const cache = StateCache.open(file);
+    const recorder = { start: vi.fn(), stop: vi.fn(async () => {}), state: () => 'off' };
     const run = makeAgent('https://127.0.0.1:1', null, identity, {
       cache,
       recording: recorder as unknown as ScreenRecorder,
     });
-    await run.agent.start();
-    expect(recorder.start).toHaveBeenCalledWith({
-      lessonId: null,
-      segmentSeconds: 60,
-      fps: 2,
-      maxWidth: 1920,
-      bitrateKbps: 600,
-    });
-    await run.agent.stop();
+    try {
+      await run.agent.start();
+      await eventually(() => run.last().hub === 'offline');
+      expect(recorder.start).not.toHaveBeenCalled();
+    } finally {
+      await run.stop();
+      cache.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(['expired', 'blocked', 'disconnect'])('recording lease fails closed on %s heartbeat', async (mode) => {
+    const w = await world({ recordings: true });
+    try {
+      const { identity } = await lessonWithDevice(w, true);
+      let active = false;
+      const recorder = {
+        start: vi.fn(() => {
+          active = true;
+        }),
+        stop: vi.fn(async () => {
+          active = false;
+        }),
+        state: () => (active ? 'on' : 'off'),
+      };
+      const run = makeAgent(w.app.origin, w.app.ca, identity, { recording: recorder as unknown as ScreenRecorder });
+      const call = run.hub.json.bind(run.hub);
+      let responses = 0;
+      vi.spyOn(run.hub, 'json').mockImplementation(async (...args) => {
+        if (!args[1].includes('/heartbeat')) return call(...args);
+        if (responses++) {
+          if (mode === 'disconnect') throw new Error('disconnected');
+          return new Promise((_ok, reject) =>
+            args[4]?.signal?.addEventListener('abort', () => reject(new Error('stopped'))),
+          );
+        }
+        const hb = (await call(...args)) as { lesson: { recordingLease: { leaseMs: number; expiresAt: string } } };
+        hb.lesson.recordingLease.leaseMs = mode === 'disconnect' ? 20_000 : 1_000;
+        hb.lesson.recordingLease.expiresAt = new Date(
+          Date.now() + (mode === 'expired' ? -1 : hb.lesson.recordingLease.leaseMs),
+        ).toISOString();
+        return hb;
+      });
+      await run.agent.start();
+      if (mode === 'expired') {
+        await eventually(() => responses >= 2);
+        expect(recorder.start).not.toHaveBeenCalled();
+      } else {
+        await eventually(() => recorder.start.mock.calls.length > 0);
+        await eventually(() => !active, 2500);
+        expect(recorder.start).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      await w.close();
+    }
   });
 
   test('the spool uploader outlives the lesson: capture off + uploader buffering reports buffering', async () => {
@@ -536,20 +607,26 @@ describe('companion agent', () => {
   test('an in-flight heartbeat does not start the recorder after the agent was stopped', async () => {
     const w = await world({ recordings: true });
     try {
-      const { identity } = await lessonWithDevice(w);
+      const { identity } = await lessonWithDevice(w, true);
       const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => 'on' };
       let release: () => void = () => {};
       const gate = new Promise<void>((r) => {
         release = r;
       });
-      const onHeartbeat = vi.fn(() => gate);
-      const run = makeAgent(w.app.origin, w.app.ca, identity, {
-        recording: recorder as unknown as ScreenRecorder,
-        show: { onHeartbeat },
+      const run = makeAgent(w.app.origin, w.app.ca, identity, { recording: recorder as unknown as ScreenRecorder });
+      const call = run.hub.json.bind(run.hub);
+      let waiting = false;
+      vi.spyOn(run.hub, 'json').mockImplementation(async (...args) => {
+        const result = await call(...args);
+        if (args[1].includes('/heartbeat')) {
+          waiting = true;
+          await gate;
+        }
+        return result;
       });
       await run.agent.start();
-      await eventually(() => onHeartbeat.mock.calls.length > 0);
-      const stopping = run.agent.stop(); // heartbeat hali show'da kutmoqda
+      await eventually(() => waiting);
+      const stopping = run.agent.stop();
       release();
       await stopping;
       expect(recorder.start).not.toHaveBeenCalled();

@@ -191,6 +191,8 @@ export type CampusDeliveredAction = z.infer<typeof campusDeliveredActionSchema>;
 export const campusActionResultSchema = z.strictObject({
   id: z.uuid(),
   status: z.enum(['done', 'failed', 'rejected', 'running']),
+  // Eski kampuslar versiyasiz natija yuboradi.
+  version: z.int().min(1).max(2_147_483_647).optional(),
   code: z.string().max(100).nullable(),
   summary: z.record(z.string(), z.unknown()),
 });

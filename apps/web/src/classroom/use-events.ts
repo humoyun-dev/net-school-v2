@@ -1,28 +1,27 @@
-import { commandSchema, eventsResponseSchema, lessonSchema } from '@netschool/contracts';
-import { useEffect, useState } from 'react';
-import { z } from 'zod';
+import { commandSchema, eventsResponseSchema } from '@netschool/contracts';
+import { useEffect, useReducer, useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
 import { ApiFailure } from '../api/client.ts';
 import { applyCommand, applyPage, emptyLessonState, type LessonState } from './lesson-state.ts';
 
-const activeLessonSchema = z.object({ lesson: lessonSchema.nullable() });
-
 // Xona voqealari: snapshot + long-poll (wait=25). Xato → 1–30 s backoff. Sahifadan chiqilganda bekor bo'ladi.
-export function useLessonEvents(roomId: string): [LessonState, (fn: (s: LessonState) => LessonState) => void] {
+export function useLessonEvents(roomId: string): [LessonState, () => void] {
   const api = useApi();
   const [state, setState] = useState<LessonState>(emptyLessonState);
 
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const abort = new AbortController();
     let local = emptyLessonState();
-    const commit = (next: LessonState) => {
-      local = next;
-      setState(next);
-    };
     const sleep = (ms: number) =>
       new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, ms);
-        abort.signal.addEventListener('abort', () => clearTimeout(t), { once: true });
+        const done = () => {
+          clearTimeout(timer);
+          abort.signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, ms);
+        abort.signal.addEventListener('abort', done, { once: true });
       });
     (async () => {
       let backoff = 1_000;
@@ -38,15 +37,11 @@ export function useLessonEvents(roomId: string): [LessonState, (fn: (s: LessonSt
           for (const commandId of next.missingCommands) {
             next = applyCommand(next, await api.get(`/api/v1/commands/${commandId}`, commandSchema, abort.signal));
           }
-          if (next.needsLesson) {
-            const { lesson } = await api.get(
-              `/api/v1/rooms/${roomId}/lessons/active`,
-              activeLessonSchema,
-              abort.signal,
-            );
-            next = { ...next, lesson, needsLesson: false };
-          }
-          commit(next);
+          if (abort.signal.aborted) return;
+          const repeatedSnapshot = page.resync && local.cursor === page.cursor;
+          local = next;
+          setState(next);
+          if (repeatedSnapshot) await sleep(1_000);
           backoff = 1_000;
         } catch (err) {
           if (abort.signal.aborted) return;
@@ -57,7 +52,7 @@ export function useLessonEvents(roomId: string): [LessonState, (fn: (s: LessonSt
       }
     })();
     return () => abort.abort();
-  }, [api, roomId]);
+  }, [api, roomId, revision]);
 
-  return [state, (fn) => setState((s) => fn(s))];
+  return [state, refresh];
 }

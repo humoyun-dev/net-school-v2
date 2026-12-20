@@ -1,4 +1,4 @@
-import { type ShowAccess, showAccessSchema } from '@netschool/contracts';
+import { type ShowAccess, startedShowSchema } from '@netschool/contracts';
 import { ScreenShareOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
@@ -45,7 +45,7 @@ export function StudentShow(props: {
     const url = `/api/v1/lessons/${lessonId}/show`;
     let session: { close(): unknown } | null = null;
     let renew: ReturnType<typeof setInterval> | undefined;
-    let started = false;
+    let showId: string | undefined;
     let over = false;
     const stop = () => {
       if (over) return;
@@ -53,7 +53,8 @@ export function StudentShow(props: {
       clearTimeout(begin);
       clearInterval(renew);
       void session?.close();
-      if (started) void api.send('DELETE', url, undefined, null, { keepalive: true }).catch(() => {});
+      if (showId)
+        void api.send('DELETE', `${url}?showId=${showId}`, undefined, null, { keepalive: true }).catch(() => {});
     };
     const fail = (err: unknown) => {
       if (over) return;
@@ -63,17 +64,17 @@ export function StudentShow(props: {
     // Keyingi tick'da: StrictMode'ning darhol olib tashlashi hub'ga boshlash yuborilmasdan bekor qiladi.
     const begin = setTimeout(async () => {
       try {
-        const access = await api.send('POST', url, { deviceId }, showAccessSchema);
-        started = true;
+        const access = await api.send('POST', url, { deviceId }, startedShowSchema);
+        showId = access.showId;
         // Javob kelguncha oyna yopilgan: hub'dagi ko'rsatuv ham to'xtaydi.
-        if (over) return void api.send('DELETE', url, undefined, null).catch(() => {});
+        if (over) return void api.send('DELETE', `${url}?showId=${showId}`, undefined, null).catch(() => {});
         const element = video.current;
         if (!element) return;
         const opened = await watch.current(access, element, () => fail(new Error('media lost')));
         if (over) return void opened.close();
         session = opened;
         renew = setInterval(() => {
-          api.send('POST', `${url}/renew`, {}, null).catch((err: unknown) => {
+          api.send('POST', `${url}/renew?showId=${access.showId}`, {}, null).catch((err: unknown) => {
             if (err instanceof ApiFailure && err.status < 500) fail(err);
           });
         }, RENEW_MS);

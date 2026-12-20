@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../src/db/client.ts';
 import { devices, meshBindings, sites } from '../../src/db/schema.ts';
+import type { TestApp } from './app.ts';
 import { makeDeviceKey, seedDevice } from './device.ts';
 import type { FakeMesh } from './mesh.ts';
 
@@ -43,4 +44,10 @@ export async function seedBoundDevice(
 
 export async function retireDevice(db: Db, deviceId: string): Promise<void> {
   await db.update(devices).set({ retiredAt: new Date() }).where(eq(devices.id, deviceId));
+}
+
+export async function confirmedPower(app: TestApp, cookie: string, request: Record<string, unknown>, count: number) {
+  const preview = await app.request('POST', '/api/v1/power-actions/preview', { body: request, cookie });
+  if (preview.status !== 200) throw new Error(`Power preview: ${preview.status}`);
+  return { ...request, confirmDeviceCount: count, previewToken: preview.json.previewToken as string };
 }

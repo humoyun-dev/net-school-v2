@@ -94,16 +94,20 @@ docker compose -f compose.yaml -f compose.poc.yaml up -d --build
 
 ## Dars ekran yozuvi (monitoring)
 
-`recordings` volume'i (`RECORDINGS_DIR`) o'quvchi kompyuterlari yuboradigan ekran yozuvi segmentlarini (2026-12-20 dan **dars bo'lmasa ham**, foydalanuvchi kirgan butun vaqt; panelda "Kompyuterlar" ko'rinishi; kompyuterda D: bo'lsa nusxa `D:\NetSchool\yozuvlar` ostida — [ADR 0030](../../docs/adr/0030-screen-recording.md)) (~60 s WebM, faqat video: ovoz va kamera yo'q) saqlaydi. Maktab admini ularni panelning **Yozuvlar** sahifasida ko'radi (`recording.view`, har ko'rish auditlanadi). Kompyuterda hech narsa sozlanmaydi: hub yoqsa, Companion avtomatik yozadi ([Windows](../../docs/install/windows.md)).
+Yangi ekran yozuvi standart holatda o‘chiq. Hubda imkoniyatni ochish uchun `.env`ga `RECORDINGS_ENABLED=true` yozing. Darsni boshlayotgan o‘qituvchi yoki administrator har darsda alohida ruxsat beradi. Windows Companion yozuv boshlanishidan avval o‘quvchi ekranida doim ko‘rinadigan belgi chiqaradi. Faqat video yoziladi. Ruxsat 20 soniyagacha amal qiladi va heartbeat bilan yangilanadi. Aloqa xatosi aniqlanganda yoki ruxsat tugaganda yozuv to‘xtaydi.
 
-- **Standart holat:** `compose.yaml`da `RECORDINGS_DIR` o'rnatilgan, ya'ni yozuv yoqiq. Yozuv kerak bo'lmasa shu qatorni olib tashlang: direktiva, endpoint va panel sahifasi ishlamaydi. Yozuv o'chirilgach katalog noma'lum bo'lgani uchun saqlash muddati va kvota ishlamaydi: eski fayllarni `recordings` volume'idan qo'lda o'chiring.
+Yangi yozuvni o‘chirish uchun `RECORDINGS_ENABLED=false` qo‘ying. Arxiv volume’ini va `RECORDINGS_DIR`ni avvalgi joyida saqlang. Oldingi Compose o‘rnatishlarining standart arxivi `/var/lib/netschool/recordings`. Boshqa yo‘l ishlatilgan bo‘lsa, aynan o‘sha katalogni ulang. Maktab administratori **Yozuvlar** sahifasida avvalgi yozuvlarni ko‘rishda davom etadi. Ko‘rish auditlanadi.
+
+Yangilashda hubni va barcha Companion’larni yangilang. Yangi hub eski klientga yozuv ruxsatini bermaydi. **Yangilanish paytida oflayn qolgan eski Companion** avval keshlangan yo‘riqnoma bilan mahalliy yozishni davom ettirishi yoki qayta kirishda boshlashi mumkin. Hub bunday kompyuterni oflayn paytida masofadan to‘xtata olmaydi. U yangi hubga qayta ulanganda eski klient ruxsatni tozalaydi. Yangi Companion eski keshni ishga tushishda olib tashlaydi va oflayn yozishni boshlamaydi.
+
 - **Kvota:** `.env`da `RECORDINGS_QUOTA_BYTES` (bayt, hub bo'yicha jami; bo'sh — 1 TiB). Hub diskidan kichik qiling, masalan 50 GiB: `RECORDINGS_QUOTA_BYTES=53687091200`, keyin `docker compose up -d`.
 - **Boshqa standart qiymatlar** (o'zgartirish uchun `api` `environment`ga qo'shing): `RECORDINGS_RETENTION_DAYS` — 7 kun, `RECORDINGS_MAX_SEGMENT_BYTES` — 32 MiB. Muddati o'tgan va kvotadan oshgan eng eski segmentlarni maintenance worker o'chiradi.
-- **Tugagan darslar.** Yuklash endi allaqachon tugagan dars uchun ham keladi (kompyuter o'zining disk buferini keyin bo'shatadi), shuning uchun dars tugagach ham yozuvlar qisqa vaqt paydo bo'lib turishi mumkin; buning uchun hub tomonda sozlama o'zgartirish kerak emas.
+- Dars tugagach ham spool’dagi tayyor bo‘laklar yuklanishi mumkin. Hub bo‘lakning butun davomiyligini qurilmaga bergan uzluksiz ruxsat, a’zolik, darsning yakuni va saqlash muddatiga nisbatan tekshiradi. Hubda yozuv vaqtincha o‘chirilganida yuklash keyinga qoladi.
+- Hub muddati o‘tgan yozuvlarni har daqiqada tozalaydi. Soatiga bir marta arxiv fayllarini DB bilan solishtiradi va DB qatori yo‘q UUID fayllarini saqlash muddati tugagach o‘chiradi. Natijalar va qayta urinishlar `api` jurnalida `RecordingsService` nomi bilan ko‘rinadi. Disk xatosida qator va uning hajmi hisobda qoladi.
 - **Eski hub'dan yangilash (2026-12-20 gacha yaratilgan volume).** Eski image papkani yaratmagani uchun volume `root` egaligida qolgan va yuklash `EACCES` bilan yiqiladi (panelda bo'laklar `pending`da qoladi). Bir marta: `docker compose exec -u root api chown node:node /var/lib/netschool/recordings`. Yangi o'rnatishda kerak emas.
 - **Alohida disk.** `recordings` volume'ini alohida diskka yoki NAS'ga ulang, aks holda yozuv ma'lumotlar bazasi diskini to'ldirib qo'yishi mumkin. Diskda OS shifrlashini (BitLocker/LUKS) yoqing.
 - **Zaxira.** Yozuvlar faqat shu volume zaxiralansagina zaxiraga kiradi; zaxira kerak bo'lmasa, uni zaxiradan chiqarib qo'yish ham mumkin (retention baribir 7 kun).
-- **Huquqiy asos.** Monitoring maktab mulki bo'lgan kompyuterlarda yuritiladi; asosi o'quvchi va o'qituvchilar bir marta yozma qabul qiladigan foydalanish qoidasi yoki kirish xabari. Ekranda har sessiya uchun belgi ko'rsatilmaydi ([ADR 0030](../../docs/adr/0030-screen-recording.md)). Yozuvni yoqishdan oldin shu qoidani e'lon qiling.
+
 
 ## Dastur paketlari (P2g)
 
@@ -129,8 +133,10 @@ $s.Status; $s.SignerCertificate.Subject; $s.SignerCertificate.Thumbprint
 Hub kompyuterida har 5 daqiqada `scripts/auto-update/auto-update.mjs` ishlaydi. `origin/main`da yangi commit bo'lsa va quyidagi shartlarning hammasi bajarilsa: repo nusxasi `main`da va toza (kuzatiladigan fayllarda o'zgarish yo'q), lokal commit yo'q, `ci.yml`dagi hamma CI ishlari yashil, faol dars yo'q. Shunda:
 
 1. baza zaxirasi `secrets/backup-netschool-auto-<vaqt>-<commit>.sql` (oxirgi 10 tasi saqlanadi);
-2. `git merge --ff-only`, `docker compose up -d --build`, `/healthz` 3 daqiqa ichida 200 bo'lmasa oldingi commit'ga qaytadi va shu commit'ni qayta urinmaydi (keyingi commit kutiladi);
-3. kompyuter paketiga tegishli kod o'zgargan bo'lsa (`apps/companion`, `native/helper`, `packages/contracts`, `packages/domain`, reliz skriptlari, `pnpm-lock.yaml`; testlar va hujjatlar emas): `pnpm release`, `.nsu` hubga yuklanadi, eski kutilayotgan NetSchool yangilanishlari bekor qilinadi va hamma kompyuterlarga yangilanish navbatga qo'yiladi (dars paytida kompyuter yangilanmaydi), GitHub Release (`netschool-<versiya>`, `.nsu` va zip).
+2. `git merge --ff-only`, `docker compose up -d --build`, `/api/v1/healthz` 3 daqiqa ichida HTTP 200 va JSON (`status=ok`, `db=ok`) bo'lmasa oldingi commit'ga qaytadi va shu commit'ni qayta urinmaydi (keyingi commit kutiladi);
+3. kompyuter paketiga tegishli kod o'zgargan bo'lsa (`apps/companion`, `native/helper`, `packages/contracts`, `packages/domain`, reliz skriptlari, `pnpm-lock.yaml`; testlar va hujjatlar emas): `pnpm release`, `.nsu` hubga yuklanadi, yangi tarqatish yaratilgach, o'sha platforma va arxitekturadagi, qolgan qurilmalari yangi tarqatishga kirgan eski yangilanishlar bekor qilinadi (dars paytida kompyuter yangilanmaydi), GitHub Release (`netschool-<versiya>`, `.nsu` va zip).
+
+Git almashishidan oldin boshlang'ich commit, maqsad commit va tiklash bosqichi diskka yoziladi. Hub uzilsa keyingi ishga tushishda shu bosqich davom etadi. Kompyuter relizi tekshirilgan commitning alohida, toza Git nusxasida yig'iladi. SQL zaxirasi vaqtinchalik faylga oqim bilan yoziladi va to'liq tugagach nomlanadi.
 
 Talablar: `gh` (GitHub'ga kirgan), Docker, Node/pnpm, `secrets/admin_password`, `secrets/hub-ca.pem`, imzo kaliti `~/.netschool/update-signing.key`. Log: `~/.netschool/auto-update/auto-update.log` (faqat o'zgarishlar va kutish sabablari). Tekshirish: `node scripts/auto-update/auto-update.mjs --dry-run` (hech narsa o'zgartirmaydi).
 

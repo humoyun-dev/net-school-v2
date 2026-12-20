@@ -59,7 +59,11 @@ export async function startWorld(): Promise<World> {
   const devices: SeededDevice[] = [];
   for (const hostname of ['pc-01', 'pc-02']) {
     const key = makeDeviceKey();
-    const id = await seedDevice(app.db.db, orgId, siteId, key.publicKey, { roomId, hostname });
+    const id = await seedDevice(app.db.db, orgId, siteId, key.publicKey, {
+      roomId,
+      hostname,
+      helperKey: hostname === 'pc-01' ? makeDeviceKey() : undefined,
+    });
     await setCapabilities(app.db.db, orgId, id, {
       'classroom.message': { state: 'available' },
       'classroom.overlay': { state: 'available' },
