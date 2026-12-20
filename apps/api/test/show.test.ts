@@ -4,7 +4,7 @@ import { connect as tlsConnect } from 'node:tls';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
-import { auditEvents, lessons } from '../src/db/schema.ts';
+import { auditEvents, devices, lessonDevices, lessons } from '../src/db/schema.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { OutboxWorker } from '../src/modules/workers/outbox.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
@@ -106,6 +106,50 @@ const renew = (showId: string) =>
 const roomOf = (token: string) => (claims(token).video as { room: string }).room;
 
 describe('teacher show', () => {
+  const statusPath = '/api/v1/device/show/status';
+  const watchPath = (showId: string) => `/api/v1/device/show?showId=${showId}`;
+
+  test('native watch status does not issue a grant or change presence and pins the requested show', async () => {
+    expect((await app.request('GET', statusPath, { cookie: teacher })).status).toBe(401);
+    expect((await asDevice('GET', statusPath)).status).toBe(409);
+    const first = (await show()).json.showId;
+    const status = await asDevice('GET', statusPath);
+    expect(status.status).toBe(200);
+    expect(status.headers.get('cache-control')).toBe('no-store');
+    expect(status.json).toEqual({ lessonId, showId: first });
+    const [row] = await app.db.db.select().from(devices).where(eq(devices.id, pc.id));
+    expect(row?.lastHeartbeatAt).toBeNull();
+    const grant = await asDevice('GET', watchPath(first));
+    expect(grant.json.role).toBe('watch');
+    expect(claims(grant.json.token).video).toMatchObject({ room: first, canPublish: false, canSubscribe: true });
+    const second = (await show()).json.showId;
+    expect((await asDevice('GET', watchPath(first))).status).toBe(409);
+    expect((await asDevice('GET', watchPath('invalid'))).status).toBe(400);
+    expect((await asDevice('GET', statusPath)).json).toEqual({ lessonId, showId: second });
+    now += 30_001;
+    expect((await asDevice('GET', statusPath)).status).toBe(409);
+    expect((await asDevice('GET', watchPath(second))).status).toBe(409);
+  });
+
+  test('an overlay lock, a device outside the lesson, and release each close the native watch path', async () => {
+    const id = (await show()).json.showId;
+    const { orgId, siteId } = await seedOrg(app.db.db, 'Maktab 2');
+    const otherKey = makeDeviceKey();
+    const outside = await seedDevice(app.db.db, orgId, siteId, otherKey.publicKey);
+    for (const path of [statusPath, watchPath(id)]) {
+      expect((await deviceRequest(app, otherKey, outside, 'GET', path, undefined, ++now)).status).toBe(409);
+    }
+    await app.db.db.update(lessonDevices).set({ overlayLocked: true }).where(eq(lessonDevices.deviceId, pc.id));
+    expect((await asDevice('GET', statusPath)).status).toBe(409);
+    expect((await asDevice('GET', watchPath(id))).status).toBe(409);
+    await app.db.db
+      .update(lessonDevices)
+      .set({ overlayLocked: false, releasedAt: new Date(now) })
+      .where(eq(lessonDevices.deviceId, pc.id));
+    expect((await asDevice('GET', statusPath)).status).toBe(409);
+    expect((await asDevice('GET', watchPath(id))).status).toBe(409);
+  });
+
   test('the panel learns whether media is configured', async () => {
     expect((await app.request('GET', '/api/v1/media', { cookie: teacher })).json).toEqual({ enabled: true });
   });
@@ -354,6 +398,11 @@ describe('student presentation', () => {
   test('the chosen computer publishes its screen only; the others and the teacher only watch', async () => {
     const res = await present(pc.id);
     expect(res.status).toBe(200);
+    for (const d of [pc, mate]) {
+      for (const path of ['/api/v1/device/show/status', `/api/v1/device/show?showId=${res.json.showId}`]) {
+        expect((await deviceRequest(app, d.key, d.id, 'GET', path, undefined, ++now)).status).toBe(409);
+      }
+    }
     expect(res.json.role).toBe('watch');
     const room = roomOf(res.json.token);
     expect(claims(res.json.token).video).toMatchObject({ canPublish: false, canSubscribe: true });

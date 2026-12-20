@@ -58,7 +58,14 @@ export class DeviceShowController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  watch(@Req() req: Request) {
-    return this.media.watch(authenticatedDevice(req));
+  watch(@Req() req: Request, @Query('showId') expected: unknown) {
+    const showId = expected === undefined ? undefined : parseBody(showIdRequestSchema, { showId: expected }).showId;
+    return this.media.watch(authenticatedDevice(req), showId);
+  }
+
+  @Get('status')
+  @Header('Cache-Control', 'no-store')
+  status(@Req() req: Request) {
+    return this.media.watchStatus(authenticatedDevice(req));
   }
 }

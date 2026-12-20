@@ -9,6 +9,8 @@ export const showAccessSchema = z.object({
   role: z.enum(['publish', 'watch']),
 });
 export const showIdRequestSchema = z.strictObject({ showId: z.uuid() });
+export const watchStatusSchema = showIdRequestSchema.extend({ lessonId: z.uuid() });
+export type WatchStatus = z.infer<typeof watchStatusSchema>;
 export const startedShowSchema = showAccessSchema.extend(showIdRequestSchema.shape);
 export type StartedShow = z.infer<typeof startedShowSchema>;
 export type ShowAccess = z.infer<typeof showAccessSchema>;

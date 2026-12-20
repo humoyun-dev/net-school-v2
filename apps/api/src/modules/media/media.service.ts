@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import type { ShowAccess, StartedShow } from '@netschool/contracts';
+import type { ShowAccess, StartedShow, WatchStatus } from '@netschool/contracts';
 import { companionPresence, STALE_AFTER_MS } from '@netschool/domain';
 import { and, eq, gt, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
@@ -140,20 +140,47 @@ export class MediaService {
     });
   }
 
-  // Qurilma: o'z faol darsida ko'rsatuv bo'lsa faqat tomosha tokeni.
-  async watch(device: AuthenticatedDevice): Promise<ShowAccess> {
+  async #deviceShow(device: AuthenticatedDevice, teacherOnly: boolean) {
     this.#media();
     const [row] = await this.db
-      .select({ lesson: lessons })
+      .select({
+        lessonId: lessons.id,
+        showId: lessons.showId,
+        showSeenAt: lessons.showSeenAt,
+        presenter: lessons.showDeviceId,
+        locked: lessonDevices.overlayLocked,
+      })
       .from(lessonDevices)
       .innerJoin(lessons, eq(lessons.id, lessonDevices.lessonId))
       .where(
-        and(eq(lessonDevices.deviceId, device.id), isNull(lessonDevices.releasedAt), eq(lessons.status, 'active')),
+        and(
+          eq(lessonDevices.deviceId, device.id),
+          eq(lessons.organizationId, device.organizationId),
+          eq(lessons.siteId, device.siteId),
+          isNull(lessonDevices.releasedAt),
+          eq(lessons.status, 'active'),
+        ),
       );
-    const showId = row ? liveShow(row.lesson, this.now()) : null;
-    if (!showId) throw new ApiError('conflict', 'Nothing is being shown', 'not_showing');
+    const showId = row && liveShow(row, this.now());
+    if (!showId || (teacherOnly && (row.locked || row.presenter !== null))) {
+      throw new ApiError('conflict', 'Nothing is being shown', 'not_showing');
+    }
+    return { lessonId: row.lessonId, showId, presenter: row.presenter };
+  }
+
+  // Tomoshabin dars holatini tekshirganda heartbeat yubormaydi va yangi token olmaydi.
+  async watchStatus(device: AuthenticatedDevice): Promise<WatchStatus> {
+    const { lessonId, showId } = await this.#deviceShow(device, true);
+    return { lessonId, showId };
+  }
+
+  async watch(device: AuthenticatedDevice, expectedShowId?: string): Promise<ShowAccess> {
+    const { showId, presenter } = await this.#deviceShow(device, expectedShowId !== undefined);
+    if (expectedShowId !== undefined && expectedShowId !== showId) {
+      throw new ApiError('conflict', 'Nothing is being shown', 'not_showing');
+    }
     // Sinfdoshlar bir-birining qurilma id'sini ko'rmaydi: tomoshabin yashirin, taqdim etuvchi xona nomi bilan.
-    if (row?.lesson.showDeviceId === device.id) {
+    if (presenter === device.id) {
       return this.#access(`presenter-${showId}`, 'publish', publishGrant(showId, ['screen_share']));
     }
     return this.#access(device.id, 'watch', { ...watchGrant(showId), hidden: true });
