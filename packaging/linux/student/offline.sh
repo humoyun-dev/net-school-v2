@@ -21,7 +21,7 @@ case $action in
     else
       dnf -y --setopt="cachedir=$cache" --setopt=install_weak_deps=False install --downloadonly "$package"
     fi
-    find "$cache" -type f -name "*.$format" ! -name 'netschool-student*' -exec cp '{}' /offline/ ';'
+    find "$cache" -type f -name "*.$format" ! -name 'netschool-student*' -exec cp -t /offline/ -- '{}' +
     cd /offline
     sha256sum ./*."$format" > SHA256SUMS
     ;;
