@@ -169,6 +169,36 @@ jobs:
             CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath -o /dev/null ./cmd/netschool-helper
           done
 
+  student-unix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/helper/go.mod
+          cache-dependency-path: native/helper/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: go build -o "$RUNNER_TEMP/netschool-helper" ./cmd/netschool-helper
+        working-directory: native/helper
+      - run: dotnet build -c Release native/dotnet/NetSchool.Student.Unix/checks/StudentUnixCheck.csproj
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb xauth fonts-dejavu-core
+          xvfb-run -a dotnet run --no-build -c Release --project native/dotnet/NetSchool.Student.Unix/checks/StudentUnixCheck.csproj -- "$RUNNER_TEMP/netschool-helper" dev
+      - if: runner.os == 'macOS'
+        run: dotnet run --no-build -c Release --project native/dotnet/NetSchool.Student.Unix/checks/StudentUnixCheck.csproj -- --helper-io "$RUNNER_TEMP/netschool-helper" dev
+
+  media-transport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash native/media/test-interop.sh --nest
+
   teacher-windows:
     runs-on: windows-latest
     steps:
@@ -176,7 +206,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - run: dotnet build -c Release native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/media/go.mod
+          cache-dependency-path: native/media/go.sum
+      - run: dotnet publish -c Release --self-contained true -o "$env:RUNNER_TEMP/teacher" native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj
+      - run: |
+          if (!(Test-Path "$env:RUNNER_TEMP/teacher/NetSchool.Media.exe")) { throw "Media transporti paketda yo‘q." }
+      - run: dotnet run -c Release --project native/dotnet/NetSchool.Media.Windows/checks/EncoderCheck.csproj
       - run: dotnet dev-certs https --trust
       - run: dotnet run --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
