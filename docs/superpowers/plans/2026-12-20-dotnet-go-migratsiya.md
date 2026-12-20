@@ -67,13 +67,31 @@ Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi k
 
 [.NET mijozi](../../../native/dotnet/NetSchool.Client/ClassroomMessages.cs) darsga matnli xabar yuboradi va natijani buyruq IDsi bilan o‘qiydi. Bitta yuborishga bitta `Idempotency-Key` beriladi. Ikki talaba qurilmasi bilan [moslik sinovi](../../../apps/api/test/migration/message.e2e.ts) birining muvaffaqiyati, ikkinchisining xatosi, yakuniy tasdiqni takrorlash va boshqa xonadan murojaatni qamraydi. Go va .NET mijozlari kursordan so‘ng bir xil yettita hodisani ko‘rdi. Yangilangan kursordan so‘ralganda ro‘yxat bo‘sh qaytdi. PostgreSQL 17 va PGlite sinovlarida bu marshrutlarga NestJS xizmat qildi.
 
+## B01. Go orqali dars xabari
+
+2026-12-21, `002810b`, PostgreSQL 17.12. .NET 10 o‘qituvchi mijozi faol darsga xabar yubordi. NestJS o‘qituvchining ruxsatini tekshirib xabarni saqladi. Go hubi matnni WSS orqali yetkazdi va qurilmadan imzolangan HTTPS tasdiqlarini saqladi. .NET mijozi o‘sha buyruq ID si bilan yakuniy natijani o‘qidi. O‘qituvchi bir xil so‘rovni takrorlaganda qurilma bitta kadr oldi. [Sinov](../../../apps/api/test/migration/go-native-message.e2e.ts)
+
+Tasdiqdan oldin uzilgan qurilma qayta ulanganda avvalgi ID ni oldi. Boshqa xonaga, almashtirilgan kalitga va darsdan chiqarilgan qurilmaga navbatdagi matn yetkazilmadi. Bekor qilingan tranzaksiya xabar yoki hodisa qoldirmadi. PostgreSQL uyg‘otish ishorasi o‘chirilganda hub commit qilingan xabarni davriy tekshiruvda topdi. [Qayta ulanish sinovi](../../../apps/api/test/migration/go-messages.e2e.ts) · [Tranzaksiya va tiklanish sinovi](../../../apps/api/test/migration/go-message-recovery.e2e.ts)
+
+Bitta Mac’da bitta Go hub, NestJS, Docker’dagi PostgreSQL va 30 sintetik WSS qurilmasi ishladi. Har bir o‘lchovda 20 ta xabar berildi. Vaqt o‘qituvchi so‘rovini yuborishdan Go tasdiq uchun bazaga yozgan vaqtgacha hisoblandi. Har uch o‘lchovda ham 600 ta yakuniy natija saqlandi va har bir qurilma 20 ta kadr oldi. [Yuk sinovi](../../../apps/api/load/go-message.load.ts)
+
+| O‘lchov | Tasdiqlar | p95 | p99 | Eng kech tasdiq |
+| --- | --- | --- | --- | --- |
+| 1 | 600 / 600 | 135 ms | 156 ms | 196 ms |
+| 2 | 600 / 600 | 133 ms | 154 ms | 196 ms |
+| 3 | 600 / 600 | 131 ms | 149 ms | 188 ms |
+
+Go 1.26.12 uchun `go vet` va `go test -race` o‘tdi. Migratsiyaning 7 faylidagi 9 ta test, TypeScript, Biome va imkoniyatlar jadvali tekshiruvi o‘tdi. PostgreSQL bilan umumiy unit to‘plamida uchta ishchi ishlatildi, 2 430 ta test o‘tdi, bittasi o‘tkazib yuborildi. Dastlab yuqori parallellikda MeshAgent faylidagi uchta sinov xato berdi. Fayl alohida qayta bajarilganda 12/12 o‘tdi.
+
+B01 bitta shlyuz va sintetik oluvchilar bilan tasdiqlandi. Rejadagi 50 ms uchun 3 000 ta ulangan PC, bitta faol xona va kampus tarmog‘i talab qilinadi. Haqiqiy Windows oynasida ko‘rinish vaqti, ikki shlyuz o‘rtasida tiklanish va B06 qarori ochiq. [Ishga tushirish](../../../apps/hub-go/README.md)
+
 ## A06. Auditdan qolgan ishlar
 
 [24 bandli jadval](2026-12-21-migratsiya-audit-dalillari.md) 11 ta P1 va 13 ta P2 bo‘yicha mas’ul rolni, avvalgi regressiya sinovini va yangi tizimda talab qilinadigan dalilni ko‘rsatadi. E01 da har bir P1 uchun yangi relizdagi natija tekshiriladi.
 
 ## Go va Windows prototiplari
 
-- [Mustaqil Go hubi](../../../apps/hub-go/README.md) TLS orqali sog‘liq holatini beradi. PostgreSQL uzilganda `503`, qaytganda `200` berdi. GET va HEAD, ETag, korrelyatsiya identifikatori va tanasiz boshqa HTTP usullarining javoblari NestJS bilan solishtirildi. Dars va sessiya marshrutlari hali NestJS da.
+- [Mustaqil Go hubi](../../../apps/hub-go/README.md) TLS orqali sog‘liq holatini beradi. PostgreSQL uzilganda `503`, qaytganda `200` berdi. GET va HEAD, ETag, korrelyatsiya identifikatori va tanasiz boshqa HTTP usullarining javoblari NestJS bilan solishtirildi. O‘qituvchi sessiyasi va darsni boshqarish marshrutlariga NestJS xizmat qiladi.
 - [B04 profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) eski Companion profilini va qurilma ID sini o‘rnatishdan avval taniydi. Imtiyozsiz, tarmoqsiz .NET 10 konteynerida 51 ta tekshiruv o‘tdi. Oflayn o‘rnatish, yangilash va qaytish imzolangan paket bilan Windows x64 da sinaladi.
 - [O‘qituvchi uchun WPF prototipi](../../../native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj) HTTPS orqali kirish, biriktirilgan xonani tanlash, faol darsga xabar yuborish va tasdiqlar sonini yangilashni bajaradi. .NET 10 SDK Windows x64 Release yig‘ilishini xatosiz tugatdi. HTTPS sessiyasida login, cookie ajratilishi, redirect rad etilishi va logout sinaldi. Dastlabki framework-dependent yig‘ilma .NET 10 Windows Desktop Runtime talab qilgan. Quyidagi `publish` paketi muhitni o‘zi bilan olib keladi.
 

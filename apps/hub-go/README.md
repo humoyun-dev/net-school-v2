@@ -42,4 +42,4 @@ pnpm exec vitest run --project migration
 pnpm exec vitest run --project load apps/api/load/go-message.load.ts
 ```
 
-Qo‘lda sinashda oldindan migratsiya qilingan alohida laboratoriya bazasiga trigger faylini `psql -v ON_ERROR_STOP=1 -f` orqali qo‘llang. B01 bitta Go jarayonida ishlaydi. Hubni qayta ishga tushirib, `HUB_MESSAGE_PROTOTYPE` ni olib tashlash tajriba marshrutlarini yopadi. Ko‘p shlyuz o‘rtasida qurilma ulanishini boshqarish va mavjud qurilmalarni bosqichma-bosqich ko‘chirish keyingi bosqichda sinaladi.
+Qo‘lda sinashda oldindan migratsiya qilingan alohida laboratoriya bazasiga repo ildizidan `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/hub-go/prototype/message-notify.sql` buyrug‘ini bajaring. B01 bitta Go jarayonida ishlaydi. Hubni qayta ishga tushirib, `HUB_MESSAGE_PROTOTYPE` ni olib tashlash tajriba marshrutlarini yopadi. Ko‘p shlyuz o‘rtasida qurilma ulanishini boshqarish va mavjud qurilmalarni bosqichma-bosqich ko‘chirish keyingi bosqichda sinaladi.
