@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Windows;
@@ -39,16 +40,19 @@ internal sealed class CaptureFrames : IDisposable
         }
     }
 
-    public async Task RenderAsync(Action<BitmapSource> present, CancellationToken cancellation)
+    public async Task RenderAsync(Action<BitmapSource> present, Func<bool> isSharing, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         session!.StartCapture();
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
+            var start = Stopwatch.GetTimestamp();
             await ReadFrameAsync(present, cancellation);
-            // Mahalliy ko‘rikda bir vaqtda faqat bitta nusxa, soniyasiga ko‘pi bilan 8 kadr.
-            await Task.Delay(125, cancellation);
+            // Kechikkan kadrlar navbatga yig‘ilmaydi. Nusxalash vaqti ham davrga kiradi.
+            var periodMs = isSharing() ? 1000d / 15 : 125;
+            int delayMs = (int)Math.Ceiling(periodMs - Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            await Task.Delay(Math.Max(1, delayMs), cancellation);
         }
     }
 

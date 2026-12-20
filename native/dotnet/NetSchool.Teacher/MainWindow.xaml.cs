@@ -80,13 +80,16 @@ public partial class MainWindow : Window
     private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         StopPreview("Hisobdan chiqish boshlandi.");
+        await broadcastWork;
         await session!.SignOutAsync();
-        EndSession();
+        await EndSessionAsync();
         Notice.Text = "Hisobdan chiqdingiz.";
     });
 
-    private void EndSession()
+    private async Task EndSessionAsync()
     {
+        StopPreview("Sessiya tugadi.");
+        await broadcastWork;
         session?.Dispose();
         session = null;
         profile = null;
@@ -121,7 +124,7 @@ public partial class MainWindow : Window
             LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
                 $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
                 $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
-            if (!CanPreview) StopPreview("Dars ruxsati tugadi.");
+            if (!CanPreview || (current != null && preview?.AcceptsRecipients(current) == false)) StopPreview("Dars ruxsati tugadi.");
             if (current != null && !CanSend)
                 Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
         }
@@ -235,11 +238,12 @@ public partial class MainWindow : Window
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
             bool signedIn = session != null;
-            EndSession();
+            await EndSessionAsync();
             Notice.Text = signedIn ? "Sessiya tugadi. Qayta kiring." : "Login yoki parol qabul qilinmadi.";
         }
         catch (HubRequestException ex)
         {
+            if (ex.StatusCode == HttpStatusCode.Forbidden) StopPreview("Hub ruxsatni rad etdi.");
             Notice.Text = $"Hub so‘rovni rad etdi ({(int)ex.StatusCode!}, {ex.Code}). {ex.Reason}";
         }
         catch (HttpRequestException ex)
@@ -281,8 +285,9 @@ public partial class MainWindow : Window
 
         await RunAsync(async () =>
         {
+            await broadcastWork;
             await session.SignOutAsync();
-            EndSession();
+            await EndSessionAsync();
         });
         if (session != null && MessageBox.Show(this, Notice.Text +
                 "\nSessiya hubda ochiq qolishi mumkin. Baribir yopilsinmi?", Title,

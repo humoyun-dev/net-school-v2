@@ -16,9 +16,17 @@
         <StackPanel x:Name="PreviewPanel" DockPanel.Dock="Bottom" Margin="26,6,26,12" Visibility="Collapsed">
             <WrapPanel>
                 <Button x:Name="StartPreview" Content="Mahalliy ko‘rik uchun tanlash" Click="StartPreview_Click"/>
+                <Button x:Name="SharePreview" Content="Sinfga ulashish" Click="OfferShare_Click" Margin="6,0,0,0"/>
                 <Button x:Name="StopLocalPreview" Content="Ko‘rikni to‘xtatish" Click="StopPreview_Click" Margin="6,0,0,0"/>
             </WrapPanel>
             <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" Margin="0,4" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel x:Name="ShareConfirmation" Visibility="Collapsed" Margin="0,0,0,6">
+                <TextBlock x:Name="ShareDestination" TextWrapping="Wrap"/>
+                <WrapPanel Margin="0,4,0,0">
+                    <Button x:Name="ConfirmShare" Content="Tasdiqlab ulashish" Click="ConfirmShare_Click"/>
+                    <Button Content="Bekor qilish" Click="CancelShare_Click" Margin="6,0,0,0"/>
+                </WrapPanel>
+            </StackPanel>
             <Image x:Name="PreviewImage" Visibility="Collapsed" Height="140" Stretch="Uniform"
                    AutomationProperties.Name="Tanlangan manbaning mahalliy tasviri"/>
         </StackPanel>

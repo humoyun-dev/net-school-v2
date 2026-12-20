@@ -12,5 +12,14 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../NetSchool.Client/NetSchool.Client.csproj" />
+    <ProjectReference Include="../NetSchool.Media.Windows/NetSchool.Media.Windows.csproj" />
   </ItemGroup>
+  <Target Name="PublishMediaTransport" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <PropertyGroup>
+      <MediaOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))NetSchool.Media.exe</MediaOutput>
+    </PropertyGroup>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../../media"
+          EnvironmentVariables="GOOS=windows;GOARCH=amd64;CGO_ENABLED=0"
+          Command="go build -mod=readonly -trimpath -o &quot;$(MediaOutput)&quot; ." />
+  </Target>
 </Project>

@@ -8,8 +8,13 @@ public sealed record TeacherShow(Guid ShowId, Uri Url, string Token, string Role
     public override string ToString() => $"TeacherShow {ShowId:D}";
 }
 
+internal sealed record MediaAvailability(bool Enabled);
+
 public sealed partial class ClassroomClient
 {
+    public async Task<bool> IsMediaEnabledAsync(CancellationToken cancellation = default) =>
+        (await ReadAsync("/api/v1/media", ClassroomJson.Default.MediaAvailability, cancellation)).Enabled;
+
     // O‘qituvchi o‘z oynasini tanlagandan keyin chaqiriladi. So‘rovda talaba qurilmasi yo‘q.
     public async Task<TeacherShow> StartTeacherShowAsync(Guid lessonId, CancellationToken cancellation = default)
     {

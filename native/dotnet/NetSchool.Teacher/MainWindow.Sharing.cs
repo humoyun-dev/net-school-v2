@@ -1,0 +1,96 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using NetSchool.Client;
+
+namespace NetSchool.Teacher;
+
+public partial class MainWindow
+{
+    private Lesson? offeredLesson;
+    private BroadcastRun<TeacherBroadcast>? broadcast;
+    private Task broadcastWork = Task.CompletedTask;
+
+    private bool CanOfferShare => mediaEnabled && !busy && CanPreview && preview is { Token.IsCancellationRequested: false } &&
+        !stoppingPreview && PreviewImage.Source != null && broadcast == null &&
+        preview.CurrentLesson is { DeviceIds.Length: > 0 };
+
+    private void OfferShare_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanOfferShare || offeredLesson != null) return;
+        var target = preview!.CurrentLesson!;
+        offeredLesson = target;
+        ShareDestination.Text = $"Tanlangan tasvir shu darsga uzatilsinmi?\n" +
+            $"Dars: {target.Title ?? "Faol dars"} ({target.Id:D})\n" +
+            $"Xona: {target.RoomId:D} · Darsga biriktirilgan qurilmalar: {target.DeviceIds.Length}";
+        UpdatePreviewControls();
+    }
+
+    private void CancelShare_Click(object sender, RoutedEventArgs e)
+    {
+        offeredLesson = null;
+        UpdatePreviewControls();
+    }
+
+    private void ConfirmShare_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanOfferShare || offeredLesson is not { } target || session is not { } hub || preview is not { } run)
+            return;
+        offeredLesson = null;
+        if (!run.ApproveRecipients(target))
+        {
+            PreviewStatus.Text = "Qabul qiluvchilar o‘zgardi. Ulashish uchun darsni qayta tasdiqlang.";
+            UpdatePreviewControls();
+            return;
+        }
+        var attempt = new BroadcastRun<TeacherBroadcast>(run.Token);
+        broadcast = attempt;
+        PreviewStatus.Text = "Ulashish uchun dars tekshirilmoqda va ulanish o‘rnatilmoqda…";
+        UpdatePreviewControls();
+        broadcastWork = ShareAsync(hub, run, target, attempt);
+    }
+
+    private async Task ShareAsync(TeacherSession hub, PreviewLease run, Lesson target, BroadcastRun<TeacherBroadcast> attempt)
+    {
+        await attempt.RunAsync(() => run.VerifyAsync(hub.Classroom),
+            token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, token),
+            child => child.Completion,
+            () => PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +
+                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun",
+            error => ShareFailed(run, error));
+        broadcast = null;
+        UpdatePreviewControls();
+    }
+
+    private void ShareFailed(PreviewLease run, Exception error)
+    {
+        if (preview != run) return;
+        var detail = error switch
+        {
+            HubRequestException hubError => hubError.Code,
+            FileNotFoundException => "media komponenti topilmadi",
+            _ => error.GetType().Name
+        };
+        var message = $"Sinfga uzatish amalga oshmadi yoki uzildi ({detail}).";
+        StopPreview(run, message);
+        PreviewStatus.Text = message;
+    }
+
+    private void PresentFrame(BitmapSource frame)
+    {
+        bool first = PreviewImage.Source == null;
+        PreviewImage.Source = frame;
+        if (first)
+        {
+            PreviewImage.Visibility = Visibility.Visible;
+            PreviewStatus.Text = "Mahalliy ko‘rik faol · tasvir faqat shu oynada.";
+            UpdatePreviewControls();
+        }
+
+        if (broadcast?.Sender is { } sender && preview is { } run)
+        {
+            try { sender.Submit(frame); }
+            catch (Exception ex) { ShareFailed(run, ex); }
+        }
+    }
+}

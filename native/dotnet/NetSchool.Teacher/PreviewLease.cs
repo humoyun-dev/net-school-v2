@@ -9,6 +9,24 @@ internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roo
     private readonly CancellationTokenSource lifetime = new(MaxSilence);
     private readonly SemaphoreSlim checking = new(1);
     public CancellationToken Token => lifetime.Token;
+    public Lesson? CurrentLesson { get; private set; }
+    private HashSet<Guid>? approvedRecipients;
+
+    public bool ApproveRecipients(Lesson shown)
+    {
+        var recipients = shown.DeviceIds.ToHashSet();
+        if (Token.IsCancellationRequested || approvedRecipients != null || CurrentLesson is not { } current ||
+            shown.Id != lessonId || shown.RoomId != roomId || recipients.Count == 0 ||
+            recipients.Count != shown.DeviceIds.Length || recipients.Count != current.DeviceIds.Length ||
+            !recipients.SetEquals(current.DeviceIds))
+            return false;
+        approvedRecipients = recipients;
+        return true;
+    }
+
+    public bool AcceptsRecipients(Lesson active) =>
+        approvedRecipients == null ||
+        (approvedRecipients.Count == active.DeviceIds.Length && approvedRecipients.SetEquals(active.DeviceIds));
 
     public async Task VerifyAsync(ClassroomClient hub)
     {
@@ -35,7 +53,7 @@ internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roo
     public bool Confirm(SessionProfile profile, Lesson? active, DateTimeOffset now)
     {
         if (Token.IsCancellationRequested) return false;
-        if (active == null || active.Id != lessonId || active.RoomId != roomId ||
+        if (active == null || !AcceptsRecipients(active) || active.Id != lessonId || active.RoomId != roomId ||
             active.TeacherUserId != teacherId || active.Status != "active" || active.EndedAt != null ||
             active.ScheduledEndAt <= now || profile.OrganizationId != organizationId ||
             profile.User.Id != teacherId || profile.User.MustChangePassword || !profile.RoomIds.Contains(roomId) ||
@@ -44,6 +62,7 @@ internal sealed class PreviewLease(Guid organizationId, Guid teacherId, Guid roo
             Stop();
             return false;
         }
+        CurrentLesson = active;
         var remaining = active.ScheduledEndAt - now;
         lifetime.CancelAfter(remaining < MaxSilence ? remaining : MaxSilence);
         return !Token.IsCancellationRequested;

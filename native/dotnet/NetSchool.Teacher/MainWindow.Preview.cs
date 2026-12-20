@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Windows.Graphics.Capture;
 
 namespace NetSchool.Teacher;
@@ -9,6 +10,7 @@ public partial class MainWindow
     private PreviewLease? preview;
     private CaptureFrames? capture;
     private bool stoppingPreview;
+    private bool mediaEnabled;
 
     private bool CanPreview => CanSend && lesson!.ScheduledEndAt > DateTimeOffset.UtcNow &&
         profile!.RoomIds.Contains(lesson.RoomId) && !profile.User.MustChangePassword;
@@ -20,6 +22,7 @@ public partial class MainWindow
         using var run = new PreviewLease(profile!.OrganizationId, profile.User.Id, lesson!.RoomId, lesson.Id);
         preview = run;
         stoppingPreview = false;
+        mediaEnabled = false;
         var token = run.Token;
         using var onExpiry = token.Register(() => Dispatcher.InvokeAsync(() =>
             StopPreview(run, "Dars yoki ulanish tasdig‘ining muddati tugadi.")));
@@ -35,6 +38,8 @@ public partial class MainWindow
             await run.VerifyAsync(hub.Classroom);
             token.ThrowIfCancellationRequested();
 
+            mediaEnabled = await hub.Classroom.IsMediaEnabledAsync(token);
+            token.ThrowIfCancellationRequested();
             var picker = new GraphicsCapturePicker();
             WinRT.Interop.InitializeWithWindow.Initialize(picker, new WindowInteropHelper(this).Handle);
             PreviewStatus.Text = "Mahalliy ko‘rik uchun oynani yoki ekranni tanlang.";
@@ -47,8 +52,13 @@ public partial class MainWindow
                 return;
             }
 
-            void ItemClosed(GraphicsCaptureItem _, object args) =>
-                Dispatcher.InvokeAsync(() => StopPreview(run, "Tanlangan manba yopildi."));
+            void ItemClosed(GraphicsCaptureItem source, object args)
+            {
+                Dispatcher.InvokeAsync(() => StopPreview(run, "Tanlangan manba yopildi."), DispatcherPriority.Send);
+                // WinRT hodisasi boshqa oqimdan kelsa ham media bekor qilish signalini darhol oladi.
+                try { run.Stop(); }
+                catch (ObjectDisposedException) { /* Yopilgan ko‘rikka kechikkan hodisa. */ }
+            }
             item.Closed += ItemClosed;
             try
             {
@@ -57,12 +67,7 @@ public partial class MainWindow
                 using var frames = new CaptureFrames(item);
                 capture = frames;
                 PreviewStatus.Text = "Mahalliy ko‘rik · birinchi kadr kutilmoqda…";
-                await frames.RenderAsync(bitmap =>
-                {
-                    PreviewImage.Source = bitmap;
-                    PreviewImage.Visibility = Visibility.Visible;
-                    PreviewStatus.Text = "Mahalliy ko‘rik faol · tasvir faqat shu oynada.";
-                }, token);
+                await frames.RenderAsync(PresentFrame, () => broadcast?.Sender != null, token);
             }
             finally
             {
@@ -81,7 +86,7 @@ public partial class MainWindow
         finally
         {
             StopPreview(run, "Mahalliy ko‘rik tugadi.");
-            await monitor;
+            await Task.WhenAll(monitor, broadcastWork);
             preview = null;
             UpdatePreviewControls();
         }
@@ -95,6 +100,7 @@ public partial class MainWindow
             {
                 await Task.Delay(PreviewLease.CheckInterval, run.Token);
                 await run.VerifyAsync(hub.Classroom);
+                UpdatePreviewControls();
             }
         }
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested) { }
@@ -115,10 +121,12 @@ public partial class MainWindow
     {
         if (preview != run || stoppingPreview) return;
         stoppingPreview = true;
+        offeredLesson = null;
+        run.Stop();
+        if (broadcast != null) _ = broadcast.StopAsync();
         PreviewImage.Source = null;
         PreviewImage.Visibility = Visibility.Collapsed;
-        PreviewStatus.Text = reason;
-        run.Stop();
+        PreviewStatus.Text = broadcast == null ? reason : $"Sinfga ulashish to‘xtatildi. {reason}";
         try { capture?.Stop(); }
         catch (System.Runtime.InteropServices.COMException ex)
         {
@@ -129,7 +137,13 @@ public partial class MainWindow
 
     private void UpdatePreviewControls()
     {
-        PreviewPanel.Visibility = session == null ? Visibility.Collapsed : Visibility.Visible;
+        PreviewPanel.Visibility = session == null && preview == null ? Visibility.Collapsed : Visibility.Visible;
+        SharePreview.Visibility = mediaEnabled && PreviewImage.Source != null && offeredLesson == null && broadcast == null
+            ? Visibility.Visible : Visibility.Collapsed;
+        SharePreview.IsEnabled = CanOfferShare;
+        ShareConfirmation.Visibility = offeredLesson == null ? Visibility.Collapsed : Visibility.Visible;
+        ConfirmShare.IsEnabled = CanOfferShare;
+        StopLocalPreview.Content = broadcast == null ? "Ko‘rikni to‘xtatish" : "Ulashish va ko‘rikni to‘xtatish";
         StartPreview.IsEnabled = !busy && preview == null && CanPreview;
         StopLocalPreview.IsEnabled = preview != null && !stoppingPreview;
     }

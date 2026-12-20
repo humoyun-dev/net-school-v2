@@ -44,6 +44,8 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             body = JsonSerializer.SerializeToNode(result, ProbeJson.Default.ClassroomCommand);
             http = 202;
         }
+        else if (path == "/api/v1/media")
+            body = new JsonObject { ["enabled"] = await client.IsMediaEnabledAsync() };
         else if (item.TryGetProperty("show", out var action))
         {
             var uri = new Uri(origin, path);

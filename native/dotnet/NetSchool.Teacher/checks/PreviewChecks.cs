@@ -15,6 +15,21 @@ internal static class PreviewChecks
             null, null, []);
         PreviewLease NewRun() => new(org, teacher.Id, room, lesson.Id);
 
+        await BroadcastChecks.RunAsync();
+        using (var run = NewRun())
+        {
+            var one = Guid.NewGuid();
+            var two = Guid.NewGuid();
+            var offered = lesson with { DeviceIds = [one, two] };
+            var changed = lesson with { DeviceIds = [one, Guid.NewGuid()] };
+            if (!run.Confirm(me, lesson, now) || run.ApproveRecipients(lesson) ||
+                !run.Confirm(me, changed, now) || run.ApproveRecipients(offered) ||
+                !run.Confirm(me, offered, now) || !run.ApproveRecipients(offered) ||
+                !run.Confirm(me, lesson with { DeviceIds = [two, one] }, now) ||
+                run.Confirm(me, changed, now) || !run.Token.IsCancellationRequested)
+                throw new Exception("Ulashish faqat tasdiqlangan dars qurilmalariga ruxsat etiladi.");
+        }
+
         (SessionProfile Account, Lesson? Lesson)[] revoked =
         [
             (me, null),

@@ -1,0 +1,29 @@
+# Windows x64 o‘qituvchi ilovasi
+
+Repo ildizidan .NET 10 SDK va `native/media/go.mod` da ko‘rsatilgan Go talqini bilan prototipni yig‘ing.
+
+```sh
+dotnet publish native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj \
+  -c Release -r win-x64 --self-contained true -o native/dotnet/NetSchool.Teacher/bin/publish
+```
+
+`publish` katalogini butunligicha ishlating. `NetSchool.Teacher.exe` WPF oynasini ochadi. Yonidagi `NetSchool.Media.exe` faqat sinfga ulashish tasdiqlanganda ishga tushadi. Paket .NET va WPF muhitini o‘zi bilan olib keladi. Video uchun Windows Graphics Capture, Direct3D va Media Foundation H.264 enkoderi kerak. Hubda media yoqilgan va `/rtc` Go klientining Bearer sarlavhasini uzatadigan talqin (`8fe1df7` yoki undan keyingi mos reliz) bo‘lishi kerak. Imzolangan o‘rnatuvchi E02 bosqichiga tegishli.
+
+## Darsda ishlatish
+
+1. Ishonchli HTTPS hub manzilini kiriting va o‘qituvchi hisobiga kiring. Biriktirilgan xonani tanlang. Faol darsda matnli xabar yuborish va qurilmalarning javob sonini yangilash mumkin.
+2. Mahalliy ko‘rikni oching va Windows tanlash oynasida ko‘rsatmoqchi bo‘lgan manbani tanlang. Ko‘rikda tasvir faqat o‘qituvchi oynasida ko‘rinadi.
+3. Sinfga uzatish uchun ulashish tugmasini bosing. Dars, xona va oluvchilar sonini tekshirib tasdiqlang. Tanlov o‘zgarsa yoki hub ruxsatni tasdiqlamasa uzatish ochilmaydi.
+4. To‘xtatish tugmasi ko‘rik va uzatishni yopadi. Manba yopilishi, o‘qituvchi oynasining kichraytirilishi, dars yoki sessiya almashishi ham uzatishni to‘xtatadi. Origin, xona va nashr ruxsati shu namoyish ID siga bog‘langan.
+
+O‘qituvchi yo‘li 1280 × 720, 15 kadr/s profilidan foydalanadi. Manbaning tomonlar nisbati saqlanadi. Enkoder ulgurmasa navbatda eng yangi xom kadr qoladi. Go jarayoni trek ochilganini tasdiqlaydi. Talaba ekranidagi birinchi kadr va tasvir kechikishi qabul qiluvchida alohida o‘lchanadi. [Kanal formati va sintetik LiveKit sinovi](../../media/README.md)
+
+## Tekshirish
+
+Windows x64 sinov muhitida quyidagi buyruq haqiqiy Media Foundation enkoderiga sun’iy tasvir beradi. Ish stolini tanlash talab qilinmaydi. Boshqa OS da `-- --portable` parametrini qo‘shish rang konversiyasi va kadr formatiga oid tekshiruvlarni bajaradi.
+
+```sh
+dotnet run -c Release --project native/dotnet/NetSchool.Media.Windows/checks/EncoderCheck.csproj
+```
+
+WPF boshqaruvini qabul qilish uchun haqiqiy Windows’da manba tanlash va bekor qilishni, birinchi kadrni, oluvchilar o‘zgarishini, hub uzilishini va to‘xtatishni tekshiring. B06 qarori uchun 1 → 1 va 1 → 30 sinovlari hamda eng sust kompyuterning CPU, GPU va kechikish o‘lchovlari kerak.

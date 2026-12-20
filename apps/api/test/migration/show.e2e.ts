@@ -45,15 +45,17 @@ test('a native teacher can only renew and close their own current show', async (
   const lessonId = started.json.id;
   const path = `/api/v1/lessons/${lessonId}/show`;
   const grants = await probe(app, 'dotnet', 'migration-teacher-show', [
+    { path: '/api/v1/media', cookie },
     { path, cookie: other, show: 'start' },
     { path, cookie, show: 'start' },
     { path, cookie, show: 'start' },
   ]);
-  expect(grants.map((row) => row.http)).toEqual([403, 200, 200]);
-  const old = grants[1]?.body.showId;
-  const current = grants[2]?.body.showId;
+  expect(grants.map((row) => row.http)).toEqual([200, 403, 200, 200]);
+  expect(grants[0]?.body).toEqual({ enabled: true });
+  const old = grants[2]?.body.showId;
+  const current = grants[3]?.body.showId;
   expect(old).not.toBe(current);
-  expect(grants[2]?.body.role).toBe('publish');
+  expect(grants[3]?.body.role).toBe('publish');
   const applied = await probe(app, 'dotnet', 'migration-teacher-lease', [
     { path: `${path}/renew?showId=${old}`, cookie, show: 'renew' },
     { path: `${path}?showId=${old}`, cookie, show: 'stop' },
