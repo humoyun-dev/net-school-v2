@@ -129,7 +129,15 @@ B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli 
 
 Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.
 
-`0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun MSI, xizmat va mavjud qurilma identifikatorini saqlash alohida ish.
+`0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun alohida paketning keyingi sinovi quyida keltirilgan.
+
+## B04. Windows talaba paketi
+
+`0.1.1` talaba Setup.exe va MSI mahalliy yig‘ildi. MSI ichidan chiqarilgan 505 fayl asl publish bilan xesh bo‘yicha teng chiqdi. Ular orasida talaba oynasi, Watch, Media va alohida .NET xizmati bor. Bir xil manbadan ikkinchi marta yig‘ilganda MSI va manifest baytlari takrorlandi. X64 Setup ichida aynan 117 499 904 baytli MSI bor. [Yig‘ish va tekshirish](../../../packaging/windows/student/README.md)
+
+- **Oflayn o‘rnatish.** Tarmoqsiz Wine 10 x64 konteynerida avvalgi `0.1.0` o‘rnatildi, so‘ng `0.1.1` ga yangilandi. O‘rnatilgan fayllar publish bilan bir xil chiqdi. Eski versiyani ustidan o‘rnatish rad etildi. Yangi paket olib tashlangach uning xizmati va katalogi qolmadi, test profilidagi ikkala fayl baytlari saqlandi.
+- **Xizmat egaligi.** Birinchi sinovda Wine xizmat yo‘lini qo‘shtirnoqsiz saqlagani uchun paket o‘z xizmatini olib tashlay olmadi. MSI yangilash va olib tashlashda shu mahsulot oilasiga tegishli aniq yo‘l va argumentlarni taniydi. Haqiqiy Windows uchun Setup va sinov xizmati konfiguratsiyasida qo‘shtirnoqli yo‘lni talab qiladi.
+- **Imzo va identifikator.** Wine’da imzosiz Setup va ichki MSI ikkalasi ham rad etildi (chiqish kodi 3). Profil bo‘yicha 56 ta .NET sinovi o‘tdi. Alohida tranzaksiya sinovida Wine muvaffaqiyat kodini berdi, lekin N−1 fayli qaytmadi. Tashkilot imzosi, Windows SCM orqali LocalService ishga tushishi, haqiqiy Windows’dagi tranzaksiya orqali qaytish va hub qabul qilgan qurilma tasdig‘i ochiq. [Windows sinovi](../../../packaging/windows/student/check-windows.ps1)
 
 ## B05. Unix talaba ilovasi
 
