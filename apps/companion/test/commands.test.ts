@@ -191,10 +191,11 @@ describe('command processor', () => {
     const first = { ...command('message.show', '1', { text: 'x' }), expiresAt: new Date(NOW).toISOString() };
     const second = { ...command('message.show', '2', { text: 'y' }), expiresAt: new Date(NOW + 50).toISOString() };
     const missing = { ...command('message.show', '3', { text: 'z' }), expiresAt: undefined };
-    await t.processor.handleBatch([first, second, missing]);
+    const malformed = { ...command('message.show', '4', { text: 'w' }), expiresAt: '2100' };
+    await t.processor.handleBatch([first, second, missing, malformed]);
     await t.processor.drainMessages();
     expect(show.mock.calls.map(([text]) => text)).toEqual(['y']);
-    for (const c of [first, second, missing])
+    for (const c of [first, second, missing, malformed])
       expect(statusesOf(t.receipts, c.commandId)).toEqual(['acknowledged', 'failed:error']);
   });
 

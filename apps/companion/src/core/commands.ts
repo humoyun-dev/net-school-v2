@@ -17,7 +17,7 @@ const commandSchema = z.object({
   sequence: z.string().regex(/^\d{1,30}$/),
   lessonId: z.uuid(),
   type: z.string(),
-  expiresAt: z.unknown().optional(),
+  expiresAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
   payload: z.record(z.string(), z.unknown()),
 });
 type Command = z.infer<typeof commandSchema>;
@@ -167,7 +167,7 @@ export class CommandProcessor {
 
   async #present(command: Command, signal?: AbortSignal): Promise<void> {
     const payload = messagePayload.safeParse(command.payload);
-    const expires = typeof command.expiresAt === 'string' ? Date.parse(command.expiresAt) : Number.NaN;
+    const expires = command.expiresAt ? Date.parse(command.expiresAt) : Number.NaN;
     const remaining = Math.floor(expires - this.#hubTimeMs());
     let outcome = ERROR;
     if (!signal?.aborted && payload.success && remaining > 0) {
