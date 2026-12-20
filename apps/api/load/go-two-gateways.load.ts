@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { type Command, commandSchema } from '@netschool/contracts';
 import { HEARTBEAT_INTERVAL_MS } from '@netschool/domain';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
 import { WebSocket } from 'ws';
 import { commandReceipts, commandTargets, rooms } from '../src/db/schema.ts';
@@ -192,6 +192,7 @@ migration.skipIf(requested === undefined)(
       survivorStayedOpen: 0,
     };
     let readyMs: number | null = null;
+    let pgSessions: number | null = null;
     let success = false;
     const open = (p: Peer) => p.links.at(-1)?.ws.readyState === WebSocket.OPEN;
     try {
@@ -408,6 +409,12 @@ migration.skipIf(requested === undefined)(
         duplicates: 0,
         socketErrors: 0,
       });
+      const [activity] = await nest.db.db
+        .select({ sessions: sql`sessions`.mapWith(Number) })
+        .from(sql`pg_stat_database`)
+        .where(sql`datname = current_database()`);
+      if (!activity || !Number.isSafeInteger(activity.sessions)) throw new Error('PG sessiyalar soni olinmadi');
+      pgSessions = activity.sessions;
       success = true;
     } finally {
       const result = {
@@ -416,6 +423,7 @@ migration.skipIf(requested === undefined)(
         ...stats,
         initial,
         cohortReadyMs: readyMs,
+        pgSessions,
         reconnectFromKill: timing(reconnectMs, 'lastMs'),
         phases: summarizePhases(rounds),
         ...audit(peers.filter(Boolean), rounds),

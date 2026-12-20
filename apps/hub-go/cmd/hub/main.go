@@ -125,8 +125,10 @@ func run(ctx context.Context) error {
 	}
 	var channels *messageChannels
 	if os.Getenv("HUB_MESSAGE_PROTOTYPE") == "1" {
-		db.SetMaxOpenConns(16)
-		db.SetMaxIdleConns(8)
+		// Xona tasdiqlari to‘lqin bilan keladi. Keyingi xabarda tayyor PG ulanishlarini qayta ishlatamiz.
+		const poolSize = 16
+		db.SetMaxOpenConns(poolSize)
+		db.SetMaxIdleConns(poolSize)
 		listener := pq.NewListener(dsn, time.Second, 10*time.Second, nil)
 		defer listener.Close()
 		stop := context.AfterFunc(ctx, func() { listener.Close() })
