@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Alohida LiveKit, vaqtinchalik CA va ikkita haqiqiy sidecar jarayoni.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+mode=${1:-}
+if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --nest ) ]]; then echo "test-interop.sh [--nest]" >&2; exit 2; fi
+mounts=(-v "$PWD:/src:ro")
+repo=$(cd ../.. && pwd)
+if [[ "$mode" == --nest ]]; then mounts+=(-v /repo); fi
+
+network=
+client=
+server=
+encoder=
+cleanup() {
+  for container in "$server" "$client" "$encoder"; do
+    if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
+  done
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+network=$(docker network create --internal "b02-test-$$-$RANDOM")
+client=$(docker run -d --network bridge "${mounts[@]}" -w /src -e GOTOOLCHAIN=local golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 sleep infinity)
+docker exec "$client" sh -ec '
+  go version
+  go mod download
+  go mod verify
+  go build -mod=readonly -o /tmp/b02-media .
+  go test -mod=readonly -c -o /tmp/b02-tests .
+'
+if [[ "$mode" == --nest ]]; then
+  # Test manbalari va muzlatilgan lockfile alohida volume’da. Host node_modules ishlatilmaydi.
+  sources=(package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
+    apps/api/{package.json,tsconfig.json,drizzle,src,test/support,test/migration/media-interop.ts})
+  for pkg in contracts domain meshcentral-adapter session-gateway test-support; do
+    sources+=("packages/$pkg"/{package.json,tsconfig.json,src})
+  done
+  COPYFILE_DISABLE=1 tar -C "$repo" -cf - "${sources[@]}" | docker run --rm -i --volumes-from "$client" -w /repo \
+    node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 sh -ec '
+      tar -xf -
+      cp /usr/local/bin/node /repo/node
+      npm exec --yes --package="$(node -p "require(\"./package.json\").packageManager")" -- pnpm install --frozen-lockfile
+    '
+fi
+# Ulanish ma’lumotlari yaratilishidan oldin internetga chiqadigan tarmoqni uzamiz.
+docker network connect "$network" "$client"
+docker network disconnect bridge "$client"
+
+encoder=$(docker create mwader/static-ffmpeg@sha256:a8090df5f5608daef387e1b2e93b98aaacb4d92153ad904e7d715c725724fca4)
+docker cp "$encoder:/ffmpeg" - | docker exec -i "$client" tar -xf - -C /usr/local/bin
+docker exec "$client" sh -ec '
+  cd /dev/shm
+  umask 077
+  openssl rand -hex 32 > b02-secret
+  openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=B02-test-CA -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=B02 -keyout peer.key -out peer.csr 2>/dev/null
+  echo "subjectAltName=IP:127.0.0.1" >ext
+  echo "extendedKeyUsage=serverAuth" >>ext
+  openssl x509 -req -in peer.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out peer.pem
+  openssl verify -x509_strict -purpose sslserver -verify_ip 127.0.0.1 -CAfile ca.pem peer.pem
+'
+server=$(docker run -d --network "$network" --network-alias b02-sfu --read-only --entrypoint /bin/sh \
+  livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20 \
+  -c 'while [ ! -f /dev/shm/ready ]; do sleep .1; done; exec /livekit-server --config /dev/shm/b02.yaml')
+
+# Bo‘sh STUN ro‘yxatida LiveKit ommaviy server qo‘shadi. Loopback manzili bu yo‘lni yopadi.
+docker exec "$client" cat /dev/shm/b02-secret | docker exec -i "$server" sh -ec '
+  umask 077
+  read -r secret
+  cat >/dev/shm/b02.yaml <<YAML
+port: 7880
+rtc:
+  node_ip: $(hostname -i)
+  use_external_ip: false
+  stun_servers: ["127.0.0.1:9"]
+  tcp_port: 7881
+  udp_port: 7882
+room:
+  auto_create: false
+keys:
+  b02test: $secret
+logging:
+  level: error
+YAML
+  touch /dev/shm/ready
+'
+docker exec -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
+  curl --silent --fail --retry-connrefused --retry 6 http://b02-sfu:7880 >/dev/null
+  exec /tmp/b02-tests -test.skip "^TestNestMedia$" -test.v -test.timeout 90s
+'
+if [[ "$mode" == --nest ]]; then
+  # Nest va Go bitta loopback’da. Haqiqiy /rtc upgrade yo‘lida qo‘shimcha proksi yo‘q.
+  docker exec -w /repo/apps/api -e B02_TEST_NEST=1 -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media \
+    "$client" /repo/node --import tsx test/migration/media-interop.ts
+fi
