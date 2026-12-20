@@ -1,0 +1,34 @@
+name: B03 Windows service
+
+on:
+  pull_request:
+    paths:
+      - "native/dotnet/NetSchool.Service/**"
+      - "scripts/migration/ServiceIdle.cs"
+      - "scripts/migration/measure-service.ps1"
+      - ".github/workflows/service-idle.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  idle:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Measure both service builds on the same runner
+        shell: pwsh
+        run: |
+          $smoke = $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch'
+          ./scripts/migration/measure-service.ps1 -OutputDirectory "$env:RUNNER_TEMP/b03-results" -Smoke:$smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b03-service-idle
+          path: ${{ runner.temp }}/b03-results/*.json
+          if-no-files-found: warn
