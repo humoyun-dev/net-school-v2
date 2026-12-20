@@ -4,10 +4,29 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 mode=${1:-}
-if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --nest ) ]]; then echo "test-interop.sh [--nest]" >&2; exit 2; fi
+if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --nest && "$mode" != --classroom ) ]]; then echo "test-interop.sh [--nest|--classroom]" >&2; exit 2; fi
 mounts=(-v "$PWD:/src:ro")
 repo=$(cd ../.. && pwd)
 if [[ "$mode" == --nest ]]; then mounts+=(-v /repo); fi
+
+# Sinf yukini faqat alohida so'ralganda yig'amiz. Limitlar shu rejimdagi har bir konteynerga tegishli.
+lifetime=infinity
+tags=
+sfuShell=(-c)
+if [[ "$mode" == --classroom ]]; then
+  lifetime=480
+  tags=classroom
+  sfuShell=(-c 'exec timeout 75 /bin/sh -c "$1"' sh)
+fi
+launch() {
+  local action=$1
+  shift
+  if [[ "$mode" == --classroom ]]; then
+    docker "$action" --cpus=4 --memory=3g --memory-swap=3g --pids-limit=768 "$@"
+  else
+    docker "$action" "$@"
+  fi
+}
 
 network=
 client=
@@ -24,14 +43,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 network=$(docker network create --internal "b02-test-$$-$RANDOM")
-client=$(docker run -d --network bridge "${mounts[@]}" -w /src -e GOTOOLCHAIN=local golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 sleep infinity)
+client=$(launch run -d --network bridge "${mounts[@]}" -w /src -e GOTOOLCHAIN=local golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 sleep "$lifetime")
 docker exec "$client" sh -ec '
   go version
   go mod download
   go mod verify
   go build -mod=readonly -o /tmp/b02-media .
-  go test -mod=readonly -c -o /tmp/b02-tests .
-'
+  go test -mod=readonly -tags "$1" -c -o /tmp/b02-tests .
+' sh "$tags"
 if [[ "$mode" == --nest ]]; then
   # Test manbalari va muzlatilgan lockfile alohida volume’da. Host node_modules ishlatilmaydi.
   sources=(package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
@@ -52,7 +71,7 @@ fi
 docker network connect "$network" "$client"
 docker network disconnect bridge "$client"
 
-encoder=$(docker create mwader/static-ffmpeg@sha256:a8090df5f5608daef387e1b2e93b98aaacb4d92153ad904e7d715c725724fca4)
+encoder=$(launch create --network none mwader/static-ffmpeg@sha256:a8090df5f5608daef387e1b2e93b98aaacb4d92153ad904e7d715c725724fca4)
 docker cp "$encoder:/ffmpeg" - | docker exec -i "$client" tar -xf - -C /usr/local/bin
 docker exec "$client" sh -ec '
   cd /dev/shm
@@ -65,9 +84,9 @@ docker exec "$client" sh -ec '
   openssl x509 -req -in peer.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out peer.pem
   openssl verify -x509_strict -purpose sslserver -verify_ip 127.0.0.1 -CAfile ca.pem peer.pem
 '
-server=$(docker run -d --network "$network" --network-alias b02-sfu --read-only --entrypoint /bin/sh \
+server=$(launch run -d --network "$network" --network-alias b02-sfu --read-only --entrypoint /bin/sh \
   livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20 \
-  -c 'while [ ! -f /dev/shm/ready ]; do sleep .1; done; exec /livekit-server --config /dev/shm/b02.yaml')
+  "${sfuShell[@]}" 'while [ ! -f /dev/shm/ready ]; do sleep .1; done; exec /livekit-server --config /dev/shm/b02.yaml')
 
 # Bo‘sh STUN ro‘yxatida LiveKit ommaviy server qo‘shadi. Loopback manzili bu yo‘lni yopadi.
 docker exec "$client" cat /dev/shm/b02-secret | docker exec -i "$server" sh -ec '
@@ -90,9 +109,16 @@ logging:
 YAML
   touch /dev/shm/ready
 '
+if [[ "$mode" == --classroom ]]; then
+  docker exec -e B02_TEST_CLASSROOM=1 -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
+    curl --silent --fail --max-time 2 --retry-connrefused --retry 6 --retry-max-time 10 http://b02-sfu:7880 >/dev/null
+    exec /tmp/b02-tests -test.run "^TestClassroom$" -test.v -test.timeout 45s
+  '
+  exit
+fi
 docker exec -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
   curl --silent --fail --retry-connrefused --retry 6 http://b02-sfu:7880 >/dev/null
-  exec /tmp/b02-tests -test.skip "^TestNestMedia$" -test.v -test.timeout 90s
+  exec /tmp/b02-tests -test.skip "^Test(NestMedia|Classroom)$" -test.v -test.timeout 90s
 '
 if [[ "$mode" == --nest ]]; then
   # Nest va Go bitta loopback’da. Haqiqiy /rtc upgrade yo‘lida qo‘shimcha proksi yo‘q.

@@ -30,6 +30,10 @@ import (
 )
 
 func testToken(t *testing.T, secret, role, room string) string {
+	return participantToken(t, secret, role, role, room)
+}
+
+func participantToken(t *testing.T, secret, role, identity, room string) string {
 	t.Helper()
 	v := auth.VideoGrant{Room: room, RoomJoin: true}
 	v.SetCanPublish(role == "publish")
@@ -38,14 +42,20 @@ func testToken(t *testing.T, secret, role, room string) string {
 	if role == "publish" {
 		v.SetCanPublishSources([]livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE})
 	}
-	token, err := auth.NewAccessToken("b02test", secret).SetIdentity(role).SetValidFor(time.Minute).SetVideoGrant(&v).ToJWT()
+	token, err := auth.NewAccessToken("b02test", secret).SetIdentity(identity).SetValidFor(time.Minute).SetVideoGrant(&v).ToJWT()
 	if err != nil {
 		t.Fatal("sinov tokeni yaratilmadi")
 	}
 	return token
 }
 
-func startChild(t *testing.T, ctx context.Context, bin, cert string, h hello) (io.WriteCloser, io.Reader) {
+type sidecar struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out io.ReadCloser
+}
+
+func startChild(t *testing.T, ctx context.Context, bin, cert string, h hello) *sidecar {
 	t.Helper()
 	if !h.valid(time.Now()) {
 		t.Fatal("sinov ruxsati va konfiguratsiya mos emas")
@@ -64,7 +74,13 @@ func startChild(t *testing.T, ctx context.Context, bin, cert string, h hello) (i
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { in.Close(); cmd.Process.Kill(); cmd.Wait() })
+	t.Cleanup(func() {
+		in.Close()
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	})
 	data, err := json.Marshal(h)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +88,7 @@ func startChild(t *testing.T, ctx context.Context, bin, cert string, h hello) (i
 	if err = writeBlock(in, data); err != nil {
 		t.Fatal(err)
 	}
-	return in, out
+	return &sidecar{cmd, in, out}
 }
 
 // RTP orqali AUD va Annex B prefiks uzunligi o‘zgarishi mumkin. Barcha VCL baytlarini solishtiramiz.
@@ -89,11 +105,8 @@ func picture(data []byte) [32]byte {
 	return result
 }
 
-func TestSyntheticLiveKit(t *testing.T) {
-	dir := os.Getenv("B02_TEST_DIR")
-	if dir == "" {
-		t.Skip("alohida LiveKit va sinov CA talab qilinadi")
-	}
+func syntheticHub(t *testing.T, dir string, echoBearer func() bool) (*httptest.Server, *lk.RoomServiceClient, string) {
+	t.Helper()
 	secret, err := os.ReadFile(filepath.Join(dir, "b02-secret"))
 	if err != nil {
 		t.Fatal(err)
@@ -101,14 +114,13 @@ func TestSyntheticLiveKit(t *testing.T) {
 	key := strings.TrimSpace(string(secret))
 	backend, _ := url.Parse("http://b02-sfu:7880")
 	proxy := httputil.NewSingleHostReverseProxy(backend)
-	var echoFailure, echoSeen atomic.Bool
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	gateway := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/rtc" || r.Header.Get("Upgrade") != "websocket" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			http.NotFound(w, r)
 			return
 		}
-		if echoFailure.Load() {
-			echoSeen.Store(true)
+		if echoBearer != nil && echoBearer() {
 			// SDK xatoga upstream tanasini qo‘shsa ham bola jarayon uni logga chiqarmasligi kerak.
 			http.Error(w, r.Header.Get("Authorization"), http.StatusForbidden)
 			return
@@ -122,8 +134,24 @@ func TestSyntheticLiveKit(t *testing.T) {
 	gateway.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	gateway.Config.ErrorLog = log.New(io.Discard, "", 0)
 	gateway.StartTLS()
-	defer gateway.Close()
+	t.Cleanup(gateway.Close)
 	admin := lk.NewRoomServiceClient(backend.String(), "b02test", key)
+	return gateway, admin, key
+}
+
+func TestSyntheticLiveKit(t *testing.T) {
+	dir := os.Getenv("B02_TEST_DIR")
+	if dir == "" {
+		t.Skip("alohida LiveKit va sinov CA talab qilinadi")
+	}
+	var echoFailure, echoSeen atomic.Bool
+	gateway, admin, key := syntheticHub(t, dir, func() bool {
+		if echoFailure.Load() {
+			echoSeen.Store(true)
+			return true
+		}
+		return false
+	})
 	t.Run("rad-etish", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
@@ -214,14 +242,8 @@ func checkRejected(t *testing.T, ctx context.Context, h hello, ca string, invali
 	}
 }
 
-func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish hello) {
+func syntheticClip(t *testing.T, ctx context.Context, size string, fps, frames int) ([][]byte, map[[32]byte]int) {
 	t.Helper()
-	fps := publish.FPS
-	size := "1280x720"
-	if fps == 30 {
-		size = "1920x1080"
-	}
-	frames := 4 * fps
 	gen := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%s:rate=%d", size, fps), "-frames:v", strconv.Itoa(frames), "-c:v", "libx264", "-profile:v", "baseline", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", fmt.Sprintf("aud=1:repeat-headers=1:keyint=%d:scenecut=0", fps/2), "-f", "h264", "pipe:1")
 	clip, err := gen.Output()
 	if err != nil {
@@ -241,10 +263,23 @@ func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish he
 	if len(indices) != frames {
 		t.Fatal("sinov kadrlari noyob bo‘lishi kerak")
 	}
+	return units, indices
+}
+
+func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish hello) {
+	t.Helper()
+	fps := publish.FPS
+	size := "1280x720"
+	if fps == 30 {
+		size = "1920x1080"
+	}
+	frames := 4 * fps
+	units, indices := syntheticClip(t, ctx, size, fps, frames)
 	bin := os.Getenv("B02_TEST_BIN")
-	_, out := startChild(t, ctx, bin, ca, watch)
+	out := startChild(t, ctx, bin, ca, watch).out
 	started := time.Now()
-	in, published := startChild(t, ctx, bin, ca, publish)
+	publisher := startChild(t, ctx, bin, ca, publish)
+	in, published := publisher.in, publisher.out
 	ack, err := readBlock(published, 16)
 	if err != nil || string(ack) != "published" {
 		t.Fatal("nashr tasdig‘i kelmadi")

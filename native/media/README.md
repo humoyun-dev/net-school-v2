@@ -55,7 +55,7 @@ Haqiqiy Nest `/rtc` proksisini tekshirish uchun repo ildizida quyidagi buyruqlar
 
 FFmpeg 7.1 har profil uchun to‘rt soniyalik harakatlanuvchi sintetik video tayyorlaydi. Sinov kadrlarni soat bo‘yicha yuboradi, kelgan kadrlarning VCL baytlari va tartibini tekshiradi, xotirada dekodlaydi. Hisobot yuborilgan va qabul qilingan AU sonini, birinchi kadr vaqtini, qabul tezligini hamda stdin’ga yozishni boshlashdan stdout’dan to‘liq AU o‘qilguncha p95 vaqtni beradi. Bu vaqtga Windows’da tasvir olish, apparat enkoderi, dekoder va oynaga chizish kirmaydi.
 
-GraphicsCapturePicker, Media Foundation apparat va dasturiy enkoderlari, Windows dekoderi, rozilikni bekor qilish va eng sust PC’da ekran kechikishi hali sinalmagan. 1→30 va 100→3000 yuk sinovlari hamda B06 qabul qarori ochiq.
+GraphicsCapturePicker, Media Foundation apparat va dasturiy enkoderlari, Windows dekoderi, rozilikni bekor qilish va eng sust PC’da ekran kechikishi hali sinalmagan. Eng sust fizik sinfda 1→30, kampusda 100→3000 yuk sinovlari va B06 qabul qarori ochiq.
 
 ### 2026-12-21 dagi sintetik natija
 
@@ -72,3 +72,60 @@ Linux/arm64 Docker, Go 1.26.12, alohida LiveKit 1.13.11. O‘lchov `./native/med
 
 
 Nest qatorida proksining `8fe1df7` versiyasi sinaldi. Imzosiz qurilma so‘rovi va boshqa kalit bilan imzolangan Bearer uchun HTTP 401 qaytdi. O‘qituvchi namoyishni to‘xtatgach, qurilmaning navbatdagi tomosha so‘rovi 409 oldi. Bu sinov C# oynasini ishga tushirmaydi.
+
+## Bitta nashriyotchi va 30 ta tomoshabin
+
+```sh
+./native/media/test-interop.sh --classroom
+```
+
+Bu rejim `classroom` build tegi bilan yig‘iladi. Skript faqat shu chaqiruvda Go testiga `B02_TEST_CLASSROOM=1` beradi. Oddiy sinov, `--nest` va PR tekshiruvlari sinf yukini ishga tushirmaydi. Linux/arm64 fixture vaqtinchalik CA bilan himoyalangan Go sinov proksisi orqali ichki LiveKit 1.13.11 ga ulanadi. Har bir tomoshabin alohida Go media jarayonida ishlaydi va ayni xonaga o‘zining bir daqiqalik, faqat tomosha qilishga ruxsat beruvchi tokenini stdin’dan oladi. SFU’dagi ishtirokchilar ro‘yxatidan 30 ta alohida identifikator, ularning ruxsatlari va o‘qituvchining yagona ekran treki tekshiriladi.
+
+FFmpeg xotirada 1280×720 o‘lchamli 90 ta noyob sintetik H.264 AU tayyorlaydi. Sinov barcha tomoshabin jarayonlarini ishga tushiradi va trek uchun `published` kelgach, ulanishlar tayyor bo‘lishini kutmasdan, 6 soniya davomida sekundiga 15 AU yuboradi. Har bir stdout mustaqil o‘qiladi. To‘liq AU o‘qilgan payt qayd qilinadi va VCL baytlarining xeshi yuborilgan AU indeksiga moslanadi. Hisobda boshlang‘ich kadrlar ham bor. Oxirgi yozuvdan keyin barcha tomoshabinlarga bir xil 1 soniya beriladi. Shu chegaradan kech kadrlar alohida sanaladi.
+
+- **Birinchi AU** vaqti birinchi jarayonni ishga tushirish boshlanishidan tegishli tomoshabin stdout’idan birinchi to‘liq AU o‘qilguncha o‘tgan vaqtdir. 30 qiymatning p95’i va eng kech olgan jarayon alohida chiqariladi.
+- **Kanal p95** har tomoshabin uchun mos AU nashriyotchining stdin’iga yozila boshlanganidan tomoshabinning stdout’idan to‘liq o‘qilguncha o‘lchanadi. p95 tartiblangan `N` ta qiymatning `ceil(0.95 × N)`-o‘rnidagi qiymatidir. Yo‘qolgan AU kechikish taqsimotiga kirmaydi va yo‘qotish ustunida sanaladi.
+- Sinov 30 ta stdout’da aynan bir xil manba AU olinganini tekshiradi. Uzatish davomida, birinchi AU yozilishidan boshlab, har bir soniyalik oraliqda nechta jarayon kamida bitta noyob AU o‘qiganini ham chiqaradi. Kamida bitta oraliqda 30 ta jarayonning barchasi qatnashishi shart. Bunda yakuniy kutish soniyasi hisobga kirmaydi.
+
+Sinf rejimida har bir konteynerga ko‘pi bilan 4 CPU, 3 GiB xotira va 768 ta PID ajratiladi. FFmpeg binari olinadigan konteyner ishga tushirilmaydi. Klient konteynerining muddati yig‘ish bilan birga 480 s, SFU’niki 75 s, Go sinoviniki 45 s. Media uzatishda host portlari e’lon qilinmaydi, Docker tarmog‘i ichki, STUN manzili loopback. Maktab qurilmasi, ekran va pilot kalitlari ishlatilmaydi. Natija Go kanalidan Go kanaligacha bo‘lgan transportni o‘lchaydi. Eng sust sinf kompyuteridagi Windows tasvir olish, dekodlash va monitor kechikishi fizik 1→30 sinovini talab qiladi.
+
+### 2026-12-21 dagi 1→30 o‘lchovi
+
+Go 1.26.12 bilan sinov 7,52 s davom etdi. SFU 1 ta nashriyotchi va 30 ta tomoshabinning huquqlarini tasdiqladi. 30 ta urinishdan **30 ta jarayon** ayni namoyishdan kadr oldi. Nashriyotchiga AU yozilayotgan oltita ketma-ket soniyalik oraliqning har birida 30 ta stdout’ning barchasidan noyob AU o‘qildi. Oxirgi oraliq oxirgi AU yozilishi bilan tugaydi.
+
+**2 280 / 2 700** mumkin bo‘lgan AU yetkazildi. Har bir tomoshabinda dastlabki 0–13 indekslar yetishmadi (jami 420 ta). 14–89 indekslarning barchasi hammaga tartib bilan keldi. Har bir qatorda teskari tartib, takror, noma’lum VCL va muddatdan kech o‘qilgan AU soni nol. Vaqtlar eng yaqin millisekundgacha yaxlitlangan.
+
+| Tomoshabin | Olingan / yuborilgan AU | Yetishmagan AU | Olingan indekslar | Birinchi AU, ms | Kanal p95, ms |
+| --- | ---: | ---: | --- | ---: | ---: |
+| watch-01 | 76/90 | 14 | 14-89 | 1265 | 69 |
+| watch-02 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-03 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-04 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-05 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-06 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-07 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-08 | 76/90 | 14 | 14-89 | 1267 | 69 |
+| watch-09 | 76/90 | 14 | 14-89 | 1267 | 69 |
+| watch-10 | 76/90 | 14 | 14-89 | 1265 | 68 |
+| watch-11 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-12 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-13 | 76/90 | 14 | 14-89 | 1267 | 69 |
+| watch-14 | 76/90 | 14 | 14-89 | 1266 | 70 |
+| watch-15 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-16 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-17 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-18 | 76/90 | 14 | 14-89 | 1266 | 68 |
+| watch-19 | 76/90 | 14 | 14-89 | 1265 | 68 |
+| watch-20 | 76/90 | 14 | 14-89 | 1266 | 68 |
+| watch-21 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-22 | 76/90 | 14 | 14-89 | 1267 | 69 |
+| watch-23 | 76/90 | 14 | 14-89 | 1266 | 70 |
+| watch-24 | 76/90 | 14 | 14-89 | 1265 | 69 |
+| watch-25 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-26 | 76/90 | 14 | 14-89 | 1266 | 70 |
+| watch-27 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-28 | 76/90 | 14 | 14-89 | 1266 | 69 |
+| watch-29 | 76/90 | 14 | 14-89 | 1265 | 68 |
+| watch-30 | 76/90 | 14 | 14-89 | 1266 | 69 |
+
+Birinchi AU bo‘yicha p95 **1 267 ms**, eng kech olgan jarayon **watch-13** (1 267 ms). Tomoshabinlar orasida eng katta kanal p95 **70 ms** bo‘ldi. Stdin yopilgach, 31/31 jarayon 0 kodi bilan chiqdi. SFU’da 0 ishtirokchi qoldi va xona o‘chirilgach qidiruvda ham 0 ta xona qaytdi. Skript konteynerlari va ichki tarmog‘ini olib tashladi.
