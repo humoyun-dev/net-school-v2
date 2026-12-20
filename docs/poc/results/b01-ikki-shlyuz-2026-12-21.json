@@ -1,0 +1,655 @@
+{
+  "date": "2026-12-21",
+  "platform": "macOS-15.8.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M2 Pro, 12 cores",
+  "memoryGiB": 32,
+  "goVersion": "1.26.12",
+  "sourceCommit": "f5e11dd989de61e13586861ed821dcdcc57e99de",
+  "nodeVersion": "v26.13.1",
+  "postgresVersion": "17.12",
+  "hubBinarySha256": "d1118907f6b0d3d6b1f1a6a84a7bd82b9cae6f38b26b47551cf8b735f4fcc8c0",
+  "loadScript": "apps/api/load/go-two-gateways.load.ts",
+  "loadScriptSha256": "8cb0615f11fc56ddd0df6cecc43ff1fef0cf592dd7587033e08ebd1da186b1d5",
+  "runs": {
+    "docker": [
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 30,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 3576,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 2512,
+          "p99Ms": 2605,
+          "lastMs": 2626
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 89,
+              "p99Ms": 107,
+              "maxMs": 120
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 122,
+              "p99Ms": 139,
+              "maxMs": 146
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 2311,
+              "p99Ms": 2452,
+              "maxMs": 2452
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 2322,
+              "p99Ms": 2460,
+              "maxMs": 2460
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 149,
+              "p99Ms": 310,
+              "maxMs": 335
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 158,
+              "p99Ms": 325,
+              "maxMs": 347
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      },
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 30,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 3548,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 2535,
+          "p99Ms": 2625,
+          "lastMs": 2654
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 83,
+              "p99Ms": 94,
+              "maxMs": 108
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 112,
+              "p99Ms": 122,
+              "maxMs": 133
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 2326,
+              "p99Ms": 2465,
+              "maxMs": 2465
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 2334,
+              "p99Ms": 2469,
+              "maxMs": 2469
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 106,
+              "p99Ms": 120,
+              "maxMs": 134
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 124,
+              "p99Ms": 135,
+              "maxMs": 151
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      },
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 30,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 3653,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 2406,
+          "p99Ms": 2495,
+          "lastMs": 2518
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 85,
+              "p99Ms": 97,
+              "maxMs": 113
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 116,
+              "p99Ms": 129,
+              "maxMs": 140
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 2202,
+              "p99Ms": 2365,
+              "maxMs": 2365
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 2211,
+              "p99Ms": 2383,
+              "maxMs": 2383
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 106,
+              "p99Ms": 121,
+              "maxMs": 140
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 127,
+              "p99Ms": 139,
+              "maxMs": 149
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      }
+    ],
+    "native": [
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 0,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 2271,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 1221,
+          "p99Ms": 1257,
+          "lastMs": 1267
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 27,
+              "p99Ms": 47,
+              "maxMs": 48
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 38,
+              "p99Ms": 54,
+              "maxMs": 56
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 1069,
+              "p99Ms": 1149,
+              "maxMs": 1149
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 1076,
+              "p99Ms": 1155,
+              "maxMs": 1155
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 28,
+              "p99Ms": 32,
+              "maxMs": 39
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 37,
+              "p99Ms": 53,
+              "maxMs": 59
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      },
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 0,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 2271,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 1243,
+          "p99Ms": 1287,
+          "lastMs": 1298
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 25,
+              "p99Ms": 46,
+              "maxMs": 51
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 34,
+              "p99Ms": 50,
+              "maxMs": 53
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 1075,
+              "p99Ms": 1169,
+              "maxMs": 1169
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 1077,
+              "p99Ms": 1176,
+              "maxMs": 1176
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 27,
+              "p99Ms": 31,
+              "maxMs": 33
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 33,
+              "p99Ms": 38,
+              "maxMs": 38
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      },
+      {
+        "success": true,
+        "requested": 3000,
+        "enrolled": 30,
+        "seeded": 2970,
+        "initialAttempts": 3000,
+        "reconnectAttempts": 1500,
+        "connectErrors": 0,
+        "receiptErrors": 0,
+        "heartbeatRefreshes": 0,
+        "heartbeatErrors": 0,
+        "readyBefore": 3000,
+        "readyAfter": 3000,
+        "firstDisconnected": 1500,
+        "survivorStayedOpen": 1500,
+        "initial": [1500, 1500],
+        "cohortReadyMs": 2241,
+        "pgSessions": 44,
+        "reconnectFromKill": {
+          "count": 1500,
+          "p95Ms": 1250,
+          "p99Ms": 1298,
+          "lastMs": 1310
+        },
+        "phases": [
+          {
+            "phase": "ikki gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 45,
+              "p99Ms": 54,
+              "maxMs": 64
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 64,
+              "p99Ms": 70,
+              "maxMs": 76
+            },
+            "terminal204": 600
+          },
+          {
+            "phase": "qayta ulanish paytida",
+            "expectedRounds": 1,
+            "rounds": 1,
+            "targets": 30,
+            "sendToDbAcknowledgedAt": {
+              "count": 30,
+              "p95Ms": 1105,
+              "p99Ms": 1165,
+              "maxMs": 1165
+            },
+            "sendToAck204": {
+              "count": 30,
+              "p95Ms": 1110,
+              "p99Ms": 1171,
+              "maxMs": 1171
+            },
+            "terminal204": 30
+          },
+          {
+            "phase": "bitta gateway",
+            "expectedRounds": 20,
+            "rounds": 20,
+            "targets": 600,
+            "sendToDbAcknowledgedAt": {
+              "count": 600,
+              "p95Ms": 27,
+              "p99Ms": 30,
+              "maxMs": 37
+            },
+            "sendToAck204": {
+              "count": 600,
+              "p95Ms": 34,
+              "p99Ms": 36,
+              "maxMs": 39
+            },
+            "terminal204": 600
+          }
+        ],
+        "frames": 1230,
+        "lost": 0,
+        "foreign": 0,
+        "duplicates": 0,
+        "socketErrors": 0,
+        "unclosedSockets": 0
+      }
+    ]
+  },
+  "postgresPoolComparison": {
+    "baseCommit": "24c4d3a",
+    "maxOpenPerGateway": 16,
+    "baselineMaxIdle": 8,
+    "maxIdle": 16,
+    "dockerBaseline": {
+      "success": true,
+      "requested": 3000,
+      "enrolled": 30,
+      "seeded": 2970,
+      "initialAttempts": 3000,
+      "reconnectAttempts": 1500,
+      "connectErrors": 0,
+      "receiptErrors": 0,
+      "heartbeatRefreshes": 30,
+      "heartbeatErrors": 0,
+      "readyBefore": 3000,
+      "readyAfter": 3000,
+      "firstDisconnected": 1500,
+      "survivorStayedOpen": 1500,
+      "initial": [1500, 1500],
+      "cohortReadyMs": 4714,
+      "pgSessions": 1362,
+      "reconnectFromKill": {
+        "count": 1500,
+        "p95Ms": 2573,
+        "p99Ms": 2669,
+        "lastMs": 2691
+      },
+      "phases": [
+        {
+          "phase": "ikki gateway",
+          "expectedRounds": 20,
+          "rounds": 20,
+          "targets": 600,
+          "sendToDbAcknowledgedAt": {
+            "count": 600,
+            "p95Ms": 105,
+            "p99Ms": 113,
+            "maxMs": 125
+          },
+          "sendToAck204": {
+            "count": 600,
+            "p95Ms": 137,
+            "p99Ms": 148,
+            "maxMs": 164
+          },
+          "terminal204": 600
+        },
+        {
+          "phase": "qayta ulanish paytida",
+          "expectedRounds": 1,
+          "rounds": 1,
+          "targets": 30,
+          "sendToDbAcknowledgedAt": {
+            "count": 30,
+            "p95Ms": 2355,
+            "p99Ms": 2496,
+            "maxMs": 2496
+          },
+          "sendToAck204": {
+            "count": 30,
+            "p95Ms": 2369,
+            "p99Ms": 2512,
+            "maxMs": 2512
+          },
+          "terminal204": 30
+        },
+        {
+          "phase": "bitta gateway",
+          "expectedRounds": 20,
+          "rounds": 20,
+          "targets": 600,
+          "sendToDbAcknowledgedAt": {
+            "count": 600,
+            "p95Ms": 140,
+            "p99Ms": 167,
+            "maxMs": 191
+          },
+          "sendToAck204": {
+            "count": 600,
+            "p95Ms": 158,
+            "p99Ms": 188,
+            "maxMs": 209
+          },
+          "terminal204": 600
+        }
+      ],
+      "frames": 1230,
+      "lost": 0,
+      "foreign": 0,
+      "duplicates": 0,
+      "socketErrors": 0,
+      "unclosedSockets": 0
+    }
+  }
+}

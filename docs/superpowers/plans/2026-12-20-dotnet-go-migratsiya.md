@@ -83,7 +83,30 @@ Bitta Mac’da bitta Go hub, NestJS, Docker’dagi PostgreSQL va 30 sintetik WSS
 
 Go 1.26.12 uchun `go vet` va `go test -race` o‘tdi. Migratsiyaning 7 faylidagi 9 ta test, TypeScript, Biome va imkoniyatlar jadvali tekshiruvi o‘tdi. PostgreSQL bilan umumiy unit to‘plamida uchta ishchi ishlatildi, 2 430 ta test o‘tdi, bittasi o‘tkazib yuborildi. Dastlab yuqori parallellikda MeshAgent faylidagi uchta sinov xato berdi. Fayl alohida qayta bajarilganda 12/12 o‘tdi.
 
-B01 bitta shlyuz va sintetik oluvchilar bilan tasdiqlandi. Rejadagi 50 ms uchun 3 000 ta ulangan PC, bitta faol xona va kampus tarmog‘i talab qilinadi. Haqiqiy Windows oynasida ko‘rinish vaqti, ikki shlyuz o‘rtasida tiklanish va B06 qarori ochiq. [Ishga tushirish](../../../apps/hub-go/README.md)
+### Ikki shlyuz va 3 000 ta sintetik qurilma
+
+Apple M2 Pro (12 yadro, 32 GB) da NestJS, ikkita Go jarayoni va 3 000 ta alohida kalitli WSS mijozi ishladi. Har shlyuzga 1 500 ta mijoz ulandi. 30 ta oluvchi faol sinfda xabar va tasdiq almashdi. Boshqa xonadagi 2 970 ta mijoz imzolangan WSS ulanishini ochiq saqladi. Video va barcha qurilmalarning davriy heartbeat trafigi bu yuklamaga kirmadi. O‘qituvchi avval 20 ta sinf xabari, shlyuzlardan biri to‘xtatilganda bitta va uzilgan yarmi qaytgach yana 20 ta yubordi. [Yuk sinovi](../../../apps/api/load/go-two-gateways.load.ts)
+
+PostgreSQL 17.12 ikki usulda ishga tushirildi. Docker ichidagi baza vaqtinchalik xotirada, macOS jarayoni esa mahalliy diskda ishladi. Ikkalasida ham `fsync`, `synchronous_commit` va `full_page_writes` yoqilgan edi. Jadval har muhitdagi uch yurishning eng kichik va eng katta qiymatlarini ko‘rsatadi.
+
+| O‘lchov, ms | PostgreSQL Docker ichida | PostgreSQL macOS jarayonida |
+| --- | ---: | ---: |
+| Ikki shlyuzda xabar → bazadagi ACK vaqti, p95 | 83–89 | 25–45 |
+| Ikki shlyuzda xabar → bazadagi ACK vaqti, p99 | 94–107 | 46–54 |
+| Ikki shlyuzda xabar → HTTP 204 javobi, p95 | 112–122 | 34–64 |
+| Uzilish paytidagi xabar → bazadagi ACK vaqti, p95 | 2 202–2 326 | 1 069–1 105 |
+| 1 500 ta mijozning WSS qayta ulanishi, p95 | 2 406–2 535 | 1 221–1 250 |
+| 3 000 mijoz bitta shlyuzga yig‘ilganda xabar → bazadagi ACK vaqti, p95 | 106–149 | 27–28 |
+
+Har yurishda 1 230 ta kadr, shuncha qabul tasdig‘i va muvaffaqiyatli yakun qayd etildi. Olti yurishdagi 7 380 ta kadr orasida yo‘qolgan, takroriy yoki begona qurilmaga borgan kadrlar soni 0. Ikki shlyuzdagi barqaror yukda 50 ms mezoni bazada saqlangan tasdiq vaqti bo‘yicha macOS sinovida bajarildi. Docker natijasi chegaradan yuqori. HTTP 204 vaqti tranzaksiya tugab, javob sinov mijoziga qaytishini ham qamraydi. [Olti yurishning to‘liq natijalari](../../poc/results/b01-ikki-shlyuz-2026-12-21.json)
+
+Bitta shlyuzdagi PG ulanishlari chegarasi 16. Bo‘sh ulanishlar chegarasi 8 dan 16 ga ko‘tarilganda mos Docker sinovida butun sinov bazasiga ochilgan jami PG sessiyalari 1 362 tadan 44 taga tushdi. Xona xabarlari orasida shlyuz endi oldingi ulanishlarni qayta ishlatadi.
+
+Alohida sinovda HAProxy 3.5.0 ortidagi mijoz bitta TLS manziliga qaytib, tasdiqsiz xabarni avvalgi buyruq ID si va tartib raqami bilan oldi. Boshqa sinovlar bir xil kalit bilan ikki faol ulanishni rad etishni, kalit yangilanishini va faqat PostgreSQL nazorat ulanishi uzilganda egani almashtirishni tekshirdi. [Umumiy manzil sinovi](../../../apps/api/test/migration/go-ingress.e2e.ts) · [Sessiya va takroriy tasdiq sinovlari](../../../apps/api/test/migration/go-two-gateways.e2e.ts)
+
+`f5e11dd` holatida migratsiyaning 13 ta testi o‘tdi. Unit to‘plamida 191 ta fayldan 2 430 ta test o‘tdi, bittasi o‘tkazib yuborildi. Go uchun `go vet` va `go test -race`, TypeScript, Biome va imkoniyatlar jadvali tekshiruvlari ham o‘tdi.
+
+3 000 mijozli sinov ikkita shlyuz manzilini bevosita ishlatadi. Vaqt o‘qituvchining HTTP so‘rovidan olinadi. WSS qayta ulanishi to‘liq qurilma holati sinxronlanganini bildirmaydi. F03 da alohida yuk manbai va 1/2/4 shlyuzli topologiyalar, B06 da haqiqiy Windows x64 oynasi, video va o‘rnatish natijalari talab qilinadi. [Mahalliy ishga tushirish](../../../apps/hub-go/README.md)
 
 ## A06. Auditdan qolgan ishlar
 

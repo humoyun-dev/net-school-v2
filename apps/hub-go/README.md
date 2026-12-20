@@ -46,7 +46,7 @@ Qo‘lda sinashda oldindan migratsiya qilingan alohida laboratoriya bazasiga rep
 
 ### Ikki shlyuzni lokal tekshirish
 
-Ikki Go jarayoni bitta bazani ishlatadi. Har shlyuzning PostgreSQL puli 16 tagacha ulanishni saqlaydi. Shulardan bittasi egalik qulfini ushlaydi. `LISTEN` uchun yana bitta alohida ulanish ishlatiladi. Qurilma ulanganida bazaga shlyuz va sessiya ID si yoziladi. Shu kalit bilan boshqa shlyuzga parallel ulanish `409` oladi. Jarayon halok bo‘lganda PostgreSQL qulfni bo‘shatadi va boshqa shlyuz tasdiqsiz matnni avvalgi buyruq ID si bilan qayta yuboradi. [Egalik va yozish qoidalari](prototype/README.md)
+Ikki Go jarayoni bitta bazani ishlatadi. Har shlyuz PostgreSQL bilan ishlash uchun 16 tagacha ulanishni saqlaydi. Shulardan bittasi egalik qulfini ushlaydi. `LISTEN` uchun yana bitta alohida ulanish ishlatiladi. Qurilma ulanganida bazaga shlyuz va sessiya ID si yoziladi. Shu kalit bilan boshqa shlyuzga parallel ulanish `409` oladi. Jarayon halok bo‘lganda PostgreSQL qulfni bo‘shatadi va boshqa shlyuz tasdiqsiz matnni avvalgi buyruq ID si bilan qayta yuboradi. [Egalik va yozish qoidalari](prototype/README.md)
 
 Yuqoridagi muhit o‘zgaruvchilari bilan repo ildizidan bajaring. HAProxy o‘rnatilgan bo‘lsa, ikkinchi buyruq ayni TLS manzilida asosiy shlyuzdan zaxirasiga o‘tishni tekshiradi.
 
