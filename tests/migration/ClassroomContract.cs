@@ -28,6 +28,7 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
     try
     {
         JsonNode? body;
+        var http = 200;
         if (path == "/api/v1/me")
             body = JsonSerializer.SerializeToNode(await client.GetSessionAsync(), ProbeJson.Default.SessionProfile);
         else if (path.Split('/') is ["", "api", "v1", "rooms", var room, "lessons", "active"])
@@ -36,8 +37,23 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             var lesson = await client.GetActiveLessonAsync(roomId);
             body = new JsonObject { ["lesson"] = JsonSerializer.SerializeToNode(lesson, ProbeJson.Default.Lesson) };
         }
+        else if (path.Split('/') is ["", "api", "v1", "lessons", var lessonId, "commands"] && item.TryGetProperty("message", out var message))
+        {
+            var result = await client.SendMessageAsync(Guid.Parse(lessonId), message.GetProperty("text").GetString()!,
+                message.GetProperty("requestId").GetGuid());
+            body = JsonSerializer.SerializeToNode(result, ProbeJson.Default.ClassroomCommand);
+            http = 202;
+        }
+        else if (path.Split('/') is ["", "api", "v1", "commands", var commandId])
+            body = JsonSerializer.SerializeToNode(await client.GetCommandAsync(Guid.Parse(commandId)), ProbeJson.Default.ClassroomCommand);
+        else if (new Uri(origin, path) is { AbsolutePath: "/api/v1/events" } eventsUri)
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(eventsUri.Query);
+            var page = await client.GetRoomEventsAsync(Guid.Parse(query["roomId"]!), query["after"]);
+            body = JsonSerializer.SerializeToNode(page, ProbeJson.Default.RoomEventsPage);
+        }
         else throw new InvalidDataException("Sinov marshruti noma’lum.");
-        results.Add(new JsonObject { ["http"] = 200, ["body"] = body });
+        results.Add(new JsonObject { ["http"] = http, ["body"] = body });
     }
     catch (HubRequestException ex)
     {
@@ -47,12 +63,15 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
     }
 }
 // Saqlangan javob boshqa xonaga tegishli, eskirgan yoki to‘liqsiz bo‘lsa, mijoz uni dars sifatida ko‘rsatmasin.
-var active = results.Select(row => row?["body"]).First(body => body?["lesson"] != null)!.DeepClone();
-var activeRoom = Guid.Parse(active["lesson"]!["roomId"]!.GetValue<string>());
-await RejectLesson<JsonException>(activeRoom, "{}");
-await RejectLesson<InvalidDataException>(Guid.NewGuid(), active.ToJsonString());
-active["lesson"]!["status"] = "ended";
-await RejectLesson<InvalidDataException>(activeRoom, active.ToJsonString());
+if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] != null) is { } source)
+{
+    var active = source.DeepClone();
+    var activeRoom = Guid.Parse(active["lesson"]!["roomId"]!.GetValue<string>());
+    await RejectLesson<JsonException>(activeRoom, "{}");
+    await RejectLesson<InvalidDataException>(Guid.NewGuid(), active.ToJsonString());
+    active["lesson"]!["status"] = "ended";
+    await RejectLesson<InvalidDataException>(activeRoom, active.ToJsonString());
+}
 Console.WriteLine(results.ToJsonString());
 
 static async Task RejectLesson<TError>(Guid room, string body) where TError : Exception
@@ -74,4 +93,6 @@ sealed class SavedResponse(string body) : HttpMessageHandler
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(SessionProfile))]
 [JsonSerializable(typeof(Lesson))]
+[JsonSerializable(typeof(ClassroomCommand))]
+[JsonSerializable(typeof(RoomEventsPage))]
 internal partial class ProbeJson : JsonSerializerContext;

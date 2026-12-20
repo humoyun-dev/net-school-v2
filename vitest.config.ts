@@ -18,6 +18,8 @@ export default defineConfig({
       {
         test: {
           name: 'migration',
+          // Ikkala to‘plam ayni .NET sinov dasturini yig‘adi.
+          fileParallelism: false,
           include: ['apps/api/test/migration/**/*.e2e.ts'],
           testTimeout: 120_000,
           hookTimeout: 60_000,

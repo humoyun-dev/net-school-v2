@@ -25,7 +25,7 @@ public sealed class HubRequestException(HttpStatusCode status, string code, stri
     public string? Reason { get; } = reason;
 }
 
-public sealed class ClassroomClient
+public sealed partial class ClassroomClient
 {
     private readonly HttpClient hub;
 
@@ -53,15 +53,21 @@ public sealed class ClassroomClient
         where T : class
     {
         using var response = await hub.GetAsync(path, cancellation);
+        return await DecodeAsync(response, HttpStatusCode.OK, type, cancellation);
+    }
+
+    private static async Task<T> DecodeAsync<T>(HttpResponseMessage response, HttpStatusCode expected, JsonTypeInfo<T> type,
+        CancellationToken cancellation) where T : class
+    {
         if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Hub javobi JSON bo‘lishi kerak.");
 
-        if (response.StatusCode == HttpStatusCode.OK)
+        if (response.StatusCode == expected)
             return await response.Content.ReadFromJsonAsync(type, cancellation)
                 ?? throw new JsonException("Hub javobi bo‘sh.");
 
         if (response.IsSuccessStatusCode)
-            throw new InvalidDataException("O‘qish so‘rovi kutilmagan HTTP holatini qaytardi.");
+            throw new InvalidDataException("Hub kutilmagan HTTP holatini qaytardi.");
 
         var error = (await response.Content.ReadFromJsonAsync(ClassroomJson.Default.ErrorResponse, cancellation))?.Error
             ?? throw new JsonException("Hub xato tafsilotlarini qaytarmadi.");
@@ -74,4 +80,7 @@ public sealed class ClassroomClient
 [JsonSerializable(typeof(SessionProfile))]
 [JsonSerializable(typeof(ActiveLessonResponse))]
 [JsonSerializable(typeof(ErrorResponse))]
+[JsonSerializable(typeof(MessageRequest))]
+[JsonSerializable(typeof(ClassroomCommand))]
+[JsonSerializable(typeof(RoomEventsPage))]
 internal partial class ClassroomJson : JsonSerializerContext;

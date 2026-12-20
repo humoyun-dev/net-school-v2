@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -8,6 +7,8 @@ import { makeDeviceKey, seedDevice } from '../support/device.ts';
 import { endLesson, startLesson } from '../support/lesson.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
+
+import { probe } from './probe.ts';
 
 const now = Date.parse('2026-12-01T09:15:00.123Z');
 const actor = (id: string, username: string, mustChangePassword: boolean) => ({
@@ -116,28 +117,17 @@ afterAll(async () => {
   await app?.close();
 });
 
-test.each([
-  { program: 'go', args: ['run', 'tests/migration/classroom_probe.go'] },
-  { program: 'dotnet', args: ['run', '--file', 'tests/migration/ClassroomContract.cs'] },
-])('$program reads the v1 classroom contract over HTTPS', async ({ program, args }) => {
+test.each(['go', 'dotnet'] as const)('%s reads the v1 classroom contract over HTTPS', async (program) => {
   const correlationId = `migration-classroom-${program}`;
-  const payload = {
-    origin: app.origin,
-    ca: app.ca,
+  const rows = await probe(
+    app,
+    program,
     correlationId,
-    requests: cases.map(({ path, cookie }) => ({ path, cookie })),
-  };
-  // Faqat shu sinovdagi sessiyalar. Cookie buyruq qatori, fayl va jurnallarga chiqmasin.
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const child = execFile(program, args, { timeout: 100_000 }, (error, out) => (error ? reject(error) : resolve(out)));
-    child.stdin?.on('error', reject);
-    child.stdin?.end(JSON.stringify(payload));
-  });
-  // SDK birinchi ishga tushganda o'z bannerini ham chiqarishi mumkin.
-  const rows = JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
-  expect(rows).toHaveLength(cases.length);
+    cases.map(({ path, cookie }) => ({ path, cookie })),
+  );
   for (const [index, scenario] of cases.entries()) {
     const actual = rows[index];
+    if (!actual) throw new Error(scenario.name);
     if (program === 'dotnet' && actual.body.lesson) {
       // DateTimeOffset UTC vaqtini +00:00 bilan yozadi. Bir xil vaqt nuqtasini solishtiramiz.
       for (const field of ['startedAt', 'scheduledEndAt']) {
