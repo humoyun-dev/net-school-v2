@@ -57,7 +57,8 @@ Assert-Installed $old
 Set-Content -LiteralPath $foreign -Value 'foydalanuvchi' -NoNewline
 New-ItemProperty -LiteralPath $registry -Name B04Foreign -Value 'saqlansin' -PropertyType String | Out-Null
 
-Run-Installer (Join-Path $Packages 'current/NetSchool-Teacher-Setup.exe') '/S'
+$newMsi = Join-Path $Packages 'current/NetSchool-Teacher.msi'
+Run-Installer $msiexec "/i `"$newMsi`" /qn /norestart"
 Assert-Installed $new
 if ((Test-Path -LiteralPath "HKCU:\$arp\$($old.productCode)") -or
     (Test-Path -LiteralPath "$app/b04-old-only.txt")) { throw "Eski paket to‘liq olib tashlanmadi." }
@@ -75,4 +76,4 @@ if ($key.ValueCount -ne 1 -or $key.GetValue('B04Foreign') -ne 'saqlansin') { thr
 
 Remove-Item -LiteralPath $foreign
 Remove-ItemProperty -LiteralPath $registry -Name B04Foreign
-Write-Output "Windows x64: MSI o‘rnatish, Setup orqali yangilash, eski versiyani rad etish va olib tashlash o‘tdi."
+Write-Output "Windows x64: MSI o‘rnatish, MSI orqali yangilash, eski versiyani rad etish va olib tashlash o‘tdi."

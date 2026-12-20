@@ -14,10 +14,8 @@ import uuid
 import xml.etree.ElementTree as ET
 
 
-HERE = Path(__file__).resolve().parent
 FAMILY = uuid.UUID("ae87a798-d48c-4a9f-8721-3439d59afe59")
 MSI = "NetSchool-Teacher.msi"
-SETUP = "NetSchool-Teacher-Setup.exe"
 MARKERS = r"Software\NetSchool\TeacherInstaller\Components"
 EPOCH = 1704067200
 
@@ -153,12 +151,9 @@ def main():
         frozen = ["faketime", "-f", "2024-01-01 00:00:00"]
         run(*frozen, "wixl", "-a", "x64", "-o", MSI, "teacher.wxs", cwd=work)
         run(*frozen, "msibuild", MSI, "-s", "NetSchool Teacher", "NetSchool", "x64;1033", package, cwd=work)
-        shutil.copyfile(HERE / "setup.nsi", work / "setup.nsi")
-        run(*frozen, "makensis", "-V2", "setup.nsi", cwd=work)
         manifest = dict(version=args.version, productCode=code, packageCode=package, files=files,
-                        artifacts={name: digest(work / name) for name in (MSI, SETUP)})
-        for name in (MSI, SETUP):
-            shutil.copyfile(work / name, out / name)
+                        artifacts={MSI: digest(work / MSI)})
+        shutil.copyfile(work / MSI, out / MSI)
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         print(f"{args.version}: {len(files)} fayl, {code}", flush=True)
 

@@ -1,40 +1,66 @@
-# B04 · Windows x64 o‘qituvchi o‘rnatgichi
+# B04 · Windows x64 o‘qituvchi paketi
 
-`NetSchool-Teacher.msi` joriy foydalanuvchi uchun WPF ilovasini, media jarayonini va publish katalogidagi mahalliy .NET kutubxonalarini o‘rnatadi. `NetSchool-Teacher-Setup.exe` shu MSI faylini ichidan vaqtinchalik katalogga chiqarib, Windows Installer orqali ishga tushiradi va uning chiqish kodini qaytaradi. O‘rnatish manbai to‘liq mahalliy. Darsga kirish uchun keyin hub bilan ulanish kerak.
+`NetSchool-Teacher.msi` WPF o‘qituvchi ilovasi, media jarayoni va self-contained .NET kutubxonalarini o‘rnatadi. [NetSchool.Setup](../../../native/dotnet/NetSchool.Setup/NetSchool.Setup.csproj) C# dasturidan tashqi `NetSchool-Teacher-Setup.exe` yig‘iladi. O‘rnatgich MSI ni o‘z ichidan oladi. `0.1.1` dagi NSIS o‘rami tarixiy laboratoriya namunasi; yangi relizlarda C# o‘rnatgichi ishlatiladi.
 
-## Paketni yig‘ish
+## Oddiy laboratoriya yig‘ilishi
 
-Repo ildizidan, tayyor **self-contained** win-x64 publish katalogi bilan:
+Repo ildizidan bajaring. .NET 10 SDK, Go (versiya `native/media/go.mod` ichida), Docker va Python 3.11+ kerak. Teacher publish katalogi tayyor bo‘lsa, birinchi publish buyrug‘ini o‘tkazib yuboring. Build asboblari va win-x64 runtime paketlarini olishda tarmoq kerak bo‘lishi mumkin.
 
 ```sh
 recipe="$PWD/packaging/windows/teacher"
+lab="$recipe/out/lab-0.1.2"
 payload="$PWD/native/dotnet/NetSchool.Teacher/bin/publish"
+dotnet publish native/dotnet/NetSchool.Teacher -c Release -r win-x64 --self-contained true -o "$payload"
+mkdir -p "$lab"
 docker build -t netschool-teacher-pack:b04 "$recipe"
-mkdir -p "$recipe/out"
 docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$recipe:/recipe:ro" -v "$payload:/input:ro" -v "$recipe/out:/out" \
-  netschool-teacher-pack:b04 python3 /recipe/build.py /input 0.1.1 /out/current
-docker run --rm --network none \
-  -v "$recipe:/recipe:ro" -v "$payload:/input:ro" \
-  netschool-teacher-pack:b04 python3 /recipe/verify.py /input /recipe/out/current
+  -v "$recipe:/recipe:ro" -v "$payload:/input:ro" -v "$lab:/out" \
+  netschool-teacher-pack:b04 sh -ec 'python3 /recipe/build.py /input 0.1.2 /out/msi && python3 /recipe/verify.py /input /out/msi'
+dotnet publish native/dotnet/NetSchool.Setup -c Release -r win-x64 --self-contained true \
+  -p:TeacherPackageDir="$lab/msi" -o "$lab/bootstrap" -warnaserror
+python3 "$recipe/check-bundle.py" "$lab/msi" "$lab/bootstrap"
 ```
 
-`0.1.1` — laboratoriya paketining versiyasi. Reliz uchun uch qismli yangi MSI versiyasini bering. `out/current/manifest.json` mahsulot va paket GUIDlarini, har bir faylning nisbiy yo‘li va SHA-256 xeshini hamda ikki o‘rnatgichning xeshlarini saqlaydi. Publish katalogini boshidan olish uchun alohida [CI jarayoni](../../../.github/workflows/teacher-installer.yml) .NET SDK va media modulidagi Go versiyasini ishlatadi. SDK, Go modullari va yig‘ish konteynerini dastlab tayyorlashda tarmoq kerak bo‘lishi mumkin.
+`build.py` katalog tartibi, vaqt tamg‘alari va GUIDlarni barqaror belgilaydi. `msi/manifest.json` mahsulot va paket kodlarini, versiyani, MSI va publish fayllarining SHA-256 xeshlarini saqlaydi. `check-bundle.py` yagona x64 PE ichidan aynan shu manifest va MSI baytlarini tekshiradi. Laboratoriyada imzosiz MSI alohida sinov artefakti bo‘lib qoladi.
 
-`wixl` WiX XML tavsifidan x64 MSI yaratadi va CAB arxivini ichiga joylaydi. `msibuild` paket kodini belgilaydi. NSIS foydalanuvchi vakolatida ishlaydigan Setup faylini yig‘adi. Bir xil kirish fayllari, versiya, retsept va yig‘ish muhiti uchun fayllar tartibi, vaqt tamg‘alari va GUIDlar takrorlanadi. Debian bazasi digest bilan, wixl/msitools va NSIS versiyalari Dockerfile ichida belgilangan. Uzoq muddat ayni asboblarni ishlatish uchun tayyor builder tasvirini ham saqlash kerak.
+## Imzolangan reliz tartibi
 
-## O‘rnatish va yangilash doirasi
+1. Yuqoridagi retsept bilan MSI va manifestni tayyorlang, `verify.py` orqali asl publish bilan solishtiring. Ushbu asl juftlikni saqlang. Tashqi reliz jarayoni MSI nusxasini tashkilotning tasdiqlangan Authenticode sertifikati bilan imzolaydi. Kalit bu repo yoki CI ga berilmaydi.
+2. Imzolashdan qaytgan faylni yangi katalogga tayyorlang. Quyidagi `$signed_msi` uning mutlaq yo‘li. Skript avval faylni alohida joyga nusxalaydi, so‘ng MSI jadvallari, paket kodi, chiqarilgan fayllar va asl manifestni solishtiradi. Yangi manifestga yakuniy, imzolangan MSI ning xeshi yoziladi.
+3. `$publisher_sha256` — reliz egasi mustaqil tasdiqlagan **noshirning barg sertifikati** DER baytlarining 64 belgili SHA-256 izi. Iz build vaqtida Setup ichiga kiritiladi. Sertifikat yangilansa yangi iz bilan qayta yig‘ish talab etiladi.
 
-- Fayllar `%LOCALAPPDATA%\Programs\NetSchool Teacher` ichida. Start menyusining joriy foydalanuvchi dasturlari orasida bitta `NetSchool Teacher.lnk` o‘z ilovasiga ishora qiladi.
-- Har faylning alohida MSI komponenti va barqaror GUIDi bor. Komponent belgilarining nomlari `HKCU\Software\NetSchool\TeacherInstaller\Components` bilan chegaralangan. Companion profilini ko‘chirish, xizmat o‘rnatish, sertifikat importi yoki ro‘yxatdan o‘tish amali paketga kirmaydi.
-- O‘qituvchi dasturini yopib, Setup faylini odatdagidek oching. Jim o‘rnatish: `NetSchool-Teacher-Setup.exe /S` yoki `msiexec /i NetSchool-Teacher.msi /qn /norestart`. IT tarqatishida maqsad foydalanuvchisining sessiyasini ishlating.
-- Kattaroq versiya shu mahsulot oilasining joriy foydalanuvchidagi eski nusxasini MSI tranzaksiyasi ichida olib tashlaydi. Quyi versiya va bir xil versiyadagi boshqa payload bloklanadi. Oldingi paketga qaytish uchun joriy nusxani Windows dasturlar ro‘yxatidan o‘chiring va saqlangan oldingi paketni o‘rnating. Barqaror N−1 reliz bilan qaytish mashqi hali kerak.
-- Olib tashlash Windows dasturlar ro‘yxati yoki `msiexec /x {ProductCode} /qn /norestart` orqali. MSI o‘z fayllari, yorlig‘i va nomlangan HKCU qiymatlarini o‘chiradi. Faqat bo‘sh, paketga tegishli kataloglar tozalanadi. Yangilash va kataloglarni tozalash semantikasi: [RemoveExistingProducts](https://learn.microsoft.com/en-us/windows/win32/msi/removeexistingproducts-action), [RemoveFile](https://learn.microsoft.com/en-us/windows/win32/msi/removefile-table).
+```sh
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$recipe:/recipe:ro" -v "$payload:/input:ro" -v "$lab:/out" \
+  -v "$signed_msi:/signed/NetSchool-Teacher.msi:ro" netschool-teacher-pack:b04 \
+  python3 /recipe/stage-msi.py /input /out/msi /signed/NetSchool-Teacher.msi /out/signed-msi
+dotnet publish native/dotnet/NetSchool.Setup -c Release -r win-x64 --self-contained true \
+  -p:TeacherPackageDir="$lab/signed-msi" -p:PublisherSha256="$publisher_sha256" \
+  -o "$lab/release-bootstrap" -warnaserror
+python3 "$recipe/check-bundle.py" "$lab/signed-msi" "$lab/release-bootstrap"
+```
 
-## Tekshiruvlar
+4. Tashqi reliz jarayoni yakuniy bir faylli Setup.exe ni **ayni sertifikat** bilan imzolaydi. Imzo qo‘yilgandan so‘ng `check-bundle.py` ni qaytaring. Windows x64 da quyidagi oflayn tekshiruv **0** qaytargandagina juftlik imzo darvozasidan o‘tadi. Tarqatishdan avval alohida toza Windows x64 mashinasida o‘rnatish va yangilash sinovi ham kerak.
 
-1. **Linux konteyneri.** `check-build.sh /input /out` eski sinov paketiga bitta qo‘shimcha fayl va `deps.json` oxiriga bo‘sh qator qo‘shadi. Joriy paketni asl publish katalogidan ikki marta yig‘ib, MSI, Setup va manifestni baytma-bayt solishtiradi. `verify.py` ikkala versiyada ham MSI fayllarini chiqarib, yo‘l va xeshlarni publish bilan to‘liq taqqoslaydi. Setup ichidan chiqarilgan yagona faylning xeshi tarqatiladigan MSI xeshiga teng bo‘lishi shart. MSI jadvallarida x64/per-user doirasi, versiya chegaralari, tranzaksiya tartibi, ichki CAB, yorliq, HKCU komponentlari va o‘chirish doirasi tekshiriladi.
-2. **Alohida Windows CI.** `check-windows.ps1` bo‘sh profilda eski MSI ni o‘rnatadi va yangi Setup orqali yangilaydi. Har bosqichda fayl xeshlari, Start yorlig‘i va HKCU dastur qaydi tekshiriladi. Eski versiyani qayta o‘rnatish rad qilinishi, eski fayl va qayd ketishi, uninstall begona fayl va begona HKCU qiymatini saqlashi tekshiriladi. Test o‘qituvchi ilovasini ochmaydi. Eski paket faqat yangilash testi uchun sun’iy oldingi versiya.
-3. **Ochiq qabul bandlari.** Windows hosted runner natijasi workflow bajarilganda olinadi. Internetsiz, oldindan .NET o‘rnatilmagan jismoniy Windows x64 kompyuterida oddiy foydalanuvchi bilan tekshiruv, tashkilot siyosati ostidagi ishga tushirish va haqiqiy N−1 relizdan o‘tish alohida dalil talab qiladi. MSI, Setup va manifest laboratoriya uchun imzosiz; SHA-256 fayllarni solishtiradi, noshirni tasdiqlash uchun Authenticode va reliz imzosi hali kerak. Talaba o‘rnatgichi alohida B04 ishi.
+## Windows’da oflayn tekshiruv
 
-2026-12-21 kuni macOS xostidagi Debian arm64 konteynerida tarmoq uzilgan holda yuqoridagi yig‘ish sinovi o‘tdi. Berilgan publish katalogidan 412 fayl, sun’iy oldingi paketdan 413 fayl to‘liq chiqarib solishtirildi. Joriy `0.1.1` uchun ikkala yig‘ish bir xil MSI (87 878 656 bayt) va Setup (87 984 112 bayt) berdi. Windows tekshiruv skripti PowerShell parseridan o‘tdi; shu mahalliy sinovda Windows Installer ishga tushirilmadi.
+```powershell
+$p = Start-Process .\NetSchool-Teacher-Setup.exe -ArgumentList '--verify-only' -Wait -PassThru `
+  -RedirectStandardOutput .\setup.out.txt -RedirectStandardError .\setup.err.txt
+Get-Content .\setup.out.txt, .\setup.err.txt
+$p.ExitCode
+```
+
+Setup Windows x64 va eng kamida 10.0.17763 ni tekshiradi. MSI mahalliy profil ichidagi yangi tasodifiy katalogga chiqariladi. Katalog yaratilayotgandayoq himoyalangan DACL fayllarga joriy SID va SYSTEM uchun huquq beradi. Qayta yo‘naltirilgan katalog yo‘li rad etiladi. Tekshiruv va Windows Installer chaqiruvi tugaguncha MSI o‘qish uchun ochiq qoladi; yozish, nom almashtirish va o‘chirishga ulashish huquqi berilmaydi. Yakunda vaqtinchalik MSI va bo‘sh katalog o‘chiriladi.
+
+SHA-256 mos kelgach, Setup va MSI uchun Windows Authenticode siyosati alohida ishlatiladi. Har ikkala WinVerifyTrust natijasi nol bo‘lishi va tasdiqlangan zanjirlarning barg sertifikatlari ichki noshir iziga teng kelishi kerak. Bekor qilish tekshiruvi mahalliy kesh bilan ishlaydi. Ishonch zanjiri yoki dolzarb bekor qilish ma’lumoti oflayn tasdiqlanmasa paket rad etiladi. Windows ishonch omborini muassasa boshqaradi. [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust), [oflayn tekshiruv bayroqlari](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_data)
+
+`--verify-only` imzolar tasdiqlansa MSI bazasini o‘qish rejimida ochib, mahsulot nomi, noshir, oila GUIDi, mahsulot GUIDi, versiya va `ALLUSERS` doirasini tekshiradi. Jarayon kodi **3** imzo yoki noshir rad etilganini, **1** boshqa tekshiruv xatosini bildiradi. Imzosiz laboratoriya nusxasida stdout da chiqarilgan MSI xeshi, stderr da Setup va MSI uchun WinVerifyTrust kodi kutiladi. Noshir izi berilmagan build o‘rnatishga ruxsat bera olmaydi.
+
+## O‘rnatish va chegaralar
+
+Oddiy ishga tushirishda foydalanuvchi tasdiqlagandan keyin Windows Installer tekshirilgan MSI ni joriy foydalanuvchiga o‘rnatadi. So‘ng ayni mahsulotning per-user qaydi, versiyasi va manifestdagi barcha o‘rnatilgan fayllar xeshi tekshiriladi. Muvaffaqiyat xabarida fayllar soni chiqadi. Qayta yuklash talab qilinsa kod **3010** saqlanadi. Darsga kirish keyin o‘qituvchi hisobi bilan hub orqali bajariladi.
+
+Fayllar `%LOCALAPPDATA%\Programs\NetSchool Teacher` ichida, yorliq joriy foydalanuvchining Start menyusida. MSI komponent belgilarining nomlari `HKCU\Software\NetSchool\TeacherInstaller\Components` bilan chegaralangan. Yangi katta versiya shu mahsulot oilasining eski nusxasini MSI tranzaksiyasida almashtiradi. Quyi versiya bloklanadi. Olib tashlash Windows dasturlar ro‘yxati yoki `msiexec /x {ProductCode} /qn /norestart` orqali. Bo‘sh paket kataloglari, o‘z fayllari, yorlig‘i va nomlangan HKCU qiymatlari tozalanadi. Companion profili va xizmatlari ushbu jarayonga kirmaydi.
+
+[Maxsus CI](../../../.github/workflows/teacher-installer.yml) Linux’da MSI takroriy yig‘ilishini, C# cross-publish va ichki MSI aynanligini tekshiradi. Windows vazifasi imzosiz Setup uchun ikkala imzo rad etilishini, xesh chiqishini va vaqtinchalik katalog tozalanganini tekshiradi. Alohida, bevosita MSI sinovida eski paketni o‘rnatish, yangilash, quyi versiyani rad etish va begona fayl/HKCU qiymatini saqlab olib tashlash bajariladi. Imzolangan Setup orqali muvaffaqiyatli o‘rnatish, jismoniy oflayn Windows va haqiqiy N−1 dan yangilash hali reliz qabul dalilini talab qiladi.

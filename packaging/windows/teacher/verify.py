@@ -1,4 +1,4 @@
-"""MSI jadvallari, chiqarilgan fayllar va Setup ichidagi MSI aynanligini tekshiradi."""
+"""MSI jadvallari va chiqarilgan fayllarning asl publish bilan aynanligini tekshiradi."""
 
 import csv
 import io
@@ -8,11 +8,11 @@ import subprocess
 import sys
 import tempfile
 
-from build import digest, FAMILY, MARKERS, MSI, SETUP
+from build import digest, FAMILY, MARKERS, MSI
 
 
-def verify(payload, release):
-    msi = release / MSI
+def verify(payload, release, msi=None):
+    msi = msi or release / MSI
     manifest = json.loads((release / "manifest.json").read_text())
 
     def rows(name):
@@ -29,7 +29,7 @@ def verify(payload, release):
 
     expected = hashes(payload)
     require(expected == manifest["files"], "Publish fayllari va manifest farq qiladi.")
-    require(manifest["artifacts"] == {n: digest(release / n) for n in (MSI, SETUP)}, "Paket xeshi xato.")
+    require(manifest["artifacts"][MSI] == digest(release / MSI), "Asl MSI xeshi xato.")
     summary = subprocess.check_output(["msiinfo", "suminfo", msi], text=True).splitlines()
     require("Template: x64;1033" in summary and "Source: 10 (a)" in summary and
             "Revision number (UUID): " + manifest["packageCode"] in summary, "x64/per-user/MSI kodi xato.")
@@ -76,14 +76,13 @@ def verify(payload, release):
             and "TeacherDirectory" in {r["DirProperty"] for r in cleanups}, "Bo‘sh kataloglarni tozalash doirasi xato.")
 
     with tempfile.TemporaryDirectory() as tmp:
-        extracted, bundle = Path(tmp) / "msi", Path(tmp) / "exe"
+        extracted = Path(tmp) / "msi"
         extracted.mkdir()
         subprocess.run(["msiextract", "-C", extracted, msi], check=True, stdout=subprocess.DEVNULL)
         require(hashes(extracted) == {"Programs/NetSchool Teacher/" + k: v for k, v in expected.items()},
                 "Chiqarilgan MSI daraxti publish bilan bir xil emas.")
-        subprocess.run(["7z", "x", "-bso0", "-o" + str(bundle), release / SETUP], check=True)
-        require(hashes(bundle) == {"$PLUGINSDIR/" + MSI: digest(msi)}, "Setup ichidagi MSI mos kelmadi.")
-    print(f"{manifest['version']}: {len(expected)} fayl va ichki MSI SHA-256 bo‘yicha tekshirildi.")
+    print(f"{manifest['version']}: {len(expected)} fayl SHA-256 bo‘yicha tekshirildi.")
+    return manifest
 
 
 if __name__ == "__main__":

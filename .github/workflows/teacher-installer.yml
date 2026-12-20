@@ -3,6 +3,7 @@ name: B04 Windows teacher installer
 on:
   pull_request:
     paths:
+      - "native/dotnet/NetSchool.Setup/**"
       - "native/dotnet/NetSchool.Teacher/**"
       - "native/dotnet/NetSchool.Client/**"
       - "native/dotnet/NetSchool.Media.Windows/**"
@@ -31,7 +32,7 @@ jobs:
           dotnet-version: "10.0.405"
       - name: Mustaqil win-x64 paketini tayyorlash
         run: dotnet publish native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj -c Release -r win-x64 --self-contained true -o "$RUNNER_TEMP/publish"
-      - name: MSI va Setup yig‘ish, chiqarish va takroriy xeshlarni tekshirish
+      - name: MSI yig‘ish, chiqarish va takroriy xeshlarni tekshirish
         run: |
           recipe="$GITHUB_WORKSPACE/packaging/windows/teacher"
           docker build -t teacher-pack "$recipe"
@@ -39,6 +40,12 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$recipe:/recipe:ro" \
             -v "$RUNNER_TEMP/publish:/input:ro" -v "$RUNNER_TEMP/packages:/out" \
             teacher-pack sh /recipe/check-build.sh /input /out
+      - name: C# Setup ni win-x64 uchun yig‘ish va ichki MSI ni tekshirish
+        run: |
+          pkg="$RUNNER_TEMP/packages"
+          dotnet publish native/dotnet/NetSchool.Setup/NetSchool.Setup.csproj -c Release -r win-x64 --self-contained true \
+            -p:TeacherPackageDir="$pkg/current" -o "$pkg/bootstrap" -warnaserror
+          python3 packaging/windows/teacher/check-bundle.py "$pkg/current" "$pkg/bootstrap"
       - uses: actions/upload-artifact@v4
         with:
           name: teacher-b04-lab
@@ -57,6 +64,9 @@ jobs:
         with:
           name: teacher-b04-lab
           path: ${{ runner.temp }}/packages
-      - name: Joriy foydalanuvchida o‘rnatish, yangilash va olib tashlash
+      - name: Setup imzosiz fayllarni oflayn rad etishi
+        shell: pwsh
+        run: ./packaging/windows/teacher/check-unsigned.ps1 -Packages "$env:RUNNER_TEMP/packages"
+      - name: MSI bilan joriy foydalanuvchida o‘rnatish, yangilash va olib tashlash
         shell: pwsh
         run: ./packaging/windows/teacher/check-windows.ps1 -Packages "$env:RUNNER_TEMP/packages"

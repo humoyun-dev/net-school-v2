@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>NetSchool-Teacher-Setup</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(TeacherPackageDir)/NetSchool-Teacher.msi" LogicalName="Teacher.msi" />
+    <EmbeddedResource Include="$(TeacherPackageDir)/manifest.json" LogicalName="Release.json" />
+    <AssemblyMetadata Include="PublisherSha256" Value="$(PublisherSha256)" />
+  </ItemGroup>
+  <Target Name="BindTeacherMsi" BeforeTargets="GetAssemblyAttributes">
+    <Error Condition="'$(TeacherPackageDir)' == ''" Text="TeacherPackageDir orqali tayyor MSI va manifest katalogini bering." />
+    <Error Condition="'$(PublisherSha256)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(PublisherSha256)', '^[0-9a-fA-F]{64}$'))" Text="Noshir sertifikatining SHA-256 izi 64 ta o‘n oltilik belgidan iborat." />
+  </Target>
+</Project>
