@@ -214,6 +214,14 @@ jobs:
       - run: |
           if (!(Test-Path "$env:RUNNER_TEMP/teacher/NetSchool.Media.exe")) { throw "Media transporti paketda yo‘q." }
       - run: dotnet run -c Release --project native/dotnet/NetSchool.Media.Windows/checks/EncoderCheck.csproj
+      - run: dotnet publish -c Release --self-contained true -o "$env:RUNNER_TEMP/student" native/dotnet/NetSchool.Student.Windows/NetSchool.Student.Windows.csproj
+      - run: |
+          foreach ($exe in 'NetSchool.Student.exe', 'NetSchool.Media.exe', 'NetSchool.Watch.exe') {
+            if (!(Test-Path "$env:RUNNER_TEMP/student/$exe")) { throw "Paketda $exe topilmadi." }
+          }
+      - run: dotnet run -c Release --project tests/migration/WatchPipeCheck/WatchPipeCheck.csproj
+      - run: dotnet run -c Release --project native/dotnet/NetSchool.Student.Windows/checks/FrameCheck.csproj
+      - run: dotnet run -c Release --project native/dotnet/NetSchool.Student.Windows/checks/windows/WindowCheck.csproj
       - run: dotnet dev-certs https --trust
       - run: dotnet run --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs

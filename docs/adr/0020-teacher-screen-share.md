@@ -31,6 +31,12 @@ Sana: 2026-12-08 · Holat: qabul qilingan (egasi tekshiruvini kutmoqda) · Konte
 - Haqiqiy ekranni olish (Windows) hali sinalmagan: uchdan-uchga sinovda ekran o'rniga rasm uzatiladi.
 - Yangilash tartibi: avval hub, keyin kompyuterlar. Eski Companion taqdim eta olmaydi.
 
+## Mahalliy Windows tomoshabini (2026-12-21)
+
+Talaba o‘qituvchi boshlagan namoyishni oddiy foydalanuvchi sessiyasidan ochadi. Qurilma kaliti bilan imzolangan `GET /api/v1/device/show/status` faqat faol `lessonId` va `showId`ni qaytaradi. Bu so‘rov qurilmaning heartbeat vaqtini yangilamaydi. Tomoshabin `GET /api/v1/device/show?showId=<id>` orqali aynan shu namoyishga subscribe ruxsatini oladi. Ijara tugasa, ID almashsa, taqdimotchi talaba bo‘lsa, qurilma darsdan chiqarilsa yoki unga qulf qo‘yilsa, tegishli so‘rov `409 not_showing` bilan yopiladi. Eski Companion parametrsiz grant marshrutidan foydalanishda davom etadi.
+
+Go brokeri har 5 soniyada dars va ko‘rsatuv holatini tekshiradi. Windows oynasi tasdiq kelmay qolsa 12 soniyada, dekodlangan kadr kelmasa 20 soniyada ikkala jarayonni to‘xtatadi. Windows sessiyasi qulf yoki uzilish xabarini berganda ko‘ruvchi darhol yopiladi. B02 prototipida broker Companion profili bilan ishlaydi. D01 bosqichida qurilma identifikatori va foydalanuvchi sessiyasi orasidagi mahalliy kanal yangi xizmatga ko‘chadi. [Windows talaba ko‘ruvchisi](../../native/dotnet/NetSchool.Student.Windows/README.md)
+
 ## Desktop qobig'idan ekran ulashish (2026-12-17)
 
 - O'qituvchi ekranini endi desktop qobig'idan (`apps/desktop`) ham ulashishi mumkin, faqat brauzer panelidan emas. Qobiq `session.setDisplayMediaRequestHandler` orqali panelning mavjud `getDisplayMedia` chaqiruvini bajaradi; panel kodi o'zgarmagan.

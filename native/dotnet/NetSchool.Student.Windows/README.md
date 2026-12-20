@@ -16,7 +16,7 @@ Repo ildizida .NET 10 SDK va Go 1.26.12 bilan bajaring.
 dotnet publish native/dotnet/NetSchool.Student.Windows/NetSchool.Student.Windows.csproj -c Release -r win-x64 --self-contained true
 ```
 
-`bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/` katalogini butunligicha saqlang. Kirish nuqtasi — `NetSchool.Student.Windows.exe`. Publish vaqtida `native/helper/cmd/netschool-watch` manbasidan `NetSchool.Watch.exe`, `native/media` manbasidan `NetSchool.Media.exe` yig‘ilib, yig‘ma yoniga yoziladi. `NetSchool.Media.Windows.dll` Windows dekoderini beradi.
+`bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/` katalogini butunligicha saqlang. Kirish nuqtasi — `NetSchool.Student.exe`. Publish vaqtida `native/helper/cmd/netschool-watch` manbasidan `NetSchool.Watch.exe`, `native/media` manbasidan `NetSchool.Media.exe` yig‘ilib, yig‘ma yoniga yoziladi. `NetSchool.Media.Windows.dll` Windows dekoderini beradi.
 
 ## Sinov
 
