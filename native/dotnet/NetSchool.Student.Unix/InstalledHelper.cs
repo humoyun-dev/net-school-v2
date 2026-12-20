@@ -4,13 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace NetSchool.Student.Unix;
 
-internal static class HelperVersion
+internal static class InstalledHelper
 {
     internal static string? InstalledPath =>
         OperatingSystem.IsLinux() ? "/opt/netschool/helper/netschool-helper" :
         OperatingSystem.IsMacOS() ? "/Library/NetSchool/helper/netschool-helper" : null;
 
-    internal static async Task<string> ReadAsync(string? path)
+    private static string? FileError(string? path)
     {
         if (path is null) return "Bu platforma uchun helper yo‘li belgilanmagan.";
         try
@@ -26,17 +26,48 @@ internal static class HelperVersion
             return "Helper faylini tekshirib bo‘lmadi.";
         }
 
+        return null;
+    }
+
+    private static Process Start(string path, string command)
+    {
         var start = new ProcessStartInfo(path)
         {
             UseShellExecute = false, WorkingDirectory = "/",
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-            ArgumentList = { "version" }
+            ArgumentList = { command }
         };
         start.Environment.Clear();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return Process.Start(start)!;
+    }
+
+    internal static async Task<HubStatus> ReadHubStatusAsync(string? path, CancellationToken cancellation = default)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (FileError(path) != null) return HubStatus.Unknown;
         try
         {
-            using var process = Process.Start(start)!;
+            using var process = Start(path!, "hub-status");
+            var reply = await ChildReply.ReadAsync(process, 19, 0, cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            return reply is { Code: 0, Error.Length: 0 } ? HubStatus.FromOutput(reply.Output) : HubStatus.Unknown;
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return HubStatus.Unknown;
+        }
+    }
+
+    internal static async Task<string> ReadVersionAsync(string? path, CancellationToken cancellation = default)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (FileError(path) is { } error) return error;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var process = Start(path!, "version");
+            using var onStop = cancellation.Register(() => ChildReply.Stop(process));
             try
             {
                 process.StandardInput.Close();
@@ -52,10 +83,10 @@ internal static class HelperVersion
             }
             finally
             {
-                if (!process.HasExited) process.Kill();
+                ChildReply.Stop(process);
             }
         }
-        catch (OperationCanceledException) { return "Helper belgilangan vaqtda javob bermadi."; }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return "Helper belgilangan vaqtda javob bermadi."; }
         catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException)
         {
             return "Helper fayli topildi, versiyasini o‘qib bo‘lmadi.";

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 
 namespace NetSchool.Student.Unix;
 
@@ -12,8 +11,9 @@ internal static class ServiceStatus
     private const string Unavailable = "xizmat boshqaruvchisi mavjud emas";
     private const string Denied = "o‘qishga ruxsat yo‘q";
 
-    internal static async Task<string> ReadAsync()
+    internal static async Task<string> ReadAsync(CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var systemd = OperatingSystem.IsLinux();
         if (!systemd && !OperatingSystem.IsMacOS()) return Unknown;
 
@@ -32,7 +32,7 @@ internal static class ServiceStatus
         try
         {
             using var process = Process.Start(start)!;
-            return await ReadReplyAsync(process, systemd).ConfigureAwait(false);
+            return await ReadReplyAsync(process, systemd, cancellation).ConfigureAwait(false);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode is 1 or 13) { return Denied; }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 2) { return Unavailable; }
@@ -40,40 +40,11 @@ internal static class ServiceStatus
         catch (UnauthorizedAccessException) { return Denied; }
     }
 
-    internal static async Task<string> ReadReplyAsync(Process process, bool systemd)
+    internal static async Task<string> ReadReplyAsync(Process process, bool systemd, CancellationToken cancellation = default)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        using var output = process.StandardOutput;
-        using var error = process.StandardError;
-        try
-        {
-            process.StandardInput.Close();
-            var stdout = ReadBoundedAsync(output.BaseStream, 64 * 1024, limit);
-            var stderr = ReadBoundedAsync(error.BaseStream, 8 * 1024, limit);
-            var exited = process.WaitForExitAsync(limit.Token);
-            await Task.WhenAll(stdout, stderr, exited).WaitAsync(limit.Token).ConfigureAwait(false);
-            limit.Token.ThrowIfCancellationRequested();
-            return systemd
-                ? ParseSystemd(process.ExitCode, stdout.Result, stderr.Result)
-                : ParseLaunchd(process.ExitCode, stdout.Result, stderr.Result);
-        }
-        catch (OperationCanceledException) { return Unknown; }
-        finally
-        {
-            if (!process.HasExited) process.Kill();
-        }
-    }
-
-    private static async Task<string> ReadBoundedAsync(Stream stream, int maximum, CancellationTokenSource limit)
-    {
-        var bytes = new byte[maximum + 1];
-        int count = await stream.ReadAtLeastAsync(bytes, bytes.Length,
-            throwOnEndOfStream: false, cancellationToken: limit.Token).ConfigureAwait(false);
-        if (count <= maximum) return Encoding.UTF8.GetString(bytes, 0, count);
-
-        // Bir oqim chegaradan oshsa, ikkinchi oqim va jarayon ham kutib qolinmaydi.
-        limit.Cancel();
-        return "";
+        var reply = await ChildReply.ReadAsync(process, 64 * 1024, 8 * 1024, cancellation).ConfigureAwait(false);
+        if (reply == null) return Unknown;
+        return systemd ? ParseSystemd(reply.Code, reply.Output, reply.Error) : ParseLaunchd(reply.Code, reply.Output, reply.Error);
     }
 
     internal static string ParseSystemd(int code, string output, string error)

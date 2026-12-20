@@ -8,7 +8,7 @@ if (args is ["--helper-io", var helperPath, var expectedVersion])
 {
     if (!Path.IsPathFullyQualified(helperPath))
         throw new ArgumentException("Sinov helper’ining to‘liq yo‘lini bering.");
-    var result = await HelperVersion.ReadAsync(helperPath);
+    var result = await InstalledHelper.ReadVersionAsync(helperPath);
     if (result != $"Versiya {expectedVersion}")
         throw new InvalidOperationException($"Helper javobi kutilgan versiyaga mos kelmadi: {result}");
     Console.WriteLine(result);
@@ -17,6 +17,19 @@ if (args is ["--helper-io", var helperPath, var expectedVersion])
 
 if (OperatingSystem.IsWindows())
     throw new PlatformNotSupportedException("Sinov X11 yoki macOS grafik sessiyasini talab qiladi.");
+if (args is ["--portable"])
+{
+    await ServiceStatusChecks.RunAsync();
+    await HubStatusChecks.RunAsync();
+    return;
+}
+if (args is ["--hub-window"] or ["--installed-hub-window", _])
+{
+    AppBuilder.Configure<StudentApp>().UsePlatformDetect().SetupWithoutStarting();
+    if (args.Length == 1) HubWindowChecks.RunTransitions();
+    else HubWindowChecks.RunInstalled(args[1]);
+    return;
+}
 if (args.Length is not (2 or 3) || !Path.IsPathFullyQualified(args[0]))
     throw new ArgumentException("Helper yo‘li, kutilgan versiya va ixtiyoriy xizmat holatini bering.");
 string? expectedState = args.Length == 3 ? args[2] : null;
@@ -27,7 +40,7 @@ AppBuilder.Configure<StudentApp>().UsePlatformDetect().SetupWithoutStarting();
 var temp = Directory.CreateTempSubdirectory();
 try
 {
-    CheckWindow(args[0], $"Versiya {args[1]}");
+    CheckWindow(args[0], $"Versiya {args[1]}", anyHubState: true);
     var path = Path.Combine(temp.FullName, "netschool-helper");
     CheckWindow(path, "Belgilangan joyda helper topilmadi.");
     File.WriteAllText(path, "");
@@ -41,7 +54,7 @@ try
 }
 finally { temp.Delete(true); }
 
-void CheckWindow(string path, string expected)
+void CheckWindow(string path, string expected, bool anyHubState = false)
 {
     var window = new StudentWindow(path);
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -58,7 +71,8 @@ void CheckWindow(string path, string expected)
         var handle = window.TryGetPlatformHandle();
         matched = handle != null && handle.Handle != IntPtr.Zero && window.IsVisible && labels.Contains(expected)
             && ready && (expectedState == null || state == expectedState)
-            && labels.Contains("Hub sozlamasi — noma’lum") && labels.Contains("Hubga ulanish — noma’lum");
+            && (anyHubState ? HubStatusChecks.States.Any(s => HubWindowChecks.Shows(window, s.Status))
+                : HubWindowChecks.Shows(window, HubStatus.Unknown));
         if (matched)
         {
             Console.WriteLine($"{handle!.HandleDescriptor} · {expected} · {label}");

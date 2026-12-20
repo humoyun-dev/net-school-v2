@@ -1,18 +1,29 @@
 # B05 · Unix talaba oynasi
 
-.NET 10 va Avalonia oynasi o‘quvchi sessiyasida mahalliy Go helper bajariladigan faylining versiyasini ko‘rsatadi. Oyna ochilganda quyidagi qat’iy yo‘llardan platformaga tegishlisiga faqat `version` argumentini beradi. Yo‘llar [ADR 0027](../../../docs/adr/0027-unix-helper.md) bilan belgilangan.
+.NET 10 va Avalonia oynasi o‘quvchi sessiyasida mahalliy Go helper versiyasini, platforma xizmati holatini va helper’ning hubga yuborgan so‘nggi hisoboti natijasini ko‘rsatadi. Ilova helper’ni platformaga mos qat’iy yo‘ldan o‘quvchi huquqida ishga tushiradi. Yo‘llar [ADR 0027](../../../docs/adr/0027-unix-helper.md) bilan belgilangan.
 
 | Platforma | Bajariladigan fayl |
 | --- | --- |
 | Linux | `/opt/netschool/helper/netschool-helper` |
 | macOS | `/Library/NetSchool/helper/netschool-helper` |
 
-Oyna ochilganda ikkita mustaqil so‘rov bajariladi.
+Versiya va platforma xizmati oyna ochilganda bir marta tekshiriladi.
 
 - O‘rnatilgan helper’ga `version` argumenti beriladi. Javobdagi versiya bajarilgan fayldan keladi. [Helper CLI](../../helper/cmd/netschool-helper/main.go)
 - Linux’da `systemctl show` aynan `netschool-helper.service` holatini, macOS’da `launchctl print` aynan `system/uz.netschool.helper` holatini o‘qiydi. Oyna faol, faol emas, topilmadi, ruxsat berilmadi yoki xizmat boshqaruvchisi mavjud emas degan natijani ko‘rsatadi. Javob muddatidan oshsa yoki shakli tanilmasa, holat «noma’lum» qoladi.
 
-Ikkala so‘rov o‘quvchi huquqida ishlaydi, chiqish hajmi cheklangan va har birining muddati uch soniya. Hub sozlamasi va ulanishi alohida tekshiruvni talab qiladi. Talaba oynasi qurilma kaliti yoki enrollment fayllarini ochmaydi.
+Oyna ochilganda helper’ning `hub-status` buyrug‘i ham bajariladi. Har so‘rov tugaganidan 30 soniya o‘tib holat yana o‘qiladi. So‘rov muddati uch soniya. Oyna yopilganda kutish va davom etayotgan so‘rovlar bekor qilinadi.
+
+Helper o‘qish paytida holat yozuvining yoshini tekshiradi. 75 soniyadan eski yozuv uchun `unknown` qaytaradi. Oynaga yozuv vaqti berilmaydi. Oyna ishlayotganida avvalgi so‘rov tugashidan keyingi natijagacha odatda ko‘pi bilan 33 soniya o‘tadi (30 soniya kutish va 3 soniya so‘rov muddati). Masalan, `online` aynan yozuvning 75-soniyasida qaytsa va yangi hisobot kelmasa, ko‘rsatkich taxminan 108-soniyagacha turishi mumkin. Bu hisob tizim uyquda yoki UI oqimi band bo‘lgan vaqtni qamramaydi. [Helper holatining amal qilish muddati](../../helper/internal/hubstatus/state.go)
+
+| Helper javobi | Hub sozlamasi | Hubga ulanish |
+| --- | --- | --- |
+| `online` | yuklangan | so‘nggi hisobot qabul qilindi |
+| `report_failed` | yuklangan | so‘nggi hisobot muvaffaqiyatsiz |
+| `config_unavailable` | topilmadi yoki o‘qib bo‘lmadi | noma’lum |
+| `unknown`, eski helper yoki o‘qish xatosi | noma’lum | noma’lum |
+
+Har tanilgan javob aynan bitta LF bilan tugaydi. Nol bo‘lmagan chiqish kodi, stderr, ortiqcha bayt yoki muddatdan oshish ikkala holatni ham «noma’lum»ga qaytaradi. Natija oxirgi hisobotga tegishli. Muvaffaqiyatsizlik sababini, jumladan tarmoq uzilganini, undan aniqlab bo‘lmaydi. Ilova hubga o‘zi so‘rov yubormaydi va qurilma kaliti yoki enrollment fayllarini ochmaydi.
 
 ## Linux’da takrorlash
 
@@ -26,9 +37,13 @@ Repo ildizida .NET 10 SDK, Go 1.26, Xvfb, xauth, X11 kutubxonalari va tizim shri
   (cd native/helper && go build -trimpath -o "$sinov_dir/netschool-helper" ./cmd/netschool-helper)
   tekshiruv=native/dotnet/NetSchool.Student.Unix/checks/StudentUnixCheck.csproj
   dotnet build "$tekshiruv" -c Release
+  dotnet run --project "$tekshiruv" -c Release --no-build -- --portable
+  xvfb-run -a dotnet run --project "$tekshiruv" -c Release --no-build -- --hub-window
   xvfb-run -a dotnet run --project "$tekshiruv" -c Release --no-build -- "$sinov_dir/netschool-helper" dev
 )
 ```
+
+`--portable` jarayon chegaralari, eski helper, noto‘g‘ri javob va bekor qilishni grafik sessiyasiz tekshiradi. `--hub-window` bitta Avalonia oynasida to‘rt holatni, so‘rov javobsiz qolganda eskirgan holat almashishini hamda oyna yopilganda jarayon tugashini tekshiradi. Ajratilgan paket laboratoriyasida `--installed-hub-window online` haqiqiy o‘rnatilgan helper’ning natijasini ayni oyna matni va platforma identifikatori bilan solishtiradi. `online` o‘rnida jadvaldagi to‘rt javobdan birini bering. Bu parametrlar faqat `StudentUnixCheck` dasturiga tegishli.
 
 ## Mac ARM64’da Aqua tekshiruvi
 
@@ -51,6 +66,8 @@ Mac’da grafik sessiyaga kirgan oddiy foydalanuvchi sifatida repo ildizidan baj
 ```
 
 ## Sinov natijalari va paketlar
+
+Linux ARM64’da oddiy foydalanuvchi ostidagi ajratilgan Xvfb sinovida bitta oyna to‘rtta hub holatini ko‘rsatdi. Javobsiz helper uch soniyada eski muvaffaqiyatni «noma’lum»ga almashtirdi. Navbatdagi so‘rov paytida oynani yopish bola jarayonni tugatdi va matn boshqa yangilanmadi. Qat’iy Linux yo‘liga faqat konteynerda ulangan haqiqiy Go helper yangi holat yozuvi bo‘lmaganda «noma’lum»ni qaytardi.
 
 Linux ARM64’da X11/Xvfb oynasi Go helper versiyasini va to‘rtta xato holatini ko‘rsatdi. Ubuntu 24.04.5 ARM64’da Weston va XWayland birga ishlaganda beshta oyna sinovi o‘tdi. Alohida Weston sessiyasida XWayland va `DISPLAY` bo‘lmaganda `XOpenDisplay failed` chiqdi. Grafik sessiyada X11 yoki XWayland kerak. [Wayland sinovi](../../../scripts/migration/test-student-wayland.sh)
 

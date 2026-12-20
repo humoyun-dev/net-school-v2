@@ -15,7 +15,7 @@ internal sealed class StudentApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new StudentWindow(HelperVersion.InstalledPath);
+            desktop.MainWindow = new StudentWindow(InstalledHelper.InstalledPath);
         base.OnFrameworkInitializationCompleted();
     }
 }
