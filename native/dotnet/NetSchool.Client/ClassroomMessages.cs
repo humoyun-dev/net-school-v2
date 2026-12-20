@@ -28,8 +28,7 @@ public sealed partial class ClassroomClient
         if (requestId == Guid.Empty)
             throw new ArgumentException("Yuborish identifikatori kerak.", nameof(requestId));
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/lessons/{lessonId:D}/commands");
-        request.Headers.Add("Origin", hub.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        using var request = WriteRequest(HttpMethod.Post, $"/api/v1/lessons/{lessonId:D}/commands");
         request.Headers.Add("Idempotency-Key", requestId.ToString("D"));
         request.Content = JsonContent.Create(new MessageRequest("message.show", new(text)), ClassroomJson.Default.MessageRequest);
         using var response = await hub.SendAsync(request, cancellation);

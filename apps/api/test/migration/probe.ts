@@ -5,6 +5,7 @@ export interface ProbeRequest {
   path: string;
   cookie?: string;
   message?: { text: string; requestId: string };
+  show?: 'start' | 'renew' | 'stop';
 }
 
 export async function probe(

@@ -44,6 +44,28 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             body = JsonSerializer.SerializeToNode(result, ProbeJson.Default.ClassroomCommand);
             http = 202;
         }
+        else if (item.TryGetProperty("show", out var action))
+        {
+            var uri = new Uri(origin, path);
+            if (uri.Segments.Length < 6) throw new InvalidDataException("Namoyish manzili xato.");
+            var lesson = Guid.Parse(uri.Segments[4].TrimEnd('/'));
+            if (action.GetString() == "start")
+            {
+                var access = await client.StartTeacherShowAsync(lesson);
+                body = new JsonObject { ["showId"] = access.ShowId, ["role"] = access.Role };
+                if (access.ToString().Contains(access.Token, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Token jurnalga chiqdi.");
+            }
+            else
+            {
+                var showId = Guid.Parse(System.Web.HttpUtility.ParseQueryString(uri.Query)["showId"]!);
+                if (action.GetString() == "renew") await client.RenewTeacherShowAsync(lesson, showId);
+                else if (action.GetString() == "stop") await client.StopTeacherShowAsync(lesson, showId);
+                else throw new InvalidDataException("Namoyish amali noma’lum.");
+                http = 204;
+                body = null;
+            }
+        }
         else if (path.Split('/') is ["", "api", "v1", "commands", var commandId])
             body = JsonSerializer.SerializeToNode(await client.GetCommandAsync(Guid.Parse(commandId)), ProbeJson.Default.ClassroomCommand);
         else if (new Uri(origin, path) is { AbsolutePath: "/api/v1/events" } eventsUri)
@@ -71,6 +93,20 @@ if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] !
     await RejectLesson<InvalidDataException>(Guid.NewGuid(), active.ToJsonString());
     active["lesson"]!["status"] = "ended";
     await RejectLesson<InvalidDataException>(activeRoom, active.ToJsonString());
+}
+if (root.GetProperty("requests").EnumerateArray().Any(r => r.TryGetProperty("show", out _)))
+{
+    foreach (var (url, role) in new[] {
+        ("ws://hub.test", "publish"), ("wss://other.test", "publish"), ("wss://hub.test:444", "publish"),
+        ("wss://hub.test/other", "publish"), ("wss://user@hub.test", "publish"), ("wss://hub.test/#fragment", "publish"),
+        ("wss://hub.test", "watch") })
+    {
+        var response = new JsonObject { ["url"] = url, ["token"] = "fixture", ["role"] = role, ["showId"] = Guid.NewGuid() };
+        using var fake = new HttpClient(new SavedResponse(response.ToJsonString())) { BaseAddress = new Uri("https://hub.test") };
+        try { await new ClassroomClient(fake).StartTeacherShowAsync(Guid.NewGuid()); }
+        catch (InvalidDataException) { continue; }
+        throw new InvalidOperationException("Mijoz yaroqsiz namoyish ruxsatini qabul qildi.");
+    }
 }
 Console.WriteLine(results.ToJsonString());
 

@@ -59,16 +59,32 @@ public sealed partial class ClassroomClient
     private static async Task<T> DecodeAsync<T>(HttpResponseMessage response, HttpStatusCode expected, JsonTypeInfo<T> type,
         CancellationToken cancellation) where T : class
     {
+        await ExpectStatusAsync(response, expected, cancellation);
+        RequireJson(response);
+        return await response.Content.ReadFromJsonAsync(type, cancellation)
+            ?? throw new JsonException("Hub javobi bo‘sh.");
+    }
+
+    private HttpRequestMessage WriteRequest(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Add("Origin", hub.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        return request;
+    }
+
+    private static void RequireJson(HttpResponseMessage response)
+    {
         if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Hub javobi JSON bo‘lishi kerak.");
+    }
 
-        if (response.StatusCode == expected)
-            return await response.Content.ReadFromJsonAsync(type, cancellation)
-                ?? throw new JsonException("Hub javobi bo‘sh.");
-
+    private static async Task ExpectStatusAsync(HttpResponseMessage response, HttpStatusCode expected, CancellationToken cancellation)
+    {
+        if (response.StatusCode == expected) return;
         if (response.IsSuccessStatusCode)
             throw new InvalidDataException("Hub kutilmagan HTTP holatini qaytardi.");
 
+        RequireJson(response);
         var error = (await response.Content.ReadFromJsonAsync(ClassroomJson.Default.ErrorResponse, cancellation))?.Error
             ?? throw new JsonException("Hub xato tafsilotlarini qaytarmadi.");
         throw new HubRequestException(response.StatusCode, error.Code, error.Message, error.CorrelationId, error.Reason);
@@ -83,4 +99,5 @@ public sealed partial class ClassroomClient
 [JsonSerializable(typeof(MessageRequest))]
 [JsonSerializable(typeof(ClassroomCommand))]
 [JsonSerializable(typeof(RoomEventsPage))]
+[JsonSerializable(typeof(TeacherShow))]
 internal partial class ClassroomJson : JsonSerializerContext;
