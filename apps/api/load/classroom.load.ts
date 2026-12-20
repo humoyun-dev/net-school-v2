@@ -27,7 +27,8 @@ import { seedOrg, seedRoom, seedUser } from '../test/support/seed.ts';
 
 const RUN_MS = 20_000;
 const FRAME_BYTES = 20_000;
-const p95 = (values: number[]) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1] ?? Number.NaN;
+const percentile = (values: number[], fraction: number) =>
+  [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1] ?? Number.NaN;
 
 // JPEG boshi + olingan vaqt: kechikish o'qituvchi oqimida shu vaqtdan hisoblanadi.
 function frame(): Buffer {
@@ -70,17 +71,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('classroom load (synthetic)', ()
         const hub = new HubClient({ origin: app.origin, ca: app.ca, signer });
         const cache = StateCache.open(join(root, `${size}-${i}.sqlite`));
         const overlay = new OverlayController(systemClock, cache, () => {});
+        const displayed: string[] = [];
         const agent = new CompanionAgent({
           hub,
           cache,
           overlay,
-          commands: new CommandProcessor({ hub, cache, overlay, ui: { showMessage: () => {} } }),
+          commands: new CommandProcessor({ hub, cache, overlay, ui: { showMessage: (text) => displayed.push(text) } }),
           thumbnails: new ThumbnailUploader({ hub, signer, source: { capture: async () => frame() } }),
           recording: null,
           facts: async () => ({ platform: 'win32', arch: 'x64', sessionType: null, screenAccess: 'granted' }),
           onStatus: () => {},
         });
-        pcs.push({ agent, hub, cache });
+        pcs.push({ agent, hub, cache, displayed });
       }
       try {
         await Promise.all(pcs.map((p) => p.agent.start()));
@@ -105,11 +107,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('classroom load (synthetic)', ()
         await new Promise((r) => setTimeout(r, 12_000));
         latencies.length = 0;
         const until = Date.now() + RUN_MS;
-        let issued = 0;
+        const sentAt = new Map<string, number>();
+        const messages: string[] = [];
         while (Date.now() < until) {
-          const res = await issueCommand(app, teacher, lessonId, { type: 'message.show', payload: { text: 'yuk' } });
+          const text = `yuk-${messages.length + 1}`;
+          const t0 = Date.now();
+          const res = await issueCommand(app, teacher, lessonId, { type: 'message.show', payload: { text } });
           expect(res.status).toBe(202);
-          issued++;
+          sentAt.set(res.json.id, t0);
+          messages.push(text);
           await new Promise((r) => setTimeout(r, 1_000));
         }
         await new Promise((r) => setTimeout(r, 3_000));
@@ -122,17 +128,34 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('classroom load (synthetic)', ()
         const acks = rows.flatMap((r) =>
           r.target.acknowledgedAt ? [r.target.acknowledgedAt.getTime() - r.issuedAt.getTime()] : [],
         );
+        const fromSend: number[] = [];
+        for (const { target } of rows) {
+          const t0 = sentAt.get(target.commandId);
+          if (t0 === undefined) throw new Error('Sinovga tegishli bo‘lmagan buyruq');
+          if (target.acknowledgedAt) fromSend.push(target.acknowledgedAt.getTime() - t0);
+        }
+        const expected = messages.length * size;
         const result = {
           computers: size,
-          commandsIssued: issued,
+          commandsIssued: messages.length,
           acked: `${acks.length}/${rows.length}`,
-          ackP95ms: p95(acks),
+          ackP95ms: percentile(acks, 0.95),
+          sendToAckP95ms: percentile(fromSend, 0.95),
+          sendToAckP99ms: percentile(fromSend, 0.99),
+          sendToLastAckMs: Math.max(...fromSend),
+          missingAcks: expected - fromSend.length,
+          duplicateDisplays: pcs.reduce((n, pc) => n + pc.displayed.length - new Set(pc.displayed).size, 0),
           framesPerSecond: Math.round(latencies.length / ((RUN_MS + 3_000) / 1000)),
           computersSeen: seen.size,
-          frameP95ms: p95(latencies),
+          frameP95ms: percentile(latencies, 0.95),
         };
         process.stdout.write(`LOAD ${JSON.stringify(result)}\n`);
         // Spec §11: buyruq tasdig'i p95 ≤1 s, miniatura p95 ≤2 s.
+        expect(messages.length).toBeGreaterThan(0);
+        expect(rows.length).toBe(expected);
+        expect(result.missingAcks).toBe(0);
+        expect(result.duplicateDisplays).toBe(0);
+        for (const pc of pcs) expect(pc.displayed.toSorted()).toEqual(messages.toSorted());
         expect(acks.length).toBe(rows.length);
         expect(result.ackP95ms).toBeLessThan(1_000);
         expect(result.computersSeen).toBe(size);
