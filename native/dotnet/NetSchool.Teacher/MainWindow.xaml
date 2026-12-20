@@ -58,6 +58,17 @@
                                 Visibility="Collapsed" Margin="0,6,0,0"/>
                         <TextBlock x:Name="LessonDetails" TextWrapping="Wrap" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,6"/>
                         <Button x:Name="RefreshLesson" Content="Darsni yangilash" Click="RefreshLesson_Click"/>
+                        <StackPanel x:Name="StartLessonPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                            <Label Content="Dars _nomi (ixtiyoriy)" Target="{Binding ElementName=LessonTitle}"/>
+                            <TextBox x:Name="LessonTitle" MaxLength="100" IsUndoEnabled="False"/>
+                            <WrapPanel Margin="0,6,0,0">
+                                <Label Content="_Davomiyligi (5–480 daqiqa)" Target="{Binding ElementName=LessonDuration}"/>
+                                <TextBox x:Name="LessonDuration" Text="45" MaxLength="3" MinWidth="55"/>
+                            </WrapPanel>
+                            <Button x:Name="StartLesson" Content="Darsni boshlash" Click="StartLesson_Click" Margin="0,8,0,0"/>
+                        </StackPanel>
+                        <Button x:Name="EndLesson" Content="Darsni yakunlash" Click="EndLesson_Click" Visibility="Collapsed" Margin="0,8,0,0"/>
+                        <TextBlock x:Name="LessonActionStatus" TextWrapping="Wrap" Margin="0,4" AutomationProperties.LiveSetting="Polite"/>
                         <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
                                Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>
                         <TextBox x:Name="Message" IsUndoEnabled="False" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="500"

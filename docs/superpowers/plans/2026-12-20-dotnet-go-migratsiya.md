@@ -61,6 +61,16 @@ Ikkita tarixiy hub o‘z commitidagi bog‘liqliklar va alohida PGlite bilan ish
 
 [Windows o‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md) biriktirilgan xonalarni bino va xona nomi bilan ko‘rsatadi. Bir xil ko‘rinadigan nomlarga xona IDsi qo‘shiladi. Katalog muvaffaqiyatli o‘qilganidan keyin nomi topilmagan eski xona IDsi orqali ko‘rsatiladi. Katalogni yuklash uzilsa, qayta urinish mumkin. Namoyishni tasdiqlashda bino, xona va dars IDlari hamda oluvchilar soni qayta tekshiriladi.
 
+## A04. Darsni boshlash va yakunlash
+
+.NET o‘qituvchi mijozi `POST /api/v1/rooms/:roomId/lessons` orqali darsni boshlaydi va `POST /api/v1/lessons/:lessonId/end` orqali yakunlaydi. Boshlash so‘rovida ekran yozuvi uchun ruxsat berilmaydi. Qo‘lda yakunlash so‘rovi kompyuterlarni qayta yuklashni rejalashtirmaydi. [v1 mijoz amallari](../../../native/dotnet/NetSchool.Client/ClassroomLessons.cs)
+
+2026-12-21 kuni `dbb4a09`, `9e9137c` va migratsiya shoxidagi haqiqiy NestJS hublari PGlite hamda TLS orqali PostgreSQL 17.12 bilan sinaldi. Har bir muhitda bevosita HTTPS, Go sinov mijozi va .NET mijozi 21 tadan javobni tekshirdi. Jami 18 ta testda 378 javob mos keldi. Xona a’zolari, rad javoblari, dars hodisalari va audit yozuvlari ham tekshirildi. Eski mijoz `{}` yuborgan bo‘lsa, yangi mijoz ayni kalit bilan takrorlaganda davomiylik maydonini tashlab ketadi. Standart 90 daqiqani so‘rovga yozib yuborish hubda boshqa so‘rov hisoblanadi. [Dars bo‘yicha moslik sinovi](../../../apps/api/test/migration/lesson-lifecycle.e2e.ts)
+
+Go WSS sinovida .NET mijozi ro‘yxatdan o‘tgan bitta qurilma bilan dars ochdi. Qurilma xabarni oldi va Go hubiga ikkita tasdiq yubordi. O‘qituvchi mijozi muvaffaqiyatli yakunni o‘qidi, darsni yopdi va xona bo‘shaganini tekshirdi. Yopilgan darsga yangi xabar yuborilganda hub `409 conflict` qaytardi. [Dars va yetkazish sinovi](../../../apps/api/test/migration/go-native-message.e2e.ts)
+
+Teacher 0.1.7 oynasida biriktirilgan bo‘sh xonada dars ochish va o‘qituvchining o‘z darsini tasdiq bilan yakunlash tugmalari bor. Uzilishdan keyingi urinish avvalgi kalitni saqlaydi. Oyna holatni hubdan qayta o‘qiydi. Ekransiz sinovlarda qurilmasiz dars, yo‘qolgan javob, xona yoki hisob almashishi va kompyuter soati hub soatidan oldinda bo‘lishi tekshirildi. TLS orqali PostgreSQL bilan 20 ta migratsiya testi va 2 430 ta unit test o‘tdi. Bitta unit test o‘tkazib yuborildi. [O‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md)
+
 ## A01 va A03. Inventar va amaldagi tezlik
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.
@@ -196,6 +206,8 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 `0.1.5` o‘qituvchi paketiga apparat enkoderini tanlash, dasturiy zaxira va WPF oynasidagi enkoder belgisi kirdi. MSI ichidagi 414 fayl win-x64 publish bilan xesh bo‘yicha mos. Ikki yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 88 060 416 bayt, SHA-256 `1ea3ea2920a16ea4f11b94f646a1ee0ec78b77093486191deb2f150edac5f796`. Tarmoqsiz Wine’da `--verify-only` shu xeshni tasdiqladi va ikkala imzosiz faylni rad etdi (kod 3). Paket mahalliy laboratoriya uchun yig‘ildi.
 
 `0.1.6` o‘qituvchi paketida xona tanlash va namoyishni tasdiqlash yangilandi. 414 faylning xeshlari win-x64 publish bilan mos keldi. `0.1.5` bilan solishtirganda faqat `NetSchool.Client` va `NetSchool.Teacher` DLL va PDB fayllari o‘zgardi. Ikki yig‘ishda MSI va manifest baytlari takrorlandi. Setup ichidagi MSI 88 058 368 bayt, SHA-256 `2df2c08517a8b21318ab7866eadd5cfa2b9d51cfe292c3066439539f3abad4f0`. Oflayn Wine’da `--verify-only` xeshni tasdiqlab, imzosiz juftlikni rad etdi (kod 3). WPF’ni ishga tushirishda Wine/Rosetta paketda mavjud `System.Runtime.dll` kutubxonasini yuklay olmadi. Ro‘yxat xatti-harakatlari portativ sinovda tekshirildi, interaktiv Windows x64 sinovi ochiq.
+
+`0.1.7` mahalliy yig‘ilmasida 414 ta fayl asl publish bilan mos keldi. Ikki mustaqil MSI yig‘ilishida MSI va manifest baytlari bir xil chiqdi. Setup ichidagi MSI 88 082 944 bayt, SHA-256 `0e8cf94f8f98c05ffd15d3643e8caa0baaa6c70de08207d5d37f93a53807a257`. MSI’dan chiqarilgan `NetSchool.Client.dll` bilan dars amallari va Go WSS orqali xabar yetkazish to‘plamlaridagi to‘rtta test ham o‘tdi. Wine’da `--verify-only` ichki MSI xeshini chiqardi va imzosiz juftlikni 3 kodi bilan rad etdi. Yangi tugmalarning fizik Windows x64 dagi interaktiv qabuli ochiq.
 
 ## B04. Windows talaba paketi
 

@@ -13,10 +13,13 @@ O‘qituvchi ilovasi nashr so‘rovida `keyframeFeedback: true` yuboradi. Uni sh
 
 ## Darsda ishlatish
 
-1. Ishonchli HTTPS hub manzilini kiriting va o‘qituvchi hisobiga kiring. «Filial · xona» ro‘yxatidan biriktirilgan xonani tanlang. Faol darsda matnli xabar yuborish va qurilmalarning javob sonini yangilash mumkin.
+1. Ishonchli HTTPS hub manzilini kiriting va o‘qituvchi hisobiga kiring. «Filial · xona» ro‘yxatidan biriktirilgan xonani tanlang. Bo‘sh xonada dars nomini ixtiyoriy kiriting va «Darsni boshlash» tugmasini bosing. Davomiylik dastlab 45 daqiqa, ruxsat etilgan oraliq 5–480 daqiqa. Dars yozib olish ruxsatisiz ochiladi. Faol darsda matnli xabar yuborish va qurilmalarning javob sonini yangilash mumkin.
 2. Mahalliy ko‘rikni oching va Windows tanlash oynasida ko‘rsatmoqchi bo‘lgan manbani tanlang. Ko‘rikda tasvir faqat o‘qituvchi oynasida ko‘rinadi.
 3. Sinfga uzatish uchun ulashish tugmasini bosing. Tanlangan nom, filial va xona ID lari, dars ID si va oluvchilar sonini tekshiring. Tasvir sifatini tanlab tasdiqlang. Tanlov o‘zgarsa yoki hub ruxsatni tasdiqlamasa uzatish ochilmaydi.
 4. To‘xtatish tugmasi ko‘rik va uzatishni yopadi. Manba yopilishi, o‘qituvchi oynasining kichraytirilishi, dars yoki sessiya almashishi ham uzatishni to‘xtatadi. Origin, xona va nashr ruxsati shu namoyish ID siga bog‘langan.
+5. O‘zingiz ochgan darsni yopish uchun «Darsni yakunlash» tugmasini bosing. Tasdiqlash oynasida xona va darsni tekshiring. Tasdiqlash ko‘rik va ulashishni to‘xtatadi. Kompyuterlar qayta yuklanmaydi.
+
+Aloqa uzilsa, ilova xonaning joriy holatini yangilaydi. Yangilash ham ishlamasa, «Darsni yangilash» tugmasini bosing. Oldingi amal hali ham o‘rinli bo‘lsa, uni ayni so‘rov kaliti va mazmuni bilan takrorlash mumkin. Xona holatining o‘zgarishi oldingi so‘rov bajarilganini o‘z-o‘zidan tasdiqlamaydi.
 
 Ro‘yxat faqat o‘qituvchi roli bor filiallardagi katalog va hisobga biriktirilgan xona ID lari asosida tuziladi. Nomlar bir qatorda ko‘rsatiladi. Bir xil ko‘rinadigan nomlarga ID qo‘shiladi. Katalog to‘liq yuklangach, nomi topilmagan eski xona yoki filial ID bilan ko‘rinadi. Yuklashda xato bo‘lsa, «Xonalar ro‘yxatini qayta yuklash» orqali yana urinib ko‘ring. Sessiya muddati tugasa, qayta kiring.
 
@@ -26,7 +29,7 @@ Ulashishni tasdiqlashdan oldin 1280 × 720, 15 kadr/s yoki 1920 × 1080, 30 kadr
 
 ## Tekshirish
 
-Katalog doirasi, bir xil nomlar, eski ID lar, xatodan keyin qayta yuklash, ko‘rik ruxsati va media javoblarini ekransiz tekshirish uchun:
+Katalog doirasi, bir xil nomlar, eski ID lar, dars ochish va yakunlash, noaniq so‘rovni takrorlash, xatodan keyin qayta yuklash, ko‘rik ruxsati va media javoblarini ekransiz tekshirish uchun:
 
 ```sh
 dotnet run -c Release --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj -- --portable

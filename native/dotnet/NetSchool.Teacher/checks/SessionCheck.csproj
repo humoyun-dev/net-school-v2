@@ -10,6 +10,7 @@
     <Compile Include="../PublisherFeedback.cs" />
     <Compile Include="../PreviewLease.cs" />
     <Compile Include="../BroadcastProfile.cs" />
+    <Compile Include="../LessonChange.cs" />
     <Compile Include="../AssignedRoom.cs" />
     <Compile Include="../TeacherSession.cs" />
     <ProjectReference Include="../../NetSchool.Client/NetSchool.Client.csproj" />

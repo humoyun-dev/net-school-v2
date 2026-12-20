@@ -140,25 +140,33 @@ public partial class MainWindow : Window
 
     private async void RefreshLesson_Click(object sender, RoutedEventArgs e) => await RunAsync(LoadLessonAsync);
 
-    private async Task LoadLessonAsync()
+    private Task LoadLessonAsync() => LoadLessonAsync(default);
+
+    private async Task LoadLessonAsync(CancellationToken cancellation)
     {
         if (Rooms.SelectedItem is not AssignedRoom selected || session is not { } hub || profile is not { } account) return;
-        bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub && profile == account;
+        bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub;
         lessonVerified = false;
         LessonDetails.Text = "Faol dars tekshirilmoqda…";
         try
         {
-            var current = await hub.Classroom.GetActiveLessonAsync(selected.Id);
+            var fresh = await LessonChange.ReadAccountAsync(hub.Classroom, account.OrganizationId, account.User.Id,
+                selected.Id, selected.SiteId, cancellation);
+            var current = await hub.Classroom.GetActiveLessonAsync(selected.Id, cancellation);
             if (!IsCurrent()) return;
-            if (current != null && !selected.Matches(account, current))
+            if (current != null && !selected.Matches(fresh, current))
                 throw new InvalidDataException("Dars tanlangan xona yoki o‘qituvchining filialiga mos kelmadi.");
-            if (current?.Id != lesson?.Id || current?.SiteId != lesson?.SiteId) ClearLesson();
+            if (current?.Id != lesson?.Id || current?.SiteId != lesson?.SiteId || current?.TeacherUserId != lesson?.TeacherUserId)
+                ClearLesson();
+            profile = fresh;
             lesson = current;
             lessonVerified = true;
             LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
                 $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
                 $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
             if (!CanPreview || (current != null && preview?.AcceptsRecipients(current) == false)) StopPreview("Dars ruxsati tugadi.");
+            if (current == null && selected.SiteId == null)
+                Notice.Text = "Dars boshlash uchun xonaning filiali katalogda tasdiqlanishi kerak.";
             if (current != null && !CanSend)
                 Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
         }
@@ -178,6 +186,10 @@ public partial class MainWindow : Window
         lesson = null;
         lessonVerified = false;
         pendingMessage = null;
+        pendingChange = null;
+        LessonTitle.Clear();
+        LessonDuration.Text = "45";
+        LessonActionStatus.Text = "";
         commandId = null;
         Message.Clear();
         Delivery.Text = "";
@@ -248,6 +260,7 @@ public partial class MainWindow : Window
     private void UpdateControls()
     {
         UpdatePreviewControls();
+        UpdateLessonControls();
         RefreshLesson.IsEnabled = Rooms.SelectedItem is AssignedRoom;
         Message.IsEnabled = CanSend;
         Message.IsReadOnly = pendingMessage != null;
@@ -316,6 +329,7 @@ public partial class MainWindow : Window
         if (busy)
         {
             loadingRooms?.Cancel();
+            changingLesson?.Cancel();
             Notice.Text = "Joriy so‘rov tugagach oynani yopishingiz mumkin.";
             return;
         }

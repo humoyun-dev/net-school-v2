@@ -5,6 +5,7 @@ using NetSchool.Teacher;
 await PublisherFeedbackChecks.RunAsync();
 await PreviewChecks.RunAsync();
 await RoomDirectoryChecks.RunAsync();
+await LessonChangeChecks.RunAsync();
 if (args is ["--feedback"] or ["--portable"]) return;
 
 foreach (var input in new[] { "http://localhost", "https://a@b", "https://a/path", "https://a?q", "https://a#f" })
