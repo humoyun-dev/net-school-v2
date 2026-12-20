@@ -75,11 +75,28 @@ Bu buyruq uchun `TEST_DATABASE_URL` alohida PostgreSQL bazasiga ishora qilishi k
 
 - [Mustaqil Go hubi](../../../apps/hub-go/README.md) TLS orqali sog‘liq holatini beradi. PostgreSQL uzilganda `503`, qaytganda `200` berdi. GET va HEAD, ETag, korrelyatsiya identifikatori va tanasiz boshqa HTTP usullarining javoblari NestJS bilan solishtirildi. Dars va sessiya marshrutlari hali NestJS da.
 - [B04 profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) eski Companion profilini va qurilma ID sini o‘rnatishdan avval taniydi. Imtiyozsiz, tarmoqsiz .NET 10 konteynerida 51 ta tekshiruv o‘tdi. Oflayn o‘rnatish, yangilash va qaytish imzolangan paket bilan Windows x64 da sinaladi.
-- [O‘qituvchi uchun WPF prototipi](../../../native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj) HTTPS orqali kirish, biriktirilgan xonani tanlash, faol darsga xabar yuborish va tasdiqlar sonini yangilashni bajaradi. .NET 10 SDK Windows x64 Release yig‘ilishini xatosiz tugatdi. HTTPS sessiyasida login, cookie ajratilishi, redirect rad etilishi va logout sinaldi. Hozirgi yig‘ilma .NET 10 Windows Desktop Runtime talab qiladi.
+- [O‘qituvchi uchun WPF prototipi](../../../native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj) HTTPS orqali kirish, biriktirilgan xonani tanlash, faol darsga xabar yuborish va tasdiqlar sonini yangilashni bajaradi. .NET 10 SDK Windows x64 Release yig‘ilishini xatosiz tugatdi. HTTPS sessiyasida login, cookie ajratilishi, redirect rad etilishi va logout sinaldi. Dastlabki framework-dependent yig‘ilma .NET 10 Windows Desktop Runtime talab qilgan. Quyidagi `publish` paketi muhitni o‘zi bilan olib keladi.
 
 ## 2026-12-21 regressiya natijasi
 
 `470026b` holatida PostgreSQL 17 bilan 191 ta unit sinov fayli bajarildi. 2 424 ta test o‘tdi, bittasi o‘tkazib yuborildi. Ikkita migratsiya faylidagi uchta test PostgreSQL 17 va PGlite bilan alohida o‘tdi. `pnpm typecheck`, `pnpm lint`, `go vet ./...`, `go test ./...` va imkoniyatlar jadvali tekshiruvi ham o‘tdi. Go buyruqlari `apps/hub-go` ichida bajarildi. Imzolangan reliz, Windows CI va kampus qabuli alohida tekshiriladi.
+
+## B02. O‘qituvchi namoyishi
+
+[Windows o‘qituvchi ilovasi](../../../native/dotnet/NetSchool.Teacher/README.md) avval OS tanlash oynasini ochadi va tanlangan manbani mahalliy ko‘rsatadi. Sinfga uzatish alohida tasdiq talab qiladi. O‘qituvchi dars, xona va oluvchilar sonini ko‘radi. Mijoz oluvchilar tarkibi va dars ruxsatini qayta tekshiradi. Yo‘l 720p/15 BGRA → [Media Foundation H.264](../../../native/dotnet/NetSchool.Media.Windows/README.md) → mahalliy kanal → [Go va LiveKit](../../../native/media/README.md) tartibida ishlash uchun yig‘ildi.
+
+- **Dars va ruxsat.** Haqiqiy NestJS hubi bilan .NET mijozining boshlash, yangilash va to‘xtatish so‘rovlari sinovdan o‘tdi. Eski namoyish ID si bilan yangilash `409` berdi. Eski ko‘rsatuvni to‘xtatish yangi ko‘rsatuvni yopmadi. Boshqa o‘qituvchi `403` oldi. Sinov PostgreSQL 17 va PGlite bilan o‘tdi.
+- **Tasvir va transport.** Kadr formati va rang konversiyasiga oid 25 ta tekshiruv o‘tdi. `./native/media/test-interop.sh --nest` bitta LiveKit serverida 11 ta holatni tekshirdi. Sinov proksisi orqali 720p/15 da 60 kadrdan 46 tasi, 1080p/30 da 120 kadrdan 90 tasi yetdi. Jarayonlar orasidagi p95 kechikish mos ravishda 34 va 40 ms bo‘ldi.
+- **Hub orqali namoyish.** NestJS darsida o‘qituvchi namoyishni boshladi. Imzolangan so‘rov yuborgan sintetik qurilma `/rtc` orqali 720p/15 oqimga ulandi. Dastlabki 14 kadr o‘tdi, keyingi 46 tasi tartib bilan yetib keldi va dekodlandi. Birinchi kadrgacha 1,081 soniya, qabul qilingan kadrlar uchun kanal → kanal p95 33 ms. O‘qituvchi namoyishni yopgach, navbatdagi tomosha so‘rovi `409` oldi. Windows’da tasvir olish va monitorga chizish bu o‘lchovga kirmaydi.
+- **Windows x64 paketi.** WPF ilovasi, `NetSchool.Media.exe` va .NET Desktop Runtime 10.0.16 bir katalogga yig‘ildi. Dasturiy H.264 enkoderi ulandi. Windows’da haqiqiy kodlash, apparat enkoderini tanlash, talaba oynasida dekodlash va eng sust PC da 1 → 30 kechikishi bo‘yicha dalil kerak.
+
+## B03 va B05. Xizmat va Unix oynasi
+
+[B03 o‘lchagichi](../../poc/migration-service-idle.md) bir xil Windows x64 mashinasida LocalService ostida ikkita 15 daqiqalik o‘lchovni bajarishga tayyor. Linux ARM64 da self-contained xizmatni ishga tushirish, besh intervalli namuna olish va toza to‘xtatish tekshirildi. Windows SCM, AOT bog‘lash va 1% CPU / 80 MB chegaralari ochiq.
+
+[B05 Avalonia oynasi](../../../native/dotnet/NetSchool.Student.Unix/README.md) Linux ARM64/Xvfb da haqiqiy Go helper versiyasi va to‘rtta xato holatini ko‘rsatdi. macOS ARM64 hostida ayni .NET so‘rovi yangi yig‘ilgan Darwin helper’dan versiya oldi. Aqua oynasi, fizik Linux sessiyasi va ishlayotgan xizmat bilan dars amallari alohida sinaladi.
+
+B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli bajarildi. 2 428 ta test o‘tdi, bittasi o‘tkazib yuborildi.
 
 ## Navbatdagi qabul
 
