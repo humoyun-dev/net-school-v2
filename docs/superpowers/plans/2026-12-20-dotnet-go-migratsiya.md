@@ -272,7 +272,19 @@ Tarmoqsiz Wine 10 x64 profiliga sinov CA sertifikati va uning amaldagi bekor qil
 - **Ubuntu 24.04.5, ARM64.** Weston 13 va XWayland bilan beshta oyna sinovi o‘tdi. Weston oyna nomini, X11 esa xuddi shu jarayon ID sini va oynaning ko‘rinishini tasdiqladi. XWayland va `DISPLAY` bo‘lmagan alohida Weston sessiyasida dastur oyna ochishdan oldin `XOpenDisplay failed` bilan tugadi. Bu versiya uchun X11 yoki XWayland kerak. [Wayland sinovi](../../../scripts/migration/test-student-wayland.sh)
 - **DEB va RPM.** Ubuntu 24.04 va Fedora 44 konteynerlarida ARM64 hamda emulyatsiyadagi x64 paketlari tayyor mahalliy qaramliklar bilan, tarmoq uzilgan holda o‘rnatildi. Har to‘rt muhitda `0.1.0 → 0.1.1` yangilanishi, menyudan oynani ochish va paketni olib tashlash o‘tdi. Go helper va Companion sinov faylining xeshlari saqlandi. [Paketlar va sinov natijalari](../../../packaging/linux/student/README.md)
 
-Haqiqiy Linux ish stoli, Intel Mac, ro‘yxatdan o‘tgan qurilmada hubga ulanish va dars amallari hali sinaladi.
+### B05. Talabaga hub hisobotining natijasini ko‘rsatish
+
+Unix Student 0.1.2 oynasida talaba mahalliy Go helper yuborgan oxirgi hisobotning natijasini ko‘radi. NetSchool v1 hubi hisobotni saqlagach `PUT /api/v1/device/helper/status` uchun HTTP 204 qaytaradi. Go mijozi shu kodni tekshiradi. Oddiy foydalanuvchi `netschool-helper hub-status` orqali bitta qiymatni o‘qiydi. Eski helper, buzilgan fayl yoki 75 soniyadan eski hisobot «noma’lum» natijasini beradi. Oyna so‘rov tugaganidan 30 soniya o‘tib holatni qayta tekshiradi. Ochiq holat fayliga qurilma IDsi, manzil, kalit va xato matni yozilmaydi. [Oyna, to‘rt natija va tekshiruvlar](../../../native/dotnet/NetSchool.Student.Unix/README.md)
+
+Alohida tarmoq muhitidagi `9e9137c` pilot hubi Linux ARM64 uchun yig‘ilgan `0.1.2-b05.2` helper’ning imzolangan HTTPS hisobotini qabul qildi. PostgreSQL 17 da qurilmaning versiyasi va hisobot vaqti paydo bo‘ldi, UID 65534 bilan o‘qilgan mahalliy qiymat `online` edi. Qurilma sinov ro‘yxatidan chiqarilgach yangi hisobot rad etildi va qiymat `report_failed` bo‘ldi. Enrollment ma’lumotlari berilmagan yangi daemon `config_unavailable` qaytardi.
+
+macOS ARM64 va x64 paketlaridagi kutubxona to‘rt javobni bitta oynada ko‘rsatdi. Vaqtida tugamagan helper so‘rovi va kutilayotgan so‘rov vaqtida oynani yopish ham tekshirildi. Har ikkala arxitekturaning takroriy yig‘masida `.app` tarkibi bir xil chiqdi. [PKG fayllari va Aqua sinovi](../../../packaging/macos/student/README.md#012-paketidagi-hub-holati)
+
+Ubuntu 24.04 va Fedora 44 konteynerlarida ARM64 hamda emulyatsiyadagi x64 uchun Student paketini oflayn o‘rnatish, 0.1.1 dan 0.1.2 ga yangilash, 0.1.1 ga qaytarish va olib tashlash o‘tdi. To‘rtta muhitda ham 0.1.2 oynasi oddiy foydalanuvchi nomidan ochilib, barcha holatlar tekshirildi. Ubuntu ARM64 sikli yakuniy `0.1.2-b05.2` helper bilan ham takrorlandi. Yangilash va qaytarishda helper hamda sinov qurilmasi profillari saqlandi. [DEB va RPM sinovlari](../../../packaging/linux/student/README.md#012-paketida-hub-holatini-tekshirish)
+
+Student paketi va Go helper alohida tarqatiladi. Helper’ni repo ildizidan `NETSCHOOL_HELPER_OSES=linux,darwin NETSCHOOL_HELPER_VERSION=0.1.2-b05.2 pnpm build:helper` bilan yig‘ish mumkin. Standart natijalar `native/helper/dist/` ichiga yoziladi. Ushbu sinovning to‘rtta binari va `SHA256SUMS` fayli mahalliy nusxada `native/helper/dist/b05/0.1.2-b05.2/` ichida saqlangan.
+
+Haqiqiy Linux ish stoli, fizik Intel Mac va kampus qurilmasida dars amallari alohida qabul qilinadi.
 
 ## Navbatdagi qabul
 

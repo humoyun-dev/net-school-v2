@@ -23,8 +23,8 @@ Vazifalar va limitlar foydalanuvchi taqdim etgan `NetSchool_DotNet_Go_ish_rejasi
 | B02 | 3–5 | Media | A03, A05 | **Mahalliy video prototipini tekshirish.** O‘qituvchi ruxsati bilan tasvir uzatiladi. Dasturda Electron va WebView2 ishlamaydi. [Ikkita sifat profili va kech qo‘shilish sinovi](2026-12-20-dotnet-go-migratsiya.md#b02-namoyishga-kech-qoshilish) · [Enkoder va 1/30 oluvchi sinovi](2026-12-20-dotnet-go-migratsiya.md#b02-apparat-enkoderini-tanlash) |
 | B03 | 3–4 | .NET | A02 | **Windows xizmatini solishtirish.** .NET 10 xizmatining odatiy va mos bo‘lsa Native AOT talqinida CPU va RAM o‘lchandi. |
 | B04 | 3–5 | DevOps | A02 | **Oflayn o‘rnatishni sinash.** Setup.exe va MSI .NET o‘rnatilmagan Windows x64 tizimida ishlashi, yangilashda qurilma identifikatori saqlanishi kerak. [Talaba paketi sinovlari](2026-12-20-dotnet-go-migratsiya.md#b04-windows-talaba-paketi) · [Ikkala paketning imzo sinovi](2026-12-20-dotnet-go-migratsiya.md#b04-imzolangan-paketlarning-mahalliy-sinovi) |
-| B05 | 3–5 | .NET | A01, A02 | **Linux va macOS prototipini tekshirish.** Mahalliy .NET oynasi Unix Go Helper bilan ishlaydi. Platforma farqlari qayd etildi. [B05 sinov natijalari](2026-12-20-dotnet-go-migratsiya.md#b05-unix-talaba-ilovasi) |
-| B06 | 5 | QA | B01, B02, B03, B04, B05 | **Prototip bo‘yicha qaror.** Video, mijoz va o‘rnatish sinovi o‘tdi. Video ishlamasa, keyingi bosqich kutiladi. |
+| B05 | 3–5 | .NET | A01, A02 | **Linux va macOS prototipini tekshirish.** Mahalliy .NET oynasi Unix Go Helper bilan ishlaydi. Platforma farqlari qayd etildi. [Paket va platformalar](2026-12-20-dotnet-go-migratsiya.md#b05-unix-talaba-ilovasi) · [Hub hisobotining natijasi](2026-12-20-dotnet-go-migratsiya.md#b05-talabaga-hub-hisobotining-natijasini-korsatish) |
+| B06 | 5 | QA | B01, B02, B03, B04, B05 | **Prototip bo‘yicha qaror ochiq.** C bosqichiga o‘tish uchun fizik Windows x64 qurilmasida video kechikishi, xizmatning CPU/RAM sarfi va imzolangan paketni oflayn o‘rnatish hamda avvalgi versiyaga qaytarish qabul qilinishi kerak. [Qolgan sinovlar](2026-12-20-dotnet-go-migratsiya.md#navbatdagi-qabul) |
 
 ## C. Go serveri · 6–10-haftalar
 

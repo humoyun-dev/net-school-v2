@@ -1,8 +1,10 @@
 #!/bin/bash
 # Faqat sinov konteynerida oddiy foydalanuvchi desktop yozuvidan haqiqiy oynani ochadi.
 set -euo pipefail
-[[ -f /.dockerenv && $(id -u) != 0 && $# == 1 ]] || exit 2
+[[ -f /.dockerenv && $(id -u) != 0 && $# == 2 ]] || exit 2
 phase=$1
+# OCR kichik l va 1 raqamini almashtirishi mumkin, ayniqsa git xeshida.
+version=$(printf '%s' "$2" | tr 'I1' 'll')
 desktop=/usr/share/applications/netschool-student.desktop
 desktop-file-validate "$desktop"
 work=$(mktemp -d)
@@ -28,15 +30,25 @@ for i in {1..20}; do
   import -window "$window" "$work/window.png"
   "${resize[@]}" "$work/window.png" -resize 250% "$work/large.png"
   tesseract "$work/large.png" stdout --psm 6 2>/dev/null > "$work/text"
-  if grep -Fq '2026.12.21' "$work/text"; then
-    line=$(tr -s '[:space:]' ' ' < "$work/text")
-    if [[ $phase == previous || $line == *'xizmat boshqaruvchisi mavjud emas'* ]]; then
-      cat "$work/text"
-      kill "$pid"
-      exit 0
-    fi
+  # OCR tirnoq va satr ko‘chishini turlicha o‘qiydi; har ikki hub qatorini alohida tekshiramiz.
+  line=$(tr '\n' ' ' <"$work/text" | sed -E "s/[’‘']//g; s/[[:space:]]+/ /g")
+  compact=$(printf '%s' "$line" | tr -d '[:space:]' | tr 'I1' 'll')
+  if [[ $compact != *"Versiya$version"* ]]; then
+    sleep .25
+    continue
   fi
-  sleep .25
+  case $phase in
+    previous|rollback) ;;
+    current) [[ $line == *'xizmat boshqaruvchisi mavjud emas'* ]] || { sleep .25; continue; } ;;
+    online) [[ $line == *'Hub sozlamasi'*'yuklangan'* && $line == *'Hubga ulanish'*'hisobot '[qg]'abul '[qg]'ilindi'* ]] || { sleep .25; continue; } ;;
+    report_failed) [[ $line == *'Hub sozlamasi'*'yuklangan'* && $line == *'Hubga ulanish'*'hisobot muvaffa'[qg]'iyatsiz'* ]] || { sleep .25; continue; } ;;
+    config_unavailable) [[ $line == *'Hub sozlamasi'*'topilmadi yoki'* && $line =~ Hubga\ ulanish.{1,8}nomalum ]] || { sleep .25; continue; } ;;
+    unknown) [[ $line =~ Hub\ sozlamasi.{1,8}nomalum && $line =~ Hubga\ ulanish.{1,8}nomalum ]] || { sleep .25; continue; } ;;
+    *) exit 2 ;;
+  esac
+  cat "$work/text"
+  kill "$pid"
+  exit 0
 done
 cat "$work/text" >&2
 exit 1

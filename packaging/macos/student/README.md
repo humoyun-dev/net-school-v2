@@ -1,6 +1,6 @@
 # B05 · macOS ARM64 va x64 uchun NetSchool Student
 
-Paket [Avalonia o‘quvchi oynasini](../../../native/dotnet/NetSchool.Student.Unix/) o‘zining .NET 10 runtime’i bilan `/Applications/NetSchool Student.app` manziliga joylash uchun yig‘iladi. Ilova identifikatori `uz.netschool.student.native`, PKG kvitansiyasi `uz.netschool.pkg.student.native`. Avvalgi Companion paketining kvitansiyasi `uz.netschool.pkg`. Mavjud helper alohida boshqariladi. Oyna o‘quvchi huquqida `/Library/NetSchool/helper/netschool-helper version` orqali versiyani va tizimning xizmat holatini o‘qiydi. Paketda enrollment, helper, launchd konfiguratsiyasi va o‘rnatish skriptlari yo‘q. [ADR 0029](../../../docs/adr/0029-unix-packages.md)
+Paket Avalonia talaba oynasi va .NET 10 runtime’ini `/Applications/NetSchool Student.app` manziliga joylaydi. Ilova identifikatori `uz.netschool.student.native`, PKG kvitansiyasi `uz.netschool.pkg.student.native`. Companion kvitansiyasi `uz.netschool.pkg`. Helper alohida boshqariladi. Talaba oynasi o‘z foydalanuvchisi nomidan `/Library/NetSchool/helper/netschool-helper version` va `hub-status` amallarini chaqiradi. Xizmatning holatini launchd’dan o‘qiydi. Eski helper bilan versiya ko‘rinadi, hub holati «noma’lum» qoladi. [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Unix/) · [ADR 0029](../../../docs/adr/0029-unix-packages.md)
 
 ## Yig‘ish
 
@@ -8,23 +8,23 @@ Sinovdan o‘tgan yig‘ish muhiti — Apple Silicon Mac, Docker, ARM64 rejimida
 
 ```sh
 recipe=packaging/macos/student
-"$recipe/build.sh" 0.1.0
-python3 "$recipe/verify.py" "$recipe/out/0.1.0"
-"$recipe/build.sh" 0.1.0 --compare
+"$recipe/build.sh" 0.1.2
+python3 "$recipe/verify.py" "$recipe/out/0.1.2"
+"$recipe/build.sh" 0.1.2 --compare
 
-"$recipe/build.sh" 0.1.0 --arch x64
-python3 "$recipe/verify.py" "$recipe/out/x64/0.1.0"
-"$recipe/build.sh" 0.1.0 --arch x64 --compare
+"$recipe/build.sh" 0.1.2 --arch x64
+python3 "$recipe/verify.py" "$recipe/out/x64/0.1.2"
+"$recipe/build.sh" 0.1.2 --arch x64 --compare
 ```
 
 SDK 10 tasviri digest bilan, NuGet bog‘liqliklari `packages.lock.json` bilan mahkamlangan. SDK bir vaqtinchalik lock nusxasidan umumiy `net10.0` va tanlangan RID bo‘limlarini o‘qiydi. Har ikkala bo‘limdagi versiyalar va kontent xeshlari to‘liq saqlanadi. `RestoreLockedMode=true` bilan faqat kerakli RID tiklanadi. Birinchi build uchun tasvir va shu RID paketlari olinadi. Compose xizmati yoki mahalliy .NET o‘rnatish talab qilinmaydi. SDK loyihani vaqtinchalik katalogda yig‘adi. Hostda kesh va oraliq natijalar `out/work/` ichiga yoziladi. PKG o‘zida UI uchun zarur managed va native fayllarni olib yuradi.
 
-ARM64 relizi `out/0.1.0/`, x64 relizi `out/x64/0.1.0/` katalogiga yoziladi.
+ARM64 relizi `out/0.1.2/`, x64 relizi `out/x64/0.1.2/` katalogiga yoziladi.
 
 | Reliz ichidagi natija | Vazifasi |
 | --- | --- |
 | `NetSchool Student.app` | Aqua sessiyasida alohida ishga tushirishga tayyor ilova |
-| `NetSchool-Student-0.1.0-osx-{arm64,x64}.pkg` | Shu ilovani saqlovchi, ko‘chirilmaydigan component package |
+| `NetSchool-Student-0.1.2-osx-{arm64,x64}.pkg` | Shu ilovani saqlovchi, ko‘chirilmaydigan component package |
 | `publish/` | SDK bergan tanlangan RID uchun self-contained fayllar |
 
 Oddiy build yangi natijani avval alohida katalogda yig‘ib tekshiradi. Shu versiya avvaldan mavjud bo‘lsa, to‘liq kataloglar macOS’ning atomik `RENAME_SWAP` amali bilan almashadi. `--compare` esa vaqtinchalik ikkinchi buildni bajarib, ikkala PKGni chiqarib tekshiradi, keyin ikkala publish va imzolangan ilovaning fayl baytlari, Unix rejimi va havolalarini solishtiradi. Har bir taqqoslash bitta arxitektura doirasida bajariladi. Avvalgi reliz o‘z joyida qoladi. `pkgbuild` arxiv metama’lumotlari sababli ikki PKGning tashqi SHA-256 qiymatlari farq qilishi mumkin.
@@ -32,7 +32,7 @@ Oddiy build yangi natijani avval alohida katalogda yig‘ib tekshiradi. Shu vers
 ARM64 paketini `osx-x64` runtime va apphost paketlari yo‘q kesh bilan, Docker tarmog‘i o‘chirilgan holda takroriy yig‘ish ham o‘tdi. NuGet zaifliklar bazasiga ulana olmagani uchun `NU1900` ogohlantirishini chiqardi. ARM64 relizini Rosetta ichidan chaqirilgan verifikator bilan ham tekshirish mumkin:
 
 ```sh
-/usr/bin/arch -x86_64 /usr/bin/python3 "$recipe/verify.py" "$recipe/out/0.1.0"
+/usr/bin/arch -x86_64 /usr/bin/python3 "$recipe/verify.py" "$recipe/out/0.1.2"
 ```
 
 ## Paket tekshiruvi
@@ -47,12 +47,23 @@ Paketlash va oynasiz tekshiruv macOS ishonch sozlamalarini o‘zgartirmaydi. Aqu
 
 ```sh
 swift scripts/migration/test-student-macos.swift \
-  packaging/macos/student/out/0.1.0/NetSchool-Student-0.1.0-osx-arm64.pkg
+  packaging/macos/student/out/0.1.2/NetSchool-Student-0.1.2-osx-arm64.pkg
 swift scripts/migration/test-student-macos.swift \
-  packaging/macos/student/out/x64/0.1.0/NetSchool-Student-0.1.0-osx-x64.pkg --window-created
+  packaging/macos/student/out/x64/0.1.2/NetSchool-Student-0.1.2-osx-x64.pkg --window-created
 ```
 
 Standart sinov ekranda ko‘rinadigan oynani talab qiladi. `--window-created` rejimi qulflangan sessiyada ham jarayonga tegishli 0-qatlam oynasi yaratilganini tekshiradi va uning ekranda ko‘rinish holatini alohida chiqaradi.
+
+## 0.1.2 paketidagi hub holati
+
+macOS 15.8.3 da ikkala PKGdan chiqarilgan ilova o‘zining .NET 10.0.16 runtime’ini yukladi. Launch Services ochgan har bir jarayon uchun WindowServer 420 × 217 oyna yaratildi deb qayd etdi. Sinov paytida oynalar ekranda ko‘rinmagan. Alohida sinovda aynan paketdagi `NetSchool.Student.Unix.dll` bilan to‘rt xil helper javobi bitta NSWindow’da ketma-ket tekshirildi. Oyna yopilgach, kutilayotgan so‘rov to‘xtadi. x64 natijalari Apple Silicon’da Rosetta 2 orqali olindi.
+
+| PKG arxitekturasi | Bayt | SHA-256 |
+| --- | ---: | --- |
+| ARM64 | 44 482 718 | `2a0469b998500618e081517b50bf3f098f6083017263b1b7c8caacf31a466d17` |
+| x64 | 46 695 081 | `ef9f3ed70f798a3b437fa7f00bc6e8f47fb69b13b45ab1abedf2927b6c8c57bd` |
+
+Har ikkala takroriy yig‘mada ilova tarkibi, fayl rejimlari va havolalari bir xil chiqdi. Laboratoriya ilovalari ad-hoc imzolangan. Developer ID bilan imzolangan PKG, notarizatsiya va boshqariladigan Mac’da o‘rnatish alohida qabul qilinadi.
 
 ## Fizik Mac’dagi Aqua sinovi
 
