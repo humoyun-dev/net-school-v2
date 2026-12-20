@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -55,7 +56,7 @@ def os_version(value):
     return tuple((list(map(int, value.split("."))) + [0, 0])[:3])
 
 
-def check_runtime(app, publish, version, minimum):
+def check_runtime(app, publish, version, minimum, rid, mach):
     mac = app / "Contents/MacOS"
     entry = mac / f"{EXE}.dll"
     require(entry.is_symlink() and os.readlink(entry) == f"../SharedSupport/dotnet/{EXE}.dll", "Apphost kirish yo‘li")
@@ -63,13 +64,13 @@ def check_runtime(app, publish, version, minimum):
     require(runtime_dir == app / "Contents/SharedSupport/dotnet", "Apphost runtime yo‘li")
     deps = json.loads((runtime_dir / f"{EXE}.deps.json").read_bytes())
     target = deps["runtimeTarget"]["name"]
-    require(target == ".NETCoreApp,Version=v10.0/osx-arm64", target)
+    require(target == f".NETCoreApp,Version=v10.0/{rid}", target)
     libraries = deps["targets"][target]
     require(f"{EXE}/{version}" in libraries and "Avalonia.Desktop/12.2.2" in libraries, "Loyiha versiyasi mos emas")
     config = json.loads((runtime_dir / f"{EXE}.runtimeconfig.json").read_bytes())["runtimeOptions"]
     runtime = config["includedFrameworks"][0]
     require(runtime["name"] == "Microsoft.NETCore.App" and
-            f"runtimepack.Microsoft.NETCore.App.Runtime.osx-arm64/{runtime['version']}" in libraries,
+            f"runtimepack.Microsoft.NETCore.App.Runtime.{rid}/{runtime['version']}" in libraries,
             "Self-contained runtime topilmadi")
 
     native = {EXE}
@@ -92,13 +93,15 @@ def check_runtime(app, publish, version, minimum):
         path = (mac if name == EXE else runtime_dir) / name
         require(path.is_file() and not path.is_symlink(), name)
         arches = output("lipo", "-archs", path).split()
-        require("arm64" in arches and (name != EXE or arches == ["arm64"]), f"{name}: {arches}")
+        require(mach in arches and (name != EXE or arches == [mach]), f"{name}: {arches}")
         subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", path], check=True)
         if name != EXE:
             require(digest(path) == digest(publish / name), f"Native fayl publish bilan mos emas: {name}")
         # LC_ID_DYLIB — kutubxonaning o‘z nomi. Faqat yuklanadigan bog‘liqliklar tekshiriladi.
-        loads = output("otool", "-arch", "arm64", "-l", path)
+        loads = output("otool", "-arch", mach, "-l", path)
         build = re.search(r"cmd LC_BUILD_VERSION\s+cmdsize \d+\s+platform (?:1|MACOS)\s+minos ([0-9.]+)", loads)
+        if build is None and rid == "osx-x64":
+            build = re.search(r"cmd LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version ([0-9.]+)", loads)
         require(build and os_version(build[1]) <= os_version(minimum), f"{name}: macOS minimumi mos emas")
         floors.append(os_version(build[1]))
         for dep in re.findall(r"cmd LC_(?:LOAD_DYLIB|LOAD_WEAK_DYLIB|REEXPORT_DYLIB|LOAD_UPWARD_DYLIB)\s+"
@@ -109,17 +112,26 @@ def check_runtime(app, publish, version, minimum):
             require(leaf in native and (parent in ("@loader_path", "@executable_path") or
                     (parent == "@rpath" and "path @loader_path (offset " in loads)), f"{name}: {dep}")
     highest = ".".join(map(str, max(floors)))
-    print(f"ARM64 LC_BUILD_VERSION eng yuqorisi {highest}, Info.plist minimumi {minimum}")
+    print(f"{mach} Mach-O minimumi eng yuqorisi {highest}, Info.plist minimumi {minimum}")
     print(f"{target}, runtime {runtime['version']}, {len(native)} imzoli Mach-O, {len(managed)} managed/JSON fayl")
 
 
-def verify(release):
+def package_rid(release):
+    packages = list(release.glob("*.pkg"))
+    require(len(packages) == 1, f"Bitta PKG kerak: {release}")
+    match = re.fullmatch(r"NetSchool-Student-[0-9]+\.[0-9]+\.[0-9]+-(osx-(?:arm64|x64))\.pkg", packages[0].name)
+    require(match, f"PKG nomi mos emas: {packages[0].name}")
+    return match[1]
+
+
+def verify(release, rid):
+    mach = "x86_64" if rid == "osx-x64" else "arm64"
     app = release / APP
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     version = info["CFBundleVersion"]
     require((info["CFBundleIdentifier"], info["CFBundleExecutable"], info["CFBundlePackageType"],
              info["CFBundleShortVersionString"]) == (APP_ID, EXE, "APPL", version), "Info.plist mos emas")
-    pkg = release / f"NetSchool-Student-{version}-osx-arm64.pkg"
+    pkg = release / f"NetSchool-Student-{version}-{rid}.pkg"
     signature = subprocess.run(["pkgutil", "--check-signature", pkg], capture_output=True, text=True,
                                env={**os.environ, "LC_ALL": "C"})
     require(signature.returncode == 1 and "Status: no signature" in signature.stdout, "Imzosiz lab PKG kutilgan")
@@ -139,8 +151,9 @@ def verify(release):
         require(contents(app) == contents(extracted), "PKG ichidagi bayt, rejim yoki havola farq qiladi")
         for bundle in (app, extracted):
             subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
-        check_runtime(extracted, release / "publish", version, info["LSMinimumSystemVersion"])
-        subprocess.run([sys.executable, Path(__file__).with_name("check-host.py"), extracted],
+        check_runtime(extracted, release / "publish", version, info["LSMinimumSystemVersion"], rid, mach)
+        python = "/usr/bin/python3" if rid == "osx-x64" else (shutil.which("python3") or sys.executable)
+        subprocess.run(["/usr/bin/arch", f"-{mach}", python, Path(__file__).with_name("check-host.py"), extracted],
                        env={"PATH": "/usr/bin:/bin"}, cwd=tmp, check=True, timeout=15)
     print(f"{pkg.name} SHA-256 {digest(pkg)}")
 
@@ -151,9 +164,12 @@ if __name__ == "__main__":
     parser.add_argument("release", type=Path)
     parser.add_argument("--compare", type=Path)
     args = parser.parse_args()
-    verify(args.release.resolve())
+    rid = package_rid(args.release)
     if args.compare:
-        verify(args.compare.resolve())
+        require(rid == package_rid(args.compare), "Turli arxitekturalarni solishtirish mumkin emas")
+    verify(args.release.resolve(), rid)
+    if args.compare:
+        verify(args.compare.resolve(), rid)
         for part in (APP, "publish"):
             require(contents(args.release / part) == contents(args.compare / part),
                     f"Takroriy yig‘ilishda farq bor: {part}")

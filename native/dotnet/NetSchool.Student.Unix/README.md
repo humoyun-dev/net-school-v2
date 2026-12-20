@@ -56,6 +56,8 @@ Linux ARM64’da X11/Xvfb oynasi Go helper versiyasini va to‘rtta xato holatin
 
 macOS 15.8.3 ARM64’da WindowServer ekrandagi 420 × 217 oynani qayd etdi. Beshta holatda ham Avalonia `NSWindow` ochdi. Vaqtinchalik helper fayli `b05-aqua.1` versiyasini berdi. Tizimda xizmat ro‘yxatdan o‘tmagani uchun `launchctl` javobidan «topilmadi» ko‘rindi. Kutilgan xizmat holatini tekshirish uchun versiyadan so‘ng uchinchi argument sifatida masalan `topilmadi` bering.
 
+Apple Silicon’da Intel dasturini Rosetta 2 bilan sinash uchun yuqoridagi Go buyrug‘ida `GOARCH=amd64`, .NET buyrug‘ida `-r osx-x64` ni ishlating. X64 helper bilan besh NSWindow holati va xizmat holatiga oid 48 ta tekshiruv o‘tdi.
+
 Linux DEB/RPM va macOS PKG laboratoriya paketlari alohida talaba oynasini o‘rnatadi. Joriy helper avvalgi yo‘lida ishlaydi. Platforma yo‘riqnomalarida Linux paketlarini o‘rnatish, yangilash va olib tashlash natijalari hamda Mac’da PKG ichidagi ilovani ochish sinovi bor. [Linux paketlari](../../../packaging/linux/student/README.md) · [macOS paketi](../../../packaging/macos/student/README.md)
 
 Haqiqiy Linux ish stoli, Intel Mac, enrollment bilan ishlayotgan helper va dars amallari uchun platforma qabuli ochiq.

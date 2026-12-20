@@ -15,7 +15,7 @@ func run(_ executable: String, _ arguments: [String]) throws -> Process {
     return process
 }
 
-func checkPackage(_ path: String) throws {
+func checkPackage(_ path: String, requireOnScreen: Bool) throws {
     let files = FileManager.default
     let temp = files.temporaryDirectory.appendingPathComponent("netschool-student-" + UUID().uuidString)
     try files.createDirectory(at: temp, withIntermediateDirectories: false)
@@ -27,7 +27,13 @@ func checkPackage(_ path: String) throws {
 
     let bundle = expanded.appendingPathComponent("Payload/NetSchool Student.app").resolvingSymlinksInPath()
     let identifier = "uz.netschool.student.native"
-    guard Bundle(url: bundle)?.bundleIdentifier == identifier else { throw CheckError("Talaba ilovasi topilmadi.") }
+    guard let app = Bundle(url: bundle), app.bundleIdentifier == identifier,
+          let slices = app.executableArchitectures, slices.count == 1 else {
+        throw CheckError("Paketda bitta arxitekturali talaba ilovasi kutilgan.")
+    }
+    let arch = slices[0].intValue
+    let names = [Int(CPU_TYPE_ARM64): "arm64", Int(CPU_TYPE_X86_64): "x86_64"]
+    guard let archName = names[arch] else { throw CheckError("Ilova arxitekturasi noma’lum.") }
     let signature = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.path])
     signature.waitUntilExit()
     guard signature.terminationStatus == 0 else { throw CheckError("Ilovaning imzosi mos kelmadi.") }
@@ -54,13 +60,20 @@ func checkPackage(_ path: String) throws {
             }
         }
         if let student, !student.isTerminated {
-            let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            let options: CGWindowListOption = requireOnScreen ? [.optionOnScreenOnly, .excludeDesktopElements] : [.excludeDesktopElements]
+            let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID)
                 as? [[String: Any]] ?? []
             for row in rows where row[kCGWindowOwnerPID as String] as? Int32 == student.processIdentifier
                     && row[kCGWindowLayer as String] as? Int == 0 {
                 guard let box = row[kCGWindowBounds as String] as? [String: Any],
                       let w = box["Width"] as? Int, let h = box["Height"] as? Int, w > 100, h > 50 else { continue }
-                print("PKG ichidagi talaba ilovasi Aqua oynasini ochdi (\(w) × \(h)).")
+                let onScreen = row[kCGWindowIsOnscreen as String] as? Bool ?? false
+                if requireOnScreen && !onScreen { continue }
+                guard student.executableArchitecture == arch else {
+                    throw CheckError("Jarayon arxitekturasi \(student.executableArchitecture), paketda \(arch).")
+                }
+                let state = onScreen ? "ekranda ko‘rindi" : "ekranda ko‘rinmadi"
+                print("PKG ichidagi \(archName) talaba oynasi (\(w) × \(h)) yaratildi, \(state).")
                 return
             }
         }
@@ -70,8 +83,11 @@ func checkPackage(_ path: String) throws {
 }
 
 do {
-    guard CommandLine.arguments.count == 2 else { throw CheckError("Sinov uchun mahalliy PKG yo‘lini bering.") }
-    try checkPackage(CommandLine.arguments[1])
+    let args = Array(CommandLine.arguments.dropFirst())
+    guard let path = args.first, args.count == 1 || (args.count == 2 && args[1] == "--window-created") else {
+        throw CheckError("Mahalliy PKG yo‘lini va zarur bo‘lsa --window-created parametrini bering.")
+    }
+    try checkPackage(path, requireOnScreen: args.count == 1)
 } catch {
     FileHandle.standardError.write(Data("\(error)\n".utf8))
     exit(1)
