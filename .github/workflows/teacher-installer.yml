@@ -1,0 +1,62 @@
+name: B04 Windows teacher installer
+
+on:
+  pull_request:
+    paths:
+      - "native/dotnet/NetSchool.Teacher/**"
+      - "native/dotnet/NetSchool.Client/**"
+      - "native/dotnet/NetSchool.Media.Windows/**"
+      - "native/media/**"
+      - "packaging/windows/teacher/**"
+      - ".github/workflows/teacher-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/media/go.mod
+          cache-dependency-path: native/media/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.405"
+      - name: Mustaqil win-x64 paketini tayyorlash
+        run: dotnet publish native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj -c Release -r win-x64 --self-contained true -o "$RUNNER_TEMP/publish"
+      - name: MSI va Setup yig‘ish, chiqarish va takroriy xeshlarni tekshirish
+        run: |
+          recipe="$GITHUB_WORKSPACE/packaging/windows/teacher"
+          docker build -t teacher-pack "$recipe"
+          mkdir "$RUNNER_TEMP/packages"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$recipe:/recipe:ro" \
+            -v "$RUNNER_TEMP/publish:/input:ro" -v "$RUNNER_TEMP/packages:/out" \
+            teacher-pack sh /recipe/check-build.sh /input /out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teacher-b04-lab
+          path: ${{ runner.temp }}/packages/
+          compression-level: 0
+          retention-days: 5
+          if-no-files-found: error
+
+  windows:
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: teacher-b04-lab
+          path: ${{ runner.temp }}/packages
+      - name: Joriy foydalanuvchida o‘rnatish, yangilash va olib tashlash
+        shell: pwsh
+        run: ./packaging/windows/teacher/check-windows.ps1 -Packages "$env:RUNNER_TEMP/packages"

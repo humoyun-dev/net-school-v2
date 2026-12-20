@@ -1,0 +1,90 @@
+"""MSI jadvallari, chiqarilgan fayllar va Setup ichidagi MSI aynanligini tekshiradi."""
+
+import csv
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from build import digest, FAMILY, MARKERS, MSI, SETUP
+
+
+def verify(payload, release):
+    msi = release / MSI
+    manifest = json.loads((release / "manifest.json").read_text())
+
+    def rows(name):
+        raw = subprocess.check_output(["msiinfo", "export", msi, name], text=True)
+        header, *data = csv.reader(io.StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE)
+        return [dict(zip(header, row, strict=True)) for row in data[2:]]
+
+    def hashes(root):
+        return {f.relative_to(root).as_posix(): digest(f) for f in root.rglob("*") if f.is_file()}
+
+    def require(ok, check):
+        if not ok:
+            raise ValueError(check)
+
+    expected = hashes(payload)
+    require(expected == manifest["files"], "Publish fayllari va manifest farq qiladi.")
+    require(manifest["artifacts"] == {n: digest(release / n) for n in (MSI, SETUP)}, "Paket xeshi xato.")
+    summary = subprocess.check_output(["msiinfo", "suminfo", msi], text=True).splitlines()
+    require("Template: x64;1033" in summary and "Source: 10 (a)" in summary and
+            "Revision number (UUID): " + manifest["packageCode"] in summary, "x64/per-user/MSI kodi xato.")
+    props = {r["Property"]: r["Value"] for r in rows("Property")}
+    require(props["ProductCode"] == manifest["productCode"] and props["ProductVersion"] == manifest["version"]
+            and props["UpgradeCode"] == "{" + str(FAMILY).upper() + "}" and "ALLUSERS" not in props,
+            "MSI mahsulot kodi, versiyasi yoki oilasi xato.")
+    conditions = {r["Condition"] for r in rows("LaunchCondition")}
+    require({"NOT ALLUSERS", "Installed OR NOT NEWERTEACHER"} <= conditions, "O‘rnatish shartlari yo‘q.")
+    upgrades = rows("Upgrade")
+    require(len(upgrades) == 2 and all(r["UpgradeCode"] == props["UpgradeCode"] for r in upgrades),
+            "Begona mahsulot yangilanishi mumkin.")
+    by_property = {r["ActionProperty"]: r for r in upgrades}
+    old, newer = by_property["OLDERTEACHER"], by_property["NEWERTEACHER"]
+    require(old["VersionMax"] == newer["VersionMin"] == manifest["version"] and not old["VersionMin"]
+            and not newer["VersionMax"] and not int(old["Attributes"]) & (512 | 2)
+            and int(newer["Attributes"]) == 258, "Yangilash chegaralari xato.")
+    seq = {r["Action"]: int(r["Sequence"]) for r in rows("InstallExecuteSequence")}
+    require(seq["FindRelatedProducts"] < seq["LaunchConditions"] and
+            seq["InstallInitialize"] < seq["RemoveExistingProducts"] < seq["ProcessComponents"],
+            "Yangilash ketma-ketligi xato.")
+    for table in ("CustomAction", "ServiceControl", "ServiceInstall", "RemoveIniFile", "Environment"):
+        require(not rows(table), f"{table} jadvali bo‘sh bo‘lishi kerak.")
+    components = rows("Component")
+    markers = {r["Registry"]: r for r in rows("Registry")}
+    require(len(components) == len(markers) == len(expected) + 1, "Komponentlar soni xato.")
+    for comp in components:
+        marker = markers[comp["KeyPath"]]
+        require(comp["Attributes"] == "260" and marker["Root"] == "1" and marker["Key"] == MARKERS and
+                marker["Name"] == marker["Component_"] == comp["Component"], "HKCU komponent belgisi xato.")
+    shortcut, = rows("Shortcut")
+    exe, = [r for r in rows("File") if r["FileName"] == "NetSchool.Teacher.exe"]
+    require(shortcut["Target"] == "[#" + exe["File"] + "]" and shortcut["Directory_"] == "ProgramMenuFolder"
+            and shortcut["WkDir"] == "TeacherDirectory", "Yorliq nishoni xato.")
+    media, = rows("Media")
+    require(media["Cabinet"].startswith("#") and int(media["LastSequence"]) == len(expected), "Ichki CAB xato.")
+    dirs = {r["Directory"]: r for r in rows("Directory")}
+    require(dirs["UserPrograms"]["Directory_Parent"] == "LocalAppDataFolder" and
+            dirs["TeacherDirectory"]["Directory_Parent"] == "UserPrograms", "O‘rnatish manzili xato.")
+
+    cleanups = rows("RemoveFile")
+    owned = set(dirs) - {"TARGETDIR", "ProgramMenuFolder", "LocalAppDataFolder", "UserPrograms"}
+    require(all(not r["FileName"] and r["InstallMode"] == "2" and r["DirProperty"] in owned for r in cleanups)
+            and "TeacherDirectory" in {r["DirProperty"] for r in cleanups}, "Bo‘sh kataloglarni tozalash doirasi xato.")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        extracted, bundle = Path(tmp) / "msi", Path(tmp) / "exe"
+        extracted.mkdir()
+        subprocess.run(["msiextract", "-C", extracted, msi], check=True, stdout=subprocess.DEVNULL)
+        require(hashes(extracted) == {"Programs/NetSchool Teacher/" + k: v for k, v in expected.items()},
+                "Chiqarilgan MSI daraxti publish bilan bir xil emas.")
+        subprocess.run(["7z", "x", "-bso0", "-o" + str(bundle), release / SETUP], check=True)
+        require(hashes(bundle) == {"$PLUGINSDIR/" + MSI: digest(msi)}, "Setup ichidagi MSI mos kelmadi.")
+    print(f"{manifest['version']}: {len(expected)} fayl va ichki MSI SHA-256 bo‘yicha tekshirildi.")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
