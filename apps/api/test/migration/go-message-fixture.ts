@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,7 +12,50 @@ import { deviceRequest, makeDeviceKey } from '../support/device.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 
-type Hub = { nest: TestApp; go: ReturnType<typeof localHttps> };
+type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void> };
+type Hub = {
+  nest: TestApp;
+  go: Gateway;
+  startGateway(): Promise<Gateway>;
+  startIngress(backup: Gateway, executable: string): Promise<Gateway>;
+};
+
+async function startEndpoint(
+  ca: string,
+  stops: (() => Promise<void>)[],
+  launch: (port: number) => ChildProcess,
+): Promise<Gateway> {
+  const port = await freePort();
+  const endpoint = localHttps(port, ca);
+  const child = launch(port);
+  let spawnError: Error | undefined;
+  child.once('error', (error) => {
+    spawnError = error;
+  });
+  const closed = new Promise<void>((done) => child.once('close', () => done()));
+  const stop = async (signal: NodeJS.Signals) => {
+    child.kill(signal);
+    const force = setTimeout(() => child.kill('SIGKILL'), 2000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(force);
+    }
+  };
+  stops.push(() => stop('SIGTERM'));
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    if (spawnError) throw spawnError;
+    if (child.exitCode !== null || child.signalCode) throw new Error('Sinov jarayoni ishga tushmadi');
+    const health = await endpoint
+      .request('GET', '/api/v1/healthz', { signal: AbortSignal.timeout(1000) })
+      .catch(() => undefined);
+    if (health?.status === 200) break;
+    if (Date.now() > deadline) throw new Error('Sinov manzilidan HTTPS javobi kelmadi');
+    await delay(50);
+  }
+  return { ...endpoint, kill: () => stop('SIGKILL') };
+}
 
 export const binary = process.env.MIGRATION_GO_HUB;
 export const migration = test.extend<{ hub: Hub }>({
@@ -22,60 +65,65 @@ export const migration = test.extend<{ hub: Hub }>({
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
-      if (!db.databaseUrl) throw new Error('Ajratilgan PostgreSQL sinov bazasi kerak');
+      const databaseUrl = db.databaseUrl;
+      if (!databaseUrl) throw new Error('Ajratilgan PostgreSQL sinov bazasi kerak');
       const notify = await readFile(new URL('../../../hub-go/prototype/message-notify.sql', import.meta.url), 'utf8');
       await db.db.execute(sql.raw(notify));
       const tls = await makeCert('localhost');
       const nest = await startTestApp({ db, tls });
       try {
         const dir = await mkdtemp(join(tmpdir(), 'ns-go-message-'));
+        const stops: (() => Promise<void>)[] = [];
         try {
           const cert = join(dir, 'cert.pem');
           const key = join(dir, 'key.pem');
           await writeFile(cert, tls.cert, { mode: 0o600 });
           await writeFile(key, tls.key, { mode: 0o600 });
-          const port = await freePort();
-          const go = localHttps(port, tls.cert);
-          const child = spawn(resolve(binary), [], {
-            cwd: dir,
-            stdio: ['ignore', 'ignore', 'inherit'],
-            env: {
-              HUB_ADDR: `127.0.0.1:${port}`,
-              HUB_MESSAGE_PROTOTYPE: '1',
-              DATABASE_URL: db.databaseUrl,
-              ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
-              TLS_CERT_FILE: cert,
-              TLS_KEY_FILE: key,
-            },
-          });
-          let spawnError: Error | undefined;
-          child.once('error', (error) => {
-            spawnError = error;
-          });
-          const closed = new Promise<void>((done) => child.once('close', () => done()));
-          try {
-            const deadline = Date.now() + 8000;
-            for (;;) {
-              if (spawnError) throw spawnError;
-              if (child.exitCode !== null || child.signalCode) throw new Error('Go hub ishga tushmadi');
-              const health = await go
-                .request('GET', '/api/v1/healthz', { signal: AbortSignal.timeout(1000) })
-                .catch(() => undefined);
-              if (health?.status === 200) break;
-              if (Date.now() > deadline) throw new Error('Go hub PG17 bilan HTTPS orqali javob bermadi');
-              await delay(50);
-            }
-            await use({ nest, go });
-          } finally {
-            child.kill();
-            const force = setTimeout(() => child.kill('SIGKILL'), 2000);
-            try {
-              await closed;
-            } finally {
-              clearTimeout(force);
-            }
-          }
+          const startGateway = () =>
+            startEndpoint(tls.cert, stops, (port) =>
+              spawn(resolve(binary), [], {
+                cwd: dir,
+                stdio: ['ignore', 'ignore', 'inherit'],
+                env: {
+                  HUB_ADDR: `127.0.0.1:${port}`,
+                  HUB_MESSAGE_PROTOTYPE: '1',
+                  DATABASE_URL: databaseUrl,
+                  ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
+                  TLS_CERT_FILE: cert,
+                  TLS_KEY_FILE: key,
+                },
+              }),
+            );
+          const go = await startGateway();
+          const startIngress = (backup: Gateway, executable: string) =>
+            startEndpoint(tls.cert, stops, (port) => {
+              const proxy = spawn(executable, ['-db', '-f', '/dev/stdin'], {
+                cwd: dir,
+                stdio: ['pipe', 'ignore', 'inherit'],
+                env: { PATH: process.env.PATH },
+              });
+              proxy.stdin.on('error', () => {}); // Ishga tushish xatosini startEndpoint qaytaradi.
+              proxy.stdin.end(`global
+  maxconn 64
+defaults
+  mode tcp
+  timeout connect 300ms
+  retries 1
+  timeout client 30s
+  timeout server 30s
+listen classroom
+  option httpchk GET /api/v1/healthz
+  http-check expect status 200
+  bind 127.0.0.1:${port}
+  default-server check inter 200ms fall 1 rise 1 check-ssl verify required ca-file cert.pem verifyhost localhost
+  server primary 127.0.0.1:${new URL(go.origin).port}
+  server backup 127.0.0.1:${new URL(backup.origin).port} backup
+`);
+              return proxy;
+            });
+          await use({ nest, go, startGateway, startIngress });
         } finally {
+          await Promise.all(stops.map((stop) => stop()));
           await rm(dir, { recursive: true, force: true });
         }
       } finally {

@@ -9,24 +9,36 @@ import (
 )
 
 func TestMessageWake(t *testing.T) {
-	first := &messageSession{wake: make(chan struct{}, 1)}
-	second := &messageSession{wake: make(chan struct{}, 1)}
-	channels := messageChannels{devices: map[string]*messageSession{"a": first, "b": second}}
+	first := make(chan struct{}, 1)
+	second := make(chan struct{}, 1)
+	channels := messageChannels{devices: make(map[string]map[chan struct{}]string)}
+	removeFirst := channels.subscribe("a", "first", first)
+	channels.subscribe("b", "second", second)
 	notify := make(chan *pq.Notification, 4)
 	notify <- &pq.Notification{Extra: "unknown"}
 	notify <- &pq.Notification{Extra: "a"}
 	notify <- &pq.Notification{Extra: "a"}
 	close(notify)
 	channels.listen(notify)
-	if len(first.wake) != 1 || len(second.wake) != 0 {
+	if len(first) != 1 || len(second) != 0 {
 		t.Fatal("takroriy ishora yoki begona qurilma uyg'ondi")
 	}
 	notify = make(chan *pq.Notification, 1)
 	notify <- nil
 	close(notify)
 	channels.listen(notify)
-	if len(first.wake) != 1 || len(second.wake) != 1 {
+	if len(first) != 1 || len(second) != 1 {
 		t.Fatal("qayta obunada barcha sessiyalar navbatni o'qishi kerak")
+	}
+	third := make(chan struct{}, 1)
+	channels.subscribe("a", "third", third)
+	removeFirst()
+	notify = make(chan *pq.Notification, 1)
+	notify <- &pq.Notification{Extra: "a"}
+	close(notify)
+	channels.listen(notify)
+	if len(third) != 1 {
+		t.Fatal("eski socketning yopilishi yangi obunani o‘chirdi")
 	}
 }
 

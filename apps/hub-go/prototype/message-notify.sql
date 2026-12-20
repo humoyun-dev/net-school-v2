@@ -11,3 +11,19 @@ CREATE OR REPLACE TRIGGER ns_message_target_changed
 AFTER INSERT OR UPDATE OF status ON command_targets
 FOR EACH ROW WHEN (NEW.status <> 'sent')
 EXECUTE FUNCTION ns_wake_message_target();
+
+-- Har nazorat ulanishi uchun qayta ishlatilmaydigan raqam. Qurilma boshiga PG ulanishi kerak emas.
+CREATE SEQUENCE IF NOT EXISTS ns_message_gateway_seq AS integer NO CYCLE;
+
+CREATE TABLE IF NOT EXISTS ns_message_sessions (
+  device_id uuid PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  organization_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  key_fingerprint text NOT NULL,
+  gateway_id integer NOT NULL,
+  session_id uuid NOT NULL DEFAULT gen_random_uuid()
+);
+
+CREATE OR REPLACE TRIGGER ns_message_session_changed
+AFTER UPDATE ON ns_message_sessions
+FOR EACH ROW EXECUTE FUNCTION ns_wake_message_target();

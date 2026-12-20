@@ -2,13 +2,16 @@ package receipts
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
+	"github.com/lib/pq"
 )
 
 func TestTakeMessage(t *testing.T) {
@@ -25,13 +28,16 @@ func TestTakeMessage(t *testing.T) {
 	const room = "00000000-0000-4000-8000-000000000004"
 	const lesson = "00000000-0000-4000-8000-000000000005"
 	const other = "00000000-0000-4000-8000-000000000006"
-	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Millisecond)
 	const teacher = "00000000-0000-4000-8000-000000000007"
 	exec("INSERT INTO organizations (id,name) VALUES ($1,'fixture')", device.OrganizationID)
 	exec("INSERT INTO sites (id,organization_id,name) VALUES ($1,$2,'site')", device.SiteID, device.OrganizationID)
 	exec("INSERT INTO rooms (id,organization_id,site_id,name) VALUES ($1,$2,$3,'room'),($4,$2,$3,'other')", room, device.OrganizationID, device.SiteID, other)
 	exec("INSERT INTO users (id,organization_id,username,display_name,password_hash) VALUES ($1,$2,'t','teacher','fixture')", teacher, device.OrganizationID)
 	exec("INSERT INTO devices (id,organization_id,site_id,room_id,key_fingerprint,hostname,public_key) VALUES ($1,$2,$3,$4,$5,'device','fixture')", device.ID, device.OrganizationID, device.SiteID, room, device.KeyFingerprint)
+	installSessionSQL(t, db)
+	gateway := testGateway(t, db)
+	session := testClaim(t, db, gateway, device)
 	exec("INSERT INTO lessons (id,organization_id,site_id,room_id,teacher_user_id,started_at,scheduled_end_at) VALUES ($1,$2,$3,$4,$5,$6,$7)", lesson, device.OrganizationID, device.SiteID, room, teacher, now, now.Add(time.Hour))
 	exec("INSERT INTO lesson_devices (lesson_id,device_id,organization_id,site_id) VALUES ($1,$2,$3,$4)", lesson, device.ID, device.OrganizationID, device.SiteID)
 	exec("SELECT setval(pg_get_serial_sequence('commands','seq'), 9007199254740993, false)")
@@ -60,15 +66,17 @@ func TestTakeMessage(t *testing.T) {
 	last, _ := add("message.show", `{"text":"next"}`, "pending", expiry)
 	take := func(principal deviceauth.Device, at time.Time) *Message {
 		t.Helper()
-		m, err := TakeMessage(ctx, db, principal, at)
-		if err != nil {
+		s := session
+		s.Device = principal
+		m, err := s.TakeMessage(ctx, db, at)
+		if err != nil && !errors.Is(err, ErrSessionLost) {
 			t.Fatal(err)
 		}
 		return m
 	}
 	// Outbox yozilmasa status ham, avval yozilgan event ham saqlanmasligi kerak.
 	exec("ALTER TABLE outbox ADD CONSTRAINT unavailable CHECK (false)")
-	if m, err := TakeMessage(ctx, db, device, now); err == nil || m != nil {
+	if m, err := session.TakeMessage(ctx, db, now); err == nil || m != nil {
 		t.Fatal("outbox xatosida yetkazildi")
 	}
 	exec("ALTER TABLE outbox DROP CONSTRAINT unavailable")
@@ -80,7 +88,7 @@ func TestTakeMessage(t *testing.T) {
 	results := make(chan result, 8)
 	for range cap(results) {
 		go func() {
-			m, err := TakeMessage(ctx, db, device, now)
+			m, err := session.TakeMessage(ctx, db, now)
 			results <- result{m, err}
 		}()
 	}
@@ -101,12 +109,55 @@ func TestTakeMessage(t *testing.T) {
 	}
 	want := map[string]any{
 		"commandId": first, "targetDeviceId": device.ID, "lessonId": lesson, "sequence": sequence,
-		"issuedAt": "2026-12-21T10:00:00.000Z", "expiresAt": "2026-12-21T10:01:00.000Z",
+		"issuedAt": now.Format("2006-01-02T15:04:05.000Z"), "expiresAt": expiry.Format("2006-01-02T15:04:05.000Z"),
 		"type": "message.show", "payload": map[string]any{"text": body},
 	}
 	if !reflect.DeepEqual(wire, want) {
 		t.Fatalf("v1 javobi mos kelmadi: %v", wire)
 	}
+
+	// TakeMessage commitidan keyingi bekor qilishni ham haqiqiy socket yozuvi oldida ko‘ramiz.
+	checkWrite := func(allowed bool) {
+		t.Helper()
+		called := false
+		ok, err := session.WriteCurrent(ctx, db, replay, func() error { called = true; return nil })
+		if err != nil || ok != allowed || called != allowed {
+			t.Fatalf("yakuniy yozuv: %t/%t, kutilgan %t: %v", ok, called, allowed, err)
+		}
+	}
+	checkWrite(true)
+	t.Run("yozuv tugaguncha nishon qulflanadi", func(t *testing.T) {
+		writeCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		ok, err := session.WriteCurrent(writeCtx, db, replay, func() error {
+			stop()
+			// WSS konteksti uzilsa ham kadr yozuvidan oldin bekor qilish commit bo‘la olmaydi.
+			_, err := db.ExecContext(ctx, "SELECT 1 FROM command_targets WHERE command_id=$1 FOR UPDATE NOWAIT", first)
+			var lockErr *pq.Error
+			if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+				t.Fatalf("kadr yozilayotgandagi nishon qulfi: %v", err)
+			}
+			return nil
+		})
+		if !ok || err != nil {
+			t.Fatalf("yozuv tugamadi: %v", err)
+		}
+	})
+	for _, status := range []string{"acknowledged", "cancelled"} {
+		exec("UPDATE command_targets SET status=$1 WHERE command_id=$2", status, first)
+		checkWrite(false)
+	}
+	exec("UPDATE command_targets SET status='sent' WHERE command_id=$1", first)
+	exec("UPDATE lessons SET status='ended', ended_at=$1, end_reason='teacher'", now)
+	checkWrite(false)
+	exec("UPDATE lessons SET status='active', ended_at=NULL, end_reason=NULL")
+	exec("UPDATE lesson_devices SET released_at=$1", now)
+	checkWrite(false)
+	exec("UPDATE lesson_devices SET released_at=NULL")
+	exec(`UPDATE commands SET payload='{"text":"changed"}' WHERE id=$1`, first)
+	checkWrite(false)
+	exec("UPDATE commands SET payload=jsonb_build_object('text',$1::text) WHERE id=$2", body, first)
+	checkWrite(true)
 
 	// Allaqachon sent bo'lsa ham doira va enrollment har safar bazadan tekshiriladi.
 	for _, tc := range []struct {
@@ -127,11 +178,15 @@ func TestTakeMessage(t *testing.T) {
 		if tc.column == "key_fingerprint" {
 			rotated := device
 			rotated.KeyFingerprint = "new-key"
+			session = testClaim(t, db, gateway, rotated)
 			if m := take(rotated, now); m == nil || m.CommandID != first {
 				t.Fatal("yangi kalit uchun qayta yetkazilmadi")
 			}
 		}
 		exec(update, tc.original)
+		if tc.column == "key_fingerprint" {
+			session = testClaim(t, db, gateway, device)
+		}
 	}
 	exec("UPDATE lessons SET status='ended', ended_at=$1, end_reason='teacher'", now)
 	if take(device, now) != nil {
@@ -187,4 +242,59 @@ func TestTakeMessage(t *testing.T) {
 		t.Fatalf("muddati tugagan xabar o'zgardi: %v", err)
 	}
 
+	exec("UPDATE command_targets SET status='acknowledged' WHERE command_id=$1", next)
+	blocked, _ := add("message.show", `{"text":"kutayotgan xabar"}`, "pending", expiry)
+	t.Run("qulf kutilayotganda shlyuz uzildi", func(t *testing.T) {
+		checkBlockedDelivery(t, ctx, db, session, blocked, now.Add(time.Second))
+	})
+}
+
+func checkBlockedDelivery(t *testing.T, ctx context.Context, db *sql.DB, s MessageSession, command string, at time.Time) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var pid, outbox int
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid(), (SELECT count(*) FROM outbox)
+		FROM command_targets WHERE command_id=$1 FOR UPDATE`, command).Scan(&pid, &outbox); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.TakeMessage(ctx, db, at)
+		done <- err
+	}()
+	// Avval TakeMessage egani tekshirib nishon qulfida kutganini PG orqali tasdiqlaymiz.
+	for {
+		var waiting bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+		)`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("nishon qulfini kutmadi: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	terminateTestGateway(t, db, s.GatewayID)
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrSessionLost) {
+		t.Fatalf("uzilgan shlyuzdagi yetkazish: %v", err)
+	}
+	var unchanged bool
+	if err := db.QueryRowContext(ctx, `SELECT status='pending' AND sent_at IS NULL
+		AND NOT EXISTS (SELECT FROM events WHERE data->>'commandId'=$1::text)
+		AND (SELECT count(*) FROM outbox)=$2 FROM command_targets WHERE command_id=$1::uuid`,
+		command, outbox).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("uzilgan shlyuz nishon yoki hodisani o‘zgartirdi: %v", err)
+	}
 }

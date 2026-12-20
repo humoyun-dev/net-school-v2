@@ -31,9 +31,9 @@ Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashi
 
 - `GET /api/v1/device/messages/ws` mahalliy mijozdan imzolangan WSS ulanishini qabul qiladi. Brauzer Origin sarlavhasi rad etiladi. Har matnli JSON kadrda bitta v1 `DeviceCommand` keladi. Qurilmaning joriy kaliti, tashkiloti, sayti, xonasi va faol darsdagi a’zoligi har yetkazishda tekshiriladi. Bitta ulanish besh daqiqagacha ochiq turadi.
 - `POST /api/v1/device/commands/{commandId}/receipt` imzolangan JSON orqali `acknowledged`, `succeeded` yoki sababli `failed` holatini qabul qiladi. Muvaffaqiyatli javob `204`. Mijoz imzoni to‘ldiruvchi belgilarsiz base64url ko‘rinishida yuboradi. Qayta urinishda o‘sha buyruq ID si va yangi imzo vaqtini ishlatadi. Bir xil yakuniy tasdiq qo‘shimcha hodisa yaratmaydi. [Imzo shartnomasi](../../docs/adr/0005-devices-enrollment.md)
-- PostgreSQL tranzaksiyasi tugagach, `NOTIFY` faqat qurilma ID sini uzatadi. Go hubi avval obunani ochadi, keyin saqlangan navbatni tekshiradi. Ishora yo‘qolsa, har besh soniyada qayta o‘qiydi. Tasdiqsiz uzilgan mijoz qayta ulanganda o‘sha ID ni oladi. Qurilmada bir amalni takror bajarmaslik uchun mijoz o‘z natijasini saqlashi kerak.
+- PostgreSQL tranzaksiyasi tugagach, `NOTIFY` faqat qurilma ID sini uzatadi. Go hubi avval obunani ochadi, keyin saqlangan navbatni tekshiradi. Ishora yo‘qolsa, shlyuz har besh soniyada faol obunalarni 1 024 tadan guruhlab tekshiradi. Kutayotgan matn yoki eskirgan sessiya aniqlanganda tegishli obuna uyg‘onadi. Tasdiqsiz uzilgan mijoz qayta ulanganda o‘sha ID ni oladi. Qurilmada bir amalni takror bajarmaslik uchun mijoz o‘z natijasini saqlashi kerak.
 
-Repo ildizidan Go, .NET 10 SDK, pnpm va alohida PostgreSQL bilan sinang. `TEST_DATABASE_URL` yangi sinov bazasi yaratish huquqiga ega bo‘lishi kerak. Test yangi bazaga sxemani va [laboratoriya triggerini](prototype/message-notify.sql) o‘zi qo‘llaydi, so‘ng bazani olib tashlaydi.
+Repo ildizidan Go, .NET 10 SDK, pnpm va alohida PostgreSQL bilan sinang. `TEST_DATABASE_URL` yangi sinov bazasi yaratish huquqiga ega bo‘lishi kerak. Test yangi bazaga sxemani va [laboratoriya SQL faylini](prototype/message-notify.sql) qo‘llaydi, so‘ng bazani olib tashlaydi.
 
 ```sh
 export MIGRATION_GO_HUB="$(mktemp -d)/netschool-hub"
@@ -42,4 +42,18 @@ pnpm exec vitest run --project migration
 pnpm exec vitest run --project load apps/api/load/go-message.load.ts
 ```
 
-Qo‘lda sinashda oldindan migratsiya qilingan alohida laboratoriya bazasiga repo ildizidan `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/hub-go/prototype/message-notify.sql` buyrug‘ini bajaring. B01 bitta Go jarayonida ishlaydi. Hubni qayta ishga tushirib, `HUB_MESSAGE_PROTOTYPE` ni olib tashlash tajriba marshrutlarini yopadi. Ko‘p shlyuz o‘rtasida qurilma ulanishini boshqarish va mavjud qurilmalarni bosqichma-bosqich ko‘chirish keyingi bosqichda sinaladi.
+Qo‘lda sinashda oldindan migratsiya qilingan alohida laboratoriya bazasiga repo ildizidan `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/hub-go/prototype/message-notify.sql` buyrug‘ini bajaring. Hubni `HUB_MESSAGE_PROTOTYPE` siz qayta ishga tushirish tajriba marshrutlarini yopadi.
+
+### Ikki shlyuzni lokal tekshirish
+
+Ikki Go jarayoni bitta bazani ishlatadi. Har shlyuz bitta PostgreSQL nazorat ulanishida o‘z qulfini ushlaydi. Qurilma ulanganida bazaga shlyuz va sessiya ID si yoziladi. Shu kalit bilan boshqa shlyuzga parallel ulanish `409` oladi. Jarayon halok bo‘lganda PostgreSQL qulfni bo‘shatadi va boshqa shlyuz tasdiqsiz matnni avvalgi buyruq ID si bilan qayta yuboradi. [Egalik va yozish qoidalari](prototype/README.md)
+
+Yuqoridagi muhit o‘zgaruvchilari bilan repo ildizidan bajaring. HAProxy o‘rnatilgan bo‘lsa, ikkinchi buyruq ayni TLS manzilida asosiy shlyuzdan zaxirasiga o‘tishni tekshiradi.
+
+```sh
+pnpm exec vitest run --project migration apps/api/test/migration/go-two-gateways.e2e.ts
+MIGRATION_HAPROXY="$(command -v haproxy)" pnpm exec vitest run --project migration apps/api/test/migration/go-ingress.e2e.ts
+B01_TWO_GATEWAYS_SIZE=3000 pnpm exec vitest run --project load apps/api/load/go-two-gateways.load.ts
+```
+
+Yuk sinovi lokal PostgreSQL talab qiladi. Avval 60 yoki 300 ta mijoz bilan ham ishlatish mumkin. 3 000 ta mijoz uchun test jarayoni va Go shlyuzi har biri 3 000 dan ortiq ochiq fayl deskriptoriga muhtoj. Zarur bo‘lsa shu terminalda `ulimit -n 8192` qo‘ying. Sinov ikkala shlyuzga jami 30 ta sinf oluvchisi va 2 970 ta boshqa xona qurilmasini ulaydi. Sinf avval 20 ta xabar oladi. Bitta shlyuz to‘xtatilgach, uzilgan yarmi ikkinchisiga qaytadi. Tiklanish vaqtida bitta va tiklanishdan keyin yana 20 ta xabar tekshiriladi. JSON natijasida bazaga yozilgan ACK vaqti, HTTP javobi, p95, p99 va eng kech tasdiq bor.

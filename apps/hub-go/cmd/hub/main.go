@@ -134,7 +134,14 @@ func run(ctx context.Context) error {
 		if err := listener.Listen("ns_message_target"); err != nil {
 			return errors.New("xabar kanali uchun PostgreSQL LISTEN ochilmadi")
 		}
-		channels = &messageChannels{devices: make(map[string]*messageSession)}
+		channels = &messageChannels{devices: make(map[string]map[chan struct{}]string)}
+		closeControl, err := channels.startControl(ctx, db)
+		if err != nil {
+			return fmt.Errorf("xabar shlyuzi uchun nazorat ulanishi ochilmadi: %w", err)
+		}
+		defer closeControl()
+		stopPolling := channels.startReconciler(ctx, db)
+		defer stopPolling()
 		go channels.listen(listener.Notify)
 	}
 	server := &http.Server{

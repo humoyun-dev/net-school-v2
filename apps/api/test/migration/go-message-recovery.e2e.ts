@@ -32,35 +32,42 @@ migration.skipIf(!binary)(
         })
         .from(commands);
 
-    const lockMembers = async (tx: Db) => {
-      await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
-      await tx.execute(sql`LOCK TABLE lesson_devices IN EXCLUSIVE MODE`);
-    };
-    // Nest a’zolarni oddiy SELECT bilan o‘qiydi. Go esa FOR SHARE ishlatadi va shu qulfni kutadi.
-    const observeScan = async <T>(whileLocked: () => Promise<T>, timeout: number) => {
+    // Dastlabki TakeMessage a’zoni FOR SHARE bilan o‘qiydi. Davriy SELECT sessiyalar jadvalida AccessShareLock oladi.
+    const observeScan = async <T>(kind: 'initial' | 'periodic', whileLocked: () => Promise<T>) => {
+      const initial = kind === 'initial';
+      const relation = initial ? 'lesson_devices' : 'ns_message_sessions';
+      const mode = initial ? 'RowShareLock' : 'AccessShareLock';
+      const lockTable = async (tx: Db) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+        await tx.execute(
+          initial
+            ? sql`LOCK TABLE lesson_devices IN EXCLUSIVE MODE`
+            : sql`LOCK TABLE ns_message_sessions IN ACCESS EXCLUSIVE MODE`,
+        );
+      };
       const result = await db.transaction(async (gate) => {
-        await lockMembers(gate);
+        await lockTable(gate);
         const result = await whileLocked();
         await expect
           .poll(
             () =>
               gate.$count(
                 sql`pg_locks`,
-                sql`locktype='relation' AND relation='lesson_devices'::regclass
-              AND mode='RowShareLock' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+                sql`locktype='relation' AND relation=${relation}::regclass
+              AND mode=${mode} AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
               ),
-            { timeout, interval: 25 },
+            { timeout: initial ? 2000 : 8000, interval: 25 },
           )
           .toBe(1);
         return result;
       });
       // Navbatdagi Go so‘rovi tugagach, jadval qulfini yana olish mumkin.
-      await db.transaction(lockMembers);
+      await db.transaction(lockTable);
       return result;
     };
 
     try {
-      const live = await observeScan(() => clients.connect(device), 2000);
+      const live = await observeScan('initial', () => clients.connect(device));
       expect(live.frames).toHaveLength(0);
 
       // Faqat fixture bazasida: haqiqiy Nest issue commit bosqichigacha yetadi va keyin rollback bo‘ladi.
@@ -84,7 +91,7 @@ migration.skipIf(!binary)(
           )
           .toBe(1);
         // Nest commitni kutayotganda Go navbatni yana o‘qib bo‘lsin. Sinov qo‘shimcha NOTIFY yubormaydi.
-        expect(await observeScan(async () => effects(), 8000)).toEqual(baseline);
+        expect(await observeScan('periodic', async () => effects())).toEqual(baseline);
         expect(live.frames).toHaveLength(0);
         return { request };
       });

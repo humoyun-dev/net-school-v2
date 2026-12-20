@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -89,13 +90,25 @@ func receiptHandler(db *sql.DB) http.HandlerFunc {
 
 type messageChannels struct {
 	mu      sync.Mutex
-	devices map[string]*messageSession
+	devices map[string]map[chan struct{}]string
+	gateway atomic.Pointer[messageEpoch]
 }
 
-type messageSession struct {
-	wake        chan struct{}
-	fingerprint string
-	stop        context.CancelFunc
+func (c *messageChannels) subscribe(id, sessionID string, ch chan struct{}) func() {
+	c.mu.Lock()
+	if c.devices[id] == nil {
+		c.devices[id] = make(map[chan struct{}]string)
+	}
+	c.devices[id][ch] = sessionID
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.devices[id], ch)
+		if len(c.devices[id]) == 0 {
+			delete(c.devices, id)
+		}
+	}
 }
 
 func (c *messageChannels) listen(notifications <-chan *pq.Notification) {
@@ -103,11 +116,15 @@ func (c *messageChannels) listen(notifications <-chan *pq.Notification) {
 		c.mu.Lock()
 		if n == nil {
 			// LISTEN qayta ulandi. Orada yo‘qolgan ishoralar uchun saqlangan navbat qayta o‘qiladi.
-			for _, session := range c.devices {
-				wake(session.wake)
+			for _, subscribers := range c.devices {
+				for ch := range subscribers {
+					wake(ch)
+				}
 			}
-		} else if session := c.devices[n.Extra]; session != nil {
-			wake(session.wake)
+		} else {
+			for ch := range c.devices[n.Extra] {
+				wake(ch)
+			}
 		}
 		c.mu.Unlock()
 	}
@@ -140,58 +157,101 @@ func (c *messageChannels) stream(db *sql.DB) http.HandlerFunc {
 		// Imzolangan sessiya cheklangan. Yangi ulanish joriy enrollment bilan qayta tekshiriladi.
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		session := &messageSession{make(chan struct{}, 1), device.KeyFingerprint, cancel}
-		c.mu.Lock()
-		if previous := c.devices[device.ID]; previous != nil {
-			if previous.fingerprint != device.KeyFingerprint {
-				previous.stop()
-			} else {
-				c.mu.Unlock()
-				respondError(w, r, 409, "conflict", "Device already connected")
-				return
-			}
+		epoch := c.gateway.Load()
+		if epoch == nil || epoch.ctx.Err() != nil {
+			respondError(w, r, 503, "unavailable", "Gateway unavailable")
+			return
 		}
-		c.devices[device.ID] = session
-		c.mu.Unlock()
-		defer func() {
-			c.mu.Lock()
-			if c.devices[device.ID] == session {
-				delete(c.devices, device.ID)
+		unbind := context.AfterFunc(epoch.ctx, cancel)
+		defer unbind()
+		// So‘rovchi uzilib qolsa ham claim natijasini bilib, o‘z sessiyamizni bo‘shatamiz.
+		claimCtx, endClaim := context.WithTimeout(epoch.ctx, 3*time.Second)
+		session, err := receipts.ClaimMessageSession(claimCtx, db, epoch.ID, device)
+		endClaim()
+		if err != nil {
+			switch {
+			case errors.Is(err, receipts.ErrSessionBusy):
+				respondError(w, r, 409, "conflict", "Device already connected")
+			case errors.Is(err, deviceauth.ErrUnauthenticated):
+				respondError(w, r, 401, "unauthenticated", "Authentication required")
+			default:
+				// COMMIT javobi yo‘qolsa ham ushbu avlodda egasiz band qator qolmasin.
+				epoch.cancel()
+				respondError(w, r, 503, "unavailable", "Gateway unavailable")
 			}
-			c.mu.Unlock()
+			return
+		}
+		defer func() {
+			releaseCtx, end := context.WithTimeout(context.Background(), 3*time.Second)
+			defer end()
+			if session.Release(releaseCtx, db) != nil {
+				epoch.cancel()
+			}
 		}()
+		ch := make(chan struct{}, 1)
+		unsubscribe := c.subscribe(device.ID, session.ID, ch)
+		defer unsubscribe()
 
 		upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
-		conn, err := upgrader.Upgrade(w, r, http.Header{correlationHeader: {w.Header().Get(correlationHeader)}})
+		var conn *websocket.Conn
+		attempted := false
+		handshake, end := context.WithTimeout(ctx, 5*time.Second)
+		err = session.WhileOwner(handshake, db, func() error {
+			attempted = true
+			var upgradeErr error
+			conn, upgradeErr = upgrader.Upgrade(w, r, http.Header{correlationHeader: {w.Header().Get(correlationHeader)}})
+			return upgradeErr
+		})
+		end()
 		if err != nil {
+			if errors.Is(err, receipts.ErrSessionLost) {
+				respondError(w, r, 409, "conflict", "Session replaced")
+			} else if !attempted {
+				respondError(w, r, 503, "unavailable", "Gateway unavailable")
+			}
 			return
 		}
 		defer conn.Close()
+		closeOnCancel := context.AfterFunc(ctx, func() { conn.Close() })
+		defer closeOnCancel()
 		conn.SetReadLimit(128)
 		go func() {
 			// Kanal bir tomonlama. Tasdiqlar alohida imzolangan HTTPS so‘rovida keladi.
 			_, _, _ = conn.NextReader()
 			cancel()
 		}()
-		reconcile := time.NewTicker(5 * time.Second)
-		defer reconcile.Stop()
 		lastID := ""
 		for ctx.Err() == nil {
 			queryCtx, stop := context.WithTimeout(ctx, 3*time.Second)
-			msg, err := receipts.TakeMessage(queryCtx, db, device, time.Now())
+			msg, err := session.TakeMessage(queryCtx, db, time.Now())
 			stop()
 			if err != nil {
 				return
 			}
 			if ctx.Err() == nil && msg != nil && msg.CommandID != lastID && time.Now().Before(msg.ExpiresAt) {
-				if conn.SetWriteDeadline(time.Now().Add(3*time.Second)) != nil || conn.WriteJSON(msg) != nil {
+				writeCtx, endWrite := context.WithTimeout(ctx, 3*time.Second)
+				written, err := session.WriteCurrent(writeCtx, db, msg, func() error {
+					deadline, _ := writeCtx.Deadline()
+					if msg.ExpiresAt.Before(deadline) {
+						deadline = msg.ExpiresAt
+					}
+					if err := conn.SetWriteDeadline(deadline); err != nil {
+						return err
+					}
+					return conn.WriteJSON(msg)
+				})
+				endWrite()
+				if err != nil {
 					return
 				}
-				lastID = msg.CommandID
+				if written {
+					lastID = msg.CommandID
+				} else {
+					continue
+				}
 			}
 			select {
-			case <-session.wake:
-			case <-reconcile.C:
+			case <-ch:
 			case <-ctx.Done():
 			}
 		}
