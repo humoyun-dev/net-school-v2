@@ -295,6 +295,21 @@ func TestLockStateRequestIsSignedAndDecoded(t *testing.T) {
 	verifySignature(t, key, got.method, got.uri, got.headers, got.body)
 }
 
+func TestReportStatusRequiresCommittedResponse(t *testing.T) {
+	pki := loopbackPKI(t)
+	signer, _ := helperSigner(t, time.Now)
+	for _, code := range []int{http.StatusOK, http.StatusAccepted} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			srv := startHub(t, pki, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+			}))
+			if err := newTestClient(t, srv, pki.caPEM, signer).ReportStatus(context.Background(), Status{}); err == nil {
+				t.Fatalf("HTTP %d hisobot tasdig‘i deb qabul qilindi", code)
+			}
+		})
+	}
+}
+
 func TestReportStatusSendsExactJSONFieldNames(t *testing.T) {
 	pki := loopbackPKI(t)
 	signer, key := helperSigner(t, time.Now)
@@ -522,6 +537,10 @@ func TestRequestsAreSerialized(t *testing.T) {
 		arrival = append(arrival, ts)
 		mu.Unlock()
 		time.Sleep(5 * time.Millisecond)
+		if r.URL.Path == statusPath {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		io.WriteString(w, okLockState)
 	}))
 	c := newTestClient(t, srv, pki.caPEM, signer)

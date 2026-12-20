@@ -209,8 +209,14 @@ func (c *Client) ReportStatus(ctx context.Context, status Status) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.do(ctx, http.MethodPut, statusPath, body)
-	return err
+	res, err := c.do(ctx, http.MethodPut, statusPath, body)
+	if err != nil {
+		return err
+	}
+	if res.status != http.StatusNoContent {
+		return fmt.Errorf("hub holat hisobotiga HTTP %d qaytardi, 204 kutilgan", res.status)
+	}
+	return nil
 }
 
 type response struct {
