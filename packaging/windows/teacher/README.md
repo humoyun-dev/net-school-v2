@@ -26,7 +26,7 @@ python3 "$recipe/check-bundle.py" "$lab/msi" "$lab/bootstrap"
 ## Imzolangan reliz tartibi
 
 1. Yuqoridagi retsept bilan MSI va manifestni tayyorlang, `verify.py` orqali asl publish bilan solishtiring. Ushbu asl juftlikni saqlang. Tashqi reliz jarayoni MSI nusxasini tashkilotning tasdiqlangan Authenticode sertifikati bilan imzolaydi. Kalit bu repo yoki CI ga berilmaydi.
-2. Imzolashdan qaytgan faylni yangi katalogga tayyorlang. Quyidagi `$signed_msi` uning mutlaq yo‘li. Skript avval faylni alohida joyga nusxalaydi, so‘ng MSI jadvallari, paket kodi, chiqarilgan fayllar va asl manifestni solishtiradi. Yangi manifestga yakuniy, imzolangan MSI ning xeshi yoziladi.
+2. Imzolashdan qaytgan faylni yangi katalogga tayyorlang. Quyidagi `$signed_msi` uning mutlaq yo‘li. Skript ikkala rol uchun MSI ichidagi kataloglar, ularning CLSID qiymatlari va imzoga tegishli bo‘lmagan barcha oqimlarni asl paket bilan solishtiradi. Chiqarilgan fayllar ham asl publish bilan mos kelishi kerak. Yangi manifestga imzolangan MSI ning xeshi yoziladi.
 3. `$publisher_sha256` — reliz egasi mustaqil tasdiqlagan **noshirning barg sertifikati** DER baytlarining 64 belgili SHA-256 izi. Iz build vaqtida Setup ichiga kiritiladi. Sertifikat yangilansa yangi iz bilan qayta yig‘ish talab etiladi.
 
 ```sh
@@ -44,11 +44,12 @@ python3 "$recipe/check-bundle.py" "$lab/signed-msi" "$lab/release-bootstrap"
 
 ## Windows’da oflayn tekshiruv
 
+Windows x64 sinov kompyuterini tarmoqdan uzing. Reliz egasidan paketlarga bog‘liq bo‘lmagan kanal orqali uchta SHA-256 qiymatini oling. Bular yakuniy Setup.exe, MSI va noshirning DER shaklidagi barg sertifikatiga tegishli. Repozitoriy ildizidan tekshiruvni ishga tushiring. Skript ikkala faylning xeshi va Authenticode imzosini tekshiradi. So‘ng Setup chiqaradigan ichki MSI xeshi va ikkala noshir izini solishtiradi. Muvaffaqiyat xabaridagi uchta xeshni qabul bayonnomasiga kiriting. [PowerShell imzo tekshiruvi](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1)
+
 ```powershell
-$p = Start-Process .\NetSchool-Teacher-Setup.exe -ArgumentList '--verify-only' -Wait -PassThru `
-  -RedirectStandardOutput .\setup.out.txt -RedirectStandardError .\setup.err.txt
-Get-Content .\setup.out.txt, .\setup.err.txt
-$p.ExitCode
+.\packaging\windows\teacher\check-signed.ps1 -Role Teacher `
+  -Setup "$release\NetSchool-Teacher-Setup.exe" -Msi "$release\NetSchool-Teacher.msi" `
+  -SetupSha256 $setupSha256 -MsiSha256 $msiSha256 -PublisherSha256 $publisherSha256
 ```
 
 Setup Windows x64 va eng kamida 10.0.17763 ni tekshiradi. MSI mahalliy profil ichidagi yangi tasodifiy katalogga chiqariladi. Katalog yaratilayotgandayoq himoyalangan DACL fayllarga joriy SID va SYSTEM uchun huquq beradi. Qayta yo‘naltirilgan katalog yo‘li rad etiladi. Tekshiruv va Windows Installer chaqiruvi tugaguncha MSI o‘qish uchun ochiq qoladi; yozish, nom almashtirish va o‘chirishga ulashish huquqi berilmaydi. Yakunda vaqtinchalik MSI va bo‘sh katalog o‘chiriladi.

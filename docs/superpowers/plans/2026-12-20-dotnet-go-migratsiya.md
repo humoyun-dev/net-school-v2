@@ -209,6 +209,21 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 
 `0.1.3` talaba paketi bilan `0.1.2` orasida faqat `NetSchool.Media.exe` o‘zgardi. 505 fayl yangi publish bilan tekshirildi. Win-x64 Setup ichidagi 117 580 288 baytli MSI xeshi `1dd8eb8d79290b2d782e5795240a12e9b05af13c8dad875814008cc6ef9688e0`. O‘qituvchi `0.1.4` nashr yo‘li va yangi talaba transporti birga ikki marta sinaldi. Birinchi kadrgacha p95 825 va 827 ms bo‘ldi. Tarmoqsiz Wine’da `0.1.3` Setup ikkala imzosiz faylni ham rad etdi (kod 3).
 
+## B04. Imzolangan paketlarning mahalliy sinovi
+
+2026-12-21 kuni har bir rol uchun vaqtinchalik sinov noshiri bilan MSI imzolandi. `stage-msi.py` asl MSI ichki oqimlari va chiqarilgan fayllarni tekshirdi. Shundan keyin imzolangan MSI va yangilangan manifest bilan self-contained win-x64 Setup qayta yig‘ildi. Har bir Setup o‘z MSI si bilan bir xil sertifikat yordamida imzolandi.
+
+| Paket | Asl publish bilan mos fayllar | Imzolangan ichki MSI hajmi | Tekshirilgan imzolar |
+| --- | ---: | ---: | --- |
+| Teacher 0.1.6 | 414 / 414 | 87 482 368 bayt | Setup va MSI |
+| Student 0.1.3 | 505 / 505 | 116 789 248 bayt | Setup va MSI |
+
+`osslsigncode 2.16` to‘rtta imzoni tegishli sinov CA si va kutilgan barg sertifikati izi bilan tekshirdi. `check-bundle.py` ikkala yakuniy Setup ichidan tegishli imzolangan MSI baytlari va yangi manifestni topdi.
+
+`check-signed.ps1` uchun Linux ARM64 va PowerShell 7.6.11 da imzo javoblari sinov ma’lumotlari bilan berildi. Fayl xeshlarini, bola jarayonning chiqish kodini va hisobotini solishtirishga oid 38 ta tekshiruv o‘tdi. Windows PowerShell 5.1 va tashkilot imzosi bilan ishga tushirish reliz qabulida bajariladi.
+
+Tarmoqsiz Wine 10 x64 profiliga sinov CA sertifikati va uning amaldagi bekor qilish ro‘yxati kiritildi. Teacher `--verify-only` kutilgan ichki MSI xeshini chiqardi. `WinVerifyTrust` ikkala fayl uchun ham 0 qaytardi. Keyingi tekshiruv tasdiqlangan noshirning sertifikat izini ololmadi. Setup 3 kodi bilan yakunlandi. Sinov kalitlari va ular bilan imzolangan paket nusxalari olib tashlandi. Tashkilot imzosi hamda fizik Windows x64 da oflayn tekshiruv, o‘rnatish, yangilash va qaytish qabuli ochiq. [Windows’da relizni tekshirish](../../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv)
+
 ## B05. Unix talaba ilovasi
 
 .NET oynasi Go helper’ning versiyasi va tizim xizmatining joriy holatini alohida ko‘rsatadi. Imtiyozsiz foydalanuvchi Linux’da `systemctl show`, macOS’da `launchctl print` orqali faqat NetSchool xizmatini so‘raydi. Helper versiyasi, fayl yo‘qligi, o‘qish xatosi, noma’lum format va javob kechikishi oynada tekshirildi. Xizmat javoblarini talqin qilish uchun systemd bo‘yicha 21, launchd bo‘yicha 23 va jarayon chegaralari bo‘yicha 4 tekshiruv o‘tdi. [Oyna va tekshiruvlar](../../../native/dotnet/NetSchool.Student.Unix/README.md)

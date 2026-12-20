@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from build import ROLES, SERVICE_COMMANDS, STUDENT, TEACHER, add_role, check_publish, digest
+from msi_storage import contents
 from student_tables import verify_student
 
 
@@ -35,9 +36,8 @@ def verify(payload, release, msi=None, role=TEACHER):
     student = role == STUDENT
     if student:
         check_publish(payload, role)
-        if msi != original:
-            from msi_storage import contents
-            require(contents(msi) == contents(original), "Imzolashda MSI bazasi yoki ichki oqimi o‘zgargan.")
+    if msi != original:
+        require(contents(msi) == contents(original), "Imzolashda MSI bazasi yoki ichki oqimi o‘zgargan.")
     summary = subprocess.check_output(["msiinfo", "suminfo", msi], text=True).splitlines()
     require("Template: x64;1033" in summary and ("Source: 2 (2)" if student else "Source: 10 (a)") in summary and
             "Revision number (UUID): " + manifest["packageCode"] in summary, "x64/MSI doirasi yoki paket kodi xato.")
