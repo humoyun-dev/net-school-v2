@@ -7,6 +7,17 @@ import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 // Media serverdan 101 shu vaqtda kelmasa uziladi.
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
+// Brauzer tokenni query, Go SDK esa Authorization sarlavhasi orqali yuboradi.
+// Imzoni va xona ruxsatini LiveKit tekshiradi. Ikki manba turli token bersa, so‘rov rad qilinadi.
+function hasMediaToken(req: IncomingMessage, url: URL): boolean {
+  const query = url.searchParams.getAll('access_token');
+  const headers = req.headersDistinct.authorization;
+  if (!headers) return query.length === 1 && Boolean(query[0]);
+  if (headers.length !== 1) return false;
+  const bearer = /^Bearer ([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)$/i.exec(headers[0] ?? '');
+  return Boolean(bearer && (query.length === 0 || (query.length === 1 && query[0] === bearer[1])));
+}
+
 // LiveKit signalizatsiyasi (WebSocket /rtc) hub'ning TLS'i orqali: bitta origin va sertifikat. Faqat tokenli
 // WebSocket upgrade uzatiladi — media serverning boshqa HTTP yo'llariga (Twirp API) tunnel emas. Tokenni LiveKit
 // tekshiradi. Media (DTLS-SRTP) bu yo'ldan o'tmaydi.
@@ -36,7 +47,7 @@ export class SignalProxy implements OnModuleInit, OnModuleDestroy {
     if (
       req.method !== 'GET' ||
       req.headers.upgrade?.toLowerCase() !== 'websocket' ||
-      !url.searchParams.get('access_token') ||
+      !hasMediaToken(req, url) ||
       url.pathname.includes('..')
     ) {
       refuse(socket, 400, 'Bad Request');

@@ -49,7 +49,21 @@ beforeAll(async () => {
     });
   });
   const wss = new WebSocketServer({ server: livekit });
-  wss.on('connection', (ws, req) => ws.on('message', (m) => ws.send(`${req.url} ${m}`)));
+  wss.on('connection', (ws, req) =>
+    ws.on('message', (m) => {
+      if (String(m) === 'headers') {
+        ws.send(
+          JSON.stringify({
+            bearer: req.headers.authorization === 'Bearer one.two.three',
+            cookie: !!req.headers.cookie,
+            path: req.url,
+          }),
+        );
+      } else {
+        ws.send(`${req.url} ${m}`);
+      }
+    }),
+  );
   await new Promise<void>((resolve) => livekit.listen(0, '127.0.0.1', resolve));
   const { port } = livekit.address() as { port: number };
   app = await startTestApp({
@@ -230,6 +244,43 @@ describe('teacher show', () => {
     });
     ws.close();
     expect(reply).toBe('/rtc?access_token=abc salom');
+  });
+
+  test('forwards the native SDK bearer header on /rtc without a session cookie or URL token', async () => {
+    const ws = new WebSocket(signal('/rtc?protocol=15'), {
+      ca: app.ca,
+      headers: { authorization: 'Bearer one.two.three', cookie: teacher },
+    });
+    try {
+      const reply = await new Promise<string>((resolve, reject) => {
+        ws.once('open', () => ws.send('headers'));
+        ws.once('message', (data) => resolve(String(data)));
+        ws.once('error', reject);
+      });
+      expect(JSON.parse(reply)).toEqual({ bearer: true, cookie: false, path: '/rtc?protocol=15' });
+    } finally {
+      ws.close();
+    }
+  });
+
+  test.each([
+    ['/rtc', 'Basic abc'],
+    ['/rtc', 'Bearer '],
+    ['/rtc?access_token=other', 'Bearer one.two.three'],
+  ])('rejects incomplete or conflicting credentials at %s', async (path, authorization) => {
+    const ws = new WebSocket(signal(path), { ca: app.ca, headers: { authorization } });
+    const status = await new Promise<number>((resolve, reject) => {
+      ws.once('unexpected-response', (_req, res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      ws.once('open', () => {
+        ws.close();
+        reject(new Error('Kutilmagan media ulanishi'));
+      });
+      ws.once('error', reject);
+    });
+    expect(status).toBe(400);
   });
 
   // Proxy faqat signalizatsiya WebSocket'i: media serverning boshqa HTTP yo'llariga (Twirp) tunnel emas.
