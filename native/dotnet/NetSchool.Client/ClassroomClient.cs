@@ -95,6 +95,8 @@ public sealed partial class ClassroomClient
     RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(SessionProfile))]
 [JsonSerializable(typeof(ActiveLessonResponse))]
+[JsonSerializable(typeof(StartLessonRequest))]
+[JsonSerializable(typeof(EndLessonRequest))]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(MessageRequest))]
 [JsonSerializable(typeof(ClassroomCommand))]

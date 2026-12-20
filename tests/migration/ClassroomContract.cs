@@ -41,6 +41,23 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             var lesson = await client.GetActiveLessonAsync(roomId);
             body = new JsonObject { ["lesson"] = JsonSerializer.SerializeToNode(lesson, ProbeJson.Default.Lesson) };
         }
+        else if (item.TryGetProperty("lifecycle", out var lifecycle))
+        {
+            var key = lifecycle.GetProperty("requestId").GetGuid();
+            var actionName = lifecycle.GetProperty("action").GetString();
+            Lesson lesson;
+            if (actionName == "start" && path.Split('/') is ["", "api", "v1", "rooms", var targetRoom, "lessons"])
+            {
+                var title = lifecycle.TryGetProperty("title", out var value) ? value.GetString() : null;
+                int? minutes = lifecycle.TryGetProperty("durationMinutes", out var duration) ? duration.GetInt32() : null;
+                lesson = await client.StartLessonAsync(Guid.Parse(targetRoom), title, minutes, key);
+                http = 201;
+            }
+            else if (actionName == "end" && path.Split('/') is ["", "api", "v1", "lessons", var targetLesson, "end"])
+                lesson = await client.EndLessonAsync(Guid.Parse(targetLesson), key);
+            else throw new InvalidDataException("Dars amali so‘rov manziliga mos kelmadi.");
+            body = JsonSerializer.SerializeToNode(lesson, ProbeJson.Default.Lesson);
+        }
         else if (path.Split('/') is ["", "api", "v1", "lessons", var lessonId, "commands"] && item.TryGetProperty("message", out var message))
         {
             var result = await client.SendMessageAsync(Guid.Parse(lessonId), message.GetProperty("text").GetString()!,
@@ -101,6 +118,7 @@ if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] !
     await RejectSaved<InvalidDataException>(active.ToJsonString(), client => client.GetActiveLessonAsync(activeRoom));
 }
 await CheckDirectoryAsync();
+await CheckLessonWritesAsync();
 if (root.GetProperty("requests").EnumerateArray().Any(r => r.TryGetProperty("show", out _)))
 {
     foreach (var (url, role) in new[] {
@@ -150,20 +168,87 @@ static async Task CheckDirectoryAsync()
 
 static HttpClient FixtureHub(string body) => new(new SavedResponse(body)) { BaseAddress = new Uri("https://hub.test") };
 
-static async Task RejectSaved<TError>(string body, Func<ClassroomClient, Task> read) where TError : Exception
+static async Task CheckLessonWritesAsync()
 {
-    using var hub = FixtureHub(body);
+    var room = Guid.NewGuid();
+    var key = Guid.NewGuid();
+    var now = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+    var active = new Lesson(Guid.NewGuid(), Guid.NewGuid(), room, Guid.NewGuid(), "Dars", "active",
+        now, now.AddMinutes(5), null, null, [Guid.NewGuid()]);
+    var ended = active with { Status = "ended", EndedAt = now.AddMinutes(2), EndReason = "teacher" };
+    var startPath = $"/api/v1/rooms/{room:D}/lessons";
+    var endPath = $"/api/v1/lessons/{active.Id:D}/end";
+    Task<Lesson> Start(ClassroomClient c) => c.StartLessonAsync(room, " \uFEFFDars\t", 5, key);
+    Task<Lesson> End(ClassroomClient c) => c.EndLessonAsync(active.Id, key);
+    static string Json(Lesson lesson) => JsonSerializer.Serialize(lesson, ProbeJson.Default.Lesson);
+
+    async Task CheckPost(string path, string payload, HttpStatusCode status, Lesson expected, Func<ClassroomClient, Task<Lesson>> write)
+    {
+        var handler = new SavedResponse(Json(expected), status, async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post || request.RequestUri != new Uri("https://hub.test" + path) ||
+                request.Headers.GetValues("Origin").Single() != "https://hub.test" ||
+                request.Headers.GetValues("Idempotency-Key").Single() != key.ToString("D") ||
+                request.Content?.Headers.ContentType?.MediaType != "application/json" ||
+                !JsonNode.DeepEquals(JsonNode.Parse(payload), JsonNode.Parse(await request.Content.ReadAsStringAsync(ct))))
+                throw new InvalidDataException("Dars so‘rovining manzili, sarlavhasi yoki JSON tanasi mos kelmadi.");
+        });
+        using var hub = new HttpClient(handler) { BaseAddress = new Uri("https://hub.test") };
+        if (Json(await write(new ClassroomClient(hub))) != Json(expected))
+            throw new InvalidOperationException("Dars javobi to‘liq qaytmadi.");
+    }
+    await CheckPost(startPath, """{"durationMinutes":5,"title":"Dars"}""", HttpStatusCode.Created, active, Start);
+    await CheckPost(startPath, """{"durationMinutes":480}""", HttpStatusCode.Created,
+        active with { Title = null, ScheduledEndAt = now.AddMinutes(480) }, c => c.StartLessonAsync(room, null, 480, key));
+    await CheckPost(startPath, "{}", HttpStatusCode.Created, active with { Title = null, ScheduledEndAt = now.AddMinutes(90) },
+        c => c.StartLessonAsync(room, null, null, key));
+    await CheckPost(startPath, """{"title":"Dars"}""", HttpStatusCode.Created, active with { ScheduledEndAt = now.AddMinutes(90) },
+        c => c.StartLessonAsync(room, "\uFEFFDars ", null, key));
+    await CheckPost(endPath, "{}", HttpStatusCode.OK, ended, End);
+    await CheckPost(endPath, "{}", HttpStatusCode.OK, ended with { EndReason = "admin" }, End);
+
+    await RejectSaved<InvalidDataException>(Json(active with { RoomId = Guid.NewGuid() }), Start, HttpStatusCode.Created);
+    await RejectSaved<InvalidDataException>(Json(active with { Title = " Dars " }), Start, HttpStatusCode.Created);
+    await RejectSaved<InvalidDataException>(Json(active with { ScheduledEndAt = now.AddMinutes(6) }), Start, HttpStatusCode.Created);
+    await RejectSaved<InvalidDataException>(Json(ended), Start, HttpStatusCode.Created);
+    await RejectSaved<InvalidDataException>(Json(active), Start); // Boshlash faqat 201 bilan tasdiqlanadi.
+    await RejectSaved<JsonException>("{}", Start, HttpStatusCode.Created);
+    await RejectSaved<InvalidDataException>(Json(ended with { Id = Guid.NewGuid() }), End);
+    await RejectSaved<InvalidDataException>(Json(active), End);
+    await RejectSaved<InvalidDataException>(Json(ended with { EndedAt = null }), End);
+    await RejectSaved<ArgumentException>("{}", c => c.StartLessonAsync(Guid.Empty, null, 30, key));
+    await RejectSaved<ArgumentException>("{}", c => c.StartLessonAsync(room, null, 30, Guid.Empty));
+    await RejectSaved<ArgumentException>("{}", c => c.EndLessonAsync(Guid.Empty, key));
+    await RejectSaved<ArgumentException>("{}", c => c.EndLessonAsync(active.Id, Guid.Empty));
+    foreach (var minutes in new[] { 4, 481 })
+        await RejectSaved<ArgumentOutOfRangeException>("{}", c => c.StartLessonAsync(room, null, minutes, key));
+    await RejectSaved<ArgumentOutOfRangeException>("{}", c => c.StartLessonAsync(room, new string('a', 101), 30, key));
+
+    const string forbidden = """{"error":{"code":"scope_denied","message":"Not allowed","correlationId":"qa-end"}}""";
+    using var denied = new HttpClient(new SavedResponse(forbidden, HttpStatusCode.Forbidden)) { BaseAddress = new Uri("https://hub.test") };
+    try { await End(new ClassroomClient(denied)); }
+    catch (HubRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && ex.Code == "scope_denied" && ex.CorrelationId == "qa-end") { return; }
+    throw new InvalidOperationException("Darsni yopishdagi ruxsat xatosi saqlanmadi.");
+}
+
+static async Task RejectSaved<TError>(string body, Func<ClassroomClient, Task> read, HttpStatusCode status = HttpStatusCode.OK) where TError : Exception
+{
+    using var hub = new HttpClient(new SavedResponse(body, status)) { BaseAddress = new Uri("https://hub.test") };
     try { await read(new ClassroomClient(hub)); }
     catch (TError) { return; }
     throw new InvalidOperationException("Mijoz yaroqsiz so‘rovni yoki javobni qabul qildi.");
 }
 
-sealed class SavedResponse(string body) : HttpMessageHandler
+sealed class SavedResponse(string body, HttpStatusCode status = HttpStatusCode.OK,
+    Func<HttpRequestMessage, CancellationToken, Task>? inspect = null) : HttpMessageHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
-        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+    {
+        if (inspect != null) await inspect(request, cancellation);
+        return new HttpResponseMessage(status) {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
-        });
+        };
+    }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

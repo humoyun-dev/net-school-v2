@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -18,7 +20,53 @@ type scenario struct {
 	CorrelationID string
 	Origin        string
 	CA            string
-	Requests      []struct{ Path, Cookie string }
+	Requests      []struct {
+		Path, Cookie string
+		Lifecycle    *lessonMutation
+	}
+}
+
+type lessonMutation struct {
+	Action          string
+	RequestID       string
+	Title           *string
+	DurationMinutes *int
+}
+
+func requestFor(origin, path string, mutation *lessonMutation) (*http.Request, error) {
+	if mutation == nil {
+		return http.NewRequest(http.MethodGet, origin+path, nil)
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "api" || parts[2] != "v1" || parts[4] == "" {
+		return nil, fmt.Errorf("dars manzili yaroqsiz")
+	}
+	body := make(map[string]any)
+	switch {
+	case mutation.Action == "start" && parts[3] == "rooms" && parts[5] == "lessons":
+		if mutation.Title != nil {
+			body["title"] = *mutation.Title
+		}
+		if mutation.DurationMinutes != nil {
+			body["durationMinutes"] = *mutation.DurationMinutes
+		}
+	case mutation.Action == "end" && parts[3] == "lessons" && parts[5] == "end":
+		// Oddiy yakunlashda qayta yuklash so'ralmaydi.
+	default:
+		return nil, fmt.Errorf("dars amali va manzili mos emas")
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, origin+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", mutation.RequestID)
+	return req, nil
 }
 
 type result struct {
@@ -43,7 +91,7 @@ func run() error {
 	defer client.CloseIdleConnections()
 	var results []result
 	for _, item := range input.Requests {
-		req, err := http.NewRequest("GET", input.Origin+item.Path, nil)
+		req, err := requestFor(input.Origin, item.Path, item.Lifecycle)
 		if err != nil {
 			return err
 		}

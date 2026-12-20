@@ -4,6 +4,7 @@ import type { TestApp, TestResponse } from '../support/app.ts';
 export interface ProbeRequest {
   path: string;
   cookie?: string;
+  lifecycle?: { action: 'start' | 'end'; requestId: string; title?: string; durationMinutes?: number };
   message?: { text: string; requestId: string };
   show?: 'start' | 'renew' | 'stop';
 }
