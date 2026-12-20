@@ -1,0 +1,279 @@
+using System.ComponentModel;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using NetSchool.Client;
+
+namespace NetSchool.Teacher;
+
+public partial class MainWindow : Window
+{
+    private TeacherSession? session;
+    private SessionProfile? profile;
+    private Lesson? lesson;
+    private bool lessonVerified;
+    private sealed record MessageAttempt(Guid LessonId, string Text, Guid RequestId);
+    private MessageAttempt? pendingMessage;
+    private Guid? commandId;
+    private bool busy;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        UpdateControls();
+        HubOrigin.Focus();
+    }
+
+    private async void SignIn_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        var password = Password.Password;
+        Password.Clear();
+        if (string.IsNullOrWhiteSpace(Username.Text) || password.Length == 0)
+            throw new ArgumentException("Foydalanuvchi nomi va parolni kiriting.");
+
+        var candidate = new TeacherSession(HubOrigin.Text);
+        try
+        {
+            await candidate.SignInAsync(Username.Text.Trim(), password);
+        }
+        catch
+        {
+            candidate.Dispose();
+            throw;
+        }
+
+        session = candidate;
+        SignInPanel.Visibility = Visibility.Collapsed;
+        ClassroomPanel.Visibility = Visibility.Visible;
+        Account.Text = session.Origin.Authority;
+        profile = await session.Classroom.GetSessionAsync();
+        Account.Text = $"{profile.User.DisplayName} · {session.Origin.Authority}";
+        if (profile.User.MustChangePassword)
+        {
+            Notice.Text = "Parolingizni hubning veb-panelida almashtiring va qayta kiring.";
+            return;
+        }
+        if (!profile.Assignments.Any(a => a.Role == "teacher"))
+        {
+            Notice.Text = "Bu hisobga o‘qituvchi roli berilmagan.";
+            return;
+        }
+
+        Rooms.ItemsSource = profile.RoomIds;
+        if (profile.RoomIds.Length == 0)
+        {
+            Notice.Text = "Sizga biriktirilgan xona yo‘q.";
+            return;
+        }
+        if (profile.RoomIds.Length > 1)
+        {
+            LessonDetails.Text = "Darsni ko‘rish uchun xonani tanlang.";
+            return;
+        }
+        Rooms.SelectedIndex = 0;
+        await LoadLessonAsync();
+    });
+
+    private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        await session!.SignOutAsync();
+        EndSession();
+        Notice.Text = "Hisobdan chiqdingiz.";
+    });
+
+    private void EndSession()
+    {
+        session?.Dispose();
+        session = null;
+        profile = null;
+        Rooms.ItemsSource = null;
+        ClearLesson();
+        Account.Text = "";
+        Username.Clear();
+        Password.Clear();
+        ClassroomPanel.Visibility = Visibility.Collapsed;
+        SignInPanel.Visibility = Visibility.Visible;
+    }
+
+    private async void Room_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (busy) return;
+        ClearLesson();
+        if (Rooms.SelectedItem is Guid) await RunAsync(LoadLessonAsync);
+    }
+
+    private async void RefreshLesson_Click(object sender, RoutedEventArgs e) => await RunAsync(LoadLessonAsync);
+
+    private async Task LoadLessonAsync()
+    {
+        lessonVerified = false;
+        LessonDetails.Text = "Faol dars tekshirilmoqda…";
+        try
+        {
+            var current = await session!.Classroom.GetActiveLessonAsync((Guid)Rooms.SelectedItem);
+            if (current?.Id != lesson?.Id) ClearLesson();
+            lesson = current;
+            lessonVerified = true;
+            LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
+                $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
+                $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
+            if (current != null && !CanSend)
+                Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
+        }
+        finally
+        {
+            if (!lessonVerified) LessonDetails.Text = "Dars holati tekshirilmadi. Darsni yangilang.";
+        }
+    }
+
+    private void ClearLesson()
+    {
+        lesson = null;
+        lessonVerified = false;
+        pendingMessage = null;
+        commandId = null;
+        Message.Clear();
+        Delivery.Text = "";
+        LessonDetails.Text = "";
+    }
+
+    private bool CanSend => lessonVerified && lesson != null && profile != null &&
+        lesson.TeacherUserId == profile.User.Id &&
+        profile.Assignments.Any(a => a.Role == "teacher" && a.SiteId == lesson.SiteId);
+
+    private async void Send_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (!CanSend || string.IsNullOrWhiteSpace(Message.Text)) return;
+        // Noaniq javobdan keyin matn va kalit aynan shu dars uchun saqlanadi.
+        var attempt = pendingMessage ??= new(lesson!.Id, Message.Text, Guid.NewGuid());
+        commandId = null;
+        Delivery.Text = "";
+        try
+        {
+            var command = await session!.Classroom.SendMessageAsync(attempt.LessonId, attempt.Text, attempt.RequestId);
+            ShowCommand(command);
+            pendingMessage = null;
+            Message.Clear();
+        }
+        catch (HubRequestException ex) when ((int?)ex.StatusCode is >= 400 and < 500 &&
+            ex.StatusCode != HttpStatusCode.RequestTimeout)
+        {
+            pendingMessage = null;
+            throw;
+        }
+        finally
+        {
+            if (pendingMessage != null)
+                Delivery.Text = "Hub xabarni qabul qilgan bo‘lishi mumkin. Qayta yuborishda ayni so‘rov ishlatiladi.";
+        }
+    });
+
+    private async void RefreshCommand_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (commandId is Guid id) ShowCommand(await session!.Classroom.GetCommandAsync(id));
+    });
+
+    private void ShowCommand(ClassroomCommand command)
+    {
+        if (command.Id == Guid.Empty || command.LessonId != lesson?.Id || command.Type != "message.show")
+            throw new InvalidDataException("Javob tanlangan darsdagi xabarga mos kelmadi.");
+        commandId = command.Id;
+        Delivery.Text = $"Xabar {command.Id:D}\n" + string.Join(" · ", command.Summary.Select(entry =>
+            $"{StatusName(entry.Key)}: {entry.Value}"));
+    }
+
+    private static string StatusName(string status) => status switch
+    {
+        "pending" => "Kutmoqda",
+        "sent" => "Yuborildi",
+        "acknowledged" => "Qabul qilindi",
+        "succeeded" => "Bajarildi",
+        "failed" => "Xato",
+        "expired" => "Muddat o‘tdi",
+        "cancelled" => "Bekor qilindi",
+        _ => status
+    };
+
+    private void Message_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (IsInitialized) UpdateControls();
+    }
+
+    private void UpdateControls()
+    {
+        RefreshLesson.IsEnabled = Rooms.SelectedItem is Guid;
+        Message.IsEnabled = CanSend;
+        Message.IsReadOnly = pendingMessage != null;
+        Send.IsEnabled = CanSend && !string.IsNullOrWhiteSpace(Message.Text);
+        Send.Content = pendingMessage == null ? "Xabarni yuborish" : "Ayni xabarni qayta yuborish";
+        RefreshCommand.IsEnabled = commandId != null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        Actions.IsEnabled = false;
+        Notice.Text = "Hub javobi kutilmoqda…";
+        try
+        {
+            await action();
+            if (Notice.Text == "Hub javobi kutilmoqda…") Notice.Text = "";
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            bool signedIn = session != null;
+            EndSession();
+            Notice.Text = signedIn ? "Sessiya tugadi. Qayta kiring." : "Login yoki parol qabul qilinmadi.";
+        }
+        catch (HubRequestException ex)
+        {
+            Notice.Text = $"Hub so‘rovni rad etdi ({(int)ex.StatusCode!}, {ex.Code}). {ex.Reason}";
+        }
+        catch (HttpRequestException ex)
+        {
+            Notice.Text = ex.StatusCode is { } status ? $"Hub HTTP {(int)status} qaytardi." :
+                "Hubga ulanib bo‘lmadi. Manzil, tarmoq va sertifikat ishonchini tekshiring.";
+        }
+        catch (OperationCanceledException) { Notice.Text = "Hub javobini kutish vaqti tugadi."; }
+        catch (JsonException) { Notice.Text = "Hub javobi kutilgan formatga mos kelmadi."; }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException)
+        {
+            Notice.Text = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+            Actions.IsEnabled = true;
+            UpdateControls();
+        }
+    }
+
+    protected override async void OnClosing(CancelEventArgs e)
+    {
+        if (busy || session != null) e.Cancel = true;
+        base.OnClosing(e);
+        if (!e.Cancel) return;
+        if (busy)
+        {
+            Notice.Text = "Joriy so‘rov tugagach oynani yopishingiz mumkin.";
+            return;
+        }
+        if (session == null) return;
+
+        await RunAsync(async () =>
+        {
+            await session.SignOutAsync();
+            EndSession();
+        });
+        if (session != null && MessageBox.Show(this, Notice.Text +
+                "\nSessiya hubda ochiq qolishi mumkin. Baribir yopilsinmi?", Title,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        session?.Dispose();
+        session = null;
+        _ = Dispatcher.InvokeAsync(Close);
+    }
+}
