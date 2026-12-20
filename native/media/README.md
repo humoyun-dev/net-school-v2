@@ -51,7 +51,7 @@ Haqiqiy Nest `/rtc` proksisini tekshirish uchun repo ildizida quyidagi buyruqlar
 ./native/media/test-interop.sh --nest
 ```
 
-`--nest` repodagi joriy `startTestApp`ni vaqtinchalik PGlite bilan ishga tushiradi. O‘qituvchi HTTPS orqali kiradi, dars va namoyish boshlaydi. Sintetik qurilma Ed25519 bilan imzolangan heartbeat va tomosha so‘rovlarini yuboradi. Ikkala Go jarayoni tokenlarni stdin orqali oladi va Nest’ning localhost sertifikatiga ishonib aynan uning `/rtc` yo‘liga ulanadi. Signallar Nest proksisidan, video esa bevosita ichki LiveKit’dan o‘tadi. Qo‘shimcha host porti ochilmaydi. [Nest sinovi](../../apps/api/test/migration/media-interop.ts)
+`--nest` repodagi joriy `startTestApp`ni vaqtinchalik PGlite bilan ishga tushiradi. O‘qituvchi HTTPS orqali kiradi, dars va namoyish boshlaydi. Bir sintetik qurilma eski heartbeat va tomosha yo‘lini tekshiradi. Ikkinchi qurilma uchun vaqtinchalik profildan Go brokeri imzolangan holat so‘rovini yuboradi va aynan shu namoyishga token oladi. Media jarayonlari tokenlarni stdin orqali olib, Nest’ning localhost sertifikatiga ishonib uning `/rtc` yo‘liga ulanadi. Video ichki LiveKit’dan o‘tadi. Dars holati qayta tasdiqlanadi va o‘qituvchi namoyishni yopgach broker keyingi tekshiruvda chiqadi. [Nest sinovi](../../apps/api/test/migration/media-interop.ts)
 
 FFmpeg 7.1 har profil uchun to‘rt soniyalik harakatlanuvchi sintetik video tayyorlaydi. Sinov kadrlarni soat bo‘yicha yuboradi, kelgan kadrlarning VCL baytlari va tartibini tekshiradi, xotirada dekodlaydi. Hisobot yuborilgan va qabul qilingan AU sonini, birinchi kadr vaqtini, qabul tezligini hamda stdin’ga yozishni boshlashdan stdout’dan to‘liq AU o‘qilguncha p95 vaqtni beradi. Bu vaqtga Windows’da tasvir olish, apparat enkoderi, dekoder va oynaga chizish kirmaydi.
 
@@ -66,6 +66,7 @@ Linux/arm64 Docker, Go 1.26.12, alohida LiveKit 1.13.11. O‘lchov `./native/med
 | Sinov proksisi | 1280×720 | 46/60 | 1,074 s | 15,0 kadr/s | 34 ms |
 | Sinov proksisi | 1920×1080 | 90/120 | 1,117 s | 30,0 kadr/s | 40 ms |
 | Nest `/rtc` | 1280×720 | 46/60 | 1,081 s | 15,0 kadr/s | 33 ms |
+| Nest `/rtc`, Go brokeri bilan | 1280×720 | 46/60 | 1,075 s | 15,0 kadr/s | 31 ms |
 
 720p ikkala sinovida birinchi qabul qilingan kadr indeksi 14, 1080p sinovida esa 30. Shu nuqtadan oxirigacha har bir kadr tartib bilan yetib keldi. Publisher ikkala profilda ham birinchi AU’dan oldin yagona `published` blokini qaytardi. Yaroqsiz imzo, boshqa xona, ishonchsiz CA, noto‘g‘ri kadr, katta yoki kesilgan blok hamda yo‘qolgan RTP bo‘lagi sinaldi. Sinov proksisi Bearer qiymatini xato javobida aks ettirganda ham jarayon diagnostikasida faqat doimiy xabar qoldi. `go vet`, Windows x64 kross-yig‘ishi va `go mod verify` o‘tdi. `govulncheck` Linux/arm64 va Windows/amd64 uchun topilma qaytarmadi.
 

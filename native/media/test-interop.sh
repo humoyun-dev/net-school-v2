@@ -39,12 +39,14 @@ if [[ "$mode" == --nest ]]; then
   for pkg in contracts domain meshcentral-adapter session-gateway test-support; do
     sources+=("packages/$pkg"/{package.json,tsconfig.json,src})
   done
+  sources+=(native/helper/{go.mod,go.sum,cmd/netschool-watch,internal/hub})
   COPYFILE_DISABLE=1 tar -C "$repo" -cf - "${sources[@]}" | docker run --rm -i --volumes-from "$client" -w /repo \
     node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 sh -ec '
       tar -xf -
       cp /usr/local/bin/node /repo/node
       npm exec --yes --package="$(node -p "require(\"./package.json\").packageManager")" -- pnpm install --frozen-lockfile
     '
+  docker exec -w /repo/native/helper "$client" go test -mod=readonly -c -o /tmp/b02-watch-tests ./cmd/netschool-watch
 fi
 # Ulanish ma’lumotlari yaratilishidan oldin internetga chiqadigan tarmoqni uzamiz.
 docker network connect "$network" "$client"
