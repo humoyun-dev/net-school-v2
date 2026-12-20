@@ -27,7 +27,7 @@ def summarize(rows, fps, count, receivers):
     result = []
     for pc, observations in enumerate(frames, 1):
         if len(observations) != count:
-            raise ValueError(f"{pc}-qurilmada qator yetishmaydi; ko‘rinmagan kadrni bo‘sh qoldiring")
+            raise ValueError(f"{pc}-qurilmada qator yetishmaydi. Ko‘rinmagan kadr uchun ham qator kiriting")
         ordered = [observations[i] for i in range(1, count + 1)]
         sources = [source for source, _ in ordered]
         starts = [dest for _, dest in ordered if dest is not None]

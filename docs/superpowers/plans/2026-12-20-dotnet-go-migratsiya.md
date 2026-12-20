@@ -104,7 +104,14 @@ B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli 
 
 - **Hub va video.** Vaqtinchalik PGlite bazasida ro‘yxatga olingan sintetik qurilma haqiqiy Go brokeri bilan faqat o‘z namoyishiga ulandi. NestJS va LiveKit orqali 720p/15 profilida dastlabki 14 kadr o‘tgach, qolgan 46 tasi tartib bilan dekodlandi. Yakuniy 1 → 1 sinovida birinchi kadr 1,082 s, kanal → kanal p95 38 ms bo‘ldi. O‘qituvchi namoyishni yopgach, broker navbatdagi tekshiruvda chiqdi.
 - **Dekoder va oyna.** Format, profil, rang, satr qadami va bufer chegaralari bo‘yicha 88 ta portativ tekshiruv o‘tdi. Kechikkan callback, 20 soniyalik jimlik va navbatda faqat eng yangi kadr qolishi tekshirildi. Windows uchun sintetik kodlash → dekodlash, rasm chizish va qulf sinovlari yig‘ildi.
+- **Bitta sinf.** Alohida LiveKit va sinov WSS proksisida bir nashriyotchi va 30 ta mustaqil tomoshabin ishga tushdi. 720p/15 oqimida har biriga 90 kadrdan 76 tasi yetdi. Dastlabki 14 kadrdan keyin takror, tartib buzilishi yoki yo‘qotish kuzatilmadi. Birinchi kadrgacha p95 1 267 ms, 30 tomoshabin orasida eng katta kanal → kanal p95 70 ms. Oxirida 31 jarayon yopildi va xonada ishtirokchi qolmadi. [Har bir oluvchining natijasi](../../../native/media/README.md)
 - **Regressiya.** PostgreSQL 17 da 191 faylda 2 430 ta unit test o‘tdi, bittasi o‘tkazib yuborildi. Hubning media testlari PGlite’da ham o‘tdi. [Jismoniy kechikish sinovi](../../poc/migration-display-latency.md) ikkala monitordagi bir xil raqamni bitta kamera soati bilan o‘lchaydi. Bu sinov bo‘yicha kampus o‘lchovi hali yo‘q.
+
+## B04. O‘qituvchi paketi
+
+Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.
+
+`0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun MSI, xizmat va mavjud qurilma identifikatorini saqlash alohida ish.
 
 ## Navbatdagi qabul
 
