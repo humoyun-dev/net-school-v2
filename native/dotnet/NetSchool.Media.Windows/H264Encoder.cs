@@ -65,6 +65,15 @@ public sealed class H264Encoder : IDisposable
         catch { type.Dispose(); throw; }
     }
 
+    // Keyingi ProcessInput uchun bir martalik so‘rov. Kodek rad etsa ham Encode davom etishi mumkin.
+    public bool TryRequestKeyFrame()
+    {
+        EnsureReady();
+        busy = true;
+        try { return CodecKeyFrame.TryRequest(transform); }
+        finally { busy = false; }
+    }
+
     public void Encode(ReadOnlySpan<byte> bgra, int stride, Action<byte[]> emit)
     {
         BgraFrames.CheckLayout(width, height, stride, bgra.Length);
@@ -117,11 +126,16 @@ public sealed class H264Encoder : IDisposable
         finally { busy = false; }
     }
 
-    private void Enter(Action<byte[]> emit)
+    private void EnsureReady()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (Environment.CurrentManagedThreadId != owner || busy || ended)
             throw new InvalidOperationException("Kodlovchi faqat egasi bo'lgan oqimda, ketma-ket ishlaydi.");
+    }
+
+    private void Enter(Action<byte[]> emit)
+    {
+        EnsureReady();
         ArgumentNullException.ThrowIfNull(emit);
         busy = true;
     }

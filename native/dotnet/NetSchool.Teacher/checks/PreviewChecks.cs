@@ -75,6 +75,9 @@ internal static class PreviewChecks
             catch (HttpRequestException) when (run.Token.IsCancellationRequested) { }
             if (!run.Token.IsCancellationRequested) throw new Exception("Ulanish uzilganda ko‘rik davom etdi.");
         }
+        if (!BroadcastProfile.Choices.Select(p => (p.Width, p.Height, p.Fps))
+                .SequenceEqual([(1280, 720, 15), (1920, 1080, 30)]))
+            throw new Exception("Namoyish profillari yoki boshlang‘ich sifat o‘zgargan.");
         if (PreviewLease.CheckInterval >= PreviewLease.MaxSilence || PreviewLease.MaxSilence > TimeSpan.FromSeconds(10) ||
             !PreviewFrameLimits.Fits(3840, 2160) || !PreviewFrameLimits.Fits(2160, 4096) ||
             PreviewFrameLimits.Fits(0, 1080) || PreviewFrameLimits.Fits(4097, 2160) ||

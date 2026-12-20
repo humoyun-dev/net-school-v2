@@ -67,7 +67,7 @@ public partial class MainWindow
                 using var frames = new CaptureFrames(item);
                 capture = frames;
                 PreviewStatus.Text = "Mahalliy ko‘rik · birinchi kadr kutilmoqda…";
-                await frames.RenderAsync(PresentFrame, () => broadcast?.Sender != null, token);
+                await frames.RenderAsync(PresentFrame, () => broadcast?.Sender?.Profile.Fps ?? 8, token);
             }
             finally
             {

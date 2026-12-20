@@ -40,7 +40,7 @@ internal sealed class CaptureFrames : IDisposable
         }
     }
 
-    public async Task RenderAsync(Action<BitmapSource> present, Func<bool> isSharing, CancellationToken cancellation)
+    public async Task RenderAsync(Action<BitmapSource> present, Func<int> frameRate, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         session!.StartCapture();
@@ -50,7 +50,7 @@ internal sealed class CaptureFrames : IDisposable
             var start = Stopwatch.GetTimestamp();
             await ReadFrameAsync(present, cancellation);
             // Kechikkan kadrlar navbatga yig‘ilmaydi. Nusxalash vaqti ham davrga kiradi.
-            var periodMs = isSharing() ? 1000d / 15 : 125;
+            var periodMs = 1000d / frameRate();
             int delayMs = (int)Math.Ceiling(periodMs - Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             await Task.Delay(Math.Max(1, delayMs), cancellation);
         }

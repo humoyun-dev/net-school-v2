@@ -16,8 +16,9 @@ namespace NetSchool.Teacher;
 
 internal sealed class TeacherBroadcast : IAsyncDisposable
 {
-    private const int Width = 1280, Height = 720, Fps = 15;
+    public BroadcastProfile Profile { get; }
     private readonly CancellationTokenSource lifetime;
+    private readonly PublisherFeedback feedback = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     // Faqat xom kadrni tashlaymiz. Kodlangan kadrni tashlash keyingi tasvirni ham buzishi mumkin.
     private readonly Channel<byte[]> frames = Channel.CreateBounded<byte[]>(
@@ -28,19 +29,22 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     private int disposing;
     public Task Completion { get; private set; } = Task.CompletedTask;
 
-    private TeacherBroadcast(CancellationToken cancellation) =>
+    private TeacherBroadcast(BroadcastProfile profile, CancellationToken cancellation)
+    {
+        Profile = profile;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+    }
 
     public static async Task<TeacherBroadcast> StartAsync(ClassroomClient client, Uri origin, Guid lessonId,
-        CancellationToken cancellation)
+        BroadcastProfile profile, CancellationToken cancellation)
     {
-        var session = new TeacherBroadcast(cancellation);
+        var session = new TeacherBroadcast(profile, cancellation);
         session.Completion = session.RunAsync(client, origin, lessonId);
         try
         {
             await Task.WhenAny(session.ready.Task, session.Completion);
             cancellation.ThrowIfCancellationRequested();
-            if (session.Completion.IsCompleted)
+            if (session.lifetime.IsCancellationRequested || session.Completion.IsCompleted)
             {
                 await session.Completion;
                 throw new IOException("Namoyish boshlanmasdan tugadi.");
@@ -59,22 +63,22 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     {
         if (lifetime.IsCancellationRequested || Completion.IsCompleted) return;
         BitmapSource source = frame;
-        if (frame.PixelWidth != Width || frame.PixelHeight != Height || frame.Format != PixelFormats.Bgr32)
+        if (frame.PixelWidth != Profile.Width || frame.PixelHeight != Profile.Height || frame.Format != PixelFormats.Bgr32)
         {
             visual ??= new DrawingVisual();
-            surface ??= new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
-            double scale = Math.Min((double)Width / frame.PixelWidth, (double)Height / frame.PixelHeight);
+            surface ??= new RenderTargetBitmap(Profile.Width, Profile.Height, 96, 96, PixelFormats.Pbgra32);
+            double scale = Math.Min((double)Profile.Width / frame.PixelWidth, (double)Profile.Height / frame.PixelHeight);
             double w = frame.PixelWidth * scale, h = frame.PixelHeight * scale;
             using (var drawing = visual.RenderOpen())
             {
-                drawing.DrawRectangle(Brushes.Black, null, new Rect(0, 0, Width, Height));
-                drawing.DrawImage(frame, new Rect((Width - w) / 2, (Height - h) / 2, w, h));
+                drawing.DrawRectangle(Brushes.Black, null, new Rect(0, 0, Profile.Width, Profile.Height));
+                drawing.DrawImage(frame, new Rect((Profile.Width - w) / 2, (Profile.Height - h) / 2, w, h));
             }
             surface.Render(visual);
             source = surface;
         }
-        var bytes = ArrayPool<byte>.Shared.Rent(Width * Height * 4);
-        try { source.CopyPixels(bytes, Width * 4, 0); }
+        var bytes = ArrayPool<byte>.Shared.Rent(Profile.Width * Profile.Height * 4);
+        try { source.CopyPixels(bytes, Profile.Width * 4, 0); }
         catch { ReturnFrame(bytes); throw; }
         if (!frames.Writer.TryWrite(bytes)) ReturnFrame(bytes);
     }
@@ -92,14 +96,16 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             RedirectStandardOutput = true, RedirectStandardError = true
         } };
         var grant = await client.StartTeacherShowAsync(lessonId, token).ConfigureAwait(false);
-        Task? encoding = null, renewing = null, exited = null, diagnostics = null;
+        Task? encoding = null, renewing = null, exited = null, diagnostics = null, reading = null;
         CancellationTokenRegistration onStop = default;
         try
         {
             token.ThrowIfCancellationRequested();
             child.Start();
-            onStop = token.Register(() =>
+            int childStopping = 0;
+            void StopChild()
             {
+                if (Interlocked.Exchange(ref childStopping, 1) != 0) return;
                 try { child.Kill(); }
                 catch (InvalidOperationException) { /* Jarayon tugagan. */ }
                 catch (Win32Exception)
@@ -107,33 +113,33 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
                     // EOF ham media jarayonini to‘xtatadi.
                     try { child.StandardInput.BaseStream.Close(); } catch (IOException) { }
                 }
-            });
+            }
+            onStop = token.Register(StopChild);
             exited = child.WaitForExitAsync();
             diagnostics = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
             var input = child.StandardInput.BaseStream;
+            var output = child.StandardOutput.BaseStream;
             using (var startup = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
+                using var abortStartup = startup.Token.Register(StopChild);
                 startup.CancelAfter(TimeSpan.FromSeconds(15));
                 var hello = JsonSerializer.SerializeToUtf8Bytes(new {
                     origin = origin.GetLeftPart(UriPartial.Authority), url = grant.Url.GetLeftPart(UriPartial.Authority),
-                    room = grant.ShowId.ToString("D"), role = "publish", token = grant.Token, fps = Fps
+                    room = grant.ShowId.ToString("D"), role = "publish", token = grant.Token, fps = Profile.Fps,
+                    keyframeFeedback = true
                 });
                 var header = new byte[4];
                 BinaryPrimitives.WriteInt32BigEndian(header, hello.Length);
                 await input.WriteAsync(header, startup.Token).ConfigureAwait(false);
                 await input.WriteAsync(hello, startup.Token).ConfigureAwait(false);
                 await input.FlushAsync(startup.Token).ConfigureAwait(false);
-                var output = child.StandardOutput.BaseStream;
-                await output.ReadExactlyAsync(header, startup.Token).ConfigureAwait(false);
-                if (BinaryPrimitives.ReadInt32BigEndian(header) != 9) throw new IOException("Media tasdig‘i yaroqsiz.");
-                var ack = new byte[9];
-                await output.ReadExactlyAsync(ack, startup.Token).ConfigureAwait(false);
-                if (!ack.AsSpan().SequenceEqual("published"u8)) throw new IOException("Media treki ochilmadi.");
+                await PublisherFeedback.ReadPublishedAsync(output, startup.Token).ConfigureAwait(false);
             }
+            reading = Task.Run(() => feedback.ReadRequestsAsync(output, StopChild, token));
             encoding = Task.Factory.StartNew(() => Encode(input, token), CancellationToken.None,
                 TaskCreationOptions.LongRunning, TaskScheduler.Default);
             renewing = RenewAsync(client, lessonId, grant.ShowId, token);
-            await await Task.WhenAny(encoding, renewing, exited).ConfigureAwait(false);
+            await await Task.WhenAny(reading, encoding, renewing, exited).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             throw new IOException("Namoyish media jarayoni bilan aloqani yo‘qotdi.");
         }
@@ -143,7 +149,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             lifetime.Cancel();
             frames.Writer.TryComplete();
             var closeLease = CloseLeaseAsync(client, lessonId, grant.ShowId);
-            foreach (var pending in new[] { encoding, renewing, exited, diagnostics })
+            foreach (var pending in new[] { reading, encoding, renewing, exited, diagnostics })
             {
                 if (pending != null) try { await pending.ConfigureAwait(false); } catch { /* Asosiy xato yuqorida qaytariladi. */ }
             }
@@ -174,16 +180,20 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
 
     private void Encode(Stream input, CancellationToken token)
     {
-        using var encoder = new H264Encoder(Width, Height, Fps);
+        feedback.CheckActive(token);
+        using var encoder = new H264Encoder(Profile.Width, Profile.Height, Profile.Fps);
+        feedback.CheckActive(token);
         ready.TrySetResult();
         var header = new byte[4];
         void WriteUnit(byte[] unit)
         {
-            token.ThrowIfCancellationRequested();
+            feedback.CheckActive(token);
             if (unit.Length is <= 0 or > 2 * 1024 * 1024) throw new InvalidDataException("H.264 kadr uzunligi yaroqsiz.");
             BinaryPrimitives.WriteInt32BigEndian(header, unit.Length);
             input.Write(header);
+            feedback.CheckActive(token);
             input.Write(unit);
+            feedback.CheckActive(token);
             input.Flush();
         }
         while (frames.Reader.WaitToReadAsync(token).AsTask().GetAwaiter().GetResult())
@@ -191,8 +201,10 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             if (!frames.Reader.TryRead(out var pixels)) continue;
             try
             {
-                token.ThrowIfCancellationRequested();
-                encoder.Encode(pixels, Width * 4, WriteUnit);
+                // Faqat MTA egasi va faqat tasdiqlangan navbatdagi xom kadr uchun. Kodek rad etsa odatdagidek davom etadi.
+                if (feedback.TakeRequest(token)) encoder.TryRequestKeyFrame();
+                feedback.CheckActive(token);
+                encoder.Encode(pixels, Profile.Width * 4, WriteUnit);
             }
             finally { ReturnFrame(pixels); }
         }

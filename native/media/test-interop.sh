@@ -16,7 +16,7 @@ sfuShell=(-c)
 if [[ "$mode" == --classroom ]]; then
   lifetime=480
   tags=classroom
-  sfuShell=(-c 'exec timeout 75 /bin/sh -c "$1"' sh)
+  sfuShell=(-c 'exec timeout 90 /bin/sh -c "$1"' sh)
 fi
 launch() {
   local action=$1
@@ -112,13 +112,13 @@ YAML
 if [[ "$mode" == --classroom ]]; then
   docker exec -e B02_TEST_CLASSROOM=1 -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
     curl --silent --fail --max-time 2 --retry-connrefused --retry 6 --retry-max-time 10 http://b02-sfu:7880 >/dev/null
-    exec /tmp/b02-tests -test.run "^TestClassroom$" -test.v -test.timeout 45s
+    exec /tmp/b02-tests -test.run "^TestClassroom(LateJoin)?$" -test.v -test.timeout 70s
   '
   exit
 fi
 docker exec -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
   curl --silent --fail --retry-connrefused --retry 6 http://b02-sfu:7880 >/dev/null
-  exec /tmp/b02-tests -test.skip "^Test(NestMedia|Classroom)$" -test.v -test.timeout 90s
+  exec /tmp/b02-tests -test.skip "^Test(NestMedia|Classroom(LateJoin)?)$" -test.v -test.timeout 90s
 '
 if [[ "$mode" == --nest ]]; then
   # Nest va Go bitta loopback’da. Haqiqiy /rtc upgrade yo‘lida qo‘shimcha proksi yo‘q.

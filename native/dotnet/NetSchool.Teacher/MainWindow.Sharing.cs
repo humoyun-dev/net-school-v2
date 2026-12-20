@@ -20,6 +20,7 @@ public partial class MainWindow
         if (!CanOfferShare || offeredLesson != null) return;
         var target = preview!.CurrentLesson!;
         offeredLesson = target;
+        ShareProfile.SelectedIndex = 0;
         ShareDestination.Text = $"Tanlangan tasvir shu darsga uzatilsinmi?\n" +
             $"Dars: {target.Title ?? "Faol dars"} ({target.Id:D})\n" +
             $"Xona: {target.RoomId:D} · Darsga biriktirilgan qurilmalar: {target.DeviceIds.Length}";
@@ -34,7 +35,8 @@ public partial class MainWindow
 
     private void ConfirmShare_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanOfferShare || offeredLesson is not { } target || session is not { } hub || preview is not { } run)
+        if (!CanOfferShare || offeredLesson is not { } target || session is not { } hub || preview is not { } run ||
+            ShareProfile.SelectedItem is not BroadcastProfile profile)
             return;
         offeredLesson = null;
         if (!run.ApproveRecipients(target))
@@ -47,16 +49,17 @@ public partial class MainWindow
         broadcast = attempt;
         PreviewStatus.Text = "Ulashish uchun dars tekshirilmoqda va ulanish o‘rnatilmoqda…";
         UpdatePreviewControls();
-        broadcastWork = ShareAsync(hub, run, target, attempt);
+        broadcastWork = ShareAsync(hub, run, target, profile, attempt);
     }
 
-    private async Task ShareAsync(TeacherSession hub, PreviewLease run, Lesson target, BroadcastRun<TeacherBroadcast> attempt)
+    private async Task ShareAsync(TeacherSession hub, PreviewLease run, Lesson target, BroadcastProfile profile,
+        BroadcastRun<TeacherBroadcast> attempt)
     {
         await attempt.RunAsync(() => run.VerifyAsync(hub.Classroom),
-            token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, token),
+            token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, profile, token),
             child => child.Completion,
             () => PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +
-                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun",
+                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun · {profile}",
             error => ShareFailed(run, error));
         broadcast = null;
         UpdatePreviewControls();

@@ -148,11 +148,21 @@ B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli 
 - **Bitta sinf.** Alohida LiveKit va sinov WSS proksisida bir nashriyotchi va 30 ta mustaqil tomoshabin ishga tushdi. 720p/15 oqimida har biriga 90 kadrdan 76 tasi yetdi. Dastlabki 14 kadrdan keyin takror, tartib buzilishi yoki yo‘qotish kuzatilmadi. Birinchi kadrgacha p95 1 267 ms, 30 tomoshabin orasida eng katta kanal → kanal p95 70 ms. Oxirida 31 jarayon yopildi va xonada ishtirokchi qolmadi. [Har bir oluvchining natijasi](../../../native/media/README.md)
 - **Regressiya.** PostgreSQL 17 da 191 faylda 2 430 ta unit test o‘tdi, bittasi o‘tkazib yuborildi. Hubning media testlari PGlite’da ham o‘tdi. [Jismoniy kechikish sinovi](../../poc/migration-display-latency.md) ikkala monitordagi bir xil raqamni bitta kamera soati bilan o‘lchaydi. Bu sinov bo‘yicha kampus o‘lchovi hali yo‘q.
 
+## B02. Namoyishga kech qo‘shilish
+
+O‘qituvchi ulashishni tasdiqlashdan oldin 720p/15 yoki 1080p/30 ni tanlaydi. Standart profil 720p/15. Go transporti faol trek uchun yangi tayanch kadr so‘rovini C# jarayoniga qaytaradi. O‘qituvchi ilovasi uni keyingi ruxsatli kadrni kodlashdan oldin Media Foundation enkoderiga uzatadi. Kodek so‘rovni rad etsa odatdagi kodlash davom etadi.
+
+Nest bilan birga ishga tushirilgan lokal sinovda avval bitta tomoshabin jonli tasvir oldi. Unga yana bir tomoshabin qo‘shilgach, mustaqil dekodlanadigan yangi kadr 222 ms da yetdi va 232 ms da FFmpeg bilan ochildi. So‘rovdan kadr yetguncha 42 ms o‘tdi. Oddiy tayanch kadrlar oralig‘i 12 s edi. Hub orqali namoyishni to‘xtatish sinovi va Go transportining ikkala profili ham o‘tdi.
+
+29 ta tomoshabin birga qo‘shilganda ayrimlari dastlabki tayanch kadrni o‘tkazib yubordi. Talaba transporti dekodlash boshlanmaguncha ayni trekdan yangi kadr so‘raydi. Tuzatishdan so‘ng 29/29 jarayon beshtadan ketma-ket kadrni manba bilan tekshirdi. Ishga tushishdan birinchi mustaqil dekodgacha p95 **1 895 ms**, tayanch kadr so‘rovidan to‘liq kadr kelguncha p95 **87 ms**. Ekrandan ekrangacha 150 ms mezoni uchun haqiqiy Windows sinovi kerak. [Sinf sinovi va o‘lchov chegaralari](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)
+
 ## B04. O‘qituvchi paketi
 
 Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.
 
 `0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun alohida paketning keyingi sinovi quyida keltirilgan.
+
+`0.1.4` laboratoriya paketiga ikkala namoyish profili va tayanch kadr so‘rovini qabul qiladigan Go jarayoni kirdi. MSI’dan chiqarilgan barcha 412 fayl win-x64 publish bilan mos. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 87 900 672 bayt, SHA-256 `96b58257eeaf41007b769e8a6eb08589a703aa96604da0984c0d23686ff6c5c3`. Wine’da `--verify-only` ichki MSI xeshini chiqardi, ikkala Authenticode imzosi uchun `0x800B0100` qaytdi va o‘rnatgich 3 kodi bilan yopildi.
 
 ## B04. Windows talaba paketi
 
@@ -161,6 +171,8 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 - **Oflayn o‘rnatish.** Tarmoqsiz Wine 10 x64 konteynerida avvalgi `0.1.0` o‘rnatildi, so‘ng `0.1.1` ga yangilandi. O‘rnatilgan fayllar publish bilan bir xil chiqdi. Eski versiyani ustidan o‘rnatish rad etildi. Yangi paket olib tashlangach uning xizmati va katalogi qolmadi, test profilidagi ikkala fayl baytlari saqlandi.
 - **Xizmat egaligi.** Birinchi sinovda Wine xizmat yo‘lini qo‘shtirnoqsiz saqlagani uchun paket o‘z xizmatini olib tashlay olmadi. MSI yangilash va olib tashlashda shu mahsulot oilasiga tegishli aniq yo‘l va argumentlarni taniydi. Haqiqiy Windows uchun Setup va sinov xizmati konfiguratsiyasida qo‘shtirnoqli yo‘lni talab qiladi.
 - **Imzo va identifikator.** Wine’da imzosiz Setup va ichki MSI ikkalasi ham rad etildi (chiqish kodi 3). Profil bo‘yicha 56 ta .NET sinovi o‘tdi. Alohida tranzaksiya sinovida Wine muvaffaqiyat kodini berdi, lekin N−1 fayli qaytmadi. Tashkilot imzosi, Windows SCM orqali LocalService ishga tushishi, haqiqiy Windows’dagi tranzaksiya orqali qaytish va hub qabul qilgan qurilma tasdig‘i ochiq. [Windows sinovi](../../../packaging/windows/student/check-windows.ps1)
+
+`0.1.2` talaba paketida tayanch kadrni takror so‘raydigan Go transporti bor. U o‘qituvchi `0.1.4` paketidagi `NetSchool.Media.exe` bilan baytma-bayt bir xil. MSI’dan chiqarilgan 505 fayl publish bilan mos. Setup ichidagi MSI 117 556 736 bayt, SHA-256 `dd6b87a7ebdadf7bf475757c78ac21968ac2447e164c21aa5bece176fb1bb5c3`. Tarmoqsiz Wine sinovida `--verify-only` kutilgan xeshni chiqardi va ikkala imzosiz faylni rad etdi (kod 3).
 
 ## B05. Unix talaba ilovasi
 

@@ -2,7 +2,9 @@ using System.Net;
 using NetSchool.Client;
 using NetSchool.Teacher;
 
+await PublisherFeedbackChecks.RunAsync();
 await PreviewChecks.RunAsync();
+if (args is ["--feedback"]) return;
 
 foreach (var input in new[] { "http://localhost", "https://a@b", "https://a/path", "https://a?q", "https://a#f" })
 {

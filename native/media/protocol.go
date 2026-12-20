@@ -21,12 +21,24 @@ const maxAU = 2 << 20
 var invalid = errors.New("kanal ma’lumoti yaroqsiz")
 
 type hello struct {
-	Origin string `json:"origin"`
-	URL    string `json:"url"`
-	Room   string `json:"room"`
-	Role   string `json:"role"`
-	Token  string `json:"token"`
-	FPS    int    `json:"fps"`
+	Origin           string         `json:"origin"`
+	URL              string         `json:"url"`
+	Room             string         `json:"room"`
+	Role             string         `json:"role"`
+	Token            string         `json:"token"`
+	FPS              int            `json:"fps"`
+	KeyframeFeedback keyframeOption `json:"keyframeFeedback,omitempty"`
+}
+
+// Maydon faqat nashrda true bo‘lishi mumkin. Eski mijoz uni yubormaydi.
+type keyframeOption bool
+
+func (f *keyframeOption) UnmarshalJSON(data []byte) error {
+	if string(data) != "true" {
+		return invalid
+	}
+	*f = true
+	return nil
 }
 
 func readBlock(r io.Reader, limit uint32) ([]byte, error) {
@@ -96,7 +108,7 @@ func (h hello) valid(now time.Time) bool {
 		return false
 	}
 	if h.Role == "watch" {
-		return *v.CanSubscribe && !*v.CanPublish && len(v.CanPublishSources) == 0
+		return !bool(h.KeyframeFeedback) && *v.CanSubscribe && !*v.CanPublish && len(v.CanPublishSources) == 0
 	}
 	if h.Role != "publish" || !*v.CanPublish || *v.CanSubscribe || !slices.Contains(v.CanPublishSources, "screen_share") {
 		return false

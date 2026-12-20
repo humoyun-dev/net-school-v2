@@ -10,6 +10,7 @@ import (
 
 	"github.com/livekit/protocol/livekit"
 	lk "github.com/livekit/server-sdk-go/v2"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
@@ -18,15 +19,24 @@ import (
 
 const idle = 20 * time.Second
 
-func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, fps int) error {
+func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h hello, done chan<- error) error {
 	width, height, level := 1280, 720, "1f"
-	if fps == 30 {
+	if h.FPS == 30 {
 		width, height, level = 1920, 1080, "28"
+	}
+	var track *lk.LocalTrack
+	var requests keyframeRequests
+	var opts []lk.LocalTrackOptions
+	if h.KeyframeFeedback {
+		requests = make(keyframeRequests, 1)
+		opts = append(opts, lk.WithRTCPHandler(func(p rtcp.Packet) {
+			requests.onRTCP(uint32(track.SSRC()), p)
+		}))
 	}
 	track, err := lk.NewLocalTrack(webrtc.RTPCodecCapability{
 		MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e0" + level,
-	})
+	}, opts...)
 	if err != nil {
 		return err
 	}
@@ -41,9 +51,18 @@ func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, fps
 	if _, err = room.LocalParticipant.PublishTrack(track, &lk.TrackPublicationOptions{Name: "screen", Source: livekit.TrackSource_SCREEN_SHARE, VideoWidth: width, VideoHeight: height}); err != nil {
 		return err
 	}
-	// C# birinchi kadrni yozishdan oldin shu yagona tasdiqni kutadi.
+	// Birinchi blok doim tasdiq. Erta RTCP so‘rovi undan keyingina kanalga yoziladi.
 	if err := writeBlock(out, []byte("published")); err != nil {
 		return err
+	}
+	if requests != nil {
+		writerCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			if err := requests.write(writerCtx, out); err != nil && writerCtx.Err() == nil {
+				done <- err
+			}
+		}()
 	}
 	select {
 	case <-ctx.Done():
@@ -52,7 +71,7 @@ func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, fps
 		return invalid
 	case <-bound:
 	}
-	period := time.Second / time.Duration(fps)
+	period := time.Second / time.Duration(h.FPS)
 	ticks := time.NewTicker(period)
 	defer ticks.Stop()
 	first := true
@@ -138,10 +157,16 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 	return a.body
 }
 
-func receive(track *webrtc.TrackRemote, w io.Writer, progress chan<- struct{}) error {
+type subscribedTrack struct {
+	track *webrtc.TrackRemote
+	peer  *lk.RemoteParticipant
+}
+
+func receive(src subscribedTrack, w io.Writer, progress chan<- struct{}) error {
 	var a assembler
+	var nextPLI time.Time
 	for {
-		p, _, err := track.ReadRTP()
+		p, _, err := src.track.ReadRTP()
 		if err != nil {
 			return err
 		}
@@ -153,6 +178,10 @@ func receive(track *webrtc.TrackRemote, w io.Writer, progress chan<- struct{}) e
 			case progress <- struct{}{}:
 			default:
 			}
+		} else if p.Marker && !a.synced && !time.Now().Before(nextPLI) {
+			// Dastlabki IDR kechikkan yoki bo‘laklari yo‘qolgan bo‘lsa, oddiy GOPni kutib qolmaymiz.
+			nextPLI = time.Now().Add(time.Second)
+			src.peer.WritePLI(src.track.SSRC())
 		}
 	}
 }
@@ -164,7 +193,7 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	cb.OnDisconnected, cb.OnReconnecting = cancel, cancel
 	var ready atomic.Bool
 	var selected atomic.Pointer[lk.RemoteTrackPublication]
-	stream := make(chan *webrtc.TrackRemote, 1)
+	stream := make(chan subscribedTrack, 1)
 	cb.OnTrackPublished = func(p *lk.RemoteTrackPublication, _ *lk.RemoteParticipant) {
 		if ready.Load() && p.Kind() == lk.TrackKindVideo && p.Source() == livekit.TrackSource_SCREEN_SHARE &&
 			strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) && selected.CompareAndSwap(nil, p) {
@@ -173,13 +202,13 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lk.RemoteTrackPublication, _ *lk.RemoteParticipant) {
+	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lk.RemoteTrackPublication, peer *lk.RemoteParticipant) {
 		if p != selected.Load() || !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264) {
 			cancel()
 			return
 		}
 		select {
-		case stream <- t:
+		case stream <- subscribedTrack{t, peer}:
 		default:
 			cancel()
 		}
@@ -200,9 +229,10 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	if ctx.Err() != nil || room.Name() != h.Room {
 		return invalid
 	}
-	done := make(chan error, 1)
+	// Nashrda media o‘quvchisi va boshqaruv yozuvchisi bir-birini kutmasdan tugashi mumkin.
+	done := make(chan error, 2)
 	if h.Role == "publish" {
-		go func() { done <- publish(ctx, in, out, room, h.FPS) }()
+		go func() { done <- publish(ctx, in, out, room, h, done) }()
 		select {
 		case err := <-done:
 			return err
@@ -217,7 +247,7 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 		}
 	}
 	progress := make(chan struct{}, 1)
-	var incoming <-chan *webrtc.TrackRemote = stream
+	var incoming <-chan subscribedTrack = stream
 	timer := time.NewTimer(idle)
 	defer timer.Stop()
 	for {

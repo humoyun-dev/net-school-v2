@@ -6,7 +6,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../MainWindow.BroadcastRun.cs" />
+    <Compile Include="../PublisherFeedback.cs" />
     <Compile Include="../PreviewLease.cs" />
+    <Compile Include="../BroadcastProfile.cs" />
     <Compile Include="../TeacherSession.cs" />
     <ProjectReference Include="../../NetSchool.Client/NetSchool.Client.csproj" />
   </ItemGroup>

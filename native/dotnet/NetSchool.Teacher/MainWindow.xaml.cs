@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ShareProfile.ItemsSource = BroadcastProfile.Choices;
         UpdateControls();
         HubOrigin.Focus();
     }

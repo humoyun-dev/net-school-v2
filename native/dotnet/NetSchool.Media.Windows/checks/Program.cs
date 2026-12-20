@@ -12,6 +12,7 @@ internal static partial class Program
     {
         if (args.Length != 0 && args is not ["--portable"]) return 2;
         Portable();
+        KeyFrameContract();
         DecoderPortable();
         Console.WriteLine($"Platformadan mustaqil tekshiruvlar: {passed}.");
         if (args is ["--portable"]) return 0;
@@ -117,6 +118,8 @@ internal static partial class Program
     {
         int stride = width * 4 + 16;
         int frames = fps * 2 + 1, units = 0, keys = 0;
+        int requestAt = -1;
+        bool sawDelta = false, accepted = false, sawRequestedIdr = false, sawLaterDelta = false;
         var pixels = new byte[stride * height + 123];
         using var encoder = new H264Encoder(width, height, fps);
         using var decoder = new H264Decoder();
@@ -136,6 +139,19 @@ internal static partial class Program
         {
             var picture = AnnexB.Inspect(unit, false);
             Check(unit.Length <= AnnexB.MaxUnit && (units > 0 || picture.Idr));
+            if (units == 0)
+                Reject<InvalidOperationException>(() => encoder.TryRequestKeyFrame());
+            if (!picture.Idr)
+            {
+                sawDelta = true;
+                if (accepted && units > requestAt) sawLaterDelta = true;
+            }
+            // Baseline’da B kadrlar yo‘q. MFT chiqishni kechiktirsa ham AU tartibi kirish tartibiga mos.
+            if (accepted && units == requestAt)
+            {
+                Check(picture.Idr && picture.Parameters);
+                sawRequestedIdr = true;
+            }
             if (picture.Idr)
             {
                 // Qabul tomonidagidek xom baytlarni kezib, har bir IDR kesimigacha SPS va PPS kelganini tekshiramiz.
@@ -158,6 +174,7 @@ internal static partial class Program
             units++;
         }
         Reject<ArgumentException>(() => encoder.Encode(pixels.AsSpan(0, 3), stride, Receive));
+        Reject<InvalidOperationException>(() => Task.Run(encoder.TryRequestKeyFrame).GetAwaiter().GetResult());
         for (int i = 0; i < frames; i++)
         {
             // Kulrang qatorlar va siljiydigan vertikal ustun: ekran yoki fayldan ma'lumot olinmaydi.
@@ -170,17 +187,31 @@ internal static partial class Program
                     row.Fill((byte)(32 + (y / 32 % 2) * 96));
                 row.Slice((i * 8 % (width - 32)) * 4, 32 * 4).Fill(230);
             }
+            if (requestAt < 0 && sawDelta)
+            {
+                requestAt = i;
+                accepted = encoder.TryRequestKeyFrame();
+            }
             encoder.Encode(pixels, stride, Receive);
         }
         Check(units > 0 && decoded > 0);
         encoder.Drain(Receive);
         decoder.Drain(Show);
         Check(units == frames && keys > 0 && keys < units && decoded == frames);
+        Check(requestAt > 0);
+        if (accepted)
+        {
+            Check(sawRequestedIdr && sawLaterDelta);
+            Console.WriteLine($"Keyingi kirish kadri ({requestAt}) SPS/PPS va IDR bilan chiqdi.");
+        }
+        else Console.WriteLine("Kodek tayanch kadr so‘rovini qabul qilmadi; qolgan kadrlar ham tekshirildi.");
         Reject<InvalidOperationException>(() => decoder.Decode(Delta, Show));
         decoder.Dispose();
         Reject<ObjectDisposedException>(() => decoder.Decode(Delta, Show));
         Reject<InvalidOperationException>(() => encoder.Encode(pixels, stride, Receive));
+        Reject<InvalidOperationException>(() => encoder.TryRequestKeyFrame());
         encoder.Dispose();
+        Reject<ObjectDisposedException>(() => encoder.TryRequestKeyFrame());
         Reject<ObjectDisposedException>(() => encoder.Encode(pixels, stride, Receive));
         Console.WriteLine($"{width}×{height}/{fps}: {frames} kadr, {units} Annex B birligi, {keys} IDR, {decoded} BGRA.");
         return firstIdr ?? throw new InvalidDataException("IDR kelmadi.");

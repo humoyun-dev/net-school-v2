@@ -171,6 +171,15 @@ func TestClassroom(t *testing.T) {
 	t.Logf("stdin EOF: %d/%d jarayon xatosiz chiqdi, SFU xonasida 0 ishtirokchi", clean, classSize+1)
 }
 
+// Bitta tomoshabin avvaldan ulangan. Qolgan 29 tasi dars davomida birga kiradi.
+func TestClassroomLateJoin(t *testing.T) {
+	if os.Getenv("B02_TEST_CLASSROOM") != "1" || os.Getenv("B02_TEST_DIR") != "/dev/shm" ||
+		os.Getenv("B02_TEST_BIN") != "/tmp/b02-media" {
+		t.Skip("test-interop.sh --classroom kerak")
+	}
+	checkLateWatchers(t, classSize-1)
+}
+
 func checkRoster(t *testing.T, ctx context.Context, admin *lk.RoomServiceClient, room string, watchers []watcher) {
 	t.Helper()
 	p, err := admin.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: room})

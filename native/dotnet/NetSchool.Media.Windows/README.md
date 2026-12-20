@@ -15,6 +15,8 @@ encoder.Encode(bgra, stride, emit); // Har bir ruxsatli kadr uchun.
 
 `Encode(ReadOnlySpan<byte> bgra, int stride, Action<byte[]> emit)` sinxron. Har bir `emit` chaqiruvi egasi chaqiruvchiga o‘tadigan bitta Annex B access unit beradi. MFT kadrni ichkarida ushlasa, hozircha chiqish bo‘lmasligi mumkin. IDR oldidan SPS va PPS keladi; namunada ular yetishmasa, joriy H.264 chiqish turining `MF_MT_MPEG_SEQUENCE_HEADER` atributi ishlatiladi. AUD bo‘lsa birinchi NAL bo‘lib qoladi. [Go kanal formati](../../../native/media/protocol.go)
 
+`bool TryRequestKeyFrame()` egasi bo‘lgan MTA oqimida keyingi `Encode` oldidan chaqiriladi. Mavjud MFT’ning `ICodecAPI::SetValue` metodiga `CODECAPI_AVEncVideoForceKeyFrame` uchun `VT_UI4` turidagi 1 beriladi. Kodek so‘rovni qabul qilsa `true` qaytadi. Sozlama keyingi `ProcessInput` kadriga tegishli va undan so‘ng o‘zi nolga qaytadi. Interfeys mavjud bo‘lmasa yoki xossa yozilmasa `false` qaytadi va kodlash davom etadi. Boshqa oqimda, `emit` ichida yoki `Drain` tugagach chaqirish xato. [Microsoft xossa tavsifi](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avencvideoforcekeyframe) · [SetValue qaytish kodlari](https://learn.microsoft.com/en-us/windows/win32/api/icodecapi/nf-icodecapi-icodecapi-setvalue)
+
 Chiqishni tabiiy tugatishda `Drain(Action<byte[]> emit)` bir marta qolgan kadrlarni beradi. Rozilik bekor bo‘lsa, `Drain`ni o‘tkazib, egasi `Dispose()` qiladi. Chaqiruvchi davom etayotgan `emit` ichida yuborishdan oldin namoyish hali ruxsatli ekanini tekshiradi. Callback tugamaguncha keyingi kadr olinmaydi. Callback yoki kodek xatosidan so‘ng obyekt yopiladi.
 
 ## Chegaralar
@@ -53,10 +55,12 @@ CHECK
 file checks/bin/Release/net10.0/win-x64/publish/EncoderCheck.exe
 ```
 
-`--portable` rejimida 88 ta tekshiruv o‘tdi. Ular kodlovchi chegaralarini, sun’iy libx264 sarlavhalarini, noto‘g‘ri crop, DPB va vaqt bazasini, NV12 satr qadami hamda 1080/1088 tekisliklaridan BGRA ranglarini qamraydi. Windows’da self-contained publish katalogidagi fayllarni birga saqlab, quyidagi buyruq bilan haqiqiy kodek sinovi bajariladi:
+`--portable` rejimida 91 ta tekshiruv o‘tdi. Ular kodlovchi chegaralarini, tayanch kadr so‘rovining GUID va `VT_UI4` qiymatini, `S_OK`, `S_FALSE` va rad javobini, sun’iy libx264 sarlavhalarini, noto‘g‘ri crop, DPB va vaqt bazasini, NV12 satr qadami hamda 1080/1088 tekisliklaridan BGRA ranglarini qamraydi. Windows’da self-contained publish katalogidagi fayllarni birga saqlab, quyidagi buyruq bilan haqiqiy kodek sinovi bajariladi:
 
 ```powershell
 .\checks\bin\Release\net10.0\win-x64\publish\EncoderCheck.exe
 ```
 
 Windows tekshiruvi bitta MTA oqimida 720p/15 uchun 31 ta, 1080p/30 uchun 61 ta sun’iy kadrni haqiqiy kodlovchidan dekoderga uzatadi. Chiqishda siljigan ustun, pastki ko‘k tasma, alfa, o‘lcham, massiv egaligi va drain’dan keyin kadrlar soni tekshiriladi. Keyin bitta dekoder ketma-ket ikki profildagi IDR ni ochishi sinaladi. Kutish chegarasi 90 soniya. Linux arm64 da Windows x64 Release publish bajarildi. Windows Media Foundation bilan ushbu sinovning bajarilishi va p95 kechikish hali tasdiqlanmagan.
+
+Har bir profilda birinchi delta kadr chiqqach, sinov navbatdagi kirish kadri uchun tayanch kadr so‘raydi. Kodek qabul qilsa, aynan shu tartib raqamidagi AU ichida SPS, PPS va IDR, undan keyin yana delta kadr borligi tekshiriladi. Rad javobida sinov buni alohida chiqaradi va qolgan kadrlarni dekodlashni tekshiradi.
