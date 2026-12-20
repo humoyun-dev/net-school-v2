@@ -8,7 +8,11 @@ internal static class BroadcastChecks
         await StopWhileSharingAsync();
         await DeliveryFailureAsync();
         await DeniedBeforeStartAsync();
+        await EncoderStatusAsync(initialHardware: false, stopBeforeRefresh: false);
+        await EncoderStatusAsync(initialHardware: true, stopBeforeRefresh: false);
+        await EncoderStatusAsync(initialHardware: true, stopBeforeRefresh: true);
         Console.WriteLine("Ulashish tasdig‘i, kech kelgan boshlash javobi va uzatish xatosi tekshirildi.");
+        Console.WriteLine("Faol enkoder, dasturiy rejimga o‘tish va Stop dan keyingi kechikkan xabarnoma tekshirildi.");
     }
 
     private static async Task StopDuringStartAsync()
@@ -101,6 +105,51 @@ internal static class BroadcastChecks
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static async Task EncoderStatusAsync(bool initialHardware, bool stopBeforeRefresh)
+    {
+        using var lease = new CancellationTokenSource();
+        var run = new BroadcastRun<Child>(lease.Token);
+        var child = new Child();
+        var verified = Signal();
+        var onAir = Signal();
+        var displayed = new List<string>();
+        var posted = new Queue<Action>();
+        EncoderBackendStatus? backend = null;
+        void Refresh()
+        {
+            if (run.Sender == child && backend?.Label is { } label) displayed.Add(label);
+        }
+        int checks = 0;
+        var sharing = run.RunAsync(() => ++checks == 1 ? Task.CompletedTask : verified.Task, token =>
+        {
+            backend = new EncoderBackendStatus(token, () => posted.Enqueue(Refresh));
+            backend.Observe(initialHardware);
+            return Task.FromResult(child);
+        }, c => c.End.Task, () => { Refresh(); onAir.SetResult(); }, ex => throw new InvalidOperationException("Sinov namoyishi uzildi.", ex));
+        if (backend == null || displayed.Count != 0 || posted.Count != 0 || run.Sender != null)
+            throw new Exception("Qayta tasdiqdan oldin enkoder ko‘rsatildi.");
+        verified.SetResult();
+        await onAir.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var initial = initialHardware ? "H.264 apparat enkoderi" : "H.264 dasturiy enkoderi";
+        if (!displayed.SequenceEqual([initial])) throw new Exception("Boshlang‘ich enkoder noto‘g‘ri ko‘rsatildi.");
+        await Task.Run(() => { backend.Observe(false); backend.Observe(false); });
+        if (posted.Count != (initialHardware ? 1 : 0)) throw new Exception("Enkoder o‘zgarishi takrorlandi yoki yo‘qoldi.");
+        if (stopBeforeRefresh) lease.Cancel();
+        while (posted.TryDequeue(out var update)) update();
+        if (initialHardware && !stopBeforeRefresh)
+        {
+            if (!displayed.SequenceEqual([initial, "H.264 dasturiy enkoderi"]))
+                throw new Exception("Faol namoyishda dasturiy enkoder ko‘rsatilmadi.");
+        }
+        else if (!displayed.SequenceEqual([initial])) throw new Exception("Ortiqcha xabarnoma ko‘rsatildi.");
+        lease.Cancel();
+        child.Closed.TrySetResult();
+        await sharing.WaitAsync(TimeSpan.FromSeconds(2));
+        backend.Observe(true);
+        if (backend.Label != null || posted.Count != 0 || run.Sender != null)
+            throw new Exception("Bekor qilingan namoyish enkoder holatini yangiladi.");
+    }
 
     private sealed class Child : IAsyncDisposable
     {

@@ -158,6 +158,23 @@ Nest bilan birga ishga tushirilgan lokal sinovda avval bitta tomoshabin jonli ta
 
 Talaba `0.1.3` oldingi kadrning oxirgi belgisi kelmaganda ham ketma-ket yetgan keyingi to‘liq tayanch kadrni qabul qiladi. Uchta sintetik sinf sinovida har safar 29/29 talaba mustaqil dekodladi. Ulanishdan birinchi kadr yetguncha p95 **770–827 ms**, mustaqil FFmpeg dekodigacha **842–912 ms** bo‘ldi. Oldingi talaba bilan ayni uch sinovda birinchi kadrgacha p95 **1 886–2 168 ms** edi.
 
+## B02. Apparat enkoderini tanlash
+
+O‘qituvchi dasturi 720p/15 va 1080p/30 uchun avval Windows apparat H.264 enkoderini ochadi. U ishlamasa dasturiy kodek hali yuborilmagan kadrlar bilan davom etadi. Almashgandan keyingi birinchi tasvir mustaqil ochilishi kerak. O‘qituvchi oynasida ishlayotgan enkoder ko‘rinadi. Navbat, kodek almashishi va rozilik qaytarilishi mahalliy sinovda tekshirildi. [Enkoder va Windows diagnostikasi](../../../native/dotnet/NetSchool.Media.Windows/README.md#tekshiruv)
+
+ARM64 Wine 10 va OpenH264 yordamida Windows uchun yig‘ilgan enkoder va dekoder ikkala profilda avtomatik va dasturiy rejimlardan o‘tdi. Har to‘rt holatda barcha raqamlangan kadrlar tartib bilan ochildi. Standart Wine x264 enkoderi 16 kadr chegarasidan oshdi. Wine’da apparat MFT topilmadi. Haqiqiy Windows drayveri bilan majburiy apparat sinovi ochiq.
+
+DXGI kirish yo‘li Wine va Mesa dasturiy grafikasida alohida tekshirildi. Sinov MFT si orqali ayni dastur kodi ikki o‘lchamda NV12 sirtini to‘ldirdi. 720p uchun 1 382 400 va 1080p uchun 3 110 400 bayt satrma-satr mos keldi. 17 ta sirt band bo‘lganda 18-so‘rov rad etildi, bittasi bo‘shatilgach sirt qayta ajratildi.
+
+Shu enkoderning sun’iy oqimlari mahalliy Go media jarayoni va LiveKit orqali uzatildi. Barcha oluvchilar birinchi IDR ni olgach, har bir oqim ikki soniya davomida o‘z kadr tezligida yuborildi. Har bir oluvchining oqimi FFmpeg bilan mustaqil ochilib, kadrning olti bitli raqami tekshirildi.
+
+| Manba | 1 oluvchida tartibli kadrlar | 30 oluvchida tartibli kadrlar |
+| --- | ---: | ---: |
+| 1280×720, 15 kadr/s | 31/31 | 930/930 |
+| 1920×1080, 30 kadr/s | 61/61 | 1 830/1 830 |
+
+Sinov qabul qiluvchilar ulanib bo‘lgach boshlandi. Monitorlar orasidagi 150 ms kechikish mezoni uchun fizik o‘lchov kerak. [Kamera bilan o‘lchash](../../poc/migration-display-latency.md)
+
 ## B04. O‘qituvchi paketi
 
 Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.
@@ -165,6 +182,8 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 `0.1.3` laboratoriya nusxasida MSI’dan chiqarilgan 412 faylning yo‘li va SHA-256 xeshi publish katalogiga mos keldi. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Self-contained x64 Setup ichidagi 87 867 904 baytli MSI alohida fayl bilan baytma-bayt mos. Tashkilot imzosi, haqiqiy Windows’da oflayn o‘rnatish, yangilash va qaytish hali qabul qilinmagan. Talaba uchun alohida paketning keyingi sinovi quyida keltirilgan.
 
 `0.1.4` laboratoriya paketiga ikkala namoyish profili va tayanch kadr so‘rovini qabul qiladigan Go jarayoni kirdi. MSI’dan chiqarilgan barcha 412 fayl win-x64 publish bilan mos. Ikkinchi yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 87 900 672 bayt, SHA-256 `96b58257eeaf41007b769e8a6eb08589a703aa96604da0984c0d23686ff6c5c3`. Wine’da `--verify-only` ichki MSI xeshini chiqardi, ikkala Authenticode imzosi uchun `0x800B0100` qaytdi va o‘rnatgich 3 kodi bilan yopildi.
+
+`0.1.5` o‘qituvchi paketiga apparat enkoderini tanlash, dasturiy zaxira va WPF oynasidagi enkoder belgisi kirdi. MSI ichidagi 414 fayl win-x64 publish bilan xesh bo‘yicha mos. Ikki yig‘ishda MSI va manifest aynan takrorlandi. Setup ichidagi MSI 88 060 416 bayt, SHA-256 `1ea3ea2920a16ea4f11b94f646a1ee0ec78b77093486191deb2f150edac5f796`. Tarmoqsiz Wine’da `--verify-only` shu xeshni tasdiqladi va ikkala imzosiz faylni rad etdi (kod 3). Paket mahalliy laboratoriya uchun yig‘ildi.
 
 ## B04. Windows talaba paketi
 

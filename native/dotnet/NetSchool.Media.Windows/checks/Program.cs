@@ -10,10 +10,11 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length != 0 && args is not ["--portable"]) return 2;
+        if (args.Length != 0 && args is not ["--portable"] && args is not ["--hardware-only"]) return 2;
         Portable();
         KeyFrameContract();
         DecoderPortable();
+        EncoderSelectionPortable();
         Console.WriteLine($"Platformadan mustaqil tekshiruvlar: {passed}.");
         if (args is ["--portable"]) return 0;
         if (!OperatingSystem.IsWindows())
@@ -22,27 +23,17 @@ internal static partial class Program
             return 2;
         }
 
-        return WindowsCheck();
+        return WindowsCheck(args is ["--hardware-only"]);
     }
 
     [SupportedOSPlatform("windows")]
-    private static int WindowsCheck()
+    private static int WindowsCheck(bool hardwareOnly)
     {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(85));
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try
-            {
-                var low = WindowsProfile(1280, 720, 15);
-                var high = WindowsProfile(1920, 1080, 30);
-                using var decoder = new H264Decoder();
-                var sizes = new List<(int, int)>();
-                void Show(int w, int h, byte[] _) => sizes.Add((w, h));
-                decoder.Decode(low, Show);
-                decoder.Decode(high, Show);
-                decoder.Drain(Show);
-                Check(sizes.SequenceEqual([(1280, 720), (1920, 1080)]));
-            }
+            try { WindowsProfiles(hardwareOnly, deadline.Token); }
             catch (Exception ex) { failure = ex; }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.MTA);
@@ -111,109 +102,5 @@ internal static partial class Program
         Idr.CopyTo(big, 0);
         Reject<InvalidDataException>(() => AnnexB.AccessUnit(big, () => Header));
         Reject<InvalidDataException>(() => AnnexB.AccessUnit(new byte[AnnexB.MaxUnit + 1], Unexpected));
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static byte[] WindowsProfile(int width, int height, int fps)
-    {
-        int stride = width * 4 + 16;
-        int frames = fps * 2 + 1, units = 0, keys = 0;
-        int requestAt = -1;
-        bool sawDelta = false, accepted = false, sawRequestedIdr = false, sawLaterDelta = false;
-        var pixels = new byte[stride * height + 123];
-        using var encoder = new H264Encoder(width, height, fps);
-        using var decoder = new H264Decoder();
-        int decoded = 0;
-        byte[]? previous = null, firstIdr = null;
-        void Show(int w, int h, byte[] bgra)
-        {
-            Check(w == width && h == height && bgra.Length == w * h * 4 && !ReferenceEquals(previous, bgra));
-            int bar = (8 * w + decoded * 8 + 16) * 4;
-            int blue = ((h - 4) * w + w - 16) * 4;
-            Check(bgra[bar] > 170 && bgra[bar + 3] == 255);
-            Check(bgra[blue] > 170 && bgra[blue + 2] < 70 && bgra[blue + 3] == 255);
-            previous = bgra;
-            decoded++;
-        }
-        void Receive(byte[] unit)
-        {
-            var picture = AnnexB.Inspect(unit, false);
-            Check(unit.Length <= AnnexB.MaxUnit && (units > 0 || picture.Idr));
-            if (units == 0)
-                Reject<InvalidOperationException>(() => encoder.TryRequestKeyFrame());
-            if (!picture.Idr)
-            {
-                sawDelta = true;
-                if (accepted && units > requestAt) sawLaterDelta = true;
-            }
-            // Baseline’da B kadrlar yo‘q. MFT chiqishni kechiktirsa ham AU tartibi kirish tartibiga mos.
-            if (accepted && units == requestAt)
-            {
-                Check(picture.Idr && picture.Parameters);
-                sawRequestedIdr = true;
-            }
-            if (picture.Idr)
-            {
-                // Qabul tomonidagidek xom baytlarni kezib, har bir IDR kesimigacha SPS va PPS kelganini tekshiramiz.
-                bool sps = false, pps = false, idr = false;
-                for (int i = 0; i + 3 < unit.Length; i++)
-                {
-                    if (unit[i] != 0 || unit[i + 1] != 0 || unit[i + 2] != 1) continue;
-                    switch (unit[i + 3] & 31)
-                    {
-                        case 7: sps = true; break;
-                        case 8: pps |= sps; break;
-                        case 5: Check(sps && pps); idr = true; break;
-                    }
-                }
-                Check(idr);
-                firstIdr ??= unit;
-                keys++;
-            }
-            decoder.Decode(unit, Show);
-            units++;
-        }
-        Reject<ArgumentException>(() => encoder.Encode(pixels.AsSpan(0, 3), stride, Receive));
-        Reject<InvalidOperationException>(() => Task.Run(encoder.TryRequestKeyFrame).GetAwaiter().GetResult());
-        for (int i = 0; i < frames; i++)
-        {
-            // Kulrang qatorlar va siljiydigan vertikal ustun: ekran yoki fayldan ma'lumot olinmaydi.
-            for (int y = 0; y < height; y++)
-            {
-                var row = pixels.AsSpan(y * stride, width * 4);
-                if (y >= height - 16)
-                    System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(row).Fill(0xff1030df);
-                else
-                    row.Fill((byte)(32 + (y / 32 % 2) * 96));
-                row.Slice((i * 8 % (width - 32)) * 4, 32 * 4).Fill(230);
-            }
-            if (requestAt < 0 && sawDelta)
-            {
-                requestAt = i;
-                accepted = encoder.TryRequestKeyFrame();
-            }
-            encoder.Encode(pixels, stride, Receive);
-        }
-        Check(units > 0 && decoded > 0);
-        encoder.Drain(Receive);
-        decoder.Drain(Show);
-        Check(units == frames && keys > 0 && keys < units && decoded == frames);
-        Check(requestAt > 0);
-        if (accepted)
-        {
-            Check(sawRequestedIdr && sawLaterDelta);
-            Console.WriteLine($"Keyingi kirish kadri ({requestAt}) SPS/PPS va IDR bilan chiqdi.");
-        }
-        else Console.WriteLine("Kodek tayanch kadr so‘rovini qabul qilmadi; qolgan kadrlar ham tekshirildi.");
-        Reject<InvalidOperationException>(() => decoder.Decode(Delta, Show));
-        decoder.Dispose();
-        Reject<ObjectDisposedException>(() => decoder.Decode(Delta, Show));
-        Reject<InvalidOperationException>(() => encoder.Encode(pixels, stride, Receive));
-        Reject<InvalidOperationException>(() => encoder.TryRequestKeyFrame());
-        encoder.Dispose();
-        Reject<ObjectDisposedException>(() => encoder.TryRequestKeyFrame());
-        Reject<ObjectDisposedException>(() => encoder.Encode(pixels, stride, Receive));
-        Console.WriteLine($"{width}×{height}/{fps}: {frames} kadr, {units} Annex B birligi, {keys} IDR, {decoded} BGRA.");
-        return firstIdr ?? throw new InvalidDataException("IDR kelmadi.");
     }
 }

@@ -18,6 +18,8 @@ O‘qituvchi ilovasi nashr so‘rovida `keyframeFeedback: true` yuboradi. Uni sh
 3. Sinfga uzatish uchun ulashish tugmasini bosing. Dars, xona va oluvchilar sonini tekshiring. Tasvir sifatini tanlab tasdiqlang. Tanlov o‘zgarsa yoki hub ruxsatni tasdiqlamasa uzatish ochilmaydi.
 4. To‘xtatish tugmasi ko‘rik va uzatishni yopadi. Manba yopilishi, o‘qituvchi oynasining kichraytirilishi, dars yoki sessiya almashishi ham uzatishni to‘xtatadi. Origin, xona va nashr ruxsati shu namoyish ID siga bog‘langan.
 
+Faol namoyishda tasvir sifati yonida ishlayotgan H.264 enkoderi ko‘rinadi. Apparat enkoderi shu dars davomida dasturiy enkoderga o‘tsa, holat yozuvi yangilanadi. Bu ma’lumot faqat o‘qituvchi oynasida ko‘rsatiladi.
+
 Ulashishni tasdiqlashdan oldin 1280 × 720, 15 kadr/s yoki 1920 × 1080, 30 kadr/s profilini tanlash mumkin. Manbaning tomonlar nisbati saqlanadi. Enkoder ulgurmasa navbatda eng yangi xom kadr qoladi. Go jarayoni trek ochilganini tasdiqlaydi. Talaba ekranidagi birinchi kadr va tasvir kechikishi qabul qiluvchida alohida o‘lchanadi. [Kanal formati va sintetik LiveKit sinovi](../../media/README.md)
 
 ## Tekshirish

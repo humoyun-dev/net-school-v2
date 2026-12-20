@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
@@ -10,32 +11,59 @@ namespace NetSchool.Media.Windows;
 internal static class MfSoftware
 {
     internal const int MaxNativeBuffer = 8 << 20;
+    private static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
+
+    internal static void StartPlatform()
+    {
+        Marshal.ThrowExceptionForHR(CoInitializeEx(0, 0)); // MTA; S_FALSE uchun ham CoUninitialize kerak.
+        try { MFStartup(useLightVersion: true).CheckError(); }
+        catch { CoUninitialize(); throw; }
+    }
+
+    internal static void StopPlatform()
+    {
+        try { MFShutdown().CheckError(); }
+        finally { CoUninitialize(); }
+    }
 
     internal static IMFTransform Open(Guid clsid)
     {
-        Marshal.ThrowExceptionForHR(CoInitializeEx(0, 0)); // MTA; S_FALSE uchun ham CoUninitialize kerak.
+        StartPlatform();
         try
         {
-            MFStartup(useLightVersion: true).CheckError();
-            try
-            {
-                var iid = typeof(IMFTransform).GUID;
-                Marshal.ThrowExceptionForHR(CoCreateInstance(in clsid, 0, 1, in iid, out var pointer));
-                return new IMFTransform(pointer);
-            }
-            catch { MFShutdown(); throw; }
+            var iid = typeof(IMFTransform).GUID;
+            Marshal.ThrowExceptionForHR(CoCreateInstance(in clsid, 0, 1, in iid, out var pointer));
+            return new IMFTransform(pointer);
         }
-        catch { CoUninitialize(); throw; }
+        catch { StopPlatform(); throw; }
     }
 
     internal static void Close(IMFTransform transform)
     {
         try { transform.Dispose(); }
-        finally
+        finally { StopPlatform(); }
+    }
+
+    // Media turlarini berishdan oldin faqat kodlovchida chaqiriladi. Ikkala sozlama ham ixtiyoriy.
+    internal static unsafe void TrySetEncoderLowLatency(IMFTransform transform)
+    {
+        var key = SinkWriterAttributeKeys.LowLatency;
+        try
         {
-            try { MFShutdown().CheckError(); }
-            finally { CoUninitialize(); }
+            using var attributes = transform.Attributes;
+            _ = attributes?.Set(key, 1u); // MF_LOW_LATENCY: BOOL qiymati UINT32 sifatida saqlanadi.
         }
+        catch (SharpGenException) { /* Ayrim MFT larda atributlar ombori yo‘q. */ }
+
+        if (transform.QueryInterface(CodecApi, out var codec).Failure || codec == 0) return;
+        try
+        {
+            // ICodecAPI::SetValue: ayni GUID, ammo H.264 kodlovchi bu yerda VT_BOOL talab qiladi.
+            var setValue = (delegate* unmanaged[Stdcall]<nint, Guid*, ComVariant*, int>)(*(nint**)codec)[9];
+            var value = ComVariant.Create(true);
+            _ = setValue(codec, &key, &value);
+        }
+        finally { Marshal.Release(codec); }
     }
 
     internal static IMFMediaBuffer Allocate(int size, int alignment)
@@ -45,7 +73,7 @@ internal static class MfSoftware
         return MFCreateAlignedMemoryBuffer(size, 511); // MF_512_BYTE_ALIGNMENT
     }
 
-    internal static Result Output(IMFTransform transform, OutputStreamInfo info, int minimum, out IMFSample? sample)
+    internal static Result Output(IMFTransform transform, OutputStreamInfo info, int minimum, out IMFSample? sample, int streamId = 0)
     {
         bool provides = (info.Flags & (int)OutputStreamInfoFlags.OutputStreamProvidesSamples) != 0;
         using var target = provides ? null : MFCreateSample();
@@ -54,7 +82,7 @@ internal static class MfSoftware
             using var memory = Allocate(Math.Max(info.Size, minimum), info.Alignment);
             target.AddBuffer(memory);
         }
-        var output = new OutputDataBuffer { Sample = target! };
+        var output = new OutputDataBuffer { StreamID = streamId, Sample = target! };
         var result = transform.ProcessOutput(0, 1, ref output, out _);
         using var events = output.Events;
         sample = output.Sample;

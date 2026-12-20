@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using NetSchool.Client;
 
 namespace NetSchool.Teacher;
@@ -55,11 +56,19 @@ public partial class MainWindow
     private async Task ShareAsync(TeacherSession hub, PreviewLease run, Lesson target, BroadcastProfile profile,
         BroadcastRun<TeacherBroadcast> attempt)
     {
+        var consent = run.Token;
+        void UpdateStatus()
+        {
+            if (broadcast != attempt || preview != run || attempt.Sender?.EncoderLabel is not { } label) return;
+            PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +
+                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun · {profile} · {label}";
+        }
+        void BackendChanged() => Dispatcher.InvokeAsync(UpdateStatus, DispatcherPriority.Normal, consent);
+
         await attempt.RunAsync(() => run.VerifyAsync(hub.Classroom),
-            token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, profile, token),
+            token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, profile, BackendChanged, token),
             child => child.Completion,
-            () => PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +
-                $"xona {target.RoomId:D} · {target.DeviceIds.Length} ta qurilma uchun · {profile}",
+            UpdateStatus,
             error => ShareFailed(run, error));
         broadcast = null;
         UpdatePreviewControls();
@@ -67,7 +76,7 @@ public partial class MainWindow
 
     private void ShareFailed(PreviewLease run, Exception error)
     {
-        if (preview != run) return;
+        if (preview != run || stoppingPreview) return;
         var detail = error switch
         {
             HubRequestException hubError => hubError.Code,

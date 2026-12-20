@@ -1,6 +1,6 @@
 # B02 · Windows uchun xotirada H.264 kodlash va ochish
 
-`H264Encoder` chaqiruvchi bergan yuqoridan pastga joylashgan BGRA8 satrlarini BT.709 cheklangan diapazonli NV12 ga aylantiradi. Media Foundation’ning sinxron Microsoft H.264 MFT’i Baseline profilida kodlaydi. 1280×720 uchun 15 kadr/s va 3 Mbit/s, 1920×1080 uchun 30 kadr/s va 6 Mbit/s tanlangan. Bit tezligi sozlamasi o‘rtacha qiymat. Vaqt tamg‘alari qabul qilingan kadr tartib raqamidan 100 ns birliklarda hisoblanadi. [Microsoft H.264 encoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder)
+`H264Encoder` chaqiruvchi bergan yuqoridan pastga joylashgan BGRA8 satrlarini BT.709 cheklangan diapazonli NV12 ga aylantiradi. Avval tizim tartiblagan apparat H.264 enkoderlari sinab ko‘riladi. Mos drayver topilmasa Microsoft’ning sinxron dasturiy enkoderi ishlatiladi. Ikkala yo‘l ham H.264 Baseline profilini so‘raydi. 1280×720 uchun 15 kadr/s va 3 Mbit/s, 1920×1080 uchun 30 kadr/s va 6 Mbit/s tanlangan. Bit tezligi sozlamasi o‘rtacha qiymat. Vaqt tamg‘alari qabul qilingan kadr tartib raqamidan 100 ns birliklarda hisoblanadi. [Microsoft H.264 encoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder)
 
 ## O‘qituvchi ilovasidan chaqirish
 
@@ -9,7 +9,7 @@ Bitta MTA ishchi oqimida yarating, chaqiring va yoping. Chaqiruvchi tanlangan oy
 ```csharp
 using NetSchool.Media.Windows;
 
-using var encoder = new H264Encoder(1280, 720, 15);
+using var encoder = new H264Encoder(1280, 720, 15, darsTokeni);
 encoder.Encode(bgra, stride, emit); // Har bir ruxsatli kadr uchun.
 ```
 
@@ -17,14 +17,19 @@ encoder.Encode(bgra, stride, emit); // Har bir ruxsatli kadr uchun.
 
 `bool TryRequestKeyFrame()` egasi bo‘lgan MTA oqimida keyingi `Encode` oldidan chaqiriladi. Mavjud MFT’ning `ICodecAPI::SetValue` metodiga `CODECAPI_AVEncVideoForceKeyFrame` uchun `VT_UI4` turidagi 1 beriladi. Kodek so‘rovni qabul qilsa `true` qaytadi. Sozlama keyingi `ProcessInput` kadriga tegishli va undan so‘ng o‘zi nolga qaytadi. Interfeys mavjud bo‘lmasa yoki xossa yozilmasa `false` qaytadi va kodlash davom etadi. Boshqa oqimda, `emit` ichida yoki `Drain` tugagach chaqirish xato. [Microsoft xossa tavsifi](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avencvideoforcekeyframe) · [SetValue qaytish kodlari](https://learn.microsoft.com/en-us/windows/win32/api/icodecapi/nf-icodecapi-icodecapi-setvalue)
 
-Chiqishni tabiiy tugatishda `Drain(Action<byte[]> emit)` bir marta qolgan kadrlarni beradi. Rozilik bekor bo‘lsa, `Drain`ni o‘tkazib, egasi `Dispose()` qiladi. Chaqiruvchi davom etayotgan `emit` ichida yuborishdan oldin namoyish hali ruxsatli ekanini tekshiradi. Callback tugamaguncha keyingi kadr olinmaydi. Callback yoki kodek xatosidan so‘ng obyekt yopiladi.
+Chiqishni tabiiy tugatishda `Drain(Action<byte[]> emit)` bir marta qolgan kadrlarni beradi. Rozilik bekor bo‘lsa, `Drain`ni o‘tkazib, egasi `Dispose()` qiladi. Chaqiruvchi davom etayotgan `emit` ichida yuborishdan oldin namoyish hali ruxsatli ekanini tekshiradi. Callback tugamaguncha keyingi kadr olinmaydi. Callback xatosi sessiyani tugatadi. Kodek almashganda oldin berilgan AU qayta yuborilmaydi.
 
 ## Chegaralar
 
-- Bir kirish satri ko‘pi bilan 16 KiB. MFT ko‘pi bilan 16 ta tasdiqlanmagan kirish kadrini ushlab turishi mumkin. Bu chegara to‘lsa sessiya xato bilan tugaydi.
+- Bir kirish satri ko‘pi bilan 16 KiB. Dasturiy MFT uchun 16 ta javobsiz kadr chegarasi bor. Apparat yo‘lida sakkizta kadr chiqishni kutishi mumkin. To‘qqizinchisida dasturiy kodekka o‘tiladi. Faqat hali berilmagan tasvirlar sessiya xotirasida saqlanadi va qayta ishlatiladigan massivlar qaytarilayotganda tozalanadi.
 - MFT uchun so‘raladigan bitta mahalliy bufer ko‘pi bilan 8 MiB, parametrlar sarlavhasi 64 KiB, tayyor AU sarlavhasi bilan birga 2 MiB. Chaqiruvchi o‘z navbatini ham cheklaydi.
 - Format o‘zgarishida ayni o‘lcham, kadr tezligi va H.264 turi bilan qayta kelishishga bir urinish beriladi. Sinxron COM chaqiruvini tashqaridan bekor qilish kafolatlanmagan.
-- **Apparat yo‘li ochiq.** Bu versiya bevosita `CMSH264EncoderMFT` dasturiy kodekini tanlaydi. GPU MFT’larini qidirish, asinxron `NeedInput`/`HaveOutput` hodisalari, qurilma menejeri hamda apparat ishga tushmasa dasturiy kodekka o‘tish amalga oshirilmagan. Windows media komponenti yo‘q bo‘lsa xato qaytadi.
+
+## Apparat enkoderi va dasturiy zaxira
+
+- `MFTEnumEx` NV12 → H.264 yo‘li uchun sakkiztagacha apparat nomzodini tizim belgilagan tartibda tekshiradi. Asinxron MFT so‘raganda unga kirish kadri beriladi, chiqish tayyor bo‘lganda AU olinadi. Kutish bekor qilish tokeniga bog‘langan. [Microsoft asinxron MFT shartnomasi](https://learn.microsoft.com/en-us/windows/win32/medfound/asynchronous-mfts)
+- Direct3D 11 ni qo‘llaydigan enkoder uchun drayver ko‘rsatgan adapter ishlatiladi. Identifikator bo‘lmasa, yagona apparat adapteri tanlanadi. DXGI menejeri ulangan yo‘lda xom kadr cheklangan hajmdagi qayta ishlatiluvchi NV12 sirtlariga ko‘chiriladi. MFT menejerni qabul qilmasa, apparat transformiga oddiy NV12 xotira buferi berib ko‘riladi. [D3D11 sirtlari uchun MFT atributi](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-sa-d3d11-aware) · [Media Foundation sirt ajratuvchisi](https://learn.microsoft.com/en-us/windows/win32/api/mfidl/nf-mfidl-imfvideosampleallocatorex-initializesampleallocatorex)
+- Ishlayotgan apparat yo‘li uzilsa, dasturiy kodek hali yuborilmagan kadrlarni vaqt tartibida oladi. Yangi oqim SPS/PPS va IDR bilan boshlanadi. O‘qituvchi oynasi profil yonida amaldagi enkoderni ko‘rsatadi. Rozilik qaytarilganda kodek almashtirish va kadr yuborish ham to‘xtaydi.
 
 ## Talaba ilovasida dekodlash
 
@@ -43,24 +48,25 @@ Namoyish tugaganda `Drain` kechikkan kadrlarni chiqaradi. Ruxsat bekor bo‘lsa,
 
 ## Tekshiruv
 
-Quyidagi buyruqlar loyiha katalogidan bajariladi. Linux arm64 Docker’da .NET SDK 10.0.405 bilan mustaqil sinovlar, Windows x64 Release yig‘ilishi va self-contained publish tekshirildi.
+Loyiha katalogidan .NET 10 SDK bilan bajaring. Oxirgi buyruq Windows x64 uchun mustaqil diagnostika faylini yaratadi.
 
 ```sh
-docker run --rm -i -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh -es <<'CHECK'
-dotnet --version
 dotnet build checks/EncoderCheck.csproj -c Release -warnaserror
 dotnet run --no-build -c Release --project checks -- --portable
-dotnet publish checks/EncoderCheck.csproj -c Release -r win-x64 --self-contained true -warnaserror
-CHECK
-file checks/bin/Release/net10.0/win-x64/publish/EncoderCheck.exe
+dotnet publish checks/EncoderCheck.csproj -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o checks/bin/publish-b02-hardware
 ```
 
-`--portable` rejimida 91 ta tekshiruv o‘tdi. Ular kodlovchi chegaralarini, tayanch kadr so‘rovining GUID va `VT_UI4` qiymatini, `S_OK`, `S_FALSE` va rad javobini, sun’iy libx264 sarlavhalarini, noto‘g‘ri crop, DPB va vaqt bazasini, NV12 satr qadami hamda 1080/1088 tekisliklaridan BGRA ranglarini qamraydi. Windows’da self-contained publish katalogidagi fayllarni birga saqlab, quyidagi buyruq bilan haqiqiy kodek sinovi bajariladi:
+153 ta portativ tekshiruv rang va H.264 formatini, apparat hodisalari tartibini, xatoda navbatdagi kodekka o‘tishni, yuborilgan kadr takrorlanmasligini va bekor qilingan uzatishning yopilishini qamraydi.
+
+Windows’da fayl turgan katalogdan ikkala sinovni bajaring. Oyna tanlash yoki dars ochish talab qilinmaydi.
 
 ```powershell
-.\checks\bin\Release\net10.0\win-x64\publish\EncoderCheck.exe
+.\EncoderCheck.exe
+.\EncoderCheck.exe --hardware-only
 ```
 
-Windows tekshiruvi bitta MTA oqimida 720p/15 uchun 31 ta, 1080p/30 uchun 61 ta sun’iy kadrni haqiqiy kodlovchidan dekoderga uzatadi. Chiqishda siljigan ustun, pastki ko‘k tasma, alfa, o‘lcham, massiv egaligi va drain’dan keyin kadrlar soni tekshiriladi. Keyin bitta dekoder ketma-ket ikki profildagi IDR ni ochishi sinaladi. Kutish chegarasi 90 soniya. Linux arm64 da Windows x64 Release publish bajarildi. Windows Media Foundation bilan ushbu sinovning bajarilishi va p95 kechikish hali tasdiqlanmagan.
+Birinchi buyruq avtomatik tanlov va majburiy dasturiy rejimni alohida tekshiradi. Har bir rejimda 720p/15 uchun 31 ta va 1080p/30 uchun 61 ta raqamlangan sun’iy kadr kodlanadi va ochiladi. Sinov ishlagan enkoderni chiqaradi, birinchi IDR ni yangi dekoderda ochadi va kadr tartibini piksel bilan tekshiradi. Kodek tayanch kadr so‘rovini qabul qilsa, aynan so‘ralgan kadr ham alohida ochilishi shart. Ikkinchi buyruq ikkala profilning butun oqimini apparat enkoderida va so‘ralgan IDR bilan talab qiladi. Jarayonning vaqt chegarasi 90 soniya.
 
-Har bir profilda birinchi delta kadr chiqqach, sinov navbatdagi kirish kadri uchun tayanch kadr so‘raydi. Kodek qabul qilsa, aynan shu tartib raqamidagi AU ichida SPS, PPS va IDR, undan keyin yana delta kadr borligi tekshiriladi. Rad javobida sinov buni alohida chiqaradi va qolgan kadrlarni dekodlashni tekshiradi.
+ARM64 Wine 10 sinovida GStreamer OpenH264 bilan to‘rtta dasturiy holat o‘tdi (`GST_PLUGIN_FEATURE_RANK=openh264enc:512,x264enc:0`). Kodek qo‘shimcha IDR so‘rovini rad etdi. Wine’ning standart x264 enkoderi 16 kadr chegarasida chiqish bermadi. Apparat MFT topilmagani uchun qat’iy apparat sinovi kod 1 bilan tugadi. Windows x64 va fizik drayver uchun natija alohida qayd etiladi. [Ekrandan ekrangacha sinov](../../../docs/poc/migration-display-latency.md)

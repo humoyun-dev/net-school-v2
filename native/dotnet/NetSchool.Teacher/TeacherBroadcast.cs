@@ -18,6 +18,8 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
 {
     public BroadcastProfile Profile { get; }
     private readonly CancellationTokenSource lifetime;
+    private readonly EncoderBackendStatus backend;
+    internal string? EncoderLabel => backend.Label;
     private readonly PublisherFeedback feedback = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     // Faqat xom kadrni tashlaymiz. Kodlangan kadrni tashlash keyingi tasvirni ham buzishi mumkin.
@@ -29,16 +31,17 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     private int disposing;
     public Task Completion { get; private set; } = Task.CompletedTask;
 
-    private TeacherBroadcast(BroadcastProfile profile, CancellationToken cancellation)
+    private TeacherBroadcast(BroadcastProfile profile, Action backendChanged, CancellationToken cancellation)
     {
         Profile = profile;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        backend = new EncoderBackendStatus(lifetime.Token, backendChanged);
     }
 
     public static async Task<TeacherBroadcast> StartAsync(ClassroomClient client, Uri origin, Guid lessonId,
-        BroadcastProfile profile, CancellationToken cancellation)
+        BroadcastProfile profile, Action backendChanged, CancellationToken cancellation)
     {
-        var session = new TeacherBroadcast(profile, cancellation);
+        var session = new TeacherBroadcast(profile, backendChanged, cancellation);
         session.Completion = session.RunAsync(client, origin, lessonId);
         try
         {
@@ -181,8 +184,9 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     private void Encode(Stream input, CancellationToken token)
     {
         feedback.CheckActive(token);
-        using var encoder = new H264Encoder(Profile.Width, Profile.Height, Profile.Fps);
+        using var encoder = new H264Encoder(Profile.Width, Profile.Height, Profile.Fps, token);
         feedback.CheckActive(token);
+        backend.Observe(encoder.IsHardwareAccelerated);
         ready.TrySetResult();
         var header = new byte[4];
         void WriteUnit(byte[] unit)
@@ -205,6 +209,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
                 if (feedback.TakeRequest(token)) encoder.TryRequestKeyFrame();
                 feedback.CheckActive(token);
                 encoder.Encode(pixels, Profile.Width * 4, WriteUnit);
+                backend.Observe(encoder.IsHardwareAccelerated);
             }
             finally { ReturnFrame(pixels); }
         }
