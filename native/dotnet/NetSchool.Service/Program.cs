@@ -2,23 +2,28 @@ using System.Security.Principal;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using NetSchool.Service;
 
-const string serviceName = "NetSchoolB03Idle";
 bool selfCheck = args is ["--self-check"];
-if (args.Length != 0 && !selfCheck)
+bool studentService = args is ["--student-service"];
+if (args.Length != 0 && !selfCheck && !studentService)
 {
-    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check]");
+    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service]");
     return 2;
 }
 
 if (OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService())
 {
-    // Hisobni SCM belgilaydi. Xato sozlangan xizmat boshqa huquqlar bilan o'lchovga kirmasin.
+    // Hisobni SCM belgilaydi. Ikkala xizmat ham faqat LocalService huquqida ishlaydi.
     using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
     if (identity.User?.IsWellKnown(WellKnownSidType.LocalServiceSid) != true)
     {
-        Console.Error.WriteLine("B03 xizmati LocalService hisobini talab qiladi.");
+        Console.Error.WriteLine("Xizmat LocalService hisobini talab qiladi.");
         return 1;
     }
+}
+else if (studentService)
+{
+    Console.Error.WriteLine("Talaba xizmatini Windows SCM ishga tushirishi kerak.");
+    return 1;
 }
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -26,7 +31,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     DisableDefaults = true,
     ContentRootPath = AppContext.BaseDirectory
 });
-builder.Services.AddWindowsService(options => options.ServiceName = serviceName);
+builder.Services.AddWindowsService(options => options.ServiceName = studentService ? "NetSchoolStudent" : "NetSchoolB03Idle");
 builder.Logging.ClearProviders();
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(3));
 

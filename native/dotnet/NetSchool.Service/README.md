@@ -16,6 +16,8 @@ Rejaning 4-betidagi xizmat va faol foydalanuvchi oynasi alohida jarayonlardir. B
 
 Hisob va ishga tushirish turini tashqi runner SCM yozuvida belgilaydi. SCM ishga tushirgan xost LocalService SIDini tekshiradi. Boshqa hisob berilsa ishchi boshlanishidan avval kod 1 bilan chiqadi. Xost SCM uchun `AddWindowsService` ishlatadi. SCM STOP taymer kutishini bekor qiladi. Konsolda Ctrl+C yoki Unix muhitida SIGTERM shu to‘xtash yo‘lini ishga tushiradi.
 
+B04 talaba paketida SCM nomi `NetSchoolStudent`, hisob `NT AUTHORITY\LocalService`. SCM buyruq satri qo‘shtirnoqqa olingan `Service\NetSchool.Service.exe` mutlaq yo‘lidan va bitta `--student-service` argumentidan iborat. Bu rejim SCM tashqarisida kod 1 bilan chiqadi. Xizmat ayni to‘rt namunali B03 siklini bajaradi. Talaba oynasi alohida jarayonda ochiladi.
+
 Runner ishga tushirib bo‘lgan xizmatni tekshirish uchun faqat o‘qish so‘rovi:
 
 ```powershell

@@ -1,19 +1,32 @@
 # Imzosiz laboratoriya paketida ikkala WinVerifyTrust tekshiruvi ham bajarilishi kerak.
-param([Parameter(Mandatory)][string]$Packages)
+param(
+    [Parameter(Mandatory)][string]$Packages,
+    [ValidateSet('Teacher', 'Student')][string]$Role = 'Teacher'
+)
 $ErrorActionPreference = 'Stop'
+$Role = if ($Role -eq 'Student') { 'Student' } else { 'Teacher' }
 $m = Get-Content "$Packages/current/manifest.json" -Raw | ConvertFrom-Json -AsHashtable
-$hash = $m.artifacts['NetSchool-Teacher.msi']
-$app = Join-Path $env:LOCALAPPDATA 'Programs\NetSchool Teacher'
-$registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($m.productCode)"
+$hash = $m.artifacts["NetSchool-$Role.msi"]
+if ($hash -notmatch '^[a-f0-9]{64}$') { throw "Rol uchun MSI xeshi yo‘q." }
+$arp = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$($m.productCode)"
+if ($Role -eq 'Student') {
+    $app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'NetSchool Student'
+    $registration = "HKLM:\$arp"
+    $stageRoot = [Environment]::GetFolderPath('CommonApplicationData')
+} else {
+    $app = Join-Path $env:LOCALAPPDATA 'Programs\NetSchool Teacher'
+    $registration = "HKCU:\$arp"
+    $stageRoot = [Environment]::GetFolderPath('LocalApplicationData')
+}
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $registration)) { throw "Bo‘sh profil kerak." }
 function Stages {
-    @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter 'NetSchool-Setup-*' | Sort-Object Name).FullName -join '|'
+    @(Get-ChildItem -LiteralPath $stageRoot -Directory -Filter 'NetSchool-Setup-*' | Sort-Object Name).FullName -join '|'
 }
 $before = Stages
 $work = New-TemporaryFile
 $err = New-TemporaryFile
 try {
-    $p = Start-Process -FilePath "$Packages/bootstrap/NetSchool-Teacher-Setup.exe" -ArgumentList '--verify-only' -Wait -PassThru `
+    $p = Start-Process -FilePath "$Packages/bootstrap/NetSchool-$Role-Setup.exe" -ArgumentList '--verify-only' -Wait -PassThru `
         -RedirectStandardOutput $work.FullName -RedirectStandardError $err.FullName
     $out = Get-Content -Raw -LiteralPath $work.FullName
     $errors = Get-Content -Raw -LiteralPath $err.FullName

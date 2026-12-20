@@ -7,7 +7,6 @@ namespace NetSchool.Setup;
 internal sealed record Release(string Version, string ProductCode, Dictionary<string, string> Files,
     Dictionary<string, string> Artifacts)
 {
-    internal const string MsiName = "NetSchool-Teacher.msi";
     private static Assembly Bundle => typeof(Release).Assembly;
     internal static string Metadata(string key) => Bundle.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == key).Value ?? "";
@@ -21,22 +20,30 @@ internal sealed record Release(string Version, string ProductCode, Dictionary<st
         var release = JsonSerializer.Deserialize<Release>(source, JsonSerializerOptions.Web)
             ?? throw new InvalidDataException("Ichki manifest bo‘sh.");
         if (!Guid.TryParseExact(release.ProductCode, "B", out _) || !System.Version.TryParse(release.Version, out _) ||
-            !release.Files.ContainsKey("NetSchool.Teacher.exe") || !release.Files.ContainsKey("NetSchool.Media.exe"))
-            throw new InvalidDataException("O‘qituvchi manifesti yaroqsiz.");
+            release.Files == null || !PackageRole.RequiredFiles.All(release.Files.ContainsKey) ||
+            release.Artifacts == null || !release.Artifacts.ContainsKey(PackageRole.MsiName))
+            throw new InvalidDataException($"{PackageRole.Product} manifesti yaroqsiz.");
+        foreach (var (relative, hash) in release.Files)
+        {
+            if (relative.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) ||
+                hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigit))
+                throw new InvalidDataException("Ichki manifestda fayl yo‘li yoki SHA-256 xeshi yaroqsiz.");
+        }
         return release;
     }
 
     internal FileStream ExtractAndLock(string path)
     {
-        using (var source = Resource("Teacher.msi"))
+        using (var source = Resource(PackageRole.Resource))
         using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             source.CopyTo(output);
 
-        var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var file = PrivateStage.LockMsi(path);
         try
         {
             string actual = Convert.ToHexString(SHA256.HashData(file));
-            if (!actual.Equals(Artifacts[MsiName], StringComparison.OrdinalIgnoreCase))
+            if (!actual.Equals(Artifacts[PackageRole.MsiName], StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Chiqarilgan MSI xeshi mos kelmadi.");
             file.Position = 0;
             Console.WriteLine($"MSI SHA-256: {actual}");
@@ -47,8 +54,7 @@ internal sealed record Release(string Version, string ProductCode, Dictionary<st
 
     internal void CheckFiles()
     {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs", "NetSchool Teacher") + Path.DirectorySeparatorChar;
+        var root = PackageRole.InstallRoot + Path.DirectorySeparatorChar;
         foreach (var (relative, expected) in Files)
         {
             var path = Path.GetFullPath(Path.Combine(root, relative));

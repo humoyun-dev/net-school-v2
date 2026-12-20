@@ -9,7 +9,13 @@ using System.Text.RegularExpressions;
 namespace NetSchool.Setup.Preflight;
 
 public enum ProfileState { Blocked, Clean, Installed }
-public sealed record ProfileInspection(ProfileState State, Guid? DeviceId = null);
+public sealed record ProfileInspection(ProfileState State, Guid? DeviceId = null)
+{
+    internal string? ConfigHash { get; init; }
+    internal string? CaHash { get; init; }
+    internal long KeyLength { get; init; }
+    internal DateTime KeyLastWriteUtc { get; init; }
+}
 
 public static class CompanionProfile
 {
@@ -46,10 +52,19 @@ public static class CompanionProfile
             if (config == null && key == null && ca == null) return new(ProfileState.Clean);
             // Kalit mazmunini faqat Companion tekshiradi. O'rnatuvchiga fayl metama'lumoti kifoya.
             if (config == null || key == null) return new(ProfileState.Blocked);
-            using var json = JsonDocument.Parse(ReadPublicFile(config), new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var configBytes = ReadPublicFile(config);
+            using var json = JsonDocument.Parse(configBytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
             var id = ValidateConfig(json.RootElement);
-            if (id == null || (ca != null && !ValidCa(ReadPublicFile(ca)))) return new(ProfileState.Blocked);
-            return new(ProfileState.Installed, id);
+            if (id == null) return new(ProfileState.Blocked);
+            var caBytes = ca == null ? null : ReadPublicFile(ca);
+            if (caBytes != null && !ValidCa(caBytes)) return new(ProfileState.Blocked);
+            return new(ProfileState.Installed, id)
+            {
+                ConfigHash = Convert.ToHexString(SHA256.HashData(configBytes)),
+                CaHash = caBytes == null ? null : Convert.ToHexString(SHA256.HashData(caBytes)),
+                KeyLength = key.Length,
+                KeyLastWriteUtc = key.LastWriteTimeUtc
+            };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or
             ArgumentException or JsonException or InvalidOperationException or CryptographicException)

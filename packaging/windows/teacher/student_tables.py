@@ -1,0 +1,114 @@
+"""Mashina MSI jadvallaridagi fayl, registr, xizmat va amallar doirasini tekshiradi."""
+from pathlib import Path
+import subprocess
+
+from build import OWNER_KEY, SERVICE_ARGS, SERVICE_COMMANDS, SERVICE_FILE, SERVICE_GUARD, SERVICE_KEY, STUDENT
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def verify_student(msi, rows, payload, files):
+    allowed = set("""
+        _SummaryInformation _ForceCodepage Media AdminUISequence AdminExecuteSequence AdvtExecuteSequence
+        InstallUISequence InstallExecuteSequence Property Upgrade Shortcut Registry FeatureComponents
+        File Directory RemoveFile LaunchCondition Component ServiceControl ServiceInstall Feature
+        MsiFileHash RegLocator AppSearch
+    """.split())
+    empty = set("ActionText Binary Condition CreateFolder CustomAction Environment Error Icon IniFile RemoveIniFile Signature".split())
+    tables = set(subprocess.check_output(["msiinfo", "tables", msi], text=True).splitlines())
+    require(not tables - allowed - empty and not any(rows(t) for t in empty & tables),
+            "Kutilmagan MSI jadvali yoki qo‘shimcha amal.")
+    streams = set(subprocess.check_output(["msiinfo", "streams", msi]).decode().split("\n")) - {""}
+    require({"student.cab", "\x05SummaryInformation"} <= streams <=
+            {"student.cab", "\x05SummaryInformation", "\x05DigitalSignature", "\x05MsiDigitalSignatureEx"},
+            "Begona ichki MSI oqimi.")
+    media, = rows("Media")
+    require(media["Cabinet"] == "#student.cab" and not media["Source"], "Ichki student.cab kerak.")
+    props = {r["Property"] for r in rows("Property")}
+    require(props == set("ProductCode ProductVersion ProductName ProductLanguage Manufacturer UpgradeCode ALLUSERS SecureCustomProperties".split()),
+            "MSI katalogi yoki xatti-harakatini o‘zgartiruvchi xossa.")
+
+    def dir_id(path):
+        return "StudentDirectory" if path == Path(".") else STUDENT.ident("D", path.as_posix())
+
+    dirs = {
+        "TARGETDIR": ("", "SourceDir"), "ProgramMenuFolder": ("TARGETDIR", "."),
+        "ProgramFiles64Folder": ("TARGETDIR", "."), "StudentDirectory": ("ProgramFiles64Folder", "NetSchool Student")
+    }
+    components = {r["Component"]: r for r in rows("Component")}
+    entries = {r["File"]: r for r in rows("File")}
+    require(len(entries) == len(files), "Fayllar soni xato.")
+    owned_dirs = set()
+    for rel in files:
+        path = Path(rel)
+        for parent in path.parents:
+            if parent != Path("."):
+                dirs[dir_id(parent)] = (dir_id(parent.parent), parent.name)
+        cid, fid = STUDENT.ident("C", rel), STUDENT.ident("F", rel)
+        comp, file = components[cid], entries[fid]
+        owned_dirs.add(dir_id(path.parent))
+        require(file["FileName"] == path.name and file["Component_"] == cid and
+                int(file["FileSize"]) == (payload / rel).stat().st_size and comp["Directory_"] == dir_id(path.parent)
+                and not comp["Condition"] and comp["ComponentId"] == STUDENT.guid("component/" + rel.casefold()),
+                f"MSI faylining komponenti yoki o‘rnatish yo‘li xato: {rel}")
+        require((comp["Attributes"], comp["KeyPath"]) == (("256", fid) if rel == SERVICE_FILE else ("260", "R" + cid)),
+                f"Komponent KeyPath xato: {rel}")
+    require({r["Directory"]: (r["Directory_Parent"], r["DefaultDir"]) for r in rows("Directory")} == dirs,
+            "Fayllar faqat ProgramFiles64Folder/NetSchool Student ichida bo‘lishi kerak.")
+    require({r["DirProperty"] for r in rows("RemoveFile")} == owned_dirs, "Kataloglarni tozalash doirasi xato.")
+    feature, = rows("Feature")
+    require(feature["Feature"] == "Student" and feature["Level"] == "1" and not feature["Feature_Parent"] and
+            {(r["Feature_"], r["Component_"]) for r in rows("FeatureComponents")} == {("Student", c) for c in components},
+            "Talaba MSI komponentlari to‘liq ulanmagan.")
+    shortcut, = rows("Shortcut")
+    shortcut_id = STUDENT.ident("C", "@student-shortcut")
+    require(shortcut["Name"] == "NetSchool Student" and shortcut["Component_"] == shortcut_id and
+            not shortcut["Arguments"] and components[shortcut_id]["Directory_"] == "ProgramMenuFolder" and
+            components[shortcut_id]["KeyPath"] == "R" + shortcut_id and not components[shortcut_id]["Condition"],
+            "Umumiy Start menyu yorlig‘i xato.")
+
+    service_id = STUDENT.ident("C", SERVICE_FILE)
+    install, = rows("ServiceInstall")
+    require(install == dict(ServiceInstall="InstallStudent", Name="NetSchoolStudent", DisplayName="NetSchool Student",
+                            ServiceType="16", StartType="3", ErrorControl="32769", LoadOrderGroup="", Dependencies="",
+                            StartName=r"NT AUTHORITY\LocalService", Password="", Arguments="--student-service",
+                            Component_=service_id, Description=""), "Xizmat konfiguratsiyasi xato.")
+    control, = rows("ServiceControl")
+    require(control == dict(ServiceControl="ControlStudent", Name="NetSchoolStudent", Event="162", Arguments="",
+                            Wait="1", Component_=service_id), "Xizmatni to‘xtatish/o‘chirish shartlari xato.")
+    target = "[#" + STUDENT.ident("F", SERVICE_FILE) + "]"
+    markers = {r["Registry"]: r for r in rows("Registry")}
+    searches = {"SvcType": (SERVICE_KEY, "Type"), "SvcImage": (SERVICE_KEY, "ImagePath")}
+    for prop, name, kind, quoted in SERVICE_COMMANDS:
+        command = (f'"{target}"' if quoted else target) + " " + SERVICE_ARGS
+        stored = ("#%" if kind == "expandable" else "") + command
+        require(markers[prop] == dict(Registry=prop, Root="2", Key=OWNER_KEY, Name=name, Value=stored, Component_=service_id),
+                "Xizmatga egalik qiluvchi HKLM belgisi xato.")
+        searches[prop] = (OWNER_KEY, name)
+    require({r["Property"]: r["Signature_"] for r in rows("AppSearch")} == {p: "Search" + p for p in searches},
+            "Begona xizmatni tekshirish qoidasi xato.")
+    require({r["Signature_"]: (r["Root"], r["Key"], r["Name"], r["Type"]) for r in rows("RegLocator")} ==
+            {"Search" + p: ("2", key, name, "18") for p, (key, name) in searches.items()}, "HKLM64 RegLocator xato.")
+    require(SERVICE_GUARD in {r["Condition"] for r in rows("LaunchCondition")}, "Xizmat nomi bandligini tekshirish kerak.")
+    allowed_actions = set("""
+        CostInitialize FileCost CostFinalize AppSearch FindRelatedProducts LaunchConditions ValidateProductID
+        MigrateFeatureStates InstallValidate InstallInitialize RemoveExistingProducts ProcessComponents UnpublishFeatures
+        StopServices DeleteServices RemoveRegistryValues RemoveShortcuts RemoveFiles InstallFiles CreateShortcuts
+        WriteRegistryValues InstallServices StartServices RegisterUser RegisterProduct PublishFeatures PublishProduct
+        InstallFinalize ExecuteAction InstallAdminPackage
+    """.split())
+    for table in sorted(t for t in tables if t.endswith("Sequence")):
+        seq = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(table)}
+        require(not set(seq) - allowed_actions, "Ruxsat berilmagan MSI amali.")
+        if table in ("InstallUISequence", "InstallExecuteSequence"):
+            require(not any(seq[a][1] for a in ("FindRelatedProducts", "AppSearch", "LaunchConditions")) and
+                    max(seq["FindRelatedProducts"][0], seq["AppSearch"][0]) < seq["LaunchConditions"][0],
+                    "LaunchConditions dan oldin egalik tekshirilishi kerak.")
+        if table == "InstallExecuteSequence":
+            order = ["LaunchConditions", "InstallInitialize", "RemoveExistingProducts", "StopServices", "DeleteServices",
+                     "RemoveFiles", "InstallFiles", "InstallServices", "InstallFinalize"]
+            require(all(seq[a][0] < seq[b][0] for a, b in zip(order, order[1:])) and
+                    seq["RemoveExistingProducts"][1] == "OLDERSTUDENT", "Xizmat tranzaksiyasi tartibi xato.")

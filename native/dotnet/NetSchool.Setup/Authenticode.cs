@@ -9,9 +9,9 @@ internal static unsafe class Authenticode
     private static readonly Guid GenericVerifyV2 = new("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
 
     // Sertifikat aynan WinVerifyTrust tasdiqlagan zanjirdan olinadi.
-    internal static string VerifiedSigner(FileStream file)
+    internal static string VerifiedSigner(string verifiedPath, FileStream file)
     {
-        fixed (char* path = file.Name)
+        fixed (char* path = verifiedPath)
         {
             var subject = new FileInfoNative
             {

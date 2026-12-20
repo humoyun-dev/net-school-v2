@@ -1,6 +1,7 @@
-"""Tayyor win-x64 publish katalogidan oflayn o‘qituvchi paketlarini yig‘adi."""
+"""Tayyor win-x64 publish katalogidan oflayn o‘qituvchi yoki talaba MSI paketini yig‘adi."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -14,18 +15,56 @@ import uuid
 import xml.etree.ElementTree as ET
 
 
-FAMILY = uuid.UUID("ae87a798-d48c-4a9f-8721-3439d59afe59")
-MSI = "NetSchool-Teacher.msi"
-MARKERS = r"Software\NetSchool\TeacherInstaller\Components"
 EPOCH = 1704067200
+SERVICE_FILE = "Service/NetSchool.Service.exe"
+SERVICE_NAME = "NetSchoolStudent"
+SERVICE_ACCOUNT = r"NT AUTHORITY\LocalService"
+SERVICE_ARGS = "--student-service"
+SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
+OWNER_KEY = r"Software\NetSchool\StudentInstaller"
+# RegLocator xom matnda REG_EXPAND_SZ turini alohida belgilaydi. SCM yozgan buyruq satri
+# bilan solishtirish uchun faqat o‘z File KeyPath manzilimizning to‘rtta aniq ko‘rinishini saqlaymiz.
+SERVICE_COMMANDS = (
+    ("OwnQE", "ServiceCommand", "expandable", True),
+    ("OwnQS", "QuotedCommand", "string", True),
+    ("OwnUE", "ExpandedBareCommand", "expandable", False),
+    ("OwnUS", "BareCommand", "string", False),
+)
+SERVICE_GUARD = ("(NOT SvcType AND NOT SvcImage) OR ((Installed OR OLDERSTUDENT) AND SvcImage AND "
+                 "((SvcImage ~= OwnQE) OR (SvcImage ~= OwnQS) OR (SvcImage ~= OwnUE) OR (SvcImage ~= OwnUS)))")
 
 
-def guid(name):
-    return "{" + str(uuid.uuid5(FAMILY, name)).upper() + "}"
+@dataclass(frozen=True)
+class Role:
+    name: str
+    family: uuid.UUID
+
+    @property
+    def product(self):
+        return f"NetSchool {self.name}"
+
+    @property
+    def msi(self):
+        return f"NetSchool-{self.name}.msi"
+
+    @property
+    def markers(self):
+        return rf"Software\NetSchool\{self.name}Installer\Components"
+
+    def guid(self, name):
+        return "{" + str(uuid.uuid5(self.family, name)).upper() + "}"
+
+    def ident(self, prefix, path):
+        return prefix + uuid.uuid5(self.family, path.casefold()).hex
 
 
-def ident(prefix, path):
-    return prefix + uuid.uuid5(FAMILY, path.casefold()).hex
+TEACHER = Role("Teacher", uuid.UUID("ae87a798-d48c-4a9f-8721-3439d59afe59"))
+STUDENT = Role("Student", uuid.UUID("a0af4b52-604d-4ce8-baee-00ce3f927d38"))
+ROLES = {"teacher": TEACHER, "student": STUDENT}
+
+
+def add_role(parser):
+    parser.add_argument("--role", choices=ROLES, default="teacher")
 
 
 def digest(path):
@@ -33,26 +72,66 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def check_publish(source):
-    config = json.loads((source / "NetSchool.Teacher.runtimeconfig.json").read_text())
-    included = {f["name"] for f in config["runtimeOptions"].get("includedFrameworks", [])}
-    if included != {"Microsoft.WindowsDesktop.App", "Microsoft.NETCore.App"}:
-        raise ValueError("Mustaqil Windows Desktop Runtime kerak.")
-    for name in ("coreclr.dll", "hostpolicy.dll", "PresentationFramework.dll", "NetSchool.Teacher.dll",
-                 "NetSchool.Client.dll", "NetSchool.Media.Windows.dll"):
-        if not (source / name).is_file():
-            raise ValueError(f"Publish katalogida fayl yo‘q: {name}")
-    for name in ("NetSchool.Teacher.exe", "NetSchool.Media.exe"):
-        with (source / name).open("rb") as f:
-            if f.read(2) != b"MZ":
-                raise ValueError(name)
+def check_pe(path):
+    with path.open("rb") as f:
+        if f.read(2) == b"MZ":
             f.seek(60)
             f.seek(struct.unpack("<I", f.read(4))[0])
-            if f.read(6) != b"PE\0\0\x64\x86":
-                raise ValueError(f"x64 PE kerak: {name}")
+            if f.read(6) == b"PE\0\0\x64\x86":
+                return
+    raise ValueError(f"x64 PE kerak: {path}")
 
 
-def snapshot(source, stage):
+def check_runtime(source, assembly, frameworks):
+    config = json.loads((source / (assembly + ".runtimeconfig.json")).read_bytes())
+    included = {f["name"] for f in config["runtimeOptions"].get("includedFrameworks", [])}
+    if included != frameworks:
+        raise ValueError(f"Mustaqil runtime kerak: {assembly}")
+
+
+def check_student_runtime(source, assembly, frameworks):
+    check_runtime(source, assembly, frameworks)
+    deps = json.loads((source / (assembly + ".deps.json")).read_bytes())
+    target = deps["runtimeTarget"]["name"]
+    if not target.endswith("/win-x64"):
+        raise ValueError(f"win-x64 talab qilinadi: {target}")
+    for lib in deps["targets"][target].values():
+        for kind in ("runtime", "native", "resources"):
+            for asset, metadata in lib.get(kind, {}).items():
+                name = Path(asset).name
+                if kind == "resources":
+                    name = Path(metadata["locale"]) / name
+                path = source / name
+                if not path.is_file():
+                    raise ValueError(f"Publish tarkibi to‘liq emas: {path}")
+                if kind == "native" and path.suffix.lower() in (".exe", ".dll"):
+                    check_pe(path)
+    for name in (assembly + ".dll", "System.Private.CoreLib.dll", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll"):
+        if not (source / name).is_file():
+            raise ValueError(f"Mustaqil runtime fayli yo‘q: {source / name}")
+    check_pe(source / (assembly + ".exe"))
+
+
+def check_publish(source, role=TEACHER):
+    desktop = {"Microsoft.WindowsDesktop.App", "Microsoft.NETCore.App"}
+    if role == STUDENT:
+        check_student_runtime(source, "NetSchool.Student", desktop)
+        check_student_runtime(source / "Service", "NetSchool.Service", {"Microsoft.NETCore.App"})
+        check_pe(source / "NetSchool.Watch.exe")
+        check_pe(source / "NetSchool.Media.exe")
+        required = ("System.Windows.Forms.dll", "NetSchool.Media.Windows.dll")
+    else:
+        check_runtime(source, "NetSchool.Teacher", desktop)
+        check_pe(source / "NetSchool.Teacher.exe")
+        check_pe(source / "NetSchool.Media.exe")
+        required = ("coreclr.dll", "hostpolicy.dll", "PresentationFramework.dll", "NetSchool.Teacher.dll",
+                    "NetSchool.Client.dll", "NetSchool.Media.Windows.dll")
+    for name in required:
+        if not (source / name).is_file():
+            raise ValueError(f"Publish katalogida fayl yo‘q: {name}")
+
+
+def snapshot(source, stage, role=TEACHER):
     files = {}
     seen = set()
     for path in sorted(source.rglob("*")):
@@ -69,33 +148,47 @@ def snapshot(source, stage):
         shutil.copyfile(path, dest)
         os.utime(dest, (EPOCH, EPOCH))
         files[rel] = digest(dest)
-    check_publish(stage)
+    check_publish(stage, role)
     return files
 
 
-def author(version, files):
+def author(version, files, role=TEACHER):
     sub = ET.SubElement
+    ident, guid = role.ident, role.guid
+    student = role == STUDENT
+    older, newer = "OLDER" + role.name.upper(), "NEWER" + role.name.upper()
     fingerprint = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     product_code = guid(f"product/{version}/{fingerprint}")
     wix = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
-    product = sub(wix, "Product", Id=product_code, UpgradeCode="{" + str(FAMILY).upper() + "}",
-                  Name="NetSchool Teacher", Language="1033", Manufacturer="NetSchool", Version=version)
-    sub(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perUser")
-    sub(product, "Media", Id="1", Cabinet="teacher.cab", EmbedCab="yes")
+    product = sub(wix, "Product", Id=product_code, UpgradeCode="{" + str(role.family).upper() + "}",
+                  Name=role.product, Language="1033", Manufacturer="NetSchool", Version=version)
+    sub(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perMachine" if student else "perUser")
+    sub(product, "Media", Id="1", Cabinet=role.name.lower() + ".cab", EmbedCab="yes")
     upgrade = sub(product, "Upgrade", Id=product.get("UpgradeCode"))
-    sub(upgrade, "UpgradeVersion", Maximum=version, IncludeMaximum="no", Property="OLDERTEACHER")
-    sub(upgrade, "UpgradeVersion", Minimum=version, IncludeMinimum="yes", OnlyDetect="yes", Property="NEWERTEACHER")
-    sub(product, "Condition", Message="Shu yoki yangiroq versiya o'rnatilgan.").text = "Installed OR NOT NEWERTEACHER"
-    sub(product, "Condition", Message="O'rnatish faqat joriy foydalanuvchi uchun.").text = "NOT ALLUSERS"
+    sub(upgrade, "UpgradeVersion", Maximum=version, IncludeMaximum="no", Property=older)
+    sub(upgrade, "UpgradeVersion", Minimum=version, IncludeMinimum="yes", OnlyDetect="yes", Property=newer)
+    sub(product, "Condition", Message="Shu yoki yangiroq versiya o'rnatilgan.").text = "Installed OR NOT " + newer
+    if student:
+        sub(product, "Condition", Message="Mashina doirasida x64 o‘rnatish kerak.").text = 'VersionNT64 AND ALLUSERS = "1"'
+        ownership = [(prop, OWNER_KEY, name) for prop, name, _, _ in SERVICE_COMMANDS]
+        for prop, key, name in [("SvcType", SERVICE_KEY, "Type"), ("SvcImage", SERVICE_KEY, "ImagePath"), *ownership]:
+            search = sub(product, "Property", Id=prop)
+            sub(search, "RegistrySearch", Id="Search" + prop, Root="HKLM", Key=key, Name=name, Type="raw", Win64="yes")
+        sub(product, "Condition", Message="NetSchoolStudent nomi boshqa xizmatga tegishli.").text = SERVICE_GUARD
+    else:
+        sub(product, "Condition", Message="O'rnatish faqat joriy foydalanuvchi uchun.").text = "NOT ALLUSERS"
     seq = sub(product, "InstallExecuteSequence")
-    sub(seq, "RemoveExistingProducts", Sequence="1501").text = "OLDERTEACHER"
+    sub(seq, "RemoveExistingProducts", Sequence="1501").text = older
 
     root = sub(product, "Directory", Id="TARGETDIR", Name="SourceDir")
-    local = sub(root, "Directory", Id="LocalAppDataFolder")
-    programs = sub(local, "Directory", Id="UserPrograms", Name="Programs")
-    install = sub(programs, "Directory", Id="TeacherDirectory", Name="NetSchool Teacher")
+    if student:
+        programs = sub(root, "Directory", Id="ProgramFiles64Folder")
+    else:
+        local = sub(root, "Directory", Id="LocalAppDataFolder")
+        programs = sub(local, "Directory", Id="UserPrograms", Name="Programs")
+    install = sub(programs, "Directory", Id=role.name + "Directory", Name=role.product)
     menu = sub(root, "Directory", Id="ProgramMenuFolder")
-    feature = sub(product, "Feature", Id="Teacher", Title="NetSchool Teacher", Level="1")
+    feature = sub(product, "Feature", Id=role.name, Title=role.product, Level="1")
     directories = {Path("."): install}
 
     def directory(path):
@@ -106,8 +199,9 @@ def author(version, files):
     def component(folder, key):
         cid = ident("C", key)
         node = sub(folder, "Component", Id=cid, Guid=guid("component/" + key.casefold()), Win64="yes")
-        sub(node, "RegistryValue", Id="R" + cid, Root="HKCU", Key=MARKERS, Name=cid,
-            KeyPath="yes", Type="integer", Value="1")
+        if not (student and key == SERVICE_FILE):
+            sub(node, "RegistryValue", Id="R" + cid, Root="HKLM" if student else "HKCU", Key=role.markers,
+                Name=cid, KeyPath="yes", Type="integer", Value="1")
         sub(feature, "ComponentRef", Id=cid)
         return node
 
@@ -115,13 +209,23 @@ def author(version, files):
     for rel in files:
         path = Path(rel)
         node = component(directory(path.parent), rel)
-        sub(node, "File", Id=ident("F", rel), Name=path.name, Source="payload/" + rel)
+        file = sub(node, "File", Id=ident("F", rel), Name=path.name, Source="payload/" + rel)
+        if student and rel == SERVICE_FILE:
+            file.set("KeyPath", "yes")
+            sub(node, "ServiceInstall", Id="InstallStudent", Name=SERVICE_NAME, DisplayName=role.product,
+                Type="ownProcess", Start="demand", ErrorControl="normal", Account=SERVICE_ACCOUNT,
+                Arguments=SERVICE_ARGS, Vital="yes")
+            sub(node, "ServiceControl", Id="ControlStudent", Name=SERVICE_NAME, Stop="both", Remove="uninstall", Wait="yes")
+            for prop, name, kind, quoted in SERVICE_COMMANDS:
+                target = "[#" + file.get("Id") + "]"
+                command = (f'"{target}"' if quoted else target) + " " + SERVICE_ARGS
+                sub(node, "RegistryValue", Id=prop, Root="HKLM", Key=OWNER_KEY, Name=name, Type=kind, Value=command)
         if path.parent not in owned_dirs:
             sub(node, "RemoveFolder", Id=ident("Empty", path.parent.as_posix()), On="uninstall")
             owned_dirs.add(path.parent)
-    node = component(menu, "@teacher-shortcut")
-    sub(node, "Shortcut", Id="TeacherShortcut", Name="NetSchool Teacher", Directory="ProgramMenuFolder",
-        WorkingDirectory="TeacherDirectory", Target="[#" + ident("F", "NetSchool.Teacher.exe") + "]")
+    node = component(menu, "@" + role.name.lower() + "-shortcut")
+    sub(node, "Shortcut", Id=role.name + "Shortcut", Name=role.product, Directory="ProgramMenuFolder",
+        WorkingDirectory=install.get("Id"), Target="[#" + ident("F", f"NetSchool.{role.name}.exe") + "]")
     return ET.tostring(wix, encoding="utf-8", xml_declaration=True), product_code
 
 
@@ -131,10 +235,12 @@ def run(*args, cwd):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_role(parser)
     parser.add_argument("payload", type=Path)
     parser.add_argument("version")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
+    role = ROLES[args.role]
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version) or any(
             int(n) > limit for n, limit in zip(args.version.split("."), [255, 255, 65535])):
         parser.error("MSI versiyasi: 0..255.0..255.0..65535")
@@ -144,16 +250,20 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        files = snapshot(source, work / "payload")
-        wxs, code = author(args.version, files)
-        (work / "teacher.wxs").write_bytes(wxs)
-        package = guid("package/" + hashlib.sha256(wxs + Path(__file__).read_bytes()).hexdigest())
+        files = snapshot(source, work / "payload", role)
+        wxs, code = author(args.version, files, role)
+        (work / "package.wxs").write_bytes(wxs)
+        package = role.guid("package/" + hashlib.sha256(wxs + Path(__file__).read_bytes()).hexdigest())
         frozen = ["faketime", "-f", "2024-01-01 00:00:00"]
-        run(*frozen, "wixl", "-a", "x64", "-o", MSI, "teacher.wxs", cwd=work)
-        run(*frozen, "msibuild", MSI, "-s", "NetSchool Teacher", "NetSchool", "x64;1033", package, cwd=work)
+        run(*frozen, "wixl", "-a", "x64", "-o", role.msi, "package.wxs", cwd=work)
+        if role == STUDENT:
+            # wixl 0.106 Vital="yes" bitini yozmaydi. SCM ro‘yxatga ololmasa MSI tranzaksiyasi qaytsin.
+            run(*frozen, "msibuild", role.msi, "-q",
+                "UPDATE `ServiceInstall` SET `ErrorControl` = 32769 WHERE `ServiceInstall` = 'InstallStudent'", cwd=work)
+        run(*frozen, "msibuild", role.msi, "-s", role.product, "NetSchool", "x64;1033", package, cwd=work)
         manifest = dict(version=args.version, productCode=code, packageCode=package, files=files,
-                        artifacts={MSI: digest(work / MSI)})
-        shutil.copyfile(work / MSI, out / MSI)
+                        artifacts={role.msi: digest(work / role.msi)})
+        shutil.copyfile(work / role.msi, out / role.msi)
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         print(f"{args.version}: {len(files)} fayl, {code}", flush=True)
 

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
@@ -8,17 +9,22 @@ namespace NetSchool.Setup;
 
 internal sealed class PrivateStage : IDisposable
 {
+    private const uint ReadAttributes = 0x80, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
     private readonly List<SafeFileHandle> parents = [];
     private SafeFileHandle? stageHandle;
     private bool created;
     internal string DirectoryPath { get; }
-    internal string MsiPath => Path.Combine(DirectoryPath, "NetSchool-Teacher.msi");
+    internal string MsiPath => Path.Combine(DirectoryPath, PackageRole.MsiName);
 
     internal unsafe PrivateStage()
     {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var local = Environment.GetFolderPath(PackageRole.StageParent);
         if (!Path.IsPathFullyQualified(local) || local.StartsWith(@"\\"))
-            throw new IOException("Mahalliy profil katalogi kerak.");
+            throw new IOException("Mahalliy staging katalogi kerak.");
+#if STUDENT_SETUP
+        if (new DriveInfo(Path.GetPathRoot(local)!).DriveType != DriveType.Fixed)
+            throw new IOException("Mashina MSI fayli uchun mahalliy doimiy disk kerak.");
+#endif
         DirectoryPath = Path.Combine(local, "NetSchool-Setup-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -30,32 +36,44 @@ internal sealed class PrivateStage : IDisposable
             using var identity = WindowsIdentity.GetCurrent();
             var sid = identity.User ?? throw new IOException("Foydalanuvchi SID aniqlanmadi.");
             var acl = new DirectorySecurity();
-            acl.SetSecurityDescriptorSddlForm($"D:P(A;OICI;FA;;;{sid.Value})(A;OICI;FA;;;SY)");
+            var rules = $"D:P(A;OICI;FA;;;{sid.Value})(A;OICI;FA;;;SY)";
+#if STUDENT_SETUP
+            // Windows Installer boshqa administrator roziligi bilan ham ayni MSI ni o‘qiy oladi.
+            rules += "(A;OICI;GRGX;;;BA)";
+#endif
+            acl.SetSecurityDescriptorSddlForm(rules);
             fixed (byte* descriptor = acl.GetSecurityDescriptorBinaryForm())
             {
                 var sa = new SecurityAttributes { Size = (uint)sizeof(SecurityAttributes), Descriptor = descriptor };
                 if (!CreateDirectoryW(DirectoryPath, ref sa)) throw new Win32Exception(Marshal.GetLastWin32Error());
             }
             created = true;
-            stageHandle = LockDirectory(DirectoryPath);
+            stageHandle = LockDirectory(DirectoryPath, FileShare.Read);
         }
         catch { Dispose(); throw; }
     }
 
-    private static SafeFileHandle LockDirectory(string path)
+    private static SafeFileHandle OpenOrdinary(string path, bool directory, uint access, FileShare share)
     {
-        const uint readAttributes = 0x80, backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
-        var handle = CreateFileW(path, readAttributes, FileShare.ReadWrite, 0, FileMode.Open,
-            backupSemantics | openReparsePoint, 0);
-        if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        var handle = CreateFileW(path, access, share, 0, FileMode.Open,
+            OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
         try
         {
-            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("Vaqtinchalik katalog yo‘lida qayta yo‘naltirish mavjud.");
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var kind = info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint);
+            if (kind != (directory ? FileAttributes.Directory : 0) || (!directory && info.Links != 1))
+                throw new IOException("MSI mahalliy oddiy fayl bo‘lishi va uning yo‘li qayta yo‘naltirilmasligi kerak.");
             return handle;
         }
         catch { handle.Dispose(); throw; }
     }
+
+    private static SafeFileHandle LockDirectory(string path, FileShare share = FileShare.ReadWrite) =>
+        OpenOrdinary(path, true, ReadAttributes, share);
+
+    internal static FileStream LockMsi(string path) =>
+        new(OpenOrdinary(path, false, 0x80000000, FileShare.Read), FileAccess.Read);
 
     public void Dispose()
     {
@@ -71,6 +89,15 @@ internal sealed class PrivateStage : IDisposable
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public FileAttributes Attributes;
+        public FILETIME Created, Accessed, Modified;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct SecurityAttributes { public uint Size; public void* Descriptor; public int Inherit; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]

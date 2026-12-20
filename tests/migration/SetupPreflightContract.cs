@@ -66,6 +66,23 @@ try
     if (File.ReadAllText(config) != metadata || File.GetLastWriteTimeUtc(key) != keyTime)
         throw new Exception("Mavjud profil o'zgardi");
 
+    var original = CompanionProfile.Inspect(dir);
+    void CompareSnapshot(bool same)
+    {
+        var current = CompanionProfile.Inspect(dir);
+        if (current.State != ProfileState.Installed || current.DeviceId != original.DeviceId || (current == original) != same)
+            throw new Exception("O‘rnatish oldi va keyingi profil taqqoslanmadi.");
+        passed++;
+    }
+    CompareSnapshot(true);
+    File.SetLastWriteTimeUtc(key, keyTime.AddMinutes(-1));
+    CompareSnapshot(false);
+    File.SetLastWriteTimeUtc(key, keyTime);
+    File.WriteAllText(config, metadata.Replace("hub.school.lan", "newhub.school.lan"));
+    CompareSnapshot(false);
+    File.WriteAllText(config, metadata);
+    CompareSnapshot(true);
+
     Field("hubOrigin", "https://[::1]:8443", ProfileState.Installed);
     Field("enrolledAt", "2028-02-29T23:59:58.123456789+05:00", ProfileState.Installed);
     Field("siteId", "00000000-0000-0000-0000-000000000000", ProfileState.Installed);
@@ -94,6 +111,7 @@ try
     var pem = cert.ExportCertificatePem();
     File.WriteAllText(ca, pem + "\r\n" + pem);
     Check("Ikkita sertifikat", ProfileState.Installed);
+    CompareSnapshot(false);
     foreach (var invalid in new[] { "", "no certificate", pem + "\njunk", pem.Replace("-----\n", "----- "),
                                    pem.Replace("BEGIN CERTIFICATE", "BEGIN PUBLIC KEY"), "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----" })
     {

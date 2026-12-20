@@ -1,0 +1,8 @@
+<Project>
+  <!-- Bitta checkoutda rollar navbatma-navbat yig‘ilganda obj va bin natijalari aralashmasin. -->
+  <PropertyGroup Condition="'$(StudentPackageDir)' != ''">
+    <BaseIntermediateOutputPath>obj/student/</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin/student/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

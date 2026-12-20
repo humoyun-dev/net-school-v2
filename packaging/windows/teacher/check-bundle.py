@@ -1,17 +1,24 @@
 """Win-x64 PE ichida aynan tasdiqlangan MSI va reliz manifesti borligini tekshiradi."""
+import argparse
 import hashlib
 import json
 import mmap
 from pathlib import Path
 import struct
-import sys
+from build import ROLES, add_role
 
-release, publish = map(Path, sys.argv[1:])
-setup = publish / "NetSchool-Teacher-Setup.exe"
+parser = argparse.ArgumentParser(description=__doc__)
+add_role(parser)
+parser.add_argument("release", type=Path)
+parser.add_argument("publish", type=Path)
+args = parser.parse_args()
+role = ROLES[args.role]
+release, publish = args.release, args.publish
+setup = publish / f"NetSchool-{role.name}-Setup.exe"
 if set(publish.iterdir()) != {setup}:
     raise ValueError("Toza publish katalogida bitta Setup.exe kutilgan.")
 manifest = (release / "manifest.json").read_bytes()
-msi = release / "NetSchool-Teacher.msi"
+msi = release / role.msi
 with setup.open("rb") as reader, mmap.mmap(reader.fileno(), 0, access=mmap.ACCESS_READ) as image, msi.open("rb") as src:
     pe, = struct.unpack_from("<I", image, 60)
     if image[:2] != b"MZ" or image[pe:pe + 6] != b"PE\0\0\x64\x86":

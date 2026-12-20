@@ -5,15 +5,17 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from build import MSI, digest
+from build import ROLES, add_role, digest
 from verify import verify
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_role(parser)
     for name in ("payload", "original_release", "final_msi", "new_directory"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
+    role = ROLES[args.role]
     dest = args.new_directory.resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -21,10 +23,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         stage = Path(temp) / "release"
         stage.mkdir()
-        msi = stage / MSI
+        msi = stage / role.msi
         shutil.copyfile(args.final_msi, msi)
-        manifest = verify(args.payload.resolve(), args.original_release.resolve(), msi)
-        manifest["artifacts"] = {MSI: digest(msi)}
+        manifest = verify(args.payload.resolve(), args.original_release.resolve(), msi, role)
+        manifest["artifacts"] = {role.msi: digest(msi)}
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         stage.rename(dest)
 

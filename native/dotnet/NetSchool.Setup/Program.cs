@@ -6,7 +6,7 @@ namespace NetSchool.Setup;
 
 internal static class Program
 {
-    private const string Title = "NetSchool Teacher · O‘rnatish";
+    private const string Title = PackageRole.Product + " · O‘rnatish";
 
     [STAThread]
     private static int Main(string[] args)
@@ -15,7 +15,7 @@ internal static class Program
         bool verifyOnly = args is ["--verify-only"];
         if (!verifyOnly && args.Length != 0)
         {
-            Console.Error.WriteLine("Qo‘llash: NetSchool-Teacher-Setup.exe [--verify-only]");
+            Console.Error.WriteLine($"Qo‘llash: {PackageRole.SetupName} [--verify-only]");
             return 2;
         }
         try
@@ -41,8 +41,8 @@ internal static class Program
         using var setup = File.OpenRead(Environment.ProcessPath ?? throw new IOException("Setup yo‘li aniqlanmadi."));
         using var stage = new PrivateStage();
         using var msi = release.ExtractAndLock(stage.MsiPath);
-        string? ownSigner = CheckSignature("Setup", setup);
-        string? msiSigner = CheckSignature("MSI", msi);
+        string? ownSigner = CheckSignature("Setup", setup.Name, setup);
+        string? msiSigner = CheckSignature("MSI", stage.MsiPath, msi);
         var expected = Release.Metadata("PublisherSha256");
         if (ownSigner == null || msiSigner == null || ownSigner != msiSigner ||
             !ownSigner.Equals(expected, StringComparison.OrdinalIgnoreCase))
@@ -50,26 +50,42 @@ internal static class Program
             return (3, "Setup va MSI imzolari kutilgan noshirga tasdiqlanmadi. O‘rnatish boshlanmadi.");
         }
 
-        TeacherMsi.CheckIdentity(stage.MsiPath, release);
+        PackageMsi.CheckIdentity(stage.MsiPath, release);
+#if STUDENT_SETUP
+        var machine = StudentMachine.Inspect();
+        string status = " " + machine.Status;
+#else
+        const string status = "";
+#endif
         if (verifyOnly)
-            return (0, $"Tasdiqlandi: NetSchool Teacher {release.Version}, {release.ProductCode}.");
+            return (0, $"Tasdiqlandi: {PackageRole.Product} {release.Version}, {release.ProductCode}.{status}");
         using var user = WindowsIdentity.GetCurrent();
         if (!Environment.UserInteractive || user.IsSystem || user.User == null ||
             user.User.IsWellKnown(WellKnownSidType.LocalServiceSid) || user.User.IsWellKnown(WellKnownSidType.NetworkServiceSid))
-            throw new InvalidOperationException("O‘qituvchi hisobining ish stolida ishga tushiring.");
-        if (MessageBoxW(0, $"NetSchool Teacher {release.Version} joriy foydalanuvchi uchun o‘rnatilsinmi?",
+            throw new InvalidOperationException("Mahalliy foydalanuvchi ish stolida ishga tushiring.");
+        if (MessageBoxW(0, $"{PackageRole.Product} {release.Version} {PackageRole.Scope} o‘rnatilsinmi?{status}",
                 Title, 0x124) != 6) return (1602, null);
 
-        int result = TeacherMsi.Install(stage.MsiPath, release);
-        return (result, $"NetSchool Teacher {release.Version} o‘rnatildi. MSI qaydi va {release.Files.Count} fayl tekshirildi." +
+#if STUDENT_SETUP
+        // Tasdiqlash oynasi ochiq turganda ham profil o‘zgarishi mumkin.
+        machine.RequireUnchanged();
+        int result;
+        try { result = PackageMsi.Install(stage.MsiPath, release); }
+        finally { machine.RequireUnchanged(); }
+        if (result == 1602) return (result, "Windows Installer o‘rnatishni bekor qildi.");
+        StudentMachine.CheckInstalledService();
+#else
+        int result = PackageMsi.Install(stage.MsiPath, release);
+#endif
+        return (result, $"{PackageRole.Product} {release.Version} o‘rnatildi. MSI qaydi va {release.Files.Count} fayl tekshirildi." +
             (result == 3010 ? " Windows’ni qayta ishga tushirish kerak." : ""));
     }
 
-    private static string? CheckSignature(string label, FileStream file)
+    private static string? CheckSignature(string label, string path, FileStream file)
     {
         try
         {
-            var signer = Authenticode.VerifiedSigner(file);
+            var signer = Authenticode.VerifiedSigner(path, file);
             Console.WriteLine($"{label} Authenticode: {signer}");
             return signer;
         }

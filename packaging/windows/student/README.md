@@ -1,0 +1,70 @@
+# B04 · Windows x64 talaba paketi
+
+`NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, tomosha brokeri, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
+
+`Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan LocalService hisobiga qayd etiladi. B04 sinovida xizmat qo‘lda ishga tushiriladi. Hozir u B03 o‘lchov ishchisini bajaradi. Amaldagi Go helper orqali darsga xizmat ko‘rsatish davom etadi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
+
+### Sinalgan mahalliy fayllar
+
+| `out/lab/` ichidagi yo‘l | Bayt | SHA-256 |
+| --- | ---: | --- |
+| `bootstrap/NetSchool-Student-Setup.exe` | 191 145 035 | `6330f3555e0aa66020ef55e285969c861b01e02a2be545473ba5a02b17dc5904` |
+| `current/NetSchool-Student.msi` | 117 499 904 | `5bb67749b952019ce37a82097ae42f3733340dc852c5083b4eb2714443ba22de` |
+
+Ikkala fayl ham `0.1.1` laboratoriya yig‘ilmasiga tegishli. Tashkilot imzosi qo‘yilgach, imzolangan fayllar uchun yangi xeshlar olinadi.
+
+## Mahalliy yig‘ish
+
+Repo ildizidan bajaring. `out/payload` uchun yangi yoki bo‘sh katalog kerak. Birinchi yig‘ishda Docker obrazlari, Go modullari va NuGet paketlari yuklanadi. MSI yig‘ish va uni tekshirish tarmoqsiz bajariladi.
+
+```sh
+recipe="$PWD/packaging/windows/student"
+out="$recipe/out"
+mkdir -p "$out/lab"
+docker build --target sdk -t netschool-student-b04-sdk - < "$recipe/Dockerfile"
+docker build -t netschool-teacher-pack:b04 packaging/windows/teacher
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -w /repo \
+  -v "$PWD:/repo:ro" -v "$out:/out" netschool-student-b04-sdk \
+  sh packaging/windows/student/publish-student.sh /out/payload
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/packaging/windows:/recipe:ro" -v "$out/payload:/payload:ro" -v "$out/lab:/out" \
+  netschool-teacher-pack:b04 sh /recipe/student/check-build.sh /payload /out
+```
+
+`lab/current` asl publish’dan yig‘ilgan `0.1.1` ni saqlaydi. `lab/previous` ichidagi `0.1.0` — yangilashni tekshirish uchun bitta fayli o‘zgargan va bitta qo‘shimcha fayli bor sinov nusxasi. Windows x64 Setup uchun umumiy C# loyiha ishlatiladi. `StudentPackageDir` rolni yig‘ish vaqtida belgilaydi.
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/native/dotnet:/source:ro" -v "$out/lab:/packages" netschool-student-b04-sdk sh -ec '
+    mkdir /tmp/src
+    tar -C /source --exclude=bin --exclude=obj -cf - NetSchool.Setup NetSchool.Setup.Preflight | tar -C /tmp/src -xf -
+    dotnet publish /tmp/src/NetSchool.Setup -c Release -r win-x64 --self-contained true \
+      -p:StudentPackageDir=/packages/current -o /packages/bootstrap -warnaserror'
+python3 packaging/windows/teacher/check-bundle.py --role student "$out/lab/current" "$out/lab/bootstrap"
+```
+
+## Mahalliy tekshiruv
+
+Wine sinovi alohida, tarmoqsiz x64 konteynerda ishlaydi. U imzosiz Setup rad etilishini tekshiradi. So‘ng MSI tranzaksiyalarida ikki versiya orasidagi fayllarni, sun’iy Companion profilini va SCM qaydini solishtiradi.
+
+```sh
+docker build --platform linux/amd64 --target wine -t netschool-student-b04-wine - < "$recipe/Dockerfile"
+docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
+  -v "$out/lab:/packages:ro" -v "$out/payload:/payload:ro" -v "$recipe/check-wine.sh:/check.sh:ro" \
+  netschool-student-b04-wine timeout 150s xvfb-run -a sh /check.sh /packages /payload
+```
+
+Windows qabuli uchun bir martalik, domenga ulanmagan Windows x64 VM nusxasida PowerShell 7.2+ va mahalliy administrator bilan quyidagi sinov bajariladi. `$packages` ichiga ayni `lab` katalogi ko‘chiriladi. Sinov toza o‘rnatish, LocalService jarayoni, xato tranzaksiyasidan qaytish, yangilash, quyi versiyani rad etish va olib tashlashni tekshiradi.
+
+```powershell
+./packaging/windows/teacher/check-unsigned.ps1 -Role Student -Packages $packages
+./packaging/windows/student/check-windows.ps1 -Packages $packages -DisposableVM
+```
+
+Wine 10 da alohida tranzaksiya sinovi N yangilanishini ko‘rdi. Qaytish so‘rovi muvaffaqiyat kodi bergach N−1 ning belgisi tiklanmadi. Wine 10 ning `MsiEndTransaction` funksiyasi qaytishni bajarmaydi. Shu sababli ushbu natija bilan Windows’da tranzaksiya qabulini yopib bo‘lmaydi. [Wine 10 manbasi](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/msi/msi.c#L4018-L4044) · [Windows Installer tranzaksiyasi](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msiendtransaction)
+
+## Imzolash va qabul
+
+Tashkilot avval MSI ni imzolaydi. Umumiy `stage-msi.py --role student` orqali uni asl publish va manifest bilan tekshirib, yangi katalogga tayyorlang. Setup’ni shu katalog bilan qayta yig‘ing, `-p:PublisherSha256` orqali tasdiqlangan noshir izini bering va yakuniy EXE ni shu noshir bilan imzolang. Windows’da `--verify-only` ichki MSI va Setup uchun imzo, noshir hamda mahsulotni tekshiradi. [Imzolash bosqichlari](../teacher/README.md)
+
+O‘rnatishdan avval Setup mavjud Companion profili, `NetSchoolHelper` va `Mesh Agent` qaydlarini tekshiradi. O‘rnatishdan keyin profil, eski xizmatlar, yangi xizmatning hisobi va aniq bajariladigan fayli hamda o‘rnatilgan paket fayllari tekshiriladi. Profilga tegishli fayllar MSI tarkibiga kirmaydi. Haqiqiy talaba qurilmasi bilan ro‘yxatdan o‘tish va hub tasdiqlagan birinchi dars xabari reliz qabulida sinaladi. [Profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) · [Windows Installer xizmat jadvallari](https://learn.microsoft.com/en-us/windows/win32/msi/serviceinstall-table)

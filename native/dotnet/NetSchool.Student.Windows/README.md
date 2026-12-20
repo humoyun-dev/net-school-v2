@@ -30,3 +30,5 @@ dotnet run -c Release --project tests/migration/WatchPipeCheck/WatchPipeCheck.cs
 
 - **Bajarildi.** Portativ sinov mingta kadr ortidan faqat eng so‘nggisi qolishini, qayta chizish so‘rovlarining birlashishini, BGRA uzunligi va o‘lchamlarini, birinchi va keyingi kadr muddatlarini, to‘xtashdan keyingi callback’larni tekshirdi. Windows x64 paketi haqiqiy sessiya, dekoder va Go manbalari bilan kross-yig‘ildi. Uchta bajariladigan faylning PE x64 sarlavhasi va ikkala Go dasturining modul yo‘li tekshirildi.
 - **Windows’da bajarilishi qolgan.** `WindowCheck` yig‘ildi. U sintetik kadrning rangi va nisbatini xotirada tekshiradi. Yopish, Esc, shu sinov oynasiga yuborilgan WTS xabarlari, sessiya xatosi va 20 soniyalik jimlikdan so‘ng bekor qilishni kuzatadi. Haqiqiy Windows’da qulf, RDP uzilishi, Media Foundation orqali dekodlash va bir dars namoyishini oxirigacha ko‘rish alohida qabul dalilini talab qiladi.
+
+Windows x64 o‘rnatish sinovida talaba oynasi, Watch, Media va alohida LocalService uchun bitta MSI yig‘iladi. [B04 talaba paketi](../../../packaging/windows/student/README.md)
