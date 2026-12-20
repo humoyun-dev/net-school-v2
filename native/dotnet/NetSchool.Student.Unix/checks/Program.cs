@@ -15,10 +15,14 @@ if (args is ["--helper-io", var helperPath, var expectedVersion])
     return;
 }
 
-if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Sinov Linux Xvfb uchun.");
-if (args.Length != 2 || !Path.IsPathFullyQualified(args[0]))
-    throw new ArgumentException("Sinov helper’ining to‘liq yo‘li va kutilgan versiyani bering.");
+if (OperatingSystem.IsWindows())
+    throw new PlatformNotSupportedException("Sinov X11 yoki macOS grafik sessiyasini talab qiladi.");
+if (args.Length is not (2 or 3) || !Path.IsPathFullyQualified(args[0]))
+    throw new ArgumentException("Helper yo‘li, kutilgan versiya va ixtiyoriy xizmat holatini bering.");
+string? expectedState = args.Length == 3 ? args[2] : null;
 
+// Aqua boshlang‘ich oqimda ochilishi kerak; jarayon sinovlari UI dispatcher o‘rnatilishidan oldin tugaydi.
+ServiceStatusChecks.RunAsync().GetAwaiter().GetResult();
 AppBuilder.Configure<StudentApp>().UsePlatformDetect().SetupWithoutStarting();
 var temp = Directory.CreateTempSubdirectory();
 try
@@ -37,7 +41,7 @@ try
 }
 finally { temp.Delete(true); }
 
-static void CheckWindow(string path, string expected)
+void CheckWindow(string path, string expected)
 {
     var window = new StudentWindow(path);
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -46,10 +50,20 @@ static void CheckWindow(string path, string expected)
     timer.Tick += (_, _) =>
     {
         var labels = window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
-        matched = window.IsVisible && labels.Contains(expected)
-            && labels.Contains("Xizmatning ishlashi — noma’lum")
+        const string prefix = "Xizmatning ishlashi — ";
+        var label = labels.FirstOrDefault(text => text?.StartsWith(prefix, StringComparison.Ordinal) == true);
+        var state = label?[prefix.Length..];
+        var ready = state is "faol" or "faol emas" or "topilmadi" or "noma’lum"
+            or "o‘qishga ruxsat yo‘q" or "xizmat boshqaruvchisi mavjud emas";
+        var handle = window.TryGetPlatformHandle();
+        matched = handle != null && handle.Handle != IntPtr.Zero && window.IsVisible && labels.Contains(expected)
+            && ready && (expectedState == null || state == expectedState)
             && labels.Contains("Hub sozlamasi — noma’lum") && labels.Contains("Hubga ulanish — noma’lum");
-        if (matched) stop.Cancel();
+        if (matched)
+        {
+            Console.WriteLine($"{handle!.HandleDescriptor} · {expected} · {label}");
+            stop.Cancel();
+        }
     };
     window.Show();
     timer.Start();

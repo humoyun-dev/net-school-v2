@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NetSchool Talaba
+Comment=Qurilmadagi NetSchool yordamchisining holati
+Exec=/usr/bin/netschool-student
+TryExec=/usr/bin/netschool-student
+Terminal=false
+Categories=Education;
+StartupNotify=false

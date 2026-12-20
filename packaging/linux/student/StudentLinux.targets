@@ -1,0 +1,10 @@
+<Project>
+  <!-- Ixtiyoriy LTTng diagnostika moduli eski liblttng-ust.so.0 ABI’ni talab qiladi.
+       Uni SDK ro‘yxatidan chiqarish deps.json va publish tarkibini mos saqlaydi. -->
+  <Target Name="ExcludeLegacyLttngProvider" AfterTargets="ResolveRuntimePackAssets">
+    <ItemGroup>
+      <RuntimePackAsset Remove="@(RuntimePackAsset)" Condition="'%(RuntimePackAsset.Filename)' == 'libcoreclrtraceptprovider'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'libcoreclrtraceptprovider'" />
+    </ItemGroup>
+  </Target>
+</Project>

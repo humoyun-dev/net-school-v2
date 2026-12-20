@@ -7,7 +7,12 @@
 | Linux | `/opt/netschool/helper/netschool-helper` |
 | macOS | `/Library/NetSchool/helper/netschool-helper` |
 
-Muvaffaqiyatli javob o‘sha fayl ishlaganini va o‘zi bildirgan versiyani tasdiqlaydi. Xizmat ishlashi, hub sozlamasi va tarmoq aloqasi oynada «noma’lum» qoladi. [Helper CLI](../../helper/cmd/netschool-helper/main.go) versiyani build vaqtida yozilgan qiymatdan oladi. So‘rov o‘quvchi huquqida, qobiqsiz, bo‘sh muhit bilan bajariladi. Qurilma profili, kalitlar va hubga murojaat qilinmaydi. Javob muddati uch soniya. Kutilmagan chiqish va diagnostika matni o‘rniga oyna qisqa xato holatini ko‘rsatadi.
+Oyna ochilganda ikkita mustaqil so‘rov bajariladi.
+
+- O‘rnatilgan helper’ga `version` argumenti beriladi. Javobdagi versiya bajarilgan fayldan keladi. [Helper CLI](../../helper/cmd/netschool-helper/main.go)
+- Linux’da `systemctl show` aynan `netschool-helper.service` holatini, macOS’da `launchctl print` aynan `system/uz.netschool.helper` holatini o‘qiydi. Oyna faol, faol emas, topilmadi, ruxsat berilmadi yoki xizmat boshqaruvchisi mavjud emas degan natijani ko‘rsatadi. Javob muddatidan oshsa yoki shakli tanilmasa, holat «noma’lum» qoladi.
+
+Ikkala so‘rov o‘quvchi huquqida ishlaydi, chiqish hajmi cheklangan va har birining muddati uch soniya. Hub sozlamasi va ulanishi alohida tekshiruvni talab qiladi. Talaba oynasi qurilma kaliti yoki enrollment fayllarini ochmaydi.
 
 ## Linux’da takrorlash
 
@@ -25,29 +30,32 @@ Repo ildizida .NET 10 SDK, Go 1.26, Xvfb, xauth, X11 kutubxonalari va tizim shri
 )
 ```
 
-## Mac ARM64’da oynasiz tekshiruv
+## Mac ARM64’da Aqua tekshiruvi
 
-`StudentUnixCheck --helper-io` Avalonia ishga tushishidan oldin oynada ishlatiladigan `HelperVersion.ReadAsync` orqali versiyani so‘raydi. Javob kutilgan versiyaga teng bo‘lsa, tekshiruv 0 kodi bilan tugaydi. Repo ildizidan Docker bilan takrorlash mumkin. Faqat oxirgi buyruq tekshiruv dasturi va helper’ni Mac hostida ishga tushiradi.
+Mac’da grafik sessiyaga kirgan oddiy foydalanuvchi sifatida repo ildizidan bajaring. Docker Darwin ARM64 dasturlarini yig‘adi. Oxirgi buyruq Mac hostida haqiqiy Avalonia oynalarini ochadi. Har bir oyna kutilgan matn va mahalliy oyna identifikatorini olgach yopiladi. `--helper-io` parametri grafik sessiyasiz faqat versiyani tekshirish uchun ham mavjud.
 
 ```sh
 (
   set -eu
   sinov_dir=$(mktemp -d /tmp/netschool-b05.XXXXXXXX)
   trap 'rm -rf "$sinov_dir"' EXIT
-  cp -R native/dotnet/NetSchool.Student.Unix "$sinov_dir/student"
+  mkdir -p "$sinov_dir/student"
+  tar -C native/dotnet/NetSchool.Student.Unix --exclude=bin --exclude=obj -cf - . | tar -C "$sinov_dir/student" -xf -
   docker run --rm -v "$PWD/native/helper:/src:ro" -v "$sinov_dir:/out" -w /src \
-    -e GOOS=darwin -e GOARCH=arm64 -e CGO_ENABLED=0 golang:1.26 \
+    -e GOOS=darwin -e GOARCH=arm64 -e CGO_ENABLED=0 golang:1.26.12 \
     go build -mod=readonly -trimpath -o /out/netschool-helper ./cmd/netschool-helper
   docker run --rm -v "$sinov_dir:/work" -w /work/student mcr.microsoft.com/dotnet/sdk:10.0 \
     dotnet publish checks/StudentUnixCheck.csproj -c Release -r osx-arm64 --self-contained true -o /work/check
-  "$sinov_dir/check/StudentUnixCheck" --helper-io "$sinov_dir/netschool-helper" dev
+  "$sinov_dir/check/StudentUnixCheck" "$sinov_dir/netschool-helper" dev
 )
 ```
 
-## Tekshiruv chegarasi
+## Sinov natijalari va paketlar
 
-Linux ARM64, Ubuntu 24.04 konteynerida Release yig‘ildi. Tarmoqdan uzilgan konteynerda X11/Xvfb oynasi yangi yig‘ilgan Go helper versiyasini (`b05-linux.2`) ko‘rsatdi. Fayl yo‘qligi, bajarish huquqi yo‘qligi, noto‘g‘ri javob va javob muddati tugashi ham oynada tekshirildi. Har safar xizmat, sozlama va ulanish holatlari noma’lum qoldi.
+Linux ARM64’da X11/Xvfb oynasi Go helper versiyasini va to‘rtta xato holatini ko‘rsatdi. Ubuntu 24.04.5 ARM64’da Weston va XWayland birga ishlaganda beshta oyna sinovi o‘tdi. Alohida Weston sessiyasida XWayland va `DISPLAY` bo‘lmaganda `XOpenDisplay failed` chiqdi. Grafik sessiyada X11 yoki XWayland kerak. [Wayland sinovi](../../../scripts/migration/test-student-wayland.sh)
 
-macOS 15.8.3 ARM64 hostida Docker’da yig‘ilgan mustaqil .NET 10 tekshiruv dasturi vaqtinchalik yo‘ldagi yangi Darwin ARM64 helper’dan `Versiya b05-darwin.2` javobini oldi va 0 kodi bilan tugadi. Bu dalil jarayonni ishga tushirish va uning javobini o‘qishni qamraydi.
+macOS 15.8.3 ARM64’da WindowServer ekrandagi 420 × 217 oynani qayd etdi. Beshta holatda ham Avalonia `NSWindow` ochdi. Vaqtinchalik helper fayli `b05-aqua.1` versiyasini berdi. Tizimda xizmat ro‘yxatdan o‘tmagani uchun `launchctl` javobidan «topilmadi» ko‘rindi. Kutilgan xizmat holatini tekshirish uchun versiyadan so‘ng uchinchi argument sifatida masalan `topilmadi` bering.
 
-Fizik Linux X11 va Wayland/XWayland sessiyalari, Linux x64 hamda macOS Intel va Apple Silicon’da Aqua oynasi hali qabul sinovidan o‘tmagan. systemd/launchd xizmati, displey ruxsatlari va dars funksiyalari uchun alohida platforma dalili kerak. DEB, RPM va PKG keyingi bosqichga tegishli.
+Linux DEB/RPM va macOS PKG laboratoriya paketlari alohida talaba oynasini o‘rnatadi. Joriy helper avvalgi yo‘lida ishlaydi. Platforma yo‘riqnomalarida Linux paketlarini o‘rnatish, yangilash va olib tashlash natijalari hamda Mac’da PKG ichidagi ilovani ochish sinovi bor. [Linux paketlari](../../../packaging/linux/student/README.md) · [macOS paketi](../../../packaging/macos/student/README.md)
+
+Haqiqiy Linux ish stoli, Intel Mac, enrollment bilan ishlayotgan helper va dars amallari uchun platforma qabuli ochiq.
