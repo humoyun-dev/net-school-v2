@@ -197,6 +197,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tests/migration/test_display_latency.py
       - run: bash native/media/test-interop.sh --nest
 
   teacher-windows:
