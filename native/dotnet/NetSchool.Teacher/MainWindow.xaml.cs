@@ -79,6 +79,7 @@ public partial class MainWindow : Window
 
     private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
+        StopPreview("Hisobdan chiqish boshlandi.");
         await session!.SignOutAsync();
         EndSession();
         Notice.Text = "Hisobdan chiqdingiz.";
@@ -120,17 +121,23 @@ public partial class MainWindow : Window
             LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
                 $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
                 $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
+            if (!CanPreview) StopPreview("Dars ruxsati tugadi.");
             if (current != null && !CanSend)
                 Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
         }
         finally
         {
-            if (!lessonVerified) LessonDetails.Text = "Dars holati tekshirilmadi. Darsni yangilang.";
+            if (!lessonVerified)
+            {
+                StopPreview("Dars holati tasdiqlanmadi.");
+                LessonDetails.Text = "Dars holati tekshirilmadi. Darsni yangilang.";
+            }
         }
     }
 
     private void ClearLesson()
     {
+        StopPreview("Dars yoki xona o‘zgardi.");
         lesson = null;
         lessonVerified = false;
         pendingMessage = null;
@@ -204,6 +211,7 @@ public partial class MainWindow : Window
 
     private void UpdateControls()
     {
+        UpdatePreviewControls();
         RefreshLesson.IsEnabled = Rooms.SelectedItem is Guid;
         Message.IsEnabled = CanSend;
         Message.IsReadOnly = pendingMessage != null;
@@ -217,6 +225,7 @@ public partial class MainWindow : Window
         if (busy) return;
         busy = true;
         Actions.IsEnabled = false;
+        UpdatePreviewControls();
         Notice.Text = "Hub javobi kutilmoqda…";
         try
         {
@@ -235,10 +244,15 @@ public partial class MainWindow : Window
         }
         catch (HttpRequestException ex)
         {
+            StopPreview("Hub ulanishi tasdiqlanmadi.");
             Notice.Text = ex.StatusCode is { } status ? $"Hub HTTP {(int)status} qaytardi." :
                 "Hubga ulanib bo‘lmadi. Manzil, tarmoq va sertifikat ishonchini tekshiring.";
         }
-        catch (OperationCanceledException) { Notice.Text = "Hub javobini kutish vaqti tugadi."; }
+        catch (OperationCanceledException)
+        {
+            StopPreview("Hub javobini kutish vaqti tugadi.");
+            Notice.Text = "Hub javobini kutish vaqti tugadi.";
+        }
         catch (JsonException) { Notice.Text = "Hub javobi kutilgan formatga mos kelmadi."; }
         catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException)
         {
@@ -254,6 +268,7 @@ public partial class MainWindow : Window
 
     protected override async void OnClosing(CancelEventArgs e)
     {
+        StopPreview("Oyna yopilmoqda.");
         if (busy || session != null) e.Cancel = true;
         base.OnClosing(e);
         if (!e.Cancel) return;

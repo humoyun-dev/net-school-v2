@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../PreviewLease.cs" />
     <Compile Include="../TeacherSession.cs" />
     <ProjectReference Include="../../NetSchool.Client/NetSchool.Client.csproj" />
   </ItemGroup>

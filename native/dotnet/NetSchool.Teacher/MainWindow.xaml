@@ -12,39 +12,50 @@
             <Setter Property="Padding" Value="6,4"/>
         </Style>
     </Window.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="26" MaxWidth="680">
-            <StackPanel x:Name="Actions">
-                <StackPanel x:Name="SignInPanel">
-                    <TextBlock Text="O‘qituvchi hisobi" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,16"/>
-                    <Label Content="_Hub manzili (https://)" Target="{Binding ElementName=HubOrigin}"/>
-                    <TextBox x:Name="HubOrigin" MaxLength="2048"/>
-                    <Label Content="_Foydalanuvchi nomi" Target="{Binding ElementName=Username}" Margin="0,8,0,0"/>
-                    <TextBox x:Name="Username" MaxLength="64"/>
-                    <Label Content="_Parol" Target="{Binding ElementName=Password}" Margin="0,8,0,0"/>
-                    <PasswordBox x:Name="Password" MaxLength="256" Padding="6,4"/>
-                    <Button Content="Kirish" IsDefault="True" Click="SignIn_Click" Margin="0,16,0,0"/>
-                </StackPanel>
-                <StackPanel x:Name="ClassroomPanel" Visibility="Collapsed">
-                    <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Right" Content="Chiqish" Click="SignOut_Click"/>
-                        <TextBlock x:Name="Account" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
-                    <Label Content="Biriktirilgan _xona" Target="{Binding ElementName=Rooms}" Margin="0,16,0,0"/>
-                    <ComboBox x:Name="Rooms" SelectionChanged="Room_Changed" Padding="6,4"/>
-                    <TextBlock x:Name="LessonDetails" TextWrapping="Wrap" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,6"/>
-                    <Button x:Name="RefreshLesson" Content="Darsni yangilash" Click="RefreshLesson_Click"/>
-                    <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
-                           Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>
-                    <TextBox x:Name="Message" IsUndoEnabled="False" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="500"
-                             Height="84" VerticalScrollBarVisibility="Auto" TextChanged="Message_Changed"/>
-                    <Button x:Name="Send" Content="Xabarni yuborish" Click="Send_Click" Margin="0,8,0,0"/>
-                    <TextBlock x:Name="Delivery" TextWrapping="Wrap" Margin="0,14,0,6"/>
-                    <Button x:Name="RefreshCommand" Content="Yetkazilish holatini yangilash" Click="RefreshCommand_Click"/>
-                </StackPanel>
-            </StackPanel>
-            <TextBlock x:Name="Notice" TextWrapping="Wrap" Margin="0,16,0,0"
-                       AutomationProperties.LiveSetting="Polite"/>
+    <DockPanel>
+        <StackPanel x:Name="PreviewPanel" DockPanel.Dock="Bottom" Margin="26,6,26,12" Visibility="Collapsed">
+            <WrapPanel>
+                <Button x:Name="StartPreview" Content="Mahalliy ko‘rik uchun tanlash" Click="StartPreview_Click"/>
+                <Button x:Name="StopLocalPreview" Content="Ko‘rikni to‘xtatish" Click="StopPreview_Click" Margin="6,0,0,0"/>
+            </WrapPanel>
+            <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" Margin="0,4" AutomationProperties.LiveSetting="Polite"/>
+            <Image x:Name="PreviewImage" Visibility="Collapsed" Height="140" Stretch="Uniform"
+                   AutomationProperties.Name="Tanlangan manbaning mahalliy tasviri"/>
         </StackPanel>
-    </ScrollViewer>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="26" MaxWidth="680">
+                <StackPanel x:Name="Actions">
+                    <StackPanel x:Name="SignInPanel">
+                        <TextBlock Text="O‘qituvchi hisobi" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                        <Label Content="_Hub manzili (https://)" Target="{Binding ElementName=HubOrigin}"/>
+                        <TextBox x:Name="HubOrigin" MaxLength="2048"/>
+                        <Label Content="_Foydalanuvchi nomi" Target="{Binding ElementName=Username}" Margin="0,8,0,0"/>
+                        <TextBox x:Name="Username" MaxLength="64"/>
+                        <Label Content="_Parol" Target="{Binding ElementName=Password}" Margin="0,8,0,0"/>
+                        <PasswordBox x:Name="Password" MaxLength="256" Padding="6,4"/>
+                        <Button Content="Kirish" IsDefault="True" Click="SignIn_Click" Margin="0,16,0,0"/>
+                    </StackPanel>
+                    <StackPanel x:Name="ClassroomPanel" Visibility="Collapsed">
+                        <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Content="Chiqish" Click="SignOut_Click"/>
+                            <TextBlock x:Name="Account" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <Label Content="Biriktirilgan _xona" Target="{Binding ElementName=Rooms}" Margin="0,16,0,0"/>
+                        <ComboBox x:Name="Rooms" SelectionChanged="Room_Changed" Padding="6,4"/>
+                        <TextBlock x:Name="LessonDetails" TextWrapping="Wrap" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,6"/>
+                        <Button x:Name="RefreshLesson" Content="Darsni yangilash" Click="RefreshLesson_Click"/>
+                        <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
+                               Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>
+                        <TextBox x:Name="Message" IsUndoEnabled="False" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="500"
+                                 Height="84" VerticalScrollBarVisibility="Auto" TextChanged="Message_Changed"/>
+                        <Button x:Name="Send" Content="Xabarni yuborish" Click="Send_Click" Margin="0,8,0,0"/>
+                        <TextBlock x:Name="Delivery" TextWrapping="Wrap" Margin="0,14,0,6"/>
+                        <Button x:Name="RefreshCommand" Content="Yetkazilish holatini yangilash" Click="RefreshCommand_Click"/>
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock x:Name="Notice" TextWrapping="Wrap" Margin="0,16,0,0"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </Window>

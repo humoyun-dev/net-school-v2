@@ -2,6 +2,8 @@ using System.Net;
 using NetSchool.Client;
 using NetSchool.Teacher;
 
+await PreviewChecks.RunAsync();
+
 foreach (var input in new[] { "http://localhost", "https://a@b", "https://a/path", "https://a?q", "https://a#f" })
 {
     try { using var invalid = new TeacherSession(input); }
