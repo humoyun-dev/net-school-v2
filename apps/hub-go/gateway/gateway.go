@@ -67,6 +67,8 @@ type Gateway struct {
 	onEnded   func(sessionID, reason string)
 }
 
+// New shlyuz. shortcut: upstream javob sarlavhasi 30 s ichida kelmasa 504 (Node’dagi soket jimlik taymeri o‘rnida); boshlangan
+// tana oqimining jimligi alohida cheklanmaydi (brauzer uzilsa so‘rov to‘xtaydi), kerak bo‘lsa o‘qish taymeri qo‘shiladi.
 func New(opts Options) *Gateway {
 	if opts.Now == nil {
 		opts.Now = time.Now

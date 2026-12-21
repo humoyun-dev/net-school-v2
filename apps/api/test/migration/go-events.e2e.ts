@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { THUMBNAIL_MAX_BYTES } from '@netschool/domain';
 import { and, count, eq, gt, ne, sql } from 'drizzle-orm';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   auditEvents,
@@ -611,9 +611,8 @@ migration.skipIf(!binary)(
     expect((await beat(b)).thumbnails).toBeUndefined();
   },
 );
-test.todo(
-  'Task 15: ending a lesson drops the thumbnail stream and /rtc sockets of its remote sessions with the gateway',
-);
+// Dars tugashida masofaviy sessiyalarning shlyuz soketlari uzilishi haqiqiy MeshCentral bilan tests/contracts/go-meshcentral.contract.ts da
+// ('ending the lesson closes viewer sockets within two seconds and deletes the principal').
 
 // Kadr do'koni va kuzatuv jarayonga xos: thumbnail yo'llari ingress'da bitta shlyuzga mahkamlanadi (infra/compose/README.md).
 // Ingress qolgan yo'llarni navbat bilan ikkala shlyuzga beradi, shuning uchun qurilma va o'qituvchi har safar bir shlyuzga tushishi shart.

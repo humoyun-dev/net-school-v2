@@ -11,10 +11,12 @@
       "!infra/meshcentral/upstream",
       "!**/*.md",
       "!**/test/fixtures/*.html",
+      "!**/testdata/*.html",
       "!pnpm-lock.yaml",
       "!apps/api/drizzle",
       "!tests/migration/authorize-vectors.json",
-      "!tests/migration/lesson-vectors.json"
+      "!tests/migration/lesson-vectors.json",
+      "!tests/migration/viewer-policy-vectors.json"
     ]
   },
   "formatter": {

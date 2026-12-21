@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,13 +11,13 @@ import (
 )
 
 const (
-	maxPayload       = 4 << 20
-	maxQueuedBytes   = 1 << 20 // upstream ochilguncha navbatdagi brauzer kadrlari
-	closeGrace       = time.Second
-	closeNormal      = 1000
-	closeTooBig      = 1009
-	closeInternal    = 1011
-	frameWriteTimout = upstreamTimeout
+	maxPayload        = 4 << 20
+	maxQueuedBytes    = 1 << 20 // upstream ochilguncha navbatdagi brauzer kadrlari
+	closeGrace        = time.Second
+	closeNormal       = 1000
+	closeTooBig       = 1009
+	closeInternal     = 1011
+	frameWriteTimeout = upstreamTimeout
 )
 
 var channels = map[string]string{"/control.ashx": "control", "/meshrelay.ashx": "relay"}
@@ -285,7 +284,7 @@ func (p *pair) forward(direction string, f frame) {
 		lock = &p.uw
 	}
 	lock.Lock()
-	dst.SetWriteDeadline(time.Now().Add(frameWriteTimout))
+	dst.SetWriteDeadline(time.Now().Add(frameWriteTimeout))
 	err := dst.WriteMessage(f.kind, verdict.Data)
 	lock.Unlock()
 	if err != nil {
@@ -317,5 +316,3 @@ func (p *pair) closeBoth(code int) {
 		up.Close()
 	}
 }
-
-func (p *pair) String() string { return fmt.Sprintf("ws %s %s", p.s.id, p.channel) }

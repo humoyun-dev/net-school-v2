@@ -385,6 +385,12 @@ func listen(l *pq.Listener, timeout time.Duration, channels ...string) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "meshcentral-contract" {
+		if err := meshContract(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil {

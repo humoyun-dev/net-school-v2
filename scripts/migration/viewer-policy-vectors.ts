@@ -18,7 +18,13 @@ const BASE = 'https://gw.example';
 const NODE = 'node//abc';
 const OTHER = 'node//xyz';
 // Handle’lar qat’iy: Go sinovi ularni xuddi shunday eslab qoladi.
-const HANDLES = { auth: [['nsh_auth1', 'REALAUTH'], ['nsh_auth2', 'a&b=c d']], relay: [['nsh_relay1', 'REALRELAY']] } as const;
+const HANDLES = {
+  auth: [
+    ['nsh_auth1', 'REALAUTH'],
+    ['nsh_auth2', 'a&b=c d'],
+  ],
+  relay: [['nsh_relay1', 'REALRELAY']],
+} as const;
 
 function ctxOf(mode: 'view' | 'control', nodeId = NODE): ViewerContext {
   const handles = {
@@ -234,18 +240,54 @@ const desk = (cmd: number) => frame([0, cmd, 0, 6, 0, 65]);
 const RELAY_SEQUENCES: { mode: 'view' | 'control'; frames: Frame[] }[] = [];
 for (const mode of ['view', 'control'] as const) {
   RELAY_SEQUENCES.push(
-    { mode, frames: [desk(1), { text: '2' }, desk(1), desk(2), desk(10), desk(12), desk(85), desk(87), desk(3), frame([0, 6, 0, 4])] },
+    {
+      mode,
+      frames: [
+        desk(1),
+        { text: '2' },
+        desk(1),
+        desk(2),
+        desk(10),
+        desk(12),
+        desk(85),
+        desk(87),
+        desk(3),
+        frame([0, 6, 0, 4]),
+      ],
+    },
     { mode, frames: [{ text: J({ type: 'options', autolock: true, file: 'x' }) }, { text: '2' }, { text: '2' }] },
-    { mode, frames: [{ text: J({ ctrlChannel: '102938', type: 'lock' }) }, { text: J({ ctrlChannel: '102938', type: 'autolock' }) }] },
-    { mode, frames: [{ text: J({ ctrlChannel: '102938', type: 'unlock' }) }, { text: '1' }, { text: ' 2' }, { text: '{bad' }] },
-    { mode, frames: [{ text: '2' }, { text: '{bad' }, { text: 'x' }, frame([1, 0, 0, 4]), frame([0, 1, 0, 5]), frame([0, 1])] },
-    { mode, frames: [{ text: 'anything', dir: 'down' }, { hex: '00ff', dir: 'down' }] },
+    {
+      mode,
+      frames: [
+        { text: J({ ctrlChannel: '102938', type: 'lock' }) },
+        { text: J({ ctrlChannel: '102938', type: 'autolock' }) },
+      ],
+    },
+    {
+      mode,
+      frames: [{ text: J({ ctrlChannel: '102938', type: 'unlock' }) }, { text: '1' }, { text: ' 2' }, { text: '{bad' }],
+    },
+    {
+      mode,
+      frames: [{ text: '2' }, { text: '{bad' }, { text: 'x' }, frame([1, 0, 0, 4]), frame([0, 1, 0, 5]), frame([0, 1])],
+    },
+    {
+      mode,
+      frames: [
+        { text: 'anything', dir: 'down' },
+        { hex: '00ff', dir: 'down' },
+      ],
+    },
   );
 }
 
 const verdict = (v: { ok: boolean; upstreamPath?: string; data?: unknown; reason?: string }) =>
   v.ok
-    ? { ok: true, ...(v.upstreamPath !== undefined ? { upstreamPath: v.upstreamPath } : {}), ...(v.data !== undefined ? dataOf(v.data) : {}) }
+    ? {
+        ok: true,
+        ...(v.upstreamPath !== undefined ? { upstreamPath: v.upstreamPath } : {}),
+        ...(v.data !== undefined ? dataOf(v.data) : {}),
+      }
     : { ok: false, reason: v.reason };
 const dataOf = (d: unknown) => (typeof d === 'string' ? { text: d } : { hex: (d as Buffer).toString('hex') });
 
@@ -273,7 +315,11 @@ const vectors = {
     return { path: t.path, query: t.query, normalized: t.normalized, verdict: verdict(v) };
   }),
   controlUp: UP.flatMap((text) =>
-    (['view', 'control'] as const).map((mode) => ({ mode, text, verdict: verdict(filterControlUp(text, ctxOf(mode))) })),
+    (['view', 'control'] as const).map((mode) => ({
+      mode,
+      text,
+      verdict: verdict(filterControlUp(text, ctxOf(mode))),
+    })),
   ),
   controlDown: DOWN.map((text) => ({ text, verdict: verdict(filterControlDown(text, ctxOf('view'))) })),
   relay: RELAY_SEQUENCES.map(({ mode, frames }) => {

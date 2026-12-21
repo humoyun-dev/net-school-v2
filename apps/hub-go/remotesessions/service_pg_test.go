@@ -2,7 +2,6 @@ package remotesessions
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -258,5 +257,3 @@ func (p *fakePrincipals) Revoke(_ context.Context, id string) error {
 	p.revoked = append(p.revoked, id)
 	return nil
 }
-
-var _ = sql.ErrNoRows
