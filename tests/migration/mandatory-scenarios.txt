@@ -1,0 +1,39 @@
+# M17: majburiy ssenariy fayllari (har qatorda repo ildizidan nisbiy fayl yo'li).
+# Ro'yxatda bor, lekin vitest natijasida yo'q fayl yiqilgan hisoblanadi.
+# Migration loyihasi
+apps/api/test/migration/classroom.e2e.ts
+apps/api/test/migration/go-commands.e2e.ts
+apps/api/test/migration/go-devices.e2e.ts
+apps/api/test/migration/go-events.e2e.ts
+apps/api/test/migration/go-fallback.e2e.ts
+apps/api/test/migration/go-identity.e2e.ts
+apps/api/test/migration/go-ingress.e2e.ts
+apps/api/test/migration/go-lessons.e2e.ts
+apps/api/test/migration/go-message-recovery.e2e.ts
+apps/api/test/migration/go-messages.e2e.ts
+apps/api/test/migration/go-migrate.e2e.ts
+apps/api/test/migration/go-native-message.e2e.ts
+apps/api/test/migration/go-organization.e2e.ts
+apps/api/test/migration/go-pipeline.e2e.ts
+apps/api/test/migration/go-profile-client.e2e.ts
+apps/api/test/migration/go-profile.e2e.ts
+apps/api/test/migration/go-receipt.e2e.ts
+apps/api/test/migration/go-two-gateways.e2e.ts
+apps/api/test/migration/go-workers.e2e.ts
+apps/api/test/migration/help-requests.e2e.ts
+apps/api/test/migration/lesson-lifecycle.e2e.ts
+apps/api/test/migration/message.e2e.ts
+apps/api/test/migration/restore-check.e2e.ts
+apps/api/test/migration/room-devices.e2e.ts
+apps/api/test/migration/room-directory.e2e.ts
+apps/api/test/migration/room-roster-live.e2e.ts
+apps/api/test/migration/routes.e2e.ts
+apps/api/test/migration/show.e2e.ts
+# tests/e2e
+tests/e2e/access.e2e.ts
+tests/e2e/overlay.e2e.ts
+tests/e2e/power.e2e.ts
+tests/e2e/remote.e2e.ts
+tests/e2e/smoke.e2e.ts
+# apps/web/e2e
+apps/web/e2e/web.e2e.ts

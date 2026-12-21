@@ -62,6 +62,9 @@ jobs:
       - run: pnpm build:extension:chromeos
       # Capability matrix: dalilsiz `passed` yo'q (spec §7).
       - run: node scripts/poc/matrix.mjs
+      # Migratsiya mezonlari va darvozalar indeksi (lab dalili `passed` bo'la olmaydi).
+      - run: node scripts/poc/criteria.mjs
+      - run: python3 tests/migration/test_evidence.py
 
   contract:
     runs-on: ubuntu-latest
