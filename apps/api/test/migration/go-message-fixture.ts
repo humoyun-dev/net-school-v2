@@ -102,7 +102,8 @@ export const migration = test.extend<{
       const databaseUrl = db.databaseUrl;
       if (!databaseUrl) throw new Error('Ajratilgan PostgreSQL sinov bazasi kerak');
       const tls = await makeCert('localhost');
-      const recordingsDir = recordings ? await mkdtemp(join(tmpdir(), 'ns-go-recordings-')) : undefined;
+      // Go hubi har doim vaqtinchalik arxiv papkasi bilan ishlaydi: maintenance tozalashi hech qachon standart yo'lga tegmaydi.
+      const recordingsDir = await mkdtemp(join(tmpdir(), 'ns-go-recordings-'));
       const nest = await startTestApp({
         db,
         tls,
@@ -112,7 +113,7 @@ export const migration = test.extend<{
         ...(recordings
           ? {
               recordings: {
-                dir: recordingsDir as string,
+                dir: recordingsDir,
                 captureEnabled: true,
                 retentionDays: 7,
                 quotaBytes: 2 ** 40,
@@ -155,7 +156,8 @@ export const migration = test.extend<{
                   ...(media
                     ? { LIVEKIT_URL: media.url, LIVEKIT_API_KEY: media.apiKey, LIVEKIT_API_SECRET: media.apiSecret }
                     : {}),
-                  ...(recordings ? { RECORDINGS_ENABLED: 'true', RECORDINGS_DIR: recordingsDir as string } : {}),
+                  RECORDINGS_DIR: recordingsDir,
+                  ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
                   ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
                   ...extraEnv,
                 },
@@ -228,7 +230,7 @@ backend shared
         }
       } finally {
         await nest.close();
-        if (recordingsDir) await rm(recordingsDir, { recursive: true, force: true });
+        await rm(recordingsDir, { recursive: true, force: true });
       }
     } finally {
       await db.close();
