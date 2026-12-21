@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ type settings struct {
 	TrustedProxies map[string]bool
 	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
 	WorkersGo bool
+	// WebDir: WEB_DIST_DIR (ichida index.html); bo‘sh — panel berilmaydi. GatewayOrigin: GATEWAY_PUBLIC_ORIGIN (CSP frame-src), bo‘sh — 'none'.
+	WebDir, GatewayOrigin string
 	// EventsPoll: HUB_EVENTS_POLL_MS. Markaziy so‘rovchi /events kutuvchilari bor xonalarni shu oraliqda bitta so‘rov bilan
 	// tekshiradi (ishora kelmasa ham voqea kechikmasin: notify.rooms ni NestJS ishchisi bajarsa PostgreSQL ishorasi chiqmaydi).
 	// 0 — standart: NestJS ishchilari bilan 1 s, HUB_WORKERS_OWNER=go bilan 30 s (ishora asosiy yo‘l, so‘rovchi faqat zaxira).
@@ -126,6 +129,20 @@ func loadSettings(getenv func(string) string) (settings, error) {
 			return s, errors.New(field.name + " must be a 32-letter extension id")
 		}
 		*field.dst = &id
+	}
+	if s.WebDir, err = readEnv(getenv, "WEB_DIST_DIR"); err != nil {
+		return s, err
+	}
+	if s.WebDir != "" {
+		if _, err := os.Stat(filepath.Join(s.WebDir, "index.html")); err != nil {
+			return s, errors.New("WEB_DIST_DIR must contain index.html")
+		}
+	}
+	if s.GatewayOrigin, err = readEnv(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
+		return s, err
+	}
+	if s.GatewayOrigin != "" && !isHTTPSOrigin(s.GatewayOrigin) {
+		return s, errors.New("GATEWAY_PUBLIC_ORIGIN must be an https origin without a path")
 	}
 	if s.TrustedProxies, err = httpx.ParseTrustedProxies(getenv("TRUSTED_PROXY_ADDRESSES")); err != nil {
 		return s, err

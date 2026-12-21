@@ -11,7 +11,10 @@ import { deviceRequest, makeDeviceKey } from '../support/device.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 
-type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void>; pid: number | undefined };
+// Panel e2e (apps/web) test-support paketini o'zi ko'ra olmaydi.
+export { makeCert };
+
+export type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void>; pid: number | undefined };
 type Hub = {
   nest: TestApp;
   go: Gateway;
@@ -24,12 +27,14 @@ type Hub = {
   startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
 };
 
-async function startEndpoint(
+// port berilmasa bo'sh port olinadi (panel e2e Go portini Nest'dan oldin bilishi kerak: PUBLIC_ORIGIN).
+export async function startEndpoint(
   ca: string,
   stops: (() => Promise<void>)[],
   launch: (port: number) => ChildProcess | Promise<ChildProcess>,
+  givenPort?: number,
 ): Promise<Gateway> {
-  const port = await freePort();
+  const port = givenPort ?? (await freePort());
   const endpoint = localHttps(port, ca);
   const child = await launch(port);
   let spawnError: Error | undefined;
@@ -93,6 +98,8 @@ export const migration = test.extend<{
   extensionIds: { chrome: string | null; edge: string | null } | undefined;
   // HUB_EVENTS_POLL_MS (Go /events kutish paytidagi zaxira o'qish oralig'i); undefined — standart (1 s).
   eventsPoll: number | undefined;
+  // Panel fayllari (WEB_DIST_DIR, ikkala serverda bir papka) va CSP frame-src uchun GATEWAY_PUBLIC_ORIGIN; undefined — panel yo'q.
+  web: { dir: string; gatewayOrigin?: string } | undefined;
   hub: Hub;
 }>({
   workersGo: false,
@@ -101,9 +108,10 @@ export const migration = test.extend<{
   files: false,
   extensionIds: undefined,
   eventsPoll: undefined,
+  web: undefined,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ fallback, workersGo, media, recordings, files, extensionIds, eventsPoll }, use) => {
+  hub: async ({ fallback, workersGo, media, recordings, files, extensionIds, eventsPoll, web }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -127,6 +135,7 @@ export const migration = test.extend<{
         ...(workersGo ? { workers: true, workersOwner: 'go' as const } : {}),
         ...(media ? { media } : {}),
         ...(extensionIds ? { extensionIds } : {}),
+        ...(web ? { webDistDir: web.dir, ...(web.gatewayOrigin ? { gatewayOrigin: web.gatewayOrigin } : {}) } : {}),
         ...(files ? { files: { dir: filesDir, ...fileLimits, retentionDays: 30 } } : {}),
         ...(recordings
           ? {
@@ -184,6 +193,12 @@ export const migration = test.extend<{
                     : {}),
                   ...(extensionIds?.chrome ? { NETSCHOOL_EXTENSION_ID_CHROME: extensionIds.chrome } : {}),
                   ...(extensionIds?.edge ? { NETSCHOOL_EXTENSION_ID_EDGE: extensionIds.edge } : {}),
+                  ...(web
+                    ? {
+                        WEB_DIST_DIR: web.dir,
+                        ...(web.gatewayOrigin ? { GATEWAY_PUBLIC_ORIGIN: web.gatewayOrigin } : {}),
+                      }
+                    : {}),
                   ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
                   ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
                   ...extraEnv,

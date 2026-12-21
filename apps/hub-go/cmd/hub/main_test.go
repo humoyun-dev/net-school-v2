@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -223,6 +224,32 @@ func TestLoadSettingsArchive(t *testing.T) {
 	for _, bad := range []string{"abc", "-1", "9007199254740992"} {
 		if _, err := loadSettings(env(with(map[string]string{"RECORDINGS_QUOTA_BYTES": bad}))); err == nil {
 			t.Errorf("RECORDINGS_QUOTA_BYTES=%s qabul qilindi", bad)
+		}
+	}
+}
+
+func TestLoadSettingsWeb(t *testing.T) {
+	env := func(m map[string]string) func(string) string {
+		m["PUBLIC_ORIGIN"] = "https://hub"
+		return func(k string) string { return m[k] }
+	}
+	dir := t.TempDir()
+	if s, err := loadSettings(env(map[string]string{})); err != nil || s.WebDir != "" || s.GatewayOrigin != "" {
+		t.Fatalf("standart: %+v %v", s, err)
+	}
+	if _, err := loadSettings(env(map[string]string{"WEB_DIST_DIR": dir})); err == nil || err.Error() != "WEB_DIST_DIR must contain index.html" {
+		t.Fatalf("index.html yo‘q: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<head>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSettings(env(map[string]string{"WEB_DIST_DIR": dir, "GATEWAY_PUBLIC_ORIGIN": "https://hub:8444"}))
+	if err != nil || s.WebDir != dir || s.GatewayOrigin != "https://hub:8444" {
+		t.Fatalf("berilgan: %+v %v", s, err)
+	}
+	for _, bad := range []string{"http://hub:8444", "https://hub:8444/x", "hub"} {
+		if _, err := loadSettings(env(map[string]string{"GATEWAY_PUBLIC_ORIGIN": bad})); err == nil {
+			t.Errorf("GATEWAY_PUBLIC_ORIGIN %q qabul qilindi", bad)
 		}
 	}
 }

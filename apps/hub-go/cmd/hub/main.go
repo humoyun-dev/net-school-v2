@@ -36,6 +36,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
+	"github.com/humoyun-dev/net-school/apps/hub-go/web"
 	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
 	"github.com/lib/pq"
 )
@@ -259,8 +260,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	handler := buildRoutes(db, channels, cfg, fallback, svc)
+	if cfg.WebDir != "" {
+		if handler, err = web.New(web.Config{Dir: cfg.WebDir, GatewayOrigin: cfg.GatewayOrigin}, handler); err != nil {
+			return err
+		}
+	}
 	server := &http.Server{
-		Addr: addr, Handler: buildRoutes(db, channels, cfg, fallback, svc),
+		Addr: addr, Handler: handler,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,

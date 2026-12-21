@@ -87,6 +87,8 @@ export async function startTestApp(
     // Go hub old eshik bo'lganda: shu soket manzillaridan kelgan X-Forwarded-For ishoniladi.
     trustedProxies?: string[];
     workersOwner?: 'nest' | 'go';
+    // Brauzer boshqa origin (Go old eshik) orqali ulansa, Origin tekshiruvi shu qiymatga teng bo'lishi kerak.
+    publicOrigin?: string;
   } = {},
 ): Promise<TestApp> {
   const db = opts.db ?? (await createTestDb());
@@ -98,7 +100,7 @@ export async function startTestApp(
     {
       port,
       host: '127.0.0.1',
-      publicOrigin: origin,
+      publicOrigin: opts.publicOrigin ?? origin,
       tls: cert,
       databaseUrl: 'unused',
       // Gateway upstream endpoint'i config.mesh'dan olinadi; soxta upstream bilan unga hech qachon ulanilmaydi.
