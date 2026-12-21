@@ -9,13 +9,18 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'y
 - To'lqin: `G0n`, xona `…`, PC `…` (kumulyativ), yangi xonalar `…`
 - Kuzatuv kuni: o'rnatish sanasi `…`, dars bilan kuzatilgan ish kuni `…`
 - Qatnashchilar (rol bo'yicha, ism shart emas): operator, IT, QA, ega
-- IT aloqasi (ism va telefon):
-- Muhit (`environment`): `campus`
+- IT aloqasi (faqat rol; ism va telefon bu yerga yozilmaydi, ular repodan tashqarida):
+- Muhit (`environment`, operator o'zi yozadi: haqiqiy kampus yurishida `campus`, mashq bu yerga yozilmaydi):
 
 ## Oldindan tekshiruv
 
 - [ ] `node scripts/poc/criteria.mjs gate <oldingi darvoza>` kod 0 (G01 uchun `gate F07`)
-- [ ] `prep/f07-rollout` qo'llangan (F07 qarori); `main` ga merge qilinmagan
+- [ ] `main` muzlatilgan: G01 o'rnatishidan beri merge yo'q (oxirgi `main` commit: `…`)
+- [ ] `prep/f07-rollout` qo'llangan (to'lqin kunidan oldin, darsdan tashqari vaqtda; F07 qarori)
+- [ ] PC avto-tarqatish o'chiqligi tasdiqlangan (runbook §1: `grep`, `launchctl print`, log; sana va kim: `…`)
+- [ ] O'qituvchilar sinov xabarlari, kabel sinovi va tarmoq o'lchovlaridan xabardor qilingan
+- [ ] Oraliq hisobotlar rejasi (dars bloklari): `…`
+- [ ] G02 uchun: G01 qaytish mashqi bajarilgan (runbook §4.5)
 - [ ] Imzolangan N−1 va N panel katalogida
 - [ ] Qaytaruvchi reliz tayyor, versiyasi `…`, hali tarqatilmagan
 - [ ] O'rnatish darsdan tashqari vaqtda bajarilgan
@@ -76,15 +81,22 @@ Shartlar (har bajarilmagani qiymatni 1 ga oshiradi):
 
 - Yo'qolgan yoki takroriy amal, javobsiz qurilmalar:
 - Yiqilgan tarqatishlar va xato kodlari:
-- Qaror (keyingi to'lqin boshlanadimi):
+- Qaror (keyingi to'lqin boshlanadimi; qaror egasi, rol):
 
 ## Voqea (to'xtatish bo'lsa)
 
 - Vaqt va qaysi mezon:
+- To'xtatishni talab qilgan (rol) va panelda bajargan (Operator, vaqti):
 - Xona va qurilma ID si:
 - Tarqatish to'xtatildi (vaqti): `…`
-- Qaytarilgan xonalar va usul (E05 3-yo'li), xabar tasdig'i:
+- Aralash holat: to'xtatishdan keyin 3 daqiqa kutildi (vaqti `…`); xona bo'yicha qurilma ID si va versiya (N yoki N−1):
+- «Davom ettirish» bosilmadi (tasdiq, rol):
+- Aralash xonada «Mos qurilmalar» farqi va uning izohi (qurilma ID si bilan):
+- Qaytarilgan xonalar va usul (E05 3-yo'li), qaytaruvchi reliz versiyasi, xabar tasdig'i:
+- Hub tomoni (Hub mas'uli): hubni N−1 ga qaytarish kerakmi, bajarilgan vaqti va tiklash natijasi:
+- Tizimli xato (oldingi to'lqinlarga ta'siri), qaysi `G0m` kataklari qaytarildi:
 - Sabab:
-- Tuzatish va qayta o'tkazish sanasi:
+- Tuzatish tayyor, qayta o'tkazishga ruxsat (QA va egasi, rol, sana):
+- Qayta o'tkazish relizi (qaytaruvchi relizdan yuqori) va sanasi:
 
 Imzo yoki tasdiq (rol):

@@ -12,15 +12,23 @@ Hammasi bajarilmaguncha G01 boshlanmaydi. Har biri uchun javobgar odam va dalil 
 
 - [ ] `node scripts/poc/criteria.mjs gate F07` kod 0 qaytaradi (egasi tekshiradi). Har keyingi to'lqin oldidan: `node scripts/poc/criteria.mjs gate G0(n−1)` kod 0 (G02 uchun `gate G01` va hokazo). Kod 0 bo'lmasa to'lqin boshlanmaydi.
 - [ ] Hub Go'da ishlaydi, yo'li F07 qarorida (`F07.reja`) yozilgan. Hub ishlayotgan reliz raqami bayonnomaga yoziladi.
-- [ ] `prep/f07-rollout` F07 qaroriga muvofiq qo'llangan (egasi). Sabab: `main` ga merge qilinsa avtomatik yangilash hub bilan birga PC relizlarini ham yig'ib tarqatadi (ADR 0032). Qo'llanmaguncha tarqatish davomida `main` ga hech narsa merge qilinmaydi. Qo'llangandan keyin `NETSCHOOL_AUTO_UPDATE_PC` o'chiq turadi va PC relizi faqat shu runbook bo'yicha panel orqali tarqatiladi.
+- [ ] **`main` muzlatilgan.** Birinchi G01 o'rnatishidan `gate G05` yopilguncha `main` ga hech narsa merge qilinmaydi (ADR 0032: `main` ga merge = deploy: hub va kompyuterlar avtomatik yangilanadi). Muzlatish faqat §6 dagi to'xtatish qarori bilan bekor bo'ladi: tarqatish to'xtatiladi, egasi tuzatishni darsdan tashqari vaqtda merge qiladi, to'lqin kuni qayta o'tkaziladi.
+- [ ] `prep/f07-rollout` F07 qaroriga muvofiq qo'llangan. Uni qo'llash ham merge, ya'ni hub deploy: u G01 o'rnatishidan **oldin**, darsdan tashqari vaqtda, to'lqin kuni bo'lmagan kunda, egasi bilan bajariladi. Keyin hub `/api/v1/healthz` 200 (`status=ok`, `db=ok`) berishi tekshiriladi.
+- [ ] **PC avto-tarqatish o'chiqligi tasdiqlangan. Har to'lqin oldidan, egasi.** Sabab: hozirgi avtomatik yangilash `apps/companion/`, `native/helper/` kabi yo'llar o'zgarsa `pnpm release` bilan `.nsu` yig'adi va butun tashkilotga tarqatadi (ADR 0032), ya'ni Electron Companion paketi .NET PC'larga yetsa, Electron qayta o'rnatilish xavfi bor. Tekshiruv:
+  1. Hub kompyuteridagi avtomatik yangilash joyida (`launchd` shabloni `scripts/auto-update/uz.netschool.auto-update.plist`dagi `__REPO__`): `grep -n "pcReleaseEnabled" scripts/auto-update/lib.mjs scripts/auto-update/auto-update.mjs`. Natija bo'sh bo'lsa `prep/f07-rollout` qo'llanmagan, to'lqin boshlanmaydi.
+  2. `launchctl print gui/$(id -u)/uz.netschool.auto-update`: `environment` blokida PC relizini yoqadigan o'zgaruvchi yo'qligi (yoki o'chiq qiymatda ekani) ko'riladi. Shablon plist'da faqat `PATH` va `COMPOSE_FILE` bor.
+  3. Oxirgi tsikl log'ida (`~/.netschool/auto-update/launchd.out.log`) PC relizi yig'ilgani yoki yuklangani haqida yozuv yo'q.
+  **Ochiq tekshiruv:** reja Task 15 `pcReleaseEnabled(env)` va `NETSCHOOL_AUTO_UPDATE_PC` (standart `false`) nomlarini beradi, lekin ular faqat lokal `prep/f07-rollout` shoxida bo'lishi kerak. Bu shoxda (`scripts/auto-update/`) ular yo'q. Nomlar va yoqadigan qiymat birinchi to'lqin oldidan prep shoxining `lib.mjs` matnidan o'qib tasdiqlanadi, bu hujjatga taxmin bilan yozilmaydi. Tasdiq bayonnomaga yoziladi: sana, kim, 1–3 natijalari.
 - [ ] Ikkita imzolangan .NET relizi panelda: «Dasturlar» → «Katalog» da N−1 va N (student). Imzo tashkilot sertifikati bilan, vaqt tamg'asi bilan (`--release`, egasi token bilan). Lab imzosi yoki TSA'siz reliz katalogga qo'yilmaydi.
 - [ ] Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan): [E05](migration-e-release.md) 3-yo'li. Joriy eng yuqori versiyadan katta versiya bilan, N−1 manbasidan yig'iladi va imzolanadi:
   `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev>`, so'ng `sign`, `stage`, `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
 - [ ] O'rnatish darsdan tashqari vaqtga belgilangan (kechqurun yoki dars bo'lmagan kun).
-- [ ] IT bilan aloqa belgilangan: ism va telefon bayonnomada. To'lqin kuni IT xonalar kalitlari va kommutatorga kirish bilan yetib kelishi mumkin.
+- [ ] IT bilan aloqa belgilangan: bayonnomada faqat **rol** (IT navbatchisi, hub mas'uli, ega) yoziladi. Ism va telefon repoga yozilmaydi, ular repodan tashqarida saqlanadi. To'lqin kuni IT xonalar kalitlari va kommutatorga kirish bilan yetib kelishi mumkin.
+- [ ] O'qituvchilar to'lqin oldidan xabardor qilingan: shu kuni sinov xabarlari («Tarmoq sinovi»), qisqa uzilish (kabel sinovi) va tarmoq o'lchovlari bo'ladi. `fanout` xabarlari va «Tarmoq sinovi» o'quvchilar ekranida ko'rinadi, NetProbe esa tarmoqni yuklaydi (video faol paytida), shuning uchun ular dars bloklari orasida yoki o'qituvchi ruxsati bilan yuboriladi.
 - [ ] Xonalar ro'yxati (`rooms-file`, har qatorda bitta xona, `reconnect_watch.py --rooms` bilan bir xil format) tuzilgan. U kumulyativ: shu to'lqingacha o'tgan hamma xona, ya'ni G02 da 10 xona, G03 da 30 xona. Eski xonalar ham har kuni qayta tekshiriladi.
-- [ ] Yig'uvchilar o'z `--help` chiqishi bilan shu runbook buyruqlariga solishtirilgan (bir marta, G01 oldidan). Farq topilsa runbook tuzatiladi, yig'uvchi emas.
-- [ ] Mashq: `wave-day.sh` Task 9 mashq bazasida `lab` bilan bir marta yurgizilgan. Mashq natijasi lab katalogida (`~/.netschool/migration-lab/evidence/`), `results/` ga tushmaydi.
+- [ ] Yig'uvchilar o'z `--help` chiqishi bilan shu runbook buyruqlariga solishtirilgan (bir marta, G01 oldidan). Farq topilsa runbook tuzatiladi, yig'uvchi emas. **Talab `wave-day.sh` ga (Task 17, boshqa oqim):** muhit (`environment`) aniq kirish bo'lishi shart, standart qiymati yo'q. `lab` bo'lsa u faqat repodan tashqari lab katalogiga yozadi va `docs/poc/results/` ga hech qachon yozmaydi. Checker tomonidagi himoya (`results/` ichida `lab` belgisi) Task 22 ga qoldirilgan.
+- [ ] Mashq: `wave-day.sh` Task 9 mashq bazasida `lab` bilan bir marta yurgizilgan. Mashq natijasi lab katalogida (`~/.netschool/migration-lab/evidence/`), `results/` ga tushmaydi. Mashq faqat `scripts/migration/nsmig-compose.sh` orqali (loyiha nomi `nsmig-`): jonli `netschool-*` konteynerlariga va to'g'ridan-to'g'ri compose chaqiruviga tegilmaydi (u jonli loyihaga tushadi). `sample_host.py --source pg` (`pg-sampler.sql`) faqat o'qiydi, yozmaydi: birinchi ishga tushirishdan oldin skript matnida tekshiriladi.
+- [ ] Qaytish mashqi: G02 oldidan G01 xonasida bajarilgan (§4.5).
 - [ ] Soat: fanout mashinasi, hub, shlyuzlar va baza hostlarida `chrony` ishlaydi. Eng katta farq to'lqin kunida o'lchanadi va dalilga yoziladi (K02, K03, K05, K06 uchun ≤ 1 ms, aks holda mezon yopilmaydi).
 
 ## 2. Kim nima qiladi
@@ -34,6 +42,10 @@ Hammasi bajarilmaguncha G01 boshlanmaydi. Har biri uchun javobgar odam va dalil 
 | `reconnect_watch.py`, `campus_report.py`, `sample_host.py`, `wave-day.sh` | Operator | Hub yonidagi mashinada |
 | Dalil JSON'ni tekshirish, bayonnomani imzolash | QA va egasi | `node scripts/poc/criteria.mjs`, qo'lda imzo |
 | Indeks katagini yangilash | Egasi | Faqat checker qabul qilganda |
+| To'xtatishni talab qilish | Istalgan ishtirokchi (o'qituvchi, IT, operator, QA) | Operatorga aytadi, Operator panelda darhol bajaradi (§6) |
+| Qaytarish, sabab, qayta o'tkazish qarori | Egasi | Voqea bayonnomasida yoziladi |
+| Tuzatishdan keyin qayta o'tkazishga ruxsat | QA va egasi | Ikkalasi bayonnomada rol bilan imzolaydi |
+| Hub tomonidagi nosozlik, hubni N−1 ga qaytarish | Hub mas'uli (DevOps) | Egasi ruxsatida, darsdan tashqari vaqtda. Hub ishlamasa darhol, dars tugashini kutmasdan (§6) |
 
 ## 3. To'lqinlar
 
@@ -47,7 +59,7 @@ Xona va PC soni kumulyativ. «Kun oxirida» ustunidagi ish to'lqin kunida yurila
 | G04 | 60 / 1 800 | + eng band segmentlar | tarmoq (NetProbe), baza (`pg`), RAM | + `sample_host`, NetProbe | K01, K07–K09 |
 | G05 | 100 / 3 000 | hammasi | barcha kampus ssenariylari | to'liq yig'uvchilar | K01–K12 |
 
-«Mezonlar» ustuni to'lqinda nima o'lchanishini bildiradi, mezon yopilganini emas. G01–G04 da K qadamlari kichik miqyosda o'lchanadi: ular to'lqin bayonnomasi va `G0n` qadami `details` ida turadi. K10, K11, K12 va boshqa mezonlar indeksda `not_tested` qoladi (yoki egasi `partial (results/…json#K10)` yozadi). Ularni `passed` qilish uchun G05 dagi to'liq 100 xona dalili kerak (§8). 30 PC'lik K10 = 0 ni 3 000 PC uchun mezon deb yozish xato.
+«Mezonlar» ustuni to'lqinda nima o'lchanishini bildiradi, mezon yopilganini emas. G01–G04 da K qadamlari kichik miqyosda o'lchanadi: ular to'lqin bayonnomasi va `G0n` qadami `details` ida turadi. K10, K11, K12 va boshqa mezonlar indeksda `not_tested` qoladi (yoki egasi `partial (results/…json#K10)` yozadi). Ularni `passed` qilish uchun G05 dagi to'liq 100 xona dalili kerak (§8). 30 PC'lik K10 = 0 ni 3 000 PC uchun mezon deb yozish xato. Wave-miqyosli qadam mezon qatori sifatida ko'rsatilmaydi: checker hozircha xona soni yoki miqyosni tekshirmaydi (Task 22 ga qoldirilgan), shuning uchun bu qoida qo'lda ushlanadi.
 
 Xonalarni tanlash:
 
@@ -66,8 +78,8 @@ Xonalarni tanlash:
 3. Qurilmalarni faqat shu to'lqinning **yangi** xonalari bo'yicha tanlang. Bir vaqtda faqat bitta xona.
 4. Tasdiq oynasidagi «Mos qurilmalar» soni xonadagi PC soniga **teng** bo'lishi shart. Teng bo'lmasa to'xtang: «Helper o'rnatilmagan», «Operatsion tizimi mos emas», «Protsessori mos emas» va «Hozir oflayn» qatorlarini ko'ring, sababini tuzating va qaytadan oching. Teng bo'lmagan holda tarqatmang.
 5. «Bir partiyada nechta kompyuter» ni kichik qoldiring (xonadagi PC sonining yarmidan oshmasin). Partiya yiqilsa tarqatish o'zi «To'xtatilgan» bo'ladi.
-6. Tarqatishni boshlang va «Tarqatishlar» ro'yxatida kuzating. Hamma qurilma «Bajarildi» bo'lishi kerak. «Yiqildi» va «Muddati o'tdi» qatorlarida xato kodi yoziladi (§6 qoidasi).
-7. Go helper'dan .NET xizmatiga o'tish D18 bo'yicha avtomatik bo'ladi. PC'larning har biri 3 daqiqada hubga yetishi kerak, aks holda N−1 o'zi qaytadi (`rolled_back`).
+6. Tarqatishni boshlang va «Tarqatishlar» ro'yxatida kuzating. Hamma qurilma «Bajarildi» bo'lishi kerak. «Yiqildi» va «Muddati o'tdi» qurilmalarining ID si va xato kodi bayonnomaga yoziladi. Sababi tushuntirilmaguncha keyingi xonaga o'tilmaydi. Sabab noma'lum yoki bir nechta xonada takrorlansa, §6 bo'yicha to'xtatiladi.
+7. Go helper'dan .NET xizmatiga o'tish D18 bo'yicha avtomatik bo'ladi. Qaytaruvchi relizni tayyorlash (§1) shu bosqichdan oldin tugagan bo'lishi shart. PC'larning har biri 3 daqiqada hubga yetishi kerak, aks holda N−1 o'zi qaytadi (`rolled_back`).
 8. Keyingi xonaga o'ting. Hammasi tugagach `legacy-report.sql` bilan (H01 bo'limidagi buyruq) yangi xonalarda `legacy:found` yo'qligini ko'ring.
 
 ### 4.2. To'lqin kuni ertalab (dars boshlanishidan oldin)
@@ -91,13 +103,16 @@ Har to'lqinda: dars vaqtida har xonaga kamida 20 ta xabar `fanout` bilan yuboril
 | G04 | Tarmoq: video faol paytida NetProbe. Baza va RAM: yozuvchilar ishlab turadi. | NetProbe (F04 bo'limi buyrug'i bilan har haqiqiy PC va o'qituvchi PC'sida 10 daqiqa) |
 | G05 | Barcha kampus ssenariylari: yuqoridagilar hammasi, shuningdek K05 (xona kabeli) va K06 (hub qayta ishga tushishi). | `reconnect_watch.py watch … --scope campus` |
 
-K06 uchun hub qayta ishga tushirilishi egasi ruxsati bilan, hamma xonada faol dars bo'lgan daqiqada bajariladi (`--mark healthz:<origin>`). Aks holda skript kod 2 bilan to'xtaydi.
+**Oraliq hisobot.** Har dars blokidan keyin (juft dars tugagach, kamida kuniga 3 marta) operator oraliq natijani yuritadi, shunda xato manzil butun kunga cho'zilmaydi:
+`psql --csv -f scripts/migration/campus-report.sql -v from=<kun boshi> -v to=<hozir>` (ulanish `sslmode=verify-full`, CA fayl bilan), so'ng `campus_report.py … --wave G0n --rooms-file <fayl> --out <katalog>/G0n-oraliq-<soat>.json`. Oraliq natija faqat tezkor tekshiruv: u dalilga kirmaydi va `results/` ga yozilmaydi. Kod 3 («TARQATISH TO'XTATILSIN») bo'lsa §6 ga o'tiladi, kunning qolgan qismi kutilmaydi. Kod 2 oraliq oynada bo'lishi mumkin (jurnal yetmaydi) va bu to'xtatish emas, lekin sababi yoziladi.
+
+**K06 (hub qayta ishga tushishi, G05).** Egasi ruxsati bilan, hamma xonada faol dars bo'lgan daqiqada (`--mark healthz:<origin>`, aks holda skript kod 2 bilan to'xtaydi). Oldin: baza zaxirasi bor, faol darslar soni yozilgan, hub mas'uli joyida. Bekor qilish: hub 3 daqiqada `/api/v1/healthz` 200 (`status=ok`, `db=ok`) bermasa, K06 o'lchovi bekor qilinadi va dalilga yozilmaydi, tarqatish §6 bo'yicha to'xtatiladi, hub mas'uli hubni tiklaydi (ADR 0032 dagi tiklash tartibi). Dars paytida hub qayta ishga tushishi darsni uzadi: shu uchun bu qadam to'lqin kunining oxirgi dars bloklarida o'tkaziladi va o'qituvchilar oldindan ogohlantiriladi.
 
 ### 4.4. Kun oxirida
 
 1. Heartbeat jurnalini to'xtating. Jurnal kun oynasini to'liq qoplashi shart.
 2. Hisobotni yurgizing:
-   `scripts/migration/wave-day.sh G0n <sana> <rooms-file>`
+   `scripts/migration/wave-day.sh G0n <sana> <rooms-file>` (+ aniq muhit kirishi, `campus`: operator yozadi, aniq shakli Task 17 da)
    Skript ketma-ket `campus-report` (kunlik heartbeat jurnali va `fanout` CSV bilan), `reconnect_watch watch` natijasi (uzilish o'tkazilgan bo'lsa), `sample_host summarize` va `legacy-report.sql` ni yuritadi. Kirish yo'llari skript sarlavhasidagi izohda. Heartbeat jurnali bo'lmasa skript to'xtaydi.
 3. Birinchi qatorda «TARQATISH TO'XTATILSIN» chiqsa, §6 ga o'ting. Boshqa hech narsa qilinmaydi.
 4. Qo'shimcha o'lchovlar:
@@ -106,6 +121,10 @@ K06 uchun hub qayta ishga tushirilishi egasi ruxsati bilan, hamma xonada faol da
    - G04 va G05: `sample_host.py summarize <csv>… --server <nom> --central` va NetProbe natijalari.
 5. Natija JSON'lari `docs/poc/results/<sana>-<g0n>-*.json` ga tushadi, faqat haqiqiy `campus` yurishda. Mashq `lab` katalogida qoladi.
 6. Kun jadvalini va bayonnomani to'ldiring (§5).
+
+### 4.5. G01 dan keyin: qaytish mashqi (G02 oldidan)
+
+G01 kuzatuv kunidan keyin, darsdan tashqari vaqtda, G01 xonasida qaytish bir marta haqiqatan sinaladi (E05 3-yo'li): qaytaruvchi reliz (N−1 manbasi, versiya N dan katta) shu xonaga tarqatiladi. Tekshiriladi: hamma PC N−1 ga qaytdi, qurilma ID si o'zgarmagan, qaytishdan keyingi birinchi xabar tasdiqlandi, `legacy-scan.ps1 -Role Student` da Electron yo'q. Mashq natijasi bayonnomaga yoziladi. Keyin xona yangi versiya bilan (N manbasidan, qaytaruvchi relizdan katta versiya) qayta yangilanadi va G02 shu versiya bilan boshlanadi. Shuning uchun G02 dalilidagi reliz G01 dalilidagi relizdan farq qilishi mumkin: har to'lqin dalili o'z relizini yozadi. Mashq o'tmasa G02 boshlanmaydi.
 
 ## 5. To'lqin dalili va indeks
 
@@ -127,15 +146,23 @@ Keyingi to'lqin: `node scripts/poc/criteria.mjs gate G0n` kod 0 va kuzatuv kuni 
 
 Spec qoidasi: «Xato amal yoki ma'lumot yo'qolishi aniqlansa, tarqatish to'xtatiladi.»
 
-Qachon: `wave-day.sh` yoki `campus_report.py` «TARQATISH TO'XTATILSIN» (kod 3) bersa, ya'ni K10, K11 yoki K12 > 0 yoki yo'qolgan fayl topilsa. Shuningdek kun davomida o'qituvchi yoki IT xato xonaga amal yetganini ko'rsa.
+Qachon: `wave-day.sh` yoki `campus_report.py` «TARQATISH TO'XTATILSIN» (kod 3) bersa, ya'ni K10, K11 yoki K12 > 0 yoki yo'qolgan fayl topilsa (oraliq hisobot ham, §4.3). Shuningdek istalgan ishtirokchi (o'qituvchi IT orqali, IT, QA) xato xonaga amal yetganini yoki ma'lumot yo'qolganini ko'rsa: u Operatorga to'xtatishni talab qiladi, Operator panelda darhol bajaradi, keyin qaror egasida. Hub tomonidagi nosozlik (API xatolari, baza, hub qulashi) bo'lsa Hub mas'uli ham to'xtatishni talab qiladi.
 
 Qadamlar:
 
-1. Keyingi to'lqin boshlanmaydi. `gate G0n` ochiq qoladi.
-2. Panelda davom etayotgan tarqatishlarni to'xtating: «Dasturlar» → «Tarqatishlar» → «Davom etmoqda» (yoki «To'xtatilgan») tarqatishni oching → «Tarqatishni bekor qilish». Panelda alohida «pauza» tugmasi yo'q: bekor qilish qolgan kompyuterlarga o'rnatmaydi, boshlab bo'lganlar natijasini yuboradi.
-3. Zararlangan xonalar [E05](migration-e-release.md) ning 3-yo'li bilan qaytariladi (§7). Qaytishdan keyin xabar tasdig'i tekshiriladi.
-4. Voqea bayonnomasi yoziladi (`templates/g-wave-day.md` dagi «Voqea» bo'limi): nima bo'ldi, qaysi xona va qurilma ID si, qaysi mezon, sabab, qaror. O'quvchi ismi va kadr yozilmaydi.
-5. Tuzatgandan keyin **o'sha to'lqin kuni qayta o'tkaziladi**. Eski kun dalili qayta ishlatilmaydi.
+1. Keyingi to'lqin boshlanmaydi. `gate G0n` ochiq qoladi. Muzlatilgan `main` (§1) o'zgarmaydi, tuzatish merge qilinsa faqat egasi tomonidan, darsdan tashqari vaqtda.
+2. Panelda davom etayotgan tarqatishlarni to'xtating: «Dasturlar» → «Tarqatishlar» → «Davom etmoqda» (yoki «To'xtatilgan») tarqatishni oching → «Tarqatishni bekor qilish». Panelda alohida «pauza» tugmasi yo'q.
+3. **Aralash holat.** Bekor qilish faqat navbatdagi va hali yuklab olmagan qurilmalarni to'xtatadi. Allaqachon yuklab olganlar o'rnatishni tugatadi va natijani yuboradi. Bekor qilingan tarqatish qayta davom etmaydi. Shuning uchun xona aralash holatda qolishi mumkin: bir PC N da, boshqasi N−1 da. Tartib:
+   - Hech narsa qaytarilishidan oldin kuting: «Tarqatishlar» da hamma qurilma yakuniy holatda («Bajarildi», «Yiqildi», «Bekor qilindi», «Muddati o'tdi») va kamida 3 daqiqa o'tgan bo'lsin (D18 qaytish oynasi, `rolled_back`).
+   - Keyin xona bo'yicha ro'yxat tuzing: har PC qurilma ID si bilan N yoki N−1 da ekani (panelning qurilma ma'lumoti yoki IT joyida). Ro'yxat voqea bayonnomasiga yoziladi.
+   - Qaror: aralash xona **butunlay N−1 ga qaytariladi**, qisman N holatida qoldirilmaydi. Nishon faqat oldingi .NET relizi, hech qachon Electron emas (§7).
+   - **«Davom ettirish» tugmasini sabab topilmaguncha BOSMANG.** Bu qo'lda bekor qilinganlarga ham, panel yiqilgan partiyadan keyin o'zi qo'ygan «To'xtatilgan» holatiga ham tegishli: «Davom ettirish» yiqilayotgan tarqatishni davom ettiradi. Sabab topilgandan keyin ham tarqatish davom ettirilmaydi: to'lqin yangidan o'tkaziladi (6-band).
+   - «Mos qurilmalar» = PC soni qoidasidan (§4.1) istisno: aralash xonada qaytaruvchi relizni tarqatishda son PC sonidan farq qilishi mumkin. Farqning har qurilmasi ID si bilan bayonnomaga yoziladi va Operator hamda egasi tasdiqlaydi. Tushuntirilmagan farq bilan tarqatilmaydi.
+4. Zararlangan xonalar [E05](migration-e-release.md) ning 3-yo'li bilan qaytariladi. Qaytishdan keyin har xonada xabar tasdig'i tekshiriladi va `legacy-report.sql` da `legacy:found` yo'qligi ko'riladi.
+5. Voqea bayonnomasi yoziladi (`templates/g-wave-day.md` dagi «Voqea» bo'limi): nima bo'ldi, qaysi xona va qurilma ID si, qaysi mezon, sabab, qaror (egasi). O'quvchi ismi va kadr yozilmaydi.
+6. **Qayta o'tkazish.** Tuzatish tayyor bo'lgach QA va egasi bayonnomada rol bilan imzolaydi. Shundan keyingina o'sha to'lqin kuni qayta o'tkaziladi. Qayta o'tkazish relizi qaytaruvchi relizdan **yuqori** versiya: qaytarish uchun N+1 ishlatilgan bo'lsa, qayta o'tkazish N+2 yoki undan yuqori bilan. Eski kun dalili qayta ishlatilmaydi.
+7. **Tizimli xato.** K12 (xato manzil), K11 yoki yo'qolgan xabar G0n da topilsa, xato oldingi to'lqin xonalariga ham tegishli deb olinadi. Oldingi xonalar o'sha kuni `rooms-file` (kumulyativ) bilan qayta hisobotga olinadi. Sabab dastur yoki hubda bo'lsa (bitta xonaning o'ziga xos holati emas), oldingi `G0m` (m < n) dalillari yaroqsiz deb olinadi: fayllar tarix sifatida o'chirilmaydi, lekin egasi ularning indeks katagini `not_tested` ga (yoki yiqilgan dalil faylini ko'rsatib `failed (…)` ga) qaytaradi va keyingi darvozalar ham ochiq bo'ladi. Qaytarilgan xonaning to'lqin dalili ham xuddi shunday tiklanadi: xona qayta o'tkazilmaguncha o'sha to'lqin `passed` hisoblanmaydi.
+8. **Hub tomoni.** Sabab hubda bo'lsa (migratsiya, API, baza), hubni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Egasi Hub mas'uliga topshiradi; ish darsdan tashqari vaqtda bajariladi, hub ishlamayotgan bo'lsa dars tugashini kutmasdan darhol. Bajarilgan vaqt va tiklash natijasi bayonnomaga yoziladi.
 
 ## 7. Qaytish
 
@@ -147,7 +174,7 @@ Qadamlar:
 
 Istisno (D18): PC birinchi o'tishda .NET egallashidan oldin yiqilsa, eski stek o'chirilmagan bo'ladi. Bu Electron'ni qayta o'rnatish hisoblanmaydi, lekin PC `legacy:found` bo'lib qoladi va **to'lqin o'sha xona uchun muvaffaqiyatsiz sanaladi**. Xona bayonnomada ko'rsatiladi, tuzatiladi va to'lqin kuni qayta o'tkaziladi.
 
-Hub'ni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Bu F07 qarori bo'yicha egasi va hub mas'uli qiladigan ish, G runbook'ining odatiy qadami emas.
+Hub'ni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Egasi va Hub mas'uli qiladigan ish (§6, 8-band), odatiy qadam emas.
 
 ## 8. G05 va 12 mezon
 
@@ -168,7 +195,7 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 1. Hub bazasidan: `psql --csv -f scripts/migration/legacy-report.sql` (ulanish `sslmode=verify-full`, CA fayl bilan) 3 000 talaba qurilmasi bo'yicha. Har xona uchun `legacy:found`, `legacy:none` va hisobot yo'q yoki eskirgan qurilmalar soni chiqadi.
 2. IT har xonadagi kamida bitta talaba PC'sida: `legacy-scan.ps1 -Role Student -Out <json>`. Barcha 100 o'qituvchi PC'sida: `legacy-scan.ps1 -Role Teacher -Out <json>`. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi. Skript faqat o'qiydi, IT o'z vositasi (GPO yoki qo'lda) bilan ishga tushiradi.
 3. `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan (M14).
-4. M13: ishlayotgan Electron/WebView2 jarayonlari soni. Hisobot yo'q yoki eskirgan qurilma bor ekan M13 `passed` bo'lmaydi: bilinmagan qurilma «0» emas. Dalilda `expected` = qurilmalar soni, `observed` = hisobot yoki skan natijasi borlar soni (teng bo'lishi shart).
+4. M13: ishlayotgan Electron/WebView2 jarayonlari soni. Hisobot yo'q yoki eskirgan qurilma bor ekan M13 `passed` bo'lmaydi: bilinmagan qurilma «0» emas. Dalilga `expected` = qurilmalar soni va `observed` = hisobot yoki skan natijasi borlar soni yoziladi. Checker bu juftlik yozilgan bo'lsa tengligini tekshiradi, lekin M13 uchun uning yozilishini majburiy qilmaydi (Task 22 ga qoldirilgan), shuning uchun tekshiruv qo'lda.
 5. M14: qolgan paketlar soni. Muhit `release`.
 6. Bayonnoma imzolanadi. Faqat checker xatosiz o'tgandan keyin `H01` katagi yangilanadi.
 

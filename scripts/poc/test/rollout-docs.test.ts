@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,8 +52,11 @@ test('runbook keeps the spec stop rule and never rolls back to Electron', () => 
   expect(RUNBOOK).toContain("Qaytish hech qachon Electron'ga bo'lmaydi.");
 });
 
-test('the blank wave-day template cannot pass as a protocol', () => {
-  copyFileSync(doc('templates/g-wave-day.md'), join(base, 'results', 'tpl-manual.md'));
+const TEMPLATE_MD = readFileSync(doc('templates/g-wave-day.md'), 'utf8');
+
+// G01 dalili `protocolText` bayonnomasi bilan; checkGates xatolari qaytadi.
+function gateErrors(protocolText: string) {
+  writeFileSync(join(base, 'results', 'p-manual.md'), protocolText);
   writeFileSync(
     join(base, 'results', 'G01.json'),
     JSON.stringify({
@@ -62,12 +65,67 @@ test('the blank wave-day template cannot pass as a protocol', () => {
       environment: 'campus',
       release: { hub: '1', student: '1', teacher: '1' },
       conditions: { devices: ['PC-01'] },
-      protocol: 'results/tpl-manual.md',
+      protocol: 'results/p-manual.md',
       steps: [{ id: 'G01', status: 'passed', stat: 'count', value: 0, limit: 0, unit: 'ta' }],
     }),
   );
   const gates = `| Darvoza | Holat |\n|---|---|\n${Object.keys(GATE_ROWS)
     .map((id) => `| \`${id}\` | ${id === 'G01' ? 'passed (results/G01.json#G01)' : 'not_tested'} |`)
     .join('\n')}\n`;
-  expect(checkGates(gates, base)).toEqual([expect.stringMatching(/G01.*protocol/)]);
+  return checkGates(gates, base);
+}
+
+test('the blank wave-day template cannot pass as a protocol, a filled copy can', () => {
+  expect(gateErrors(TEMPLATE_MD)).toEqual([expect.stringMatching(/G01.*protocol/)]);
+  const filled = TEMPLATE_MD.replace(/^- Reliz: .*$/m, "- Reliz: hub `1`, talaba `1`, o'qituvchi `1`").replace(
+    /^Imzo yoki tasdiq \(rol\):$/m,
+    'Imzo yoki tasdiq (rol): QA',
+  );
+  expect(filled).not.toBe(TEMPLATE_MD);
+  expect(gateErrors(filled)).toEqual([]); // musbat nazorat: tekshiruv bo'sh shablonni rad etgani uchun o'tmayapti
+});
+
+test('the template leaves the environment to the operator and holds no contacts', () => {
+  const env = /^- Muhit \(`environment`.*$/m.exec(TEMPLATE_MD)?.[0] ?? '';
+  expect(env).not.toBe('');
+  expect(env).not.toMatch(/`campus`\s*$/);
+  for (const text of [TEMPLATE_MD, RUNBOOK]) {
+    expect(text).not.toMatch(/\+\d{2,}|\b\d{9,}\b|\b\d{2,3}[ -]\d{3}[ -]\d{2}[ -]\d{2}\b/); // telefon raqami
+    expect(text).not.toMatch(/\S+@\S+\.\S+/);
+  }
+});
+
+test('runbook never touches live containers or merges', () => {
+  for (const [name, text] of [
+    ['runbook', RUNBOOK],
+    ['template', TEMPLATE_MD],
+  ]) {
+    for (const line of text.split('\n')) {
+      if (/docker[ -]compose/.test(line)) expect(line, name).toMatch(/ -p /);
+      expect(line, name).not.toMatch(/git (merge|push)|gh pr merge/);
+    }
+  }
+  expect(RUNBOOK).toContain('nsmig-compose.sh');
+});
+
+test('runbook keeps owners, per-wave rollback, observation day, mixed state and the main freeze', () => {
+  for (const needle of [
+    '`main` muzlatilgan',
+    "PC avto-tarqatish o'chiqligi tasdiqlangan",
+    "Har to'lqin oldidan, egasi",
+    'Aralash holat',
+    '«Davom ettirish» tugmasini sabab topilmaguncha BOSMANG',
+    'butunlay N−1 ga qaytariladi',
+    "Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan)",
+    'kamida bir ish kuni',
+    'qaytaruvchi relizdan **yuqori**',
+    "Hub mas'uli",
+    'QA va egasi',
+    'Oraliq hisobot',
+    'Qaytish mashqi',
+  ])
+    expect(RUNBOOK, needle).toContain(needle);
+  for (const needle of ['Aralash holat', '«Davom ettirish» bosilmadi', 'qaror egasi, rol']) {
+    expect(TEMPLATE_MD, needle).toContain(needle);
+  }
 });
