@@ -66,11 +66,22 @@ def script_case(band):
     return False
 
 
+def missing_env(band):
+    """Band uchun kerakli, lekin berilmagan (yoki fayl emas) binar o'zgaruvchilari."""
+    return [v for v in band.get("env", []) if not (os.environ.get(v) and Path(os.environ[v]).is_file())]
+
+
 def classify(mapping, vitest, repo):
     """Har band uchun holat, o'tgan va e'lon qilingan holatlar soni va sabab."""
     passed = passed_titles(vitest)
     rows = []
     for band in mapping["bands"]:
+        skipped = missing_env(band)
+        if skipped:
+            rows.append({"band": band["band"], "priority": band["priority"], "status": "ochiq", "expected": len(band["cases"]),
+                         "observed": 0, "reason": f"o'tkazildi: {', '.join(skipped)} berilmagan (yurgizilmadi, o'tmadi degani emas)",
+                         "skippedEnv": skipped, "closerPresent": [], "closerMissing": list(band["closerFiles"])})
+            continue
         declared = len(band["cases"]) + (1 if band.get("scriptCase") else 0)
         ok = sum(title in passed for title in band["cases"]) + (1 if band.get("scriptCase") and script_case(band) else 0)
         state = "lab (dalil)" if declared and ok == declared else "ochiq"
@@ -100,13 +111,15 @@ def cell(band, row):
             extra = (f", .NET DeviceHost sha256 `{sha256(host)[:16]}`, manba commiti noma'lum" if host and Path(host).is_file()
                      else ", .NET DeviceHost binari berilmagan")
         if band["band"] == "12":
-            extra = ". Uzilgan nusxa qismi faqat `scripts/auto-update/test/cycle.test.ts` bilan yopilgan"
+            extra = ", `scripts/auto-update/test/cycle.test.ts` (uzilgan nusxa) ham yurdi"
         parts.append(f"Lab (Mac): `{where}` holatlari o'tdi, Go hub binari bilan{extra}. Bu mashq, fizik dalil emas")
     else:
         parts.append(f"Ochiq: {row['reason']}")
     parts.append(f"Yopuvchi: {band['closer']}" + (f" (bu daraxtda yo'q: {', '.join(f'`{f}`' for f in row['closerMissing'])})" if row["closerMissing"] else ""))
     if band["rerun"]:
         parts.append(f"Qayta yurgizish: {band['rerun']}")
+    if band.get("note"):
+        parts.append(band["note"])
     if band["physical"] != "—":
         parts.append(f"Fizik (S1): {band['physical']}")
     if band["p2"] != "—":
@@ -167,6 +180,14 @@ def split_row(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def downgrades(rows):
+    """Hujjatda `lab (dalil)` bo'lib, endi `ochiq` bo'ladigan bandlar."""
+    lines, start, end = parse_audit(AUDIT.read_text(encoding="utf-8"))
+    head = split_row(lines[start])
+    current = {c[0]: c[7] for c in map(split_row, lines[start + 2:end]) if len(c) == 8} if len(head) == 8 else {}
+    return [r for r in rows if current.get(r["band"]) == "lab (dalil)" and r["status"] == "ochiq"]
+
+
 def apply_doc(mapping, rows, vitest_note):
     text = AUDIT.read_text(encoding="utf-8")
     lines, start, end = parse_audit(text)
@@ -187,14 +208,14 @@ def apply_doc(mapping, rows, vitest_note):
     note = [RUN_MARK, vitest_note]
     tail = [l for l in lines[end:] if not l.startswith(RUN_MARK) and not (l.startswith("Lab yurishi:") or l.startswith("Statuslar:"))]
     legend = ("Statuslar: `ochiq` | `lab (dalil)` | `yopiq (dalil)` | `cheklangan (qaror)`. `lab (dalil)` Mac mashqi, P1 faqat S1 da `yopiq` bo'ladi; "
-              "`cheklangan (qaror)` faqat P2 uchun, tasdiqlangan egasi qarori bilan. `ochiq` va `lab (dalil)` `scripts/migration/e01_audit.py` bilan vitest natijasidan yoziladi. `yopiq (dalil)` (katakda `results/<fayl>.json#E01.NN`) va `cheklangan (qaror)` (katakda `qaror: docs/...md`) S1 dalili yoki qaror fayli bilan qo'lda kiritiladi, `check` ularni tekshiradi va yig'uvchi ularga tegmaydi.")
+              "`cheklangan (qaror)` faqat P2 uchun, tasdiqlangan egasi qarori bilan. 13, 16, 23 va 24 P1 bandlari uchun S1 qadamlari TAKLIF (egasi tasdiqlamagan). `ochiq` va `lab (dalil)` `scripts/migration/e01_audit.py` bilan vitest natijasidan yoziladi. `yopiq (dalil)` (katakda `results/<fayl>.json#E01.NN`) va `cheklangan (qaror)` (katakda `qaror: docs/...md`) S1 dalili yoki qaror fayli bilan qo'lda kiritiladi, `check` ularni tekshiradi va yig'uvchi ularga tegmaydi.")
     while tail and not tail[0].strip():
         tail.pop(0)
     new = [*lines[:start], *out, "", legend, "", *note, "", *tail]
     AUDIT.write_text("\n".join(new).rstrip("\n") + "\n", encoding="utf-8")
 
 
-def titles_in_tests(files):
+def titles_in_tests(files):  # e01-*.e2e.ts dagi `band NN › ...` nomlari
     found = set()
     for name in files:
         path = ROOT / name
@@ -203,23 +224,30 @@ def titles_in_tests(files):
     return found
 
 
-def closed_problems(band, text):
-    """`yopiq (dalil)`: katak `results/<fayl>.json#E01.<band>` ni keltiradi, qadam `passed`, muhit `windows-pc`."""
-    ref = re.search(r"results/([\w./-]+\.json)#E01\.%s\b" % band, text)
+def closed_problems(band, text, base=None):
+    """`yopiq (dalil)`: katak `results/<fayl>.json#E01.<band>` ni keltiradi va fayl criteria.mjs ning haqiqiy tekshiruvidan
+    o'tadi (sxema, sana, reliz, windows-pc muhiti, qurilma ID si, lab belgilari, chegara, to'ldirilgan bayonnoma).
+    Yo'l realpath bilan docs/poc/results/ ichida bo'lishi shart (`..` va symlink bilan chiqib ketish rad etiladi)."""
+    base = Path(base) if base else ROOT / "docs/poc"
+    ref = re.search(r"(?<![\w./-])results/([\w-][\w.-]*\.json)#E01\.%s\b" % band, text)
     if not ref:
         return [f"`yopiq (dalil)` katagi `results/<fayl>.json#E01.{band}` dalilini keltirishi shart (faqat S1)"]
-    path = ROOT / "docs/poc/results" / ref.group(1)
+    results = (base / "results").resolve()
+    path = (results / ref.group(1)).resolve()
+    if path.parent != results or not path.is_file():
+        return [f"dalil {ref.group(1)} docs/poc/results/ ichidagi mavjud oddiy fayl emas"]
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        step = next(s for s in doc["steps"] if s["id"] == f"E01.{band}")
-    except (OSError, ValueError, StopIteration, KeyError):
-        return [f"dalil fayli {path.name} yo'q yoki `E01.{band}` qadami topilmadi"]
-    problems = []
-    if doc.get("environment") != "windows-pc":
-        problems.append(f"dalil muhiti `windows-pc` bo'lishi shart, {doc.get('environment')!r} topildi")
-    if step.get("status") != "passed":
-        problems.append(f"dalil qadami `passed` emas: {step.get('status')!r}")
-    return problems
+        protocol = (base / doc["protocol"]).resolve()
+    except (OSError, ValueError, KeyError, TypeError):
+        return [f"dalil {path.name} o'qilmadi yoki `protocol` yo'q"]
+    if protocol.parent != results or not protocol.is_file() or protocol.stat().st_size == 0:
+        return [f"bayonnoma {doc.get('protocol')!r} docs/poc/results/ ichida bo'sh bo'lmagan fayl emas"]
+    run = subprocess.run(["node", str(ROOT / "scripts/poc/criteria.mjs"), "evidence", f"results/{path.name}", f"E01.{band}", str(base)],
+                         capture_output=True, text=True)
+    if run.returncode == 0:
+        return []
+    return [line for line in run.stderr.splitlines() if line.strip()] or ["criteria.mjs evidence ishlamadi"]
 
 
 def check():
@@ -231,15 +259,23 @@ def check():
     p1 = sum(b["priority"] == "P1" for b in bands)
     if (p1, len(bands) - p1) != (11, 13):
         problems.append(f"e01-bands.json: 11 P1 va 13 P2 kerak, {p1} va {len(bands) - p1} topildi")
-    declared = {t for b in bands for t in b["cases"]}
+    declared = {t for b in bands for t in b["cases"] if t.startswith("band ")}
     present = titles_in_tests(mapping["files"])
     for title in sorted(declared - present):
         problems.append(f"e01-bands.json holati testda yo'q: {title}")
+    closer_text = {n: (ROOT / n).read_text(encoding="utf-8") for b in bands for n in b["closerFiles"] if (ROOT / n).is_file()}
+    for b in bands:
+        for title in b["cases"]:
+            if not title.startswith("band ") and not any(title in t for t in closer_text.values()):
+                problems.append(f"band {b['band']}: yopuvchi test nomi topilmadi: {title}")
+    every = {t for b in bands for t in b["cases"]}
+    for title in sorted(set(mapping.get("unwritten", [])) - every):
+        problems.append(f"`unwritten` da noma'lum holat: {title}")
     for title in sorted(present - declared):
         problems.append(f"test e01-bands.json da e'lon qilinmagan: {title}")
     for b in bands:
         for title in b["cases"]:
-            if not title.startswith(f"band {b['band']} › "):
+            if title.startswith("band ") and not title.startswith(f"band {b['band']} › "):
                 problems.append(f"band {b['band']}: '{title}' boshqa bandga tegishli")
     lines, start, end = parse_audit(AUDIT.read_text(encoding="utf-8"))
     head = split_row(lines[start])
@@ -261,6 +297,8 @@ def check():
                 problems.append(f"band {cols[0]}: noma'lum holat {status!r}")
             if status == "lab (dalil)" and not (band["cases"] or band.get("scriptCase")):
                 problems.append(f"band {cols[0]}: lokal holatsiz `lab (dalil)`")
+            if status == "lab (dalil)" and set(band["cases"]) & set(mapping.get("unwritten", [])):
+                problems.append(f"band {cols[0]}: yozilmagan ssenariysi bor band `lab (dalil)` bo'la olmaydi")
             if status == "yopiq (dalil)":
                 problems.extend(f"band {cols[0]}: {p}" for p in closed_problems(cols[0], cols[6]))
             if status == "cheklangan (qaror)":
@@ -276,16 +314,29 @@ def check():
 
 
 def run_vitest(repo, out):
-    files = load_mapping()["files"]
+    mapping = load_mapping()
+    files = mapping["files"]
     missing = [f for f in files if not (Path(repo) / f).exists()]
     if missing:
         raise ValueError(f"REPO={repo} da E01 test fayllari yo'q: {missing}; ularni shu daraxtga ko'chiring")
-    cmd = ["pnpm", "exec", "vitest", "run", "--project", "migration", *files, "--reporter=json", f"--outputFile={out}"]
-    # Yiqilgan holatlar kutiladi (ochiq bandlar): chiqish kodi emas, JSON hisobot muhim.
+    # Yopuvchi unit testlar (band 12: cycle.test.ts) alohida `unit` loyihasida; natijalari bitta hisobotga qo'shiladi.
+    unit = sorted({n for b in mapping["bands"] for n in b["closerFiles"] if n in mapping.get("unitCloserFiles", [])
+                   and (Path(repo) / n).exists()})
+    merged = []
     # E01_PROBE=1: hali yozilmagan ssenariylar ham ro'yxatga kiradi va yiqiladi (ochiq bandlar).
-    subprocess.run(cmd, cwd=repo, env={**os.environ, "E01_PROBE": "1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not Path(out).exists():
-        raise ValueError("vitest hisobot fayli yaratilmadi")
+    for project, names in (("migration", files), ("unit", unit)):
+        if not names:
+            continue
+        part = tempfile.mkstemp(suffix=".json", prefix="e01-vitest-part-")[1]
+        os.unlink(part)
+        cmd = ["pnpm", "exec", "vitest", "run", "--project", project, *names, "--reporter=json", f"--outputFile={part}"]
+        # Yiqilgan holatlar kutiladi (ochiq bandlar): chiqish kodi emas, JSON hisobot muhim.
+        subprocess.run(cmd, cwd=repo, env={**os.environ, "E01_PROBE": "1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not Path(part).exists():
+            raise ValueError(f"vitest ({project}) hisobot fayli yaratilmadi")
+        merged += json.loads(Path(part).read_text(encoding="utf-8"))["testResults"]
+        os.unlink(part)
+    Path(out).write_text(json.dumps({"testResults": merged}), encoding="utf-8")
 
 
 def main(argv=None):
@@ -294,10 +345,12 @@ def main(argv=None):
     runner = sub.add_parser("run")
     runner.add_argument("--no-write", action="store_true", help="lab dalili yozilmaydi")
     runner.add_argument("--apply", action="store_true", help="audit hujjatidagi ustunlarni ham yangilaydi")
+    runner.add_argument("--allow-downgrade", action="store_true", help="`lab (dalil)` qatorlarini `ochiq` ga tushirishga ruxsat")
     for name in ("report", "apply"):
         cmd = sub.add_parser(name)
         cmd.add_argument("vitest_json")
         cmd.add_argument("--no-write", action="store_true")
+        cmd.add_argument("--allow-downgrade", action="store_true")
     sub.add_parser("check")
     args = parser.parse_args(argv)
     if args.command == "check":
@@ -314,7 +367,14 @@ def main(argv=None):
         vitest_json = args.vitest_json
     rows = classify(mapping, json.loads(Path(vitest_json).read_text(encoding="utf-8")), repo)
     print_table(mapping, rows)
-    if args.command == "apply" or getattr(args, "apply", False):
+    skipped = [(r["band"], r["skippedEnv"]) for r in rows if r.get("skippedEnv")]
+    if skipped:
+        print("O'TKAZILDI (yurgizilmadi): " + "; ".join(f"band {b} ({', '.join(v)})" for b, v in skipped), file=sys.stderr)
+    applying = args.command == "apply" or getattr(args, "apply", False)
+    if applying and not getattr(args, "allow_downgrade", False) and (lost := downgrades(rows)):
+        raise ValueError("`lab (dalil)` qatorlari `ochiq` ga tushar edi: " + ", ".join(r["band"] for r in lost)
+                         + ". Binarlar berilmagan bo'lsa MIGRATION_GO_HUB/MIGRATION_DEVICE_HOST ni qo'ying; haqiqiy regressiya bo'lsa --allow-downgrade")
+    if applying:
         hub = os.environ.get("MIGRATION_GO_HUB")
         apply_doc(mapping, rows, f"Lab yurishi: Go hub binari sha256 `{sha256(hub)[:16]}`; lab dalili `e01-audit-*.json` repodan tashqarida (`~/.netschool/migration-lab/evidence`)." if hub and Path(hub).is_file() else "Lab yurishi: Go hub binari berilmagan (MIGRATION_GO_HUB).")
     if not args.no_write:

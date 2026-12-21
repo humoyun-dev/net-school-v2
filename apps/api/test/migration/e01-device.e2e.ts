@@ -14,7 +14,8 @@ import { deviceHost, makeHostKey, runHost, writeProfile } from './device-host.ts
 import { binary, classroom, migration } from './go-message-fixture.ts';
 
 // E01 (E–H rejasi, Task 2): .NET DeviceHost va Go hub, bandlar 05, 06 va 18. Mac'dagi mashq (lab): P2 bandlari `ochiq`/`lab`.
-// MIGRATION_DEVICE_HOST (D `build-device-host.sh` natijasi) bo'lmasa yoki Go hubda yo'l yo'q bo'lsa test YIQILADI (o'tkazilmaydi).
+// Band 18: MIGRATION_DEVICE_HOST (D relizining `build-device-host.sh` natijasi) yoki MIGRATION_GO_HUB bo'lmasa test o'tkazib yuboriladi
+// (e01_audit.py buni `ochiq` o'qiydi va sababini yozadi). Bandlar 05 va 06 faqat E01_PROBE=1 da ro'yxatga kiradi va yiqiladi.
 const run = migration;
 const goRoutes = new Set(
   readFileSync(resolve(import.meta.dirname, '../../../../tests/migration/go-routes.txt'), 'utf8').split('\n'),

@@ -18,8 +18,9 @@ import { binary, classroom, migration } from './go-message-fixture.ts';
 
 // E01 (E–H rejasi, Task 2): auditning 24 bandi Go hubida. Fayl `tests/migration/e01-bands.json` bilan bir xil nomlarni ishlatadi
 // (`band NN › ...`): `scripts/migration/e01_audit.py` holatni shu yerdan oladi. Bu Mac'dagi mashq (lab): P1 `yopiq` faqat S1 da.
-// Go hubida yo'li hali yo'q bandlar `blocked` bilan YIQILADI (o'tkazib yuborilmaydi): o'tkazilgan band `ochiq` o'qiladi, yiqilgani ham.
-// Yo'l paydo bo'lgach `blocked` ssenariy yozilmaguncha baribir yiqiladi, shuning uchun bo'sh joy tasodifan `lab` bo'lib qolmaydi.
+// Go hubida yo'li hali yo'q bandlar `blocked` bilan YIQILADI, lekin faqat E01_PROBE=1 da (pastga qarang): oddiy yurishda ular
+// ro'yxatga kirmaydi. O'tkazilgan (skip) yoki yiqilgan test e01_audit.py da bir xil `ochiq` o'qiladi. Yo'l paydo bo'lgach ham
+// `blocked` ssenariy yozilmaguncha yiqiladi, shuning uchun bo'sh joy tasodifan `lab` bo'lib qolmaydi.
 const run = migration.skipIf(!binary);
 // Hali yozilmagan ssenariylar (Go da yo'li yo'q): faqat E01_PROBE=1 da (e01_audit.py o'rnatadi) ro'yxatga kiradi va yiqiladi.
 // Oddiy `vitest run --project migration` (CI) ularni ko'rmaydi: yo'l paydo bo'lganda ham o'tmaydigan test CI ni qizartirmasin.
@@ -146,9 +147,12 @@ probe('band 03', () => {
   );
 });
 
+// Yuborilgan so'rovlar (javoblar emas): 60 s oynada. Birinchi test to'ldiradi.
+let sentInIdleWindow: number[] | undefined;
+
 describe('band 07', () => {
   run(
-    'band 07 › an empty room gets one snapshot, <=3 idle responses in 60 s, and its first event is not lost',
+    'band 07 › an empty room gets one snapshot, ≤3 completed idle responses, no resync loop, and its first event is not lost',
     async ({ hub }) => {
       // E01_TARGET=nest: shu ssenariyni NestJS'ga qarshi yurgizib, testning o'zi to'g'riligini tekshirish (dalil emas).
       const target = process.env.E01_TARGET === 'nest' ? hub.nest : hub.go;
@@ -165,10 +169,12 @@ describe('band 07', () => {
         });
       const started = Date.now();
       const responses: { at: number; kind: 'snapshot' | 'resync' | 'empty' | 'events' }[] = [];
+      const sent: number[] = [];
       let cursor: string | undefined;
       let received: { type: string }[] = [];
       const client = (async () => {
         for (;;) {
+          sent.push(Date.now() - started);
           const res = await query(cursor);
           expect(res.status).toBe(200);
           const kind = !cursor ? 'snapshot' : res.json.resync ? 'resync' : res.json.events.length ? 'events' : 'empty';
@@ -195,9 +201,22 @@ describe('band 07', () => {
       ).toHaveLength(0);
       expect(idle.length, `60 s da javoblar: ${JSON.stringify(idle)}`).toBeLessThanOrEqual(3);
       expect(received.map((e) => e.type)).toContain('lesson.started');
+      sentInIdleWindow = sent.filter((at) => at < 60_000);
     },
     120_000,
   );
+});
+
+// Audit so'zi aynan: «60 s da ≤ 3 so'rov». Kutish chegarasi 25 s bo'lgani uchun nusxa va 0/25/50 s dagi uzoq so'rovlar 4 ta yuboriladi,
+// shuning uchun bu holat qizil: band `ochiq`, egasi talqinni tasdiqlashi kerak (≤3 request / 60 s vs 25 s wait cap).
+probe('band 07 (sent)', () => {
+  test('band 07 › the requests SENT in the 60 s idle window are at most 3 (audit wording)', () => {
+    expect(sentInIdleWindow, 'band 07 asosiy ssenariysi yurmagan').toBeDefined();
+    expect(
+      sentInIdleWindow?.length ?? Number.POSITIVE_INFINITY,
+      `yuborilgan so'rovlar (ms): ${JSON.stringify(sentInIdleWindow)}`,
+    ).toBeLessThanOrEqual(3);
+  });
 });
 
 describe('band 10', () => {

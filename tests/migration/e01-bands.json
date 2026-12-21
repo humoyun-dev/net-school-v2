@@ -77,12 +77,15 @@
       "closer": "C9 go-events.e2e.ts",
       "closerFiles": ["apps/api/test/migration/go-events.e2e.ts"],
       "cases": [
-        "band 07 › an empty room gets one snapshot, <=3 idle responses in 60 s, and its first event is not lost"
+        "band 07 › an empty room gets one snapshot, ≤3 completed idle responses, no resync loop, and its first event is not lost",
+        "band 07 › the requests SENT in the 60 s idle window are at most 3 (audit wording)"
       ],
       "physical": "—",
       "p2": "tuzatish",
-      "needs": "",
-      "rerun": ""
+      "needs": "egasi tasdiqlashi kerak: ≤3 request / 60 s vs 25 s kutish chegarasi (yuborilgan so'rovlar 4 ta: nusxa va 0/25/50 s dagi uzoq so'rovlar)",
+      "rerun": "",
+      "env": ["MIGRATION_GO_HUB"],
+      "note": "egasi tasdiqlashi kerak: ≤3 request / 60 s vs 25 s wait cap"
     },
     {
       "band": "08",
@@ -118,7 +121,8 @@
       "physical": "S3: hub kompyuterida qo'lda reliz sikli",
       "p2": "—",
       "needs": "Compose ichidagi Go obrazi yo'q (C17): tayyorlik sharti Go binarida tekshirildi, konteyner mashqi emas",
-      "rerun": "C17"
+      "rerun": "C17",
+      "env": ["MIGRATION_GO_HUB"]
     },
     {
       "band": "11",
@@ -136,7 +140,7 @@
       "priority": "P2",
       "closer": "cycle.test.ts",
       "closerFiles": ["scripts/auto-update/test/cycle.test.ts"],
-      "cases": [],
+      "cases": ["a failed dump preserves HEAD and publishes no partial SQL backup"],
       "scriptCase": {
         "step": "E01.12",
         "glob": "e01-band12-*.json",
@@ -156,7 +160,8 @@
       "physical": "—",
       "p2": "—",
       "needs": "Go hubida `POST /api/v1/software/actions` yo'q (C13)",
-      "rerun": "C13 shoxi"
+      "rerun": "C13 shoxi",
+      "note": "P1 ochiq: S1 qadami taklif, tasdiqlanmagan"
     },
     {
       "band": "14",
@@ -189,7 +194,8 @@
       "physical": "—",
       "p2": "—",
       "needs": "Go kampus yo'llari yo'q (C14); tashqi PG17 bilan qayta yurgiziladi",
-      "rerun": "C14 shoxi"
+      "rerun": "C14 shoxi",
+      "note": "P1 ochiq: S1 qadami taklif, tasdiqlanmagan"
     },
     {
       "band": "17",
@@ -211,7 +217,8 @@
       "physical": "—",
       "p2": "tuzatish",
       "needs": "",
-      "rerun": "D shoxi (feat/dotnet-clients) DeviceHost binari bilan; lab binarining manba commiti noma'lum"
+      "rerun": "D shoxi (feat/dotnet-clients) DeviceHost binari bilan; lab binarining manba commiti noma'lum",
+      "env": ["MIGRATION_GO_HUB", "MIGRATION_DEVICE_HOST"]
     },
     {
       "band": "19",
@@ -268,7 +275,9 @@
       "physical": "—",
       "p2": "—",
       "needs": "",
-      "rerun": ""
+      "rerun": "",
+      "env": ["MIGRATION_GO_HUB"],
+      "note": "P1 ochiq: dalil stderr log qatori (checkedAt/removed), S1 qadami taklif, tasdiqlanmagan"
     },
     {
       "band": "24",
@@ -281,7 +290,9 @@
       "physical": "—",
       "p2": "—",
       "needs": "",
-      "rerun": ""
+      "rerun": "",
+      "env": ["MIGRATION_GO_HUB"],
+      "note": "P1 ochiq: dalil stderr log qatori (checkedAt/removed), S1 qadami taklif, tasdiqlanmagan"
     }
   ],
   "unwritten": [
@@ -293,5 +304,6 @@
     "band 11 › the Go hub image carries org.opencontainers.image.revision (C17)",
     "band 13 › a Windows x64 rollout leaves the active Linux and the paused macOS rollouts untouched",
     "band 14 › the mixed OS/arch preview count equals the created targets"
-  ]
+  ],
+  "unitCloserFiles": ["scripts/auto-update/test/cycle.test.ts"]
 }

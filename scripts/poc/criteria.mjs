@@ -218,6 +218,15 @@ export const checkCriteria = (markdown, baseDir) => checkRows(markdown, 'Mezon',
 export const checkGates = (markdown, baseDir) =>
   checkRows(markdown, 'Darvoza', Object.fromEntries(Object.keys(GATE_ROWS).map((id) => [id, gateRule(id)])), baseDir);
 
+/** E01 band dalili (S1): darvoza qadami qoidasi (windows-pc, count/ta, limit 0) bilan o'sha qat'iy tekshiruv. Bo'sh ro'yxat: dalil to'g'ri. */
+export const evidenceProblems = (file, id, baseDir) =>
+  rowErrors(
+    id,
+    `passed (${file}#${id})`,
+    { environments: ['windows-pc'], stat: 'count', unit: 'ta', limit: 0 },
+    baseDir,
+  );
+
 const cellMap = (markdown, head) => new Map(parseTable(markdown, head).rows);
 const isClosed = (cell, id, rule, baseDir) =>
   /^passed\b/.test(cell ?? '') && rowErrors(id, cell, rule, baseDir).length === 0;
@@ -240,6 +249,13 @@ export function gateStatus({ gates, criteria }, baseDir, gate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const base = join(fileURLToPath(import.meta.url), '..', '..', '..', 'docs', 'poc');
+  // criteria.mjs evidence <results/fayl.json> <qadam ID> [docs/poc o'rniga boshqa baza]: muammolar stderr ga, kod 1.
+  if (process.argv[2] === 'evidence') {
+    const [, , , file, id, dir] = process.argv;
+    const problems = evidenceProblems(file, id, dir ?? base);
+    for (const p of problems) console.error(p);
+    process.exit(problems.length ? 1 : 0);
+  }
   const gates = readFileSync(join(base, 'migration-gates.md'), 'utf8');
   const criteria = readFileSync(join(base, 'migration-criteria.md'), 'utf8');
   const errors = [...checkCriteria(criteria, base), ...checkGates(gates, base)];

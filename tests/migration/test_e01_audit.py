@@ -28,7 +28,10 @@ class ClassifyTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.dir = Path(scratch.name)
-        patch = unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(self.dir / "lab")})
+        binary = self.dir / "binary"
+        binary.write_text("x")
+        patch = unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(self.dir / "lab"),
+                                                       "MIGRATION_GO_HUB": str(binary), "MIGRATION_DEVICE_HOST": str(binary)})
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -45,18 +48,48 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual({r["status"] for r in rows.values()}, {"ochiq"})
 
     def test_skipped_failed_and_missing_cases_are_not_passed(self):
-        case = MAPPING["bands"][6]["cases"][0]  # band 07
+        case = MAPPING["bands"][6]["cases"][0]  # band 07 birinchi holat
         for status in ("skipped", "todo", "failed", "pending"):
             self.assertEqual(self.states(vitest(other=[(case, status)]))["07"]["status"], "ochiq", status)
         self.assertEqual(self.states(vitest())["07"]["status"], "ochiq")
 
     def test_passed_case_is_lab_never_closed(self):
         rows = self.states(vitest(passed=ALL_CASES))
-        self.assertEqual(rows["07"]["status"], "lab (dalil)")
-        self.assertEqual((rows["07"]["expected"], rows["07"]["observed"]), (1, 1))
+        self.assertEqual(rows["23"]["status"], "lab (dalil)")
+        self.assertEqual((rows["23"]["expected"], rows["23"]["observed"]), (1, 1))
+        # Audit so'zidagi «yuborilgan ≤3» holati ham o'tmaguncha band 07 ochiq (ikkinchi holat probe).
+        self.assertEqual(self.states(vitest(passed=ALL_CASES[:0] + [MAPPING["bands"][6]["cases"][0]]))["07"]["status"], "ochiq")
         # Lokal holati yo'q band hech qachon lab bo'lmaydi; hech bir band `yopiq` bo'lmaydi.
         self.assertEqual(rows["01"]["status"], "ochiq")
         self.assertNotIn("yopiq (dalil)", {r["status"] for r in rows.values()})
+
+    def test_missing_binary_is_reported_as_skipped_not_as_failed(self):
+        with unittest.mock.patch.dict(os.environ, {"MIGRATION_GO_HUB": "", "MIGRATION_DEVICE_HOST": ""}):
+            rows = self.states(vitest(passed=ALL_CASES))
+        for band in ("07", "10", "18", "23", "24"):
+            self.assertEqual(rows[band]["status"], "ochiq", band)
+            self.assertIn("MIGRATION_GO_HUB", rows[band]["reason"])
+            self.assertIn("o'tkazildi", rows[band]["reason"])
+            self.assertNotIn("holat o'tmadi", rows[band]["reason"])
+        self.assertEqual(rows["18"]["skippedEnv"], ["MIGRATION_GO_HUB", "MIGRATION_DEVICE_HOST"])
+
+    def test_apply_refuses_to_downgrade_lab_rows_unless_allowed(self):
+        rows = list(self.states(vitest()).values())
+        text = e01_audit.AUDIT.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith("| 23 |"))
+        lines[i] = lines[i].rsplit("|", 2)[0] + "| lab (dalil) |"
+        doc = self.dir / "audit.md"
+        doc.write_text("\n".join(lines), encoding="utf-8")
+        argv = ["apply", str(self.dir / "empty.json")]
+        (self.dir / "empty.json").write_text('{"testResults": []}')
+        err = io.StringIO()
+        with unittest.mock.patch.object(e01_audit, "AUDIT", doc), contextlib.redirect_stderr(err):
+            self.assertIn("23", [r["band"] for r in e01_audit.downgrades(rows)])
+            with self.assertRaises(ValueError) as caught:
+                e01_audit.main(argv + ["--no-write"])
+            self.assertIn("allow-downgrade", str(caught.exception))
+            self.assertEqual(e01_audit.main(argv + ["--no-write", "--allow-downgrade"]), 0)
 
     def test_script_case_needs_a_fresh_passing_lab_file_for_the_current_script(self):
         band12 = next(b for b in MAPPING["bands"] if b["band"] == "12")
@@ -116,6 +149,23 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("lokal holatsiz `lab (dalil)`", err)
 
+    def test_lab_status_with_an_unwritten_case_is_rejected(self):
+        def edit(text):
+            lines = text.splitlines()
+            i = next(n for n, l in enumerate(lines) if l.startswith("| 11 |"))
+            lines[i] = lines[i].rsplit("|", 2)[0] + "| lab (dalil) |"
+            return "\n".join(lines)
+        code, err = self.check_with(edit)
+        self.assertEqual(code, 1)
+        self.assertIn("yozilmagan ssenariysi bor", err)
+
+    def test_unwritten_names_must_be_real_cases(self):
+        with unittest.mock.patch.object(e01_audit, "load_mapping", lambda: {**MAPPING, "unwritten": [*MAPPING["unwritten"], "nope"]}):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(e01_audit.check(), 1)
+        self.assertIn("`unwritten` da noma'lum holat: nope", err.getvalue())
+
     def test_restricted_p1_is_rejected(self):
         def edit(text):
             lines = text.splitlines()
@@ -128,32 +178,70 @@ class CheckTest(unittest.TestCase):
 
 
 class ClosedEvidenceTest(unittest.TestCase):
-    """`yopiq (dalil)` faqat windows-pc dalili bilan; apply S1 va egasi qarorlarini ezmaydi."""
+    """`yopiq (dalil)` faqat criteria.mjs ning haqiqiy tekshiruvidan o'tgan windows-pc dalili bilan; apply S1 qatorlarini ezmaydi."""
+
+    RELEASE = {"hub": "1.0.0", "student": "1.0.0", "teacher": "1.0.0"}
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        (self.root / "docs/poc/results").mkdir(parents=True)
+        self.base = Path(scratch.name) / "poc"
+        (self.base / "results").mkdir(parents=True)
 
-    def evidence(self, name, environment="windows-pc", status="passed", step="E01.02"):
-        doc = {"environment": environment, "steps": [{"id": step, "status": status}]}
-        (self.root / "docs/poc/results" / name).write_text(json.dumps(doc))
+    def protocol(self, name="p-manual.md", filled=True):
+        body = ("# Bayonnoma\n\n- Reliz: hub 1.0.0, talaba 1.0.0, o'qituvchi 1.0.0\n\nImzo yoki tasdiq (rol): IT muhandisi\n"
+                if filled else "# Bayonnoma\n\n- Reliz: …\n\nImzo yoki tasdiq (rol): …\n")
+        (self.base / "results" / name).write_text(body)
+        return f"results/{name}"
+
+    def evidence(self, name="ok.json", band="02", **extra):
+        kwargs = dict(environment="windows-pc", release=self.RELEASE, conditions={"devices": ["PC-07"]},
+                      protocol=self.protocol(), date="2026-12-20",
+                      steps=[{"id": f"E01.{band}", "stat": "count", "unit": "ta", "value": 0, "limit": 0}])
+        kwargs.update(extra)
+        evidence.write(self.base / "results" / name, **kwargs)
+        return name
 
     def problems(self, text, band="02"):
-        with unittest.mock.patch.object(e01_audit, "ROOT", self.root):
-            return e01_audit.closed_problems(band, text)
+        return e01_audit.closed_problems(band, text, self.base)
 
-    def test_closed_needs_a_cited_passing_windows_pc_step(self):
+    def test_fully_valid_evidence_is_accepted(self):
+        self.assertEqual(self.problems(f"x results/{self.evidence()}#E01.02"), [])
+
+    def test_hand_typed_stub_is_rejected(self):
+        self.protocol()
+        stub = {"environment": "windows-pc", "protocol": "results/p-manual.md", "steps": [{"id": "E01.02", "status": "passed"}]}
+        (self.base / "results" / "stub.json").write_text(json.dumps(stub))
+        self.assertTrue(self.problems("results/stub.json#E01.02"))
+
+    def test_lab_unfilled_protocol_and_wrong_environment_are_rejected(self):
         self.assertTrue(self.problems("Yopiq"))
-        self.assertTrue(self.problems("results/x.json#E01.02"), "fayl yo'q")
-        self.evidence("x.json", environment="lab")
-        self.assertTrue(self.problems("results/x.json#E01.02"))
-        self.evidence("y.json", status="partial")
-        self.assertTrue(self.problems("results/y.json#E01.02"))
-        self.evidence("z.json")
-        self.assertEqual(self.problems("results/z.json#E01.02"), [])
-        self.assertTrue(self.problems("results/z.json#E01.02", band="04"), "boshqa band qadami")
+        self.assertTrue(self.problems("results/missing.json#E01.02"))
+        with unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(self.base / "lab")}):
+            evidence.write(self.base / "lab" / "lab.json", environment="lab", release=self.RELEASE, conditions={},
+                           protocol="results/e-manual.md", steps=[{"id": "E01.02", "stat": "count", "unit": "ta", "value": 0, "limit": 0}])
+        (self.base / "results" / "lab.json").write_text((self.base / "lab" / "lab.json").read_text())
+        self.assertTrue(self.problems("results/lab.json#E01.02"), "lab dalili results/ ga ko'chirilsa ham yopmaydi")
+        self.evidence("blank.json", protocol=self.protocol("b-manual.md", filled=False))
+        self.assertTrue(self.problems("results/blank.json#E01.02"), "bo'sh shablon")
+        self.evidence("staging.json", environment="staging")
+        self.assertTrue(self.problems("results/staging.json#E01.02"), "muhit windows-pc emas")
+        self.evidence("over.json", steps=[{"id": "E01.02", "stat": "count", "unit": "ta", "value": 1, "limit": 0}])
+        self.assertTrue(self.problems("results/over.json#E01.02"), "qiymat chegaradan oshgan")
+        self.evidence("other.json", band="04")
+        self.assertTrue(self.problems("results/other.json#E01.02"), "boshqa band qadami")
+
+    def test_traversal_and_symlink_escape_are_rejected(self):
+        self.evidence("ok.json")
+        self.assertTrue(self.problems("results/../results/ok.json#E01.02"))
+        self.assertTrue(self.problems("results/sub/../ok.json#E01.02"))
+        outside = self.base.parent / "outside"
+        outside.mkdir()
+        evidence.write(outside / "o.json", environment="windows-pc", release=self.RELEASE, conditions={"devices": ["PC-07"]},
+                       protocol="results/p-manual.md", date="2026-12-20",
+                       steps=[{"id": "E01.02", "stat": "count", "unit": "ta", "value": 0, "limit": 0}])
+        (self.base / "results" / "link.json").symlink_to(outside / "o.json")
+        self.assertTrue(self.problems("results/link.json#E01.02"), "symlink tashqariga chiqadi")
 
     def test_apply_keeps_closed_and_restricted_rows(self):
         text = e01_audit.AUDIT.read_text(encoding="utf-8")

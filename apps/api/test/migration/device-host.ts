@@ -1,3 +1,6 @@
+// vendored: feat/dotnet-clients commit 3e2a886, apps/api/test/migration/device-host.ts
+// vendored: sha256 e5dd77d6edabb32197acd8df2da0aae809c1c4c9a98af2e62b583c5042c2ebb9 (shu sarlavha qatorlarisiz)
+// vendored: tahrir qilmang. Farq bo'lsa feat/dotnet-clients dan qayta ko'chiring. Merge'da D ning nusxasi olinadi, sarlavha tashlanadi.
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
