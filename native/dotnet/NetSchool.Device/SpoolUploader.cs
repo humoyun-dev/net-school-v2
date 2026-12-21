@@ -41,8 +41,20 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
     private volatile bool _uploading, _buffering;
     private string? _lastLog;
     // Hub qabul qilgan, lekin spool'dan hali bo'shatilmagan (arxivlash yiqilgan) bo'laklar: qayta yuklanmaydi (trafik), faqat bo'shatiladi.
-    // Faqat yuklovchi sikli ishlatadi.
+    // Sikl ipi ishlatadi, Start/testlar boshqa ipdan o'qiydi: `_acceptedGate` ostida. Spool'dan yo'qolgan (evict, boshqa o'chirish) kalitlar har o'tishda
+    // tozalanadi; Start'da butunlay tozalanadi.
     private readonly HashSet<string> _accepted = [];
+    private readonly Lock _acceptedGate = new();
+
+    internal int AcceptedCount
+    {
+        get { lock (_acceptedGate) return _accepted.Count; }
+    }
+
+    private bool IsAccepted(string key)
+    {
+        lock (_acceptedGate) return _accepted.Contains(key);
+    }
 
     public SpoolUploaderState State => _uploading ? SpoolUploaderState.Uploading : _buffering ? SpoolUploaderState.Buffering : SpoolUploaderState.Idle;
 
@@ -52,6 +64,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
         {
             if (_running) return;
             _running = true;
+            lock (_acceptedGate) _accepted.Clear();
             var abort = _abort = new CancellationTokenSource();
             var gen = ++_gen;
             _loop = Task.Run(() => RunAsync(gen, abort.Token));
@@ -122,6 +135,11 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
             Note($"spool unreadable ({e.GetType().Name})");
             entries = null;
         }
+        if (entries != null)
+        {
+            var present = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+            lock (_acceptedGate) _accepted.RemoveWhere(key => !present.Contains(key));
+        }
         if (!Alive()) return false;
         if (entries is { Count: 0 })
         {
@@ -160,7 +178,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
         try
         {
             // Hub allaqachon qabul qilgan, faqat arxivlash yiqilgan bo'lak: qayta yuklanmaydi, faqat bo'shatiladi (trafik isrof bo'lmasin).
-            var accepted = _accepted.Contains(entry.Key);
+            var accepted = IsAccepted(entry.Key);
             Stream? stream = null;
             if (!accepted)
             {
@@ -189,7 +207,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
                     {
                         await uploader.UploadAsync(entry, stream, ct);
                         accepted = true;
-                        _accepted.Add(entry.Key);
+                        lock (_acceptedGate) _accepted.Add(entry.Key);
                     }
                     catch (Exception e)
                     {
@@ -206,7 +224,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
                 // Hub qabul qilgan bo'lak kompyuterda arxivda qoladi; rad etilgani yoki yo'qolgani o'chiriladi.
                 if (accepted) store.Archive(entry.Key);
                 else store.Remove(entry.Key);
-                _accepted.Remove(entry.Key);
+                lock (_acceptedGate) _accepted.Remove(entry.Key);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

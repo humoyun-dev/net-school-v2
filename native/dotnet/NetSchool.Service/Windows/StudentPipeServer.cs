@@ -72,15 +72,19 @@ internal sealed class PipeStudentUi : IStudentUi
     // UI belgini chizib ko'rsatgach (`recordingStarted`) tugaydi; UI yo'q, muddat yoki UI xatosi bo'lsa sabab kodi bilan InvalidOperationException.
     public async Task StartRecordingAsync(RecordingStart start, TimeSpan timeout, CancellationToken ct)
     {
+        lock (_gate)
+            if (_out == null) throw new InvalidOperationException("ui_unavailable");
+        // Spool yo'q yoki zanjiri ishonchsiz: yozuv boshlanmaydi (belgi chizilmaydi, kadr olinmaydi), `degraded: capture_failed:spool_unavailable`,
+        // Recorder 30 s dan keyin qayta uradi. Ma'lumotnoma qulf ostida emas o'qiladi va tekshiruv (ACL/fayl tizimi IO) qulfdan tashqarida: u
+        // holat, yordam va quvur yozuvini to'smasin.
+        var spool = CurrentSpool;
+        try { spool?.Verify(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("spool_unavailable"); }
+        if (spool == null) throw new InvalidOperationException("spool_unavailable");
         RecordingRun run;
         lock (_gate)
         {
             if (_out == null) throw new InvalidOperationException("ui_unavailable");
-            // Spool yo'q yoki zanjiri ishonchsiz: yozuv boshlanmaydi (belgi chizilmaydi, kadr olinmaydi), `degraded: capture_failed:spool_unavailable`,
-            // Recorder 30 s dan keyin qayta uradi.
-            try { CurrentSpool?.Verify(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("spool_unavailable"); }
-            if (CurrentSpool == null) throw new InvalidOperationException("spool_unavailable");
             lock (_recGate)
             {
                 if (_rec is { } old) _out.Writer.TryWrite(new RecordingStopMessage { Gen = old.Gen });
@@ -171,7 +175,14 @@ internal sealed class PipeStudentUi : IStudentUi
         lock (_recGate) run = _rec;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         // UI `recordingStarted` yuborguncha (belgi tasdiqlanmaguncha) bo'lak qabul qilinmaydi; to'xtatilayotgan (`Stopping`) sessiyaga esa oxirgi bo'lak.
-        if (run == null || run.Gen != segment.Gen || !run.Running || CurrentSpool is not { } spool) return;
+        if (run == null || run.Gen != segment.Gen || !run.Running) return;
+        // Ishlab turgan sessiya paytida spool ajratildi (tozalagich tekshiruvi yiqildi): Add yiqilgandek, UI to'xtatiladi va Recorder `degraded` bo'ladi.
+        // Aks holda belgi ko'rinib, kadrlar olinib, har bo'lak jim tashlanardi.
+        if (CurrentSpool is not { } spool)
+        {
+            SpoolLost(run, "spool detached");
+            return;
+        }
         // Vaqt mantiqan to'g'ri bo'lsin: sessiya boshlanishidan oldin emas, kelajakda emas, bo'lak davomiyligi yo'riqnoma doirasida.
         if (segment.StartedAt < run.StartedWall - 1_000 || segment.StartedAt > now + 5_000 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000 ||
             segment.StartedAt <= run.Last)
@@ -192,10 +203,16 @@ internal sealed class PipeStudentUi : IStudentUi
         {
             // Spool'ga yozib bo'lmadi (zanjir ishonchsiz, disk): kadr olishni davom ettirib har bo'lakni tashlamaymiz. UI to'xtatiladi, Recorder `degraded`
             // holatga o'tadi va 30 s da (start'da qayta tekshiruv bilan) qayta uriniladi. Quvur seansi saqlanadi.
-            RecordingLog?.Invoke($"recording: spool unavailable ({e.GetType().Name})");
-            lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
-            RecordingEnded(run, "spool_unavailable");
+            SpoolLost(run, $"spool unavailable ({e.GetType().Name})");
         }
+    }
+
+    // Spool yozuv paytida yaroqsiz bo'ldi: kod jurnalga (payloadsiz), UI ga stop, Recorder'ga `spool_unavailable`. Quvur seansi saqlanadi.
+    private void SpoolLost(RecordingRun run, string why)
+    {
+        RecordingLog?.Invoke($"recording: {why}");
+        lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+        RecordingEnded(run, "spool_unavailable");
     }
 
     // UI dan ekran kadrini so'raydi (JPEG) yoki null: UI ulanmagan, `thumbnailNone`, bo'sh kadr, muddat yoki uzilish. Har so'rov o'z `id`

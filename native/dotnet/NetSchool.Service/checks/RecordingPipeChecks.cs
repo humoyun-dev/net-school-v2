@@ -25,6 +25,66 @@ internal static class RecordingPipeChecks
         await MaintenanceGate();
         await SpoolFailures();
         await StaleRun();
+        await Detached();
+    }
+
+    // Ishlab turgan sessiya paytida spool ajratilsa (tozalagich tekshiruvi yiqildi) jim tashlash emas: UI to'xtatiladi, Recorder `degraded`, seans saqlanadi.
+    // Tekshiruv (ACL/IO) holat qulfi ostida emas; tozalagich yopilgach ishlab turgan o'tish spool'ni qayta ulamaydi.
+    private static async Task Detached()
+    {
+        var spool = NewSpool(out var root);
+        var holder = new SpoolHolder();
+        var attachment = new SpoolAttachment(holder, spool);
+        var failures = new List<string>();
+        var logs = new List<string>();
+        var ui = new PipeStudentUi { SpoolSource = () => holder.Current, RecordingFailed = failures.Add, RecordingLog = logs.Add };
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+        var starting = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+        var t0 = Now;
+        await Segment(client, ask.Gen, t0, 1_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "spool ulangan: bo'lak qabul qilindi");
+        attachment.Trust(false);
+        await Segment(client, ask.Gen, t0 + 1_000, 1_000, Mp4);
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, ask.Gen, "ishlab turgan sessiya paytida spool ajratildi: UI ga stop boradi");
+        await Wait(() => failures.SequenceEqual(["spool_unavailable"]), "Recorder'ga spool_unavailable xabari yetdi (degraded)");
+        Check.True(logs.Count == 1 && logs[0] == "recording: spool detached" && ui.Connected && spool.List().Count == 1, "sabab kodi jurnalda (payloadsiz), seans saqlandi, yangi bo'lak yozilmadi");
+
+        // Tekshiruv qulf ostida emas: u uzoq davom etganda holat/quvur qulfi (`Connected`) to'silmaydi.
+        var gate = new ManualResetEventSlim();
+        var slow = new RecordingSpool(Path.Combine(root, "s-spool"), Path.Combine(root, "s-archive"), Path.Combine(root, "s-tmp"), () => gate.Wait(TimeSpan.FromSeconds(10)));
+        holder.Current = slow;
+        // Boshqa ipda: tekshiruv sinxron bajariladi va chaqiruvchi ipni to'sadi.
+        var blocked = Task.Run(() => ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None));
+        await Task.Delay(200);
+        Check.True(await Task.Run(() => ui.Connected).WaitAsync(TimeSpan.FromSeconds(1)), "spool tekshiruvi sekin: quvur holat qulfi to'silmaydi");
+        gate.Set();
+        var after = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = after.Gen });
+        await blocked.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Tozalagich yopilishi bilan ishlab turgan o'tish ulanishni qayta tiklay olmaydi.
+        var gateTwo = new ManualResetEventSlim();
+        var guarded = new RecordingSpool(Path.Combine(root, "g-spool"), Path.Combine(root, "g-archive"), Path.Combine(root, "g-tmp"), () => gateTwo.Wait(TimeSpan.FromSeconds(10)));
+        var holderTwo = new SpoolHolder();
+        var second = new SpoolAttachment(holderTwo, guarded);
+        var maintenance = new RecordingMaintenance(guarded, trust: second.Trust);
+        var pass = Task.Run(maintenance.RunOnce);
+        await Task.Delay(200);
+        second.Dispose();
+        gateTwo.Set();
+        await pass.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(holderTwo.Current == null, "yopilgan ulanish: kechikkan Trust(true) eskirgan spool'ni qayta ulamaydi");
+
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
     }
 
     // M2: almashtirilgan (eski) sessiyaning kechikkan `recordingStarted` i na eskisini, na yangisini yoqadi; bo'lak ikkalasiga ham rad etiladi,

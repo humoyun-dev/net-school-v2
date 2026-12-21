@@ -83,6 +83,29 @@ internal static class UploaderChecks
         await Stopping();
         await Hub();
         await Release();
+        await AcceptedMemo();
+    }
+
+    // `_accepted` eslab qolish: spool'dan yo'qolgan bo'lak unutiladi (evict), Start'da tozalanadi.
+    private static async Task AcceptedMemo()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
+        var up = new FakeUploader();
+        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        uploader.Start();
+        await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "arxivlash yiqildi: qabul qilingan bo'lak eslab qolindi");
+        await Task.Delay(150);
+        Check.Eq(up.Sent.Count, 1, "eslab qolingan bo'lak qayta yuklanmaydi");
+        store.Remove(store.List()[0].Key);
+        await Checks.Eventually(() => uploader.AcceptedCount == 0, "spool'dan yo'qolgan bo'lak eslashdan o'chirildi (evict)");
+        store.Put(2_000);
+        await Checks.Eventually(() => uploader.AcceptedCount == 1, "yangi bo'lak yana eslab qolindi");
+        await uploader.StopAsync();
+        uploader.Start();
+        Check.Eq(uploader.AcceptedCount, 0, "Start eslashni tozalaydi (yangi sikl boshidan)");
+        await uploader.StopAsync();
     }
 
     // Arxivlash yiqilsa (ishonchsiz zanjir, kutilmagan Win32 xatosi): sikl o'lmaydi, qabul qilingan bo'lak QAYTA YUKLANMAYDI (trafik), faqat bo'shatiladi.

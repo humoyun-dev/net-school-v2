@@ -23,6 +23,37 @@ internal sealed class SpoolHolder : ISpoolStore
     public long TotalBytes() => _current?.TotalBytes() ?? 0;
 }
 
+// Bitta tozalagich ishlagan davrdagi spool ulanishi. `Trust(true/false)` tozalagichdan keladi, `Dispose` ulanishni qaytarib bo'lmas yopadi: ishlab
+// turgan (to'xtatilayotgan) tozalash o'tishi keyinroq `Trust(true)` chaqirsa ham eskirgan spool qayta ulanmaydi.
+internal sealed class SpoolAttachment : IDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly SpoolHolder _holder;
+    private readonly RecordingSpool _spool;
+    private bool _closed;
+
+    public SpoolAttachment(SpoolHolder holder, RecordingSpool spool)
+    {
+        (_holder, _spool) = (holder, spool);
+        _holder.Current = spool;
+    }
+
+    public void Trust(bool ok)
+    {
+        lock (_gate)
+            if (!_closed) _holder.Current = ok ? _spool : null;
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            if (ReferenceEquals(_holder.Current, _spool)) _holder.Current = null;
+        }
+    }
+}
+
 internal sealed class UiRecordingSink(PipeStudentUi ui) : IRecordingSink
 {
     public Task StartAsync(RecordingStart start, CancellationToken ct) => ui.StartRecordingAsync(start, RecordingLimits.StartTimeout, ct);
