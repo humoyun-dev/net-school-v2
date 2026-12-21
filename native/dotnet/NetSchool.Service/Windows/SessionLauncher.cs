@@ -27,13 +27,20 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
     public unsafe IChildProcess Start(Session session, string arguments = "", Action<int>? beforeResume = null, Action? onDispose = null)
     {
         if (!Path.IsPathFullyQualified(exe)) throw new ArgumentException($"exe mutlaq yo'l bo'lishi kerak: {exe}");
+        // Token yoki SID mos kelmasa sessiya keshi eskirgan: keyingi `Active` uni qayta so'raydi.
         if (!ConsoleSessions.TryUserToken(session.Id, out var token, out var error))
+        {
+            ConsoleSessions.MarkChanged();
             throw new Win32Exception(error, $"sessiya {session.Id} tokeni olinmadi");
+        }
         using (token)
         {
             using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
                 if (identity.User?.Value != session.UserSid)
+                {
+                    ConsoleSessions.MarkChanged();
                     throw new InvalidOperationException($"sessiya {session.Id} foydalanuvchisi o'zgargan");
+                }
 
             var env = EnvironmentFilter.Serialize(EnvironmentFilter.ForStudentUi(Block(token.DangerousGetHandle()), Block(0), KnownFolders()));
             using var processSd = ProcessSecurity.Descriptor(ProcessSecurity.ProtectedSddl(session.UserSid));

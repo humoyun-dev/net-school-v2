@@ -276,34 +276,3 @@ internal sealed partial class StudentPipeServer : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DisconnectNamedPipe(SafePipeHandle pipe);
 }
-
-// UI tomoni (Task 4 `ServiceLink` shu manbani ishlatadi): quvur serveri SCM'dagi `NetSchoolStudent` jarayoni ekani
-// tekshiriladi, aks holda o'quvchi yaratgan soxta serverga ulanib qolinmaydi. Identification darajasi: server UI nomidan
-// ish bajara olmaydi.
-[SupportedOSPlatform("windows")]
-internal static partial class StudentPipeClient
-{
-    public const string ServiceName = "NetSchoolStudent";
-
-    public static NamedPipeClientStream Connect(uint session, int expectedServerPid, TimeSpan timeout)
-    {
-        var client = new NamedPipeClientStream(".", $"netschool-student-{session}", PipeDirection.InOut, PipeOptions.Asynchronous,
-            TokenImpersonationLevel.Identification);
-        try
-        {
-            client.Connect(timeout);
-            if (!GetNamedPipeServerProcessId(client.SafePipeHandle, out var pid) || pid == 0 || pid != expectedServerPid)
-                throw new UnauthorizedAccessException($"quvur serveri ({pid}) {ServiceName} jarayoni emas");
-            return client;
-        }
-        catch
-        {
-            client.Dispose();
-            throw;
-        }
-    }
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int processId);
-}

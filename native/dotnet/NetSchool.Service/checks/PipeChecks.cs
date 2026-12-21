@@ -312,7 +312,7 @@ internal static class PipeChecks
         }
     }
 
-    private static bool IsWine =>
+    internal static bool IsWine =>
         System.Runtime.InteropServices.NativeLibrary.TryLoad("ntdll.dll", out var ntdll) &&
         System.Runtime.InteropServices.NativeLibrary.TryGetExport(ntdll, "wine_get_version", out _);
 

@@ -15,6 +15,7 @@ switch (args)
     case ["--windows"] when OperatingSystem.IsWindows():
         await PipeChecks.RunWindowsAsync();
         await EnvFilterChecks.RunWindowsAsync();
+        LegacyGateChecks.RunWindows();
         return 0;
     case ["--publish-dir", var dir]:
         PublishChecks.Run(dir);

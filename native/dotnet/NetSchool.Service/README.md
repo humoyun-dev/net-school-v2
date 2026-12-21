@@ -24,17 +24,22 @@ Bu vazifada B04 MSI hali `NetSchoolStudent` ni `LocalService` sifatida qayd etad
 
 ## Sinov
 
-Repo ildizidan, `nsdotnet` va Wine o‘ramlari rejaning sarlavhasida berilgan.
+Buyruqlar repo ildizidan bajariladi, `nsdotnet` rejaning sarlavhasida berilgan. Rejadagi `nswine` `mscoree` ni o‘chirgani uchun .NET exe’larda ishlamaydi. Uning o‘rniga quyidagi o‘ram ishlatiladi:
 
 ```sh
+nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
+  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 \
+  -v "$PWD:/repo:ro" -w /repo netschool-student-b04-wine timeout 300s sh -c \
+  'WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a /usr/lib/wine/wine64 wineboot -i >/dev/null 2>&1
+   WINEDLLOVERRIDES="mshtml=;mscoree=b;winedbg.exe=d" xvfb-run -a /usr/lib/wine/wine64 "$@"' sh "$@"; }
 nsdotnet run -c Release --no-restore --project native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -- --portable
 nsdotnet publish native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -c Release --no-restore -p:CheckRid=win-x64 -o native/dotnet/NetSchool.Service/checks/bin/wine
 nswine native/dotnet/NetSchool.Service/checks/bin/wine/ServiceCheck.exe --windows
 ```
 
-Wine’da .NET exe ishlashi uchun prefiks `WINEDLLOVERRIDES='mscoree,mshtml='` bilan yaratiladi (`wineboot -i`). Sinov esa `mscoree=b` bilan ishga tushiriladi. Wine yuklovchisi IL-only assembly’larni (`System.Runtime.dll`) faqat o‘rnatilgan `mscoree` orqali ochadi. `mscoree` o‘chirilsa, «Module not found» xatosi chiqadi. Bu Rosetta x64 va ARM64 Wine’da bir xil.
+Prefiks `mscoree` o‘chirilgan holda yaratiladi (`wineboot -i`), shunda mono o‘rnatish so‘rovi chiqmaydi. Sinov esa o‘rnatilgan `mscoree=b` bilan ishga tushiriladi. Wine yuklovchisi IL-only assembly’larni (`System.Runtime.dll`) faqat shu `mscoree` orqali ochadi. U o‘chirilsa, «Module not found» xatosi chiqadi, bu Rosetta x64 va ARM64 Wine’da bir xil. `winedbg.exe=d` qo‘yilmasa, yiqilgan jarayon Wine debuggerida timeoutgacha osilib qoladi. ARM64 Wine uchun `-p:CheckRid=win-arm64` ishlatiladi, obraz esa debian trixie `wine64=10.0~repack-6` dan `--platform linux/arm64` bilan yig‘iladi.
 
-`--portable` qamrovi: muhit filtri va Go vektorlari, supervisor vektorlari, kadr chegaralari va qat’iy sxema, SDDL satrlari, quvur sessiyasi, eski stek darvozasi. Darvoza sinovi soxta soat bilan 3 daqiqa hubga so‘rov ketmasligini tekshiradi. Stek yo‘qolgach, birinchi heartbeat ≤ 60 s da yuborilishi kerak. `--windows` (Wine) qamrovi: SDDL’lar `ConvertStringSecurityDescriptorToSecurityDescriptorW` dan o‘tishi, begona PID uzilishi, ikkinchi va oldindan egallangan server nusxasi rad etilishi, UI tomonidagi server PID tekshiruvi. Shuningdek, `SessionLauncher` bilan bola jarayon ishga tushiriladi: `setx` orqali qo‘yilgan `DOTNET_STARTUP_HOOKS` va `COMPlus_*` unga o‘tmaydi, `Kill` va Job yopilishi jarayonni to‘xtatadi. `--publish-dir <katalog>` Student publish natijasidagi runtimeconfig’ni tekshiradi.
+`--portable` qamrovi: muhit filtri va Go vektorlari, supervisor vektorlari, kadr chegaralari va qat’iy sxema, SDDL satrlari, quvur sessiyasi, eski stek darvozasi. Darvoza sinovi soxta soat bilan 3 daqiqa hubga so‘rov ketmasligini tekshiradi. Stek yo‘qolgach, birinchi heartbeat ≤ 60 s da yuborilishi kerak. `--windows` (Wine) qamrovi: SDDL’lar `ConvertStringSecurityDescriptorToSecurityDescriptorW` dan o‘tishi, begona PID uzilishi, ikkinchi va oldindan egallangan server nusxasi rad etilishi, UI tomonidagi server PID tekshiruvi. Shuningdek, `SessionLauncher` bilan bola jarayon ishga tushiriladi: `setx` orqali qo‘yilgan `DOTNET_STARTUP_HOOKS` va `COMPlus_*` unga o‘tmaydi, `Kill` va Job yopilishi jarayonni to‘xtatadi. SCM so‘rovi va eski stek darvozasi toza prefiksda ochiq ekani ham tekshiriladi. Wine `FILE_FLAG_FIRST_PIPE_INSTANCE` ni qo‘llamaydi va katalog yaratishda berilgan egani hamda DACL’ni saqlamaydi. Shu ikki holatda sinov `SKIP` beradi, Windows’da esa ularni tekshiradi. `--publish-dir <katalog>` Student publish natijasidagi runtimeconfig’ni tekshiradi.
 
 Fizik Windows’da quyidagilar tekshiriladi: SCM orqali SYSTEM bilan start/stop, UI kirgan foydalanuvchi sessiyasida ishlashi, standart o‘quvchi `taskkill /f` qilganda «Access denied» chiqishi, administrator o‘ldirgan UI ≤ 3 s da qaytishi, foydalanuvchi almashganda UI yangi sessiyaga o‘tishi, DACL va `DataDir` qoidalari. Wine ACL, WTS izolyatsiyasi va SCM’ni tasdiqlamaydi.
 

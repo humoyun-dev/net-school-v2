@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using NetSchool.Device;
 using NetSchool.Service;
 
@@ -202,6 +203,40 @@ internal sealed class FakeHost : ISessionHost
 // `NetSchoolHelper` yoki Electron turganda xizmat hech narsa qilmaydi: imzo ham, UI ham yo'q.
 internal static class LegacyGateChecks
 {
+    // Wine/Windows: fail-closed yo'llar (eski stek, SCM, holat katalogi) haqiqiy API bilan ishlaydi.
+    [SupportedOSPlatform("windows")]
+    public static void RunWindows()
+    {
+        Check.True(!Scm.Exists("NetSchoolHelper"), "toza tizimda NetSchoolHelper SCM qaydi yo'q");
+        Check.True(Scm.Exists("PlugPlay") || Scm.Exists("RpcSs"), "o'rnatilgan xizmat SCM'da topiladi (ijobiy nazorat)");
+        Check.True(!new LegacyStack().Present(), "toza tizimda eski stek yo'q: darvoza ochiladi");
+
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), $"ns-datadir-{Guid.NewGuid():N}");
+        var service = Path.Combine(root, "service");
+        try
+        {
+            Check.True(DataDir.EnsureProtected(service) == null && Directory.Exists(service), "yo'q holat katalogi (va ota katalog) yaratiladi");
+            if (!DataDir.IsTrusted(service) && PipeChecks.IsWine)
+            {
+                Console.WriteLine("SKIP DataDir ishonch tekshiruvi: Wine fayl egasi/DACL'ni saqlamaydi (Fizik Windows)");
+                return;
+            }
+            Check.True(DataDir.IsTrusted(root) && DataDir.IsTrusted(service), "yaratilgan kataloglar ishonchli (egasi BA, DACL himoyalangan)");
+            Check.True(DataDir.EnsureProtected(service) == null && DataDir.IsTrusted(service), "ishonchli katalogda DACL qayta qo'yiladi");
+            var weak = Directory.CreateDirectory(Path.Combine(root, "weak")).FullName;
+            File.WriteAllText(Path.Combine(weak, "planted.txt"), "x");
+            Check.True(!DataDir.IsTrusted(weak), "meros DACL'li katalog ishonchsiz");
+            var aside = DataDir.EnsureProtected(weak);
+            Check.True(aside != null && File.Exists(Path.Combine(aside, "planted.txt")) && DataDir.IsTrusted(weak) &&
+                       !File.Exists(Path.Combine(weak, "planted.txt")), "ishonchsiz katalog chetga olinadi, o'rniga ishonchli yangisi yaratiladi");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); }
+            catch (Exception) { }
+        }
+    }
+
     public static async Task RunAsync()
     {
         var ca = TestCa.Create("Gate CA");
