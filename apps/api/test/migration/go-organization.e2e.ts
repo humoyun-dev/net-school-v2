@@ -280,6 +280,7 @@ run('Go and Nest answer sites, rooms, teachers and the audit log with identical 
     get('audit: site admin own site', `/api/v1/audit-events?siteId=${a.siteId}&limit=4`, siteAdmin, 200),
     get('audit: site admin other site', `/api/v1/audit-events?siteId=${a.otherSiteId}`, siteAdmin, 403),
     get('audit: teacher denied', `/api/v1/audit-events?siteId=${a.siteId}`, teacher, 403),
+    get('users: malformed escape in siteId', '/api/v1/users?siteId=%zz', admin, 403),
     get('audit: foreign org sees only its own', '/api/v1/audit-events', foreign, 200),
     get('audit: foreign site in own org scope', `/api/v1/audit-events?siteId=${b.siteId}`, admin, 200),
     get('audit: no cookie', '/api/v1/audit-events', undefined, 401),

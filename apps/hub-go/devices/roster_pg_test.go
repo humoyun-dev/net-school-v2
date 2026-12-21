@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -59,6 +60,20 @@ func TestRosterPresenceCapabilitiesAndScope(t *testing.T) {
 	if list[0].Agent != "unbound" || list[1].Agent != "unknown" || list[0].HelperVersion == nil || *list[0].HelperVersion != "9.9" || list[1].HelperVersion != nil {
 		t.Fatalf("agent/helper: %+v", list)
 	}
+	// MeshAgent manbai: ulangan/uzilgan va xato (Nest: MeshCentral javob bermasa `unknown`).
+	for _, c := range []struct {
+		agents map[string]bool
+		err    error
+		want   string
+	}{{map[string]bool{"n1": true}, nil, "online"}, {map[string]bool{"n1": false}, nil, "offline"},
+		{map[string]bool{}, nil, "unknown"}, {nil, errors.New("mesh down"), "unknown"}} {
+		r.Agents = func(context.Context, string) (map[string]bool, error) { return c.agents, c.err }
+		got, err := r.List(t.Context(), admin, "corr", room)
+		if err != nil || got[1].Agent != c.want || got[0].Agent != "unbound" {
+			t.Fatalf("%+v: %q %v", c, got[1].Agent, err)
+		}
+	}
+	r.Agents = nil
 	if raw, _ := jsonord.Marshal(list[0].Capabilities); string(raw) != `{"os":"windows","architecture":"x64","capabilities":{"classroom.overlay":{"state":"available","enforcement":"hard"},"classroom.sas_block":{"state":"available"}},"desktopSession":"windows","protocolVersion":1}` {
 		t.Fatalf("capabilities: %s", raw)
 	}

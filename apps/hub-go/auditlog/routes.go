@@ -16,7 +16,7 @@ func Routes(d Deps) []httpx.Route {
 	return []httpx.Route{{Method: "GET", Pattern: "/api/v1/audit-events", Handle: func(c *httpx.Ctx) {
 		ctx, cancel := httpx.Work(c)
 		defer cancel()
-		page, err := r.List(ctx, c.Actor, c.CorrelationID, parseRawQuery(c.R.URL.RawQuery))
+		page, err := r.List(ctx, c.Actor, c.CorrelationID, httpx.ParseQuery(c.R.URL.RawQuery))
 		if err != nil {
 			httpx.Respond(c, err)
 			return

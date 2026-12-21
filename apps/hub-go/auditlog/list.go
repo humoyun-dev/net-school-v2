@@ -85,10 +85,11 @@ func (r *Reader) List(ctx context.Context, a *access.Actor, corr string, params 
 	if q.before != "" {
 		where = append(where, "(e.at, e.id) < ("+arg(cur.at, "::timestamptz")+", "+arg(cur.id, "::uuid")+")")
 	}
+	limitArg := arg(q.limit+1, "") // so‘rov matnidan oldin: arg tartibi parametr raqamlarini belgilaydi
 	rows, err := r.DB.QueryContext(ctx, `SELECT e.id, e.at, e.at::text, e.site_id, e.actor_user_id, u.display_name, e.action, e.target_type,
 		e.target_id, e.result, e.correlation_id, e.details::text
 		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY e.at DESC, e.id DESC LIMIT `+arg(q.limit+1, ""), args...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY e.at DESC, e.id DESC LIMIT `+limitArg, args...)
 	if err != nil {
 		return nil, err
 	}

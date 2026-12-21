@@ -34,11 +34,14 @@ type Device struct {
 }
 
 // Roster GET /rooms/:roomId/devices. Now nil bo‘lsa soat vaqti.
-// shortcut: MeshAgent holati hisoblanmaydi (MeshCentral adapteri Go’da yo‘q), bog‘langan qurilma doim `unknown`; Nest
-// MeshCentral ulangan bo‘lsa `online`/`offline` beradi. MeshCentral adapteri ko‘chirilganda `agents` xaritasi shu yerda to‘ldiriladi.
+// Agents sayt bo‘yicha MeshAgent holati: mesh node ID -> ulangan. nil yoki xato bo‘lsa bog‘langan qurilma `unknown`
+// (Nest’dagi "MeshCentral javob bermayapti" holati).
+// shortcut: cmd/hub Agents’ni hozircha nil beradi (MeshCentral adapteri Go’da yo‘q), shuning uchun bog‘langan qurilma doim `unknown`.
+// Task 15 (adapter) uni to‘ldiradi; room-devices.e2e.ts dagi test.todo shuni kuzatadi.
 type Roster struct {
-	DB  *sql.DB
-	Now func() time.Time
+	DB     *sql.DB
+	Now    func() time.Time
+	Agents func(ctx context.Context, siteID string) (map[string]bool, error)
 }
 
 func (r *Roster) now() time.Time {
@@ -65,7 +68,7 @@ func (r *Roster) List(ctx context.Context, a *access.Actor, corr, roomID string)
 		return nil, err
 	}
 	rows, err := r.DB.QueryContext(ctx, `SELECT d.id, d.site_id, d.room_id, d.hostname, d.enrolled_at, d.last_heartbeat_at, d.helper_status::text,
-		d.helper_status_at, c.report::text, m.mesh_node_id IS NOT NULL
+		d.helper_status_at, c.report::text, m.mesh_node_id
 		FROM devices d LEFT JOIN device_capabilities c ON c.device_id = d.id LEFT JOIN mesh_bindings m ON m.device_id = d.id
 		WHERE d.room_id = $1 AND d.retired_at IS NULL ORDER BY d.hostname ASC, d.id ASC`, id)
 	if err != nil {
@@ -73,17 +76,16 @@ func (r *Roster) List(ctx context.Context, a *access.Actor, corr, roomID string)
 	}
 	defer rows.Close()
 	type raw struct {
-		d                   Device
-		heartbeat, helperAt sql.NullTime
-		helper, report      sql.NullString
-		bound               bool
-		enrolled            time.Time
+		d                    Device
+		heartbeat, helperAt  sql.NullTime
+		helper, report, node sql.NullString
+		enrolled             time.Time
 	}
 	var found []raw
 	var ids []string
 	for rows.Next() {
 		var x raw
-		if err := rows.Scan(&x.d.ID, &x.d.SiteID, &x.d.RoomID, &x.d.Hostname, &x.enrolled, &x.heartbeat, &x.helper, &x.helperAt, &x.report, &x.bound); err != nil {
+		if err := rows.Scan(&x.d.ID, &x.d.SiteID, &x.d.RoomID, &x.d.Hostname, &x.enrolled, &x.heartbeat, &x.helper, &x.helperAt, &x.report, &x.node); err != nil {
 			return nil, err
 		}
 		found = append(found, x)
@@ -95,6 +97,15 @@ func (r *Roster) List(ctx context.Context, a *access.Actor, corr, roomID string)
 	locked, err := r.locked(ctx, ids)
 	if err != nil {
 		return nil, err
+	}
+	var agents map[string]bool
+	for _, x := range found {
+		if x.node.Valid && r.Agents != nil {
+			if agents, err = r.Agents(ctx, siteID); err != nil {
+				agents = nil // adapter javob bermasa ro‘yxat baribir qaytadi (unknown)
+			}
+			break
+		}
 	}
 	now := r.now()
 	out := make([]Device, 0, len(found))
@@ -110,8 +121,11 @@ func (r *Roster) List(ctx context.Context, a *access.Actor, corr, roomID string)
 			}
 		}
 		d.Agent = "unbound"
-		if x.bound {
+		if x.node.Valid {
 			d.Agent = "unknown"
+			if online, ok := agents[x.node.String]; agents != nil && ok {
+				d.Agent = map[bool]string{true: "online", false: "offline"}[online]
+			}
 		}
 		var report any
 		if x.report.Valid {

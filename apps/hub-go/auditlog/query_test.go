@@ -4,11 +4,13 @@ import (
 	"encoding/base64"
 	"net/url"
 	"testing"
+
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 )
 
 func q(t *testing.T, raw string) (query, bool) {
 	t.Helper()
-	return parseQuery(parseRawQuery(raw))
+	return parseQuery(httpx.ParseQuery(raw))
 }
 
 // auditQuerySchema: z.coerce.number() JS Number() kabi o‘qiydi.

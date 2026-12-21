@@ -106,7 +106,7 @@ func listUsers(users *Users) func(*httpx.Ctx) {
 	return func(c *httpx.Ctx) {
 		// shortcut: takroriy siteId (Express massiv beradi) bitta qiymat sifatida yaroqsiz UUID bo‘lib rad etiladi.
 		var siteID *string
-		if values, ok := c.R.URL.Query()["siteId"]; ok {
+		if values, ok := httpx.ParseQuery(c.R.URL.RawQuery)["siteId"]; ok {
 			joined := strings.Join(values, ",")
 			siteID = &joined
 		}
