@@ -137,7 +137,11 @@ internal static class Checks
         var deadline = Environment.TickCount64 + ms;
         for (;;)
         {
-            if (probe() is { } value) return value;
+            // Birinchi holat kelguncha `Statuses.Last()` bo'sh ro'yxatda istisno beradi: bu "hali yo'q", xato emas.
+            T? value;
+            try { value = probe(); }
+            catch (InvalidOperationException) { value = null; }
+            if (value is not null) return value;
             if (Environment.TickCount64 > deadline) throw new InvalidOperationException($"YIQILDI: {name} (vaqtida bajarilmadi)");
             await Task.Delay(10);
         }
