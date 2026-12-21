@@ -3,8 +3,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +16,9 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -146,7 +151,159 @@ func run() error {
 }
 
 func main() {
+	run := run
+	if len(os.Args) > 1 && os.Args[1] == "fanout" {
+		run = fanout
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// F01 `fanout`: N o'qituvchi kiradi, darslar ochiladi, har to'siqdan keyin hamma bir vaqtda xabar yuboradi.
+// stdin: {origin, ca, messages, intervalMs, endLessons, text, rooms:[{roomId, lessonId?, username, password}]}.
+// stdout CSV: command_id, room_id, sent_at_ms (so'rov yuborilishidan oldin, mikrosekund aniqligida), http202_ms. Parollar faqat stdin orqali.
+type fanoutRoom struct{ RoomID, LessonID, Username, Password string }
+type fanoutInput struct {
+	Origin, CA, Text string
+	Messages         int
+	IntervalMs       int
+	EndLessons       bool
+	Rooms            []fanoutRoom
+}
+type fanoutRow struct {
+	command, room string
+	sentAtMs      float64
+	http202Ms     float64
+}
+
+func nonce() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		log.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func post(client *http.Client, origin, path, cookie string, body any) (*http.Response, []byte, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, origin+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "fanout-"+nonce())
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	return res, data, err
+}
+
+func fanout() error {
+	var in fanoutInput
+	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
+		return err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(in.CA)) {
+		return fmt.Errorf("sinov CA sertifikati yaroqsiz")
+	}
+	if !strings.HasPrefix(in.Origin, "https://") || in.Messages < 1 || len(in.Rooms) < 1 {
+		return fmt.Errorf("fanout: HTTPS manzil, kamida bitta xona va bitta xabar kerak")
+	}
+	clients := make([]*http.Client, len(in.Rooms))
+	cookies := make([]string, len(in.Rooms))
+	lessons := make([]string, len(in.Rooms))
+	started := make([]bool, len(in.Rooms))
+	for i, room := range in.Rooms {
+		clients[i] = &http.Client{
+			Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       30 * time.Second,
+		}
+		defer clients[i].CloseIdleConnections()
+		res, _, err := post(clients[i], in.Origin, "/api/v1/auth/login", "", map[string]string{"username": room.Username, "password": room.Password})
+		if err != nil || res.StatusCode != http.StatusOK || len(res.Cookies()) == 0 {
+			return fmt.Errorf("o'qituvchi %d kira olmadi", i+1)
+		}
+		cookies[i] = res.Cookies()[0].Name + "=" + res.Cookies()[0].Value
+		lessons[i] = room.LessonID
+		if lessons[i] == "" {
+			res, data, err := post(clients[i], in.Origin, "/api/v1/rooms/"+room.RoomID+"/lessons", cookies[i], map[string]any{})
+			var lesson struct{ ID string }
+			if err != nil || res.StatusCode != http.StatusCreated || json.Unmarshal(data, &lesson) != nil || lesson.ID == "" {
+				return fmt.Errorf("xona %d da dars ochilmadi", i+1)
+			}
+			lessons[i], started[i] = lesson.ID, true
+		}
+	}
+	var (
+		mu   sync.Mutex
+		rows []fanoutRow
+		errs []error
+	)
+	for round := 0; round < in.Messages; round++ {
+		var ready, done sync.WaitGroup
+		gate := make(chan struct{})
+		for i := range in.Rooms {
+			ready.Add(1)
+			done.Add(1)
+			go func(i int) {
+				defer done.Done()
+				body := map[string]any{"type": "message.show", "payload": map[string]string{"text": fmt.Sprintf("%s %d", in.Text, round+1)}}
+				ready.Done()
+				<-gate
+				sent := time.Now()
+				res, data, err := post(clients[i], in.Origin, "/api/v1/lessons/"+lessons[i]+"/commands", cookies[i], body)
+				elapsed := time.Since(sent)
+				var command struct{ ID string }
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil || res.StatusCode != http.StatusAccepted || json.Unmarshal(data, &command) != nil || command.ID == "" {
+					errs = append(errs, fmt.Errorf("xona %d, xabar %d yuborilmadi", i+1, round+1))
+					return
+				}
+				rows = append(rows, fanoutRow{command.ID, in.Rooms[i].RoomID, float64(sent.UnixMicro()) / 1000, float64(elapsed.Microseconds()) / 1000})
+			}(i)
+		}
+		ready.Wait()
+		close(gate)
+		done.Wait()
+		if len(errs) > 0 {
+			break
+		}
+		time.Sleep(time.Duration(in.IntervalMs) * time.Millisecond)
+	}
+	if in.EndLessons {
+		for i := range in.Rooms {
+			if started[i] {
+				if res, _, err := post(clients[i], in.Origin, "/api/v1/lessons/"+lessons[i]+"/end", cookies[i], map[string]any{}); err != nil || res.StatusCode != http.StatusOK {
+					errs = append(errs, fmt.Errorf("xona %d da dars tugamadi", i+1))
+				}
+			}
+		}
+	}
+	out := csv.NewWriter(os.Stdout)
+	_ = out.Write([]string{"command_id", "room_id", "sent_at_ms", "http202_ms"})
+	for _, r := range rows {
+		_ = out.Write([]string{r.command, r.room, strconv.FormatFloat(r.sentAtMs, 'f', 3, 64), strconv.FormatFloat(r.http202Ms, 'f', 3, 64)})
+	}
+	out.Flush()
+	if err := out.Error(); err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }
