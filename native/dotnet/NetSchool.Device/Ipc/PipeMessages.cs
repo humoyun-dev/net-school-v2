@@ -25,6 +25,10 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(RecordingSegmentMessage), "recordingSegment")]
 [JsonDerivedType(typeof(RecordingFailedMessage), "recordingFailed")]
 [JsonDerivedType(typeof(RecordingStoppedMessage), "recordingStopped")]
+[JsonDerivedType(typeof(ShowOpenMessage), "show")]
+[JsonDerivedType(typeof(ShowCloseMessage), "showClose")]
+[JsonDerivedType(typeof(ShowConfirmMessage), "showConfirm")]
+[JsonDerivedType(typeof(ShowFailedMessage), "showFailed")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -165,12 +169,53 @@ public sealed record RecordingStoppedMessage : PipeMessage
     public required long Gen { get; init; }
 }
 
+public enum ShowRole
+{
+    [JsonStringEnumMemberName("watch")] Watch,
+    [JsonStringEnumMemberName("publish")] Publish,
+}
+
+// Xizmat -> UI: o'qituvchi ekranini ko'rish (`Watch`) yoki shu kompyuter ekranini sinfga uzatish (`Publish`). Hub bergan ruxsat
+// (`Url`, `Token`) xizmatda tekshirilgan: `Url` hub manzilining `wss` shakli, `Origin` profildagi hub manzili (UI hubga ulanmaydi va
+// ikkalasini o'zi bila olmaydi). Token qisqa umrli sir: faqat shu xabarda va `NetSchool.Media.exe` stdin'ida bo'ladi, hech qayerga yozilmaydi.
+public sealed record ShowOpenMessage : PipeMessage
+{
+    public required Guid ShowId { get; init; }
+    public required ShowRole Role { get; init; }
+    public required string Origin { get; init; }
+    public required string Url { get; init; }
+    public required string Token { get; init; }
+
+    // Jurnalga yoki istisno matniga token tushmasin.
+    public override string ToString() => $"ShowOpenMessage {ShowId:D} {Role}";
+}
+
+// Xizmat -> UI: shu ko'rsatuv oynasini yop (lock, hub uzilishi, ko'rsatuv tugadi). Boshqa `ShowId` e'tiborsiz: eski buyruq yangi oynani yopmaydi.
+public sealed record ShowCloseMessage : PipeMessage
+{
+    public required Guid ShowId { get; init; }
+}
+
+// Xizmat -> UI: ko'rsatuv hubda hali faol (tomosha holati hubdan qayta tekshirilgan). UI 12 s tasdiq kelmasa oynani o'zi yopadi.
+public sealed record ShowConfirmMessage : PipeMessage
+{
+    public required Guid ShowId { get; init; }
+}
+
+// UI -> xizmat: oyna ulanolmadi, video kelmadi yoki uzatish to'xtadi. Faqat joriy `ShowId` ga ta'sir qiladi (xizmat eski id ni e'tiborsiz qoldiradi);
+// xizmat shu ko'rsatuvni 60 s qayta ochmaydi. `Reason` - qisqa kod, matn emas.
+public sealed record ShowFailedMessage : PipeMessage
+{
+    public required Guid ShowId { get; init; }
+    public required string Reason { get; init; }
+}
+
 public static class PipeMessages
 {
     // UI yuborishi mumkin bo'lgan turlar. Xizmat boshqa turni UI dan olsa, ulanishni uzadi.
     public static bool FromUi(PipeMessage message) =>
         message is HelloMessage or RenderedMessage or HelpMessage or ThumbnailMessage or ThumbnailNoneMessage
-            or RecordingStartedMessage or RecordingSegmentMessage or RecordingFailedMessage or RecordingStoppedMessage;
+            or RecordingStartedMessage or RecordingSegmentMessage or RecordingFailedMessage or RecordingStoppedMessage or ShowFailedMessage;
 
     // Tur tashiy oladigan eng ko'p xom bayt (fayl: 11-vazifa qo'shadi). Miniatura kadri va yozuv bo'lagi tashiydi; boshqa turlarda
     // `bytes>0` bufer ajratilishidan oldin rad etiladi.
@@ -191,6 +236,6 @@ internal sealed class StrictEnum<T>() : JsonStringEnumConverter<T>(null, allowIn
     RespectRequiredConstructorParameters = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     AllowDuplicateProperties = false,
-    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>), typeof(StrictEnum<EnrollmentIssue>)])]
+    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>), typeof(StrictEnum<EnrollmentIssue>), typeof(StrictEnum<ShowRole>)])]
 [JsonSerializable(typeof(PipeMessage))]
 internal sealed partial class PipeJson : JsonSerializerContext;

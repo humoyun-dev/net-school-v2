@@ -24,6 +24,8 @@ public sealed record HeartbeatLesson
     public ThumbnailDirective? Thumbnails { get; init; }
     // Faqat ruxsatli faol darsda va yozuvchi `?recording=visible-lesson` so'ragan bo'lsa. Yo'q: yozuv boshlanmaydi.
     public RecordingLease? RecordingLease { get; init; }
+    // Joriy ko'rsatuv (xona) id'si; yo'q yoki null: ko'rsatuv yo'q. Qurilma `/device/show` dan ruxsat oladi (`ShowController`).
+    public Guid? Show { get; init; }
 }
 
 public sealed record LessonOverlay
@@ -38,6 +40,23 @@ public sealed record HelpRequestInfo
 {
     public required Guid Id { get; init; }
     public required string RaisedAt { get; init; }
+}
+
+// `GET /device/show/status`: faqat faol dars va ko'rsatuv id'si (qurilma heartbeat vaqtini yangilamaydi).
+public sealed record WatchStatusReply
+{
+    public required Guid LessonId { get; init; }
+    public required Guid ShowId { get; init; }
+}
+
+// `GET /device/show[?showId=]`: ruxsat. `Role` matn: noma'lum qiymat `ShowController` da rad etiladi.
+public sealed record ShowAccessReply
+{
+    public required string Url { get; init; }
+    public required string Token { get; init; }
+    public required string Role { get; init; }
+
+    public override string ToString() => $"ShowAccessReply {Role}";
 }
 
 // Har element alohida tekshiriladi (DeviceCommand.TryParse): noma'lum turdagi bitta buyruq butun javobni buzmasin.
@@ -85,6 +104,8 @@ public sealed record OverlayFile
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(CommandsResponse))]
+[JsonSerializable(typeof(WatchStatusReply))]
+[JsonSerializable(typeof(ShowAccessReply))]
 [JsonSerializable(typeof(DeclareRecordingReply))]
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]

@@ -17,7 +17,7 @@ namespace NetSchool.Service;
 // boshqa tur, bayt tashimaydigan turdagi bayt yoki buzilgan kadr InvalidDataException bilan ulanishni uzadi.
 // `captureThumbnail` so'rovi va `thumbnail`/`thumbnailNone` javobi ham shu yerda (UI faqat so'ralganda kadr oladi).
 // Chiqish navbati yozuvchi oqimda: `Publish` bloklamaydi, holatlar birlashtiriladi, osilib qolgan UI 5 s dan keyin uziladi.
-internal sealed class PipeStudentUi : IStudentUi
+internal sealed class PipeStudentUi : IStudentUi, IShowChannel
 {
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
@@ -41,6 +41,11 @@ internal sealed class PipeStudentUi : IStudentUi
     private EnrollmentIssue? _enrollment;
 
     public Func<HelpAction, Task>? Help { get; set; }
+
+    // Ko'rsatuv oynasi: UI `showFailed` yuborsa (xizmat sababini filtrlaydi) yoki quvur uzilsa (UI yo'q) `ShowController` xabardor qilinadi.
+    public Action<Guid>? ShowFailed { get; set; }
+    public Action? ViewerLost { get; set; }
+    public Action<string>? ShowLog { get; set; }
 
     // Ekran yozuvi: UI bo'laklarni quvurdan beradi, xizmat spool'ga yozadi (UI diskka yozmaydi, fayl yo'li bermaydi).
     private readonly Lock _recGate = new();
@@ -197,6 +202,26 @@ internal sealed class PipeStudentUi : IStudentUi
         }
     }
 
+    // Ko'rsatuv: UI ulanmagan bo'lsa `Open` false beradi (oyna ochilmaydi). Navbatga yoziladi, bloklamaydi; token faqat shu kadrda.
+    public bool Open(ShowGrant grant)
+    {
+        lock (_gate)
+        {
+            if (_out == null) return false;
+            return _out.Writer.TryWrite(new ShowOpenMessage { ShowId = grant.ShowId, Role = grant.Role, Origin = grant.Origin, Url = grant.Url, Token = grant.Token });
+        }
+    }
+
+    public void Close(Guid showId)
+    {
+        lock (_gate) _out?.Writer.TryWrite(new ShowCloseMessage { ShowId = showId });
+    }
+
+    public void Confirm(Guid showId)
+    {
+        lock (_gate) _out?.Writer.TryWrite(new ShowConfirmMessage { ShowId = showId });
+    }
+
     // UI ulangan va `hello` yuborgan.
     public bool Connected
     {
@@ -263,6 +288,11 @@ internal sealed class PipeStudentUi : IStudentUi
                     case RecordingStoppedMessage stopped:
                         lock (_recGate) if (_rec is { } done && done.Gen == stopped.Gen) done.Stopped.TrySetResult();
                         break;
+                    // Sabab faqat qisqa kod (matn, yo'l yoki token emas); eski id ni `ShowController` o'zi e'tiborsiz qoldiradi.
+                    case ShowFailedMessage showFailed:
+                        ShowLog?.Invoke($"show {showFailed.ShowId:D}: {Recorder.FailureCode(showFailed.Reason)}");
+                        ShowFailed?.Invoke(showFailed.ShowId);
+                        break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
                 }
@@ -282,6 +312,8 @@ internal sealed class PipeStudentUi : IStudentUi
             await writer;
             foreach (var pending in _pending.Values) pending.TrySetResult(false);
             foreach (var capture in _captures.Values) capture.TrySetResult(null);
+            // UI uzildi: ko'rsatuv oynasi ham yo'q; keyingi heartbeat uni qayta ochadi.
+            ViewerLost?.Invoke();
             // UI uzildi: ekran olish ham to'xtagan (UI jarayoni yo'q).
             RecordingRun? lost;
             lock (_recGate) lost = _rec;

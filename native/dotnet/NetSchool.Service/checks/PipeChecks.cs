@@ -30,6 +30,7 @@ internal static class PipeChecks
         await LeaseAging();
         await ThumbnailSession();
         await RecordingPipeChecks.RunAsync();
+        await ShowPipeChecks.RunAsync();
     }
 
     // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
@@ -199,11 +200,11 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 17 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 21 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
-        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage",
-            "UI faqat hello, rendered, help, thumbnail, thumbnailNone va yozuv javoblarini (started, segment, failed, stopped) yuboradi");
+        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,ShowFailedMessage,ThumbnailMessage,ThumbnailNoneMessage",
+            "UI faqat hello, rendered, help, thumbnail, thumbnailNone, yozuv javoblarini (started, segment, failed, stopped) va showFailed yuboradi");
     }
 
     private static void Security()

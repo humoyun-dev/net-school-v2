@@ -29,6 +29,8 @@ public sealed record AgentOptions
     public int PollWaitSeconds { get; init; } = 25;
     public TimeSpan CapabilityCheck { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan OverlayTick { get; init; } = TimeSpan.FromSeconds(1);
+    // Ko'rsatuv oynasi: qulfni tekshirish va hubdan holat tasdig'i (`ShowController.TickAsync`).
+    public TimeSpan ShowTick { get; init; } = TimeSpan.FromSeconds(1);
     // Heartbeat tez qayta uriniladi (Task 10): u hub holatining yagona egasi, uzilish qisqa bo'lsa darhol tiklanishi kerak.
     public TimeSpan HeartbeatBackoffMin { get; init; } = TimeSpan.FromMilliseconds(250);
     public TimeSpan HeartbeatBackoffMax { get; init; } = TimeSpan.FromMilliseconds(1500);
@@ -62,6 +64,8 @@ public sealed record AgentDeps(
     public SpoolUploader? RecordingUpload { get; init; }
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
     public Func<long>? HubTime { get; init; }
+    // Berilmasa o'qituvchi ekrani ochilmaydi.
+    public ShowController? Show { get; init; }
 }
 
 // Qurilma sikllari (Companion `agent.ts`): heartbeat (hub holatining yagona egasi), buyruq long-poll, capability yangilash
@@ -114,7 +118,7 @@ public sealed class Agent
         deps.Overlay.Restore();
         deps.RecordingUpload?.Start();
         Emit(s => s);
-        _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token)];
+        _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token), Run(ShowLoopAsync, stop.Token)];
     }
 
     // Hamma hub so'rovlari (heartbeat, capability, long-poll, kvitansiya) bekor qilinadi: chiqish yoki o'chirish kutib qolmaydi.
@@ -126,6 +130,7 @@ public sealed class Agent
         await Task.WhenAll(_loops);
         // Sikllar tugadi: endi hech narsa oqimni qayta ishga tushirmaydi.
         deps.Thumbnails?.Stop();
+        deps.Show?.Stop();
         await StopRecordingAsync();
         if (deps.RecordingUpload is { } upload) await upload.StopAsync();
         await deps.Commands.DrainAsync();
@@ -203,12 +208,16 @@ public sealed class Agent
                         Thumbnails = SyncThumbnails(),
                     };
                 });
+                // Holat (online, dars, overlay) chiqqandan keyin: ruxsat so'rovi uni kechiktirmaydi.
+                await ApplyShowAsync(hb.Lesson?.Show, ct);
                 await Sleep(_opts.Heartbeat, ct);
             }
             catch (Exception e)
             {
                 if (ct.IsCancellationRequested) return;
                 await StopRecordingAsync();
+                // Hub bilan aloqa yo'q: o'qituvchi ekrani oynasi o'quvchini to'sib turmasin.
+                await ApplyShowAsync(null, ct);
                 var hub = Classify(e, ref unauthorized);
                 Emit(s => s with { Hub = hub });
                 failures++;
@@ -353,6 +362,25 @@ public sealed class Agent
             });
         }
         else await StopRecordingAsync();
+    }
+
+    // Ko'rsatuv xatosi heartbeat holatini (hub online/offline) buzmaydi: controller o'z xatolarini o'zi ushlaydi.
+    private async Task ApplyShowAsync(Guid? showId, CancellationToken ct)
+    {
+        if (deps.Show is not { } show) return;
+        try { await show.OnHeartbeatAsync(showId, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+    }
+
+    private async Task ShowLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Sleep(_opts.ShowTick, ct);
+            if (ct.IsCancellationRequested || deps.Show is not { } show) return;
+            try { await show.TickAsync(ct); }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+        }
     }
 
     private void ArmRecordingStop(TimeSpan after)

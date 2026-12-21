@@ -146,10 +146,12 @@ internal static class StudentHost
     // Holat fayllari (`outcomes.json`, `overlay.json`) xizmatning himoyalangan katalogida.
     // `report`: agent ishga tushmasa, sababi UI holat oynasi uchun (yo'q: ro'yxatdan o'tmagan, ishonchsiz/buzilgan: buzilgan).
     // Agent to'xtagach hub ham, miniatura oqimi ham yopiladi.
-    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails) : IDisposable
+    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails, PipeStudentUi pipe) : IDisposable
     {
         public void Dispose()
         {
+            // Quvur agentdan uzoq yashaydi: to'xtagan agentning controller'iga chaqiruv ketmasin.
+            (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (null, null, null);
             thumbnails.Dispose();
             hub.Dispose();
         }
@@ -193,19 +195,22 @@ internal static class StudentHost
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
-        var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource((PipeStudentUi)ui), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
+        var pipe = (PipeStudentUi)ui;
+        var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource(pipe), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
+        // O'qituvchi ekrani va o'quvchi taqdimoti: ruxsatni xizmat oladi va UI ga beradi; UI hubga ulanmaydi. Bloklangan ekranda oyna ochilmaydi.
+        var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs);
+        (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (show.ViewerFailed, show.ViewerGone, message => log.LogWarning("{Message}", message));
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
         // (faqat hubning `recordingLease` ruxsati bilan). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
         Recorder? recorder = null;
         SpoolUploader? uploads = null;
         if (spool != null)
         {
-            var pipe = (PipeStudentUi)ui;
             pipe.Spool = spool;
             pipe.RecordingLog = message => log.LogWarning("{Message}", message);
             recorder = new Recorder(new UiRecordingSink(pipe), clock);
             uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
         }
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails));
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs, Show = show }), new Owned(hub, thumbnails, pipe));
     }
 }
