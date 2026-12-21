@@ -1,16 +1,21 @@
 package eventsapi
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
+	"github.com/lib/pq"
 )
 
 type fixture struct {
@@ -20,7 +25,7 @@ type fixture struct {
 	lesson string
 }
 
-func setup(t *testing.T, poll time.Duration) *fixture {
+func setup(t *testing.T) *fixture {
 	t.Helper()
 	c := testdb.NewClassroom(t)
 	f := &fixture{Classroom: c, rooms: &events.Rooms{}}
@@ -33,7 +38,7 @@ func setup(t *testing.T, poll time.Duration) *fixture {
 			t.Fatal(err)
 		}
 	}
-	f.mux = httpx.Mux(c.DB, "", Routes(Deps{DB: c.DB, Rooms: f.rooms, Poll: poll}), nil)
+	f.mux = httpx.Mux(c.DB, "", Routes(Deps{DB: c.DB, Rooms: f.rooms}), nil)
 	return f
 }
 
@@ -54,7 +59,7 @@ func (f *fixture) event(t *testing.T, room, lesson, typ, data string) {
 }
 
 func TestSnapshotThenCursor(t *testing.T) {
-	f := setup(t, time.Hour)
+	f := setup(t)
 	f.event(t, f.OtherRoom, "", "lesson.started", `{}`)
 	// jsonb kalitlarni (avval uzunlik, so‘ng alifbo) tartiblaydi; JS esa shu tartibda qayta yozadi.
 	f.event(t, f.Room, f.lesson, "command.created", `{"commandId": "c1", "a": 1, "long_key": [1.50, "<&>"]}`)
@@ -82,7 +87,7 @@ func TestSnapshotThenCursor(t *testing.T) {
 }
 
 func TestPurgedCursorResyncs(t *testing.T) {
-	f := setup(t, time.Hour)
+	f := setup(t)
 	f.event(t, f.Room, f.lesson, "command.created", `{}`)
 	f.event(t, f.Room, f.lesson, "command.created", `{}`)
 	f.event(t, f.Room, f.lesson, "command.created", `{}`)
@@ -103,7 +108,7 @@ func TestPurgedCursorResyncs(t *testing.T) {
 }
 
 func TestDenialsAreAuditedAndValidated(t *testing.T) {
-	f := setup(t, time.Hour)
+	f := setup(t)
 	for _, query := range []string{"roomId=" + f.OtherRoom, "roomId=not-a-uuid"} {
 		if w := f.get(query, "teacher"); w.Code != 403 || !strings.Contains(w.Body.String(), `"scope_denied"`) {
 			t.Fatalf("%s: %d %s", query, w.Code, w.Body)
@@ -124,9 +129,9 @@ func TestDenialsAreAuditedAndValidated(t *testing.T) {
 	}
 }
 
-// Kutish ishora yoki voqea bilan tugaydi; obuna birinchi o‘qishdan oldin ochiladi.
+// Kutish ishora yoki markaziy so‘rovchi bilan tugaydi; obuna birinchi o‘qishdan oldin ochiladi.
 func TestLongPollWakesOnNotifyAndPollsAsFallback(t *testing.T) {
-	f := setup(t, time.Hour) // Poll o‘chirilgan: faqat ishora uyg‘otadi
+	f := setup(t) // so‘rovchi yo‘q: faqat ishora uyg‘otadi
 	done := make(chan string, 1)
 	go func() { done <- f.get("roomId="+f.Room+"&after=0&wait=10", "teacher").Body.String() }()
 	time.Sleep(300 * time.Millisecond)
@@ -146,10 +151,13 @@ func TestLongPollWakesOnNotifyAndPollsAsFallback(t *testing.T) {
 		t.Fatal("ishora kutuvchini uyg‘otmadi")
 	}
 
-	// Ishora yo‘q (Nest ishchisi): Poll oralig‘ida qayta o‘qiladi.
-	f = setup(t, 100*time.Millisecond)
+	// Ishora yo‘q (Nest ishchisi): so‘rovchi voqeani ko‘rib kutuvchini uyg‘otadi.
+	f = setup(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go Poll(ctx, f.DB, f.rooms, 100*time.Millisecond)
 	go func() { done <- f.get("roomId="+f.Room+"&after=0&wait=10", "teacher").Body.String() }()
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
 	f.event(t, f.Room, f.lesson, "command.created", `{}`)
 	select {
 	case body := <-done:
@@ -157,7 +165,7 @@ func TestLongPollWakesOnNotifyAndPollsAsFallback(t *testing.T) {
 			t.Fatalf("poll: %s", body)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("poll voqeani ko‘rmadi")
+		t.Fatal("so‘rovchi voqeani ko‘rmadi")
 	}
 
 	// Voqea kelmasa wait tugagach bo‘sh javob.
@@ -166,4 +174,96 @@ func TestLongPollWakesOnNotifyAndPollsAsFallback(t *testing.T) {
 	if !strings.Contains(body, `"events":[]`) || time.Since(start) < 900*time.Millisecond {
 		t.Fatalf("wait=1: %s (%v)", body, time.Since(start))
 	}
+}
+
+// pq ustidagi hisoblagich: har so‘rov (Query/Exec) bitta.
+type countingConnector struct {
+	driver.Connector
+	n *atomic.Int64
+}
+
+func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &countingConn{conn, c.n}, nil
+}
+
+type countingConn struct {
+	driver.Conn
+	n *atomic.Int64
+}
+
+func (c *countingConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	c.n.Add(1)
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+
+func (c *countingConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	c.n.Add(1)
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+}
+
+func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
+}
+
+func (c *countingConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	return c.Conn.(driver.ConnPrepareContext).PrepareContext(ctx, q)
+}
+
+// Bir necha yuz kutuvchi bor xonada kutish paytidagi so‘rovlar soni kutuvchilar soniga emas, faqat oraliqlar soniga bog‘liq
+// (har oraliqda bitta so‘rov), 16 ulanishli hovuzda ham; voqea hammasini uyg‘otadi.
+func TestPollQueryCountIsIndependentOfWaiters(t *testing.T) {
+	f := setup(t)
+	var queries atomic.Int64
+	pool := sql.OpenDB(countingConnector{connector(t, testdb.URL(t, f.DB)), &queries})
+	pool.SetMaxOpenConns(16)
+	defer pool.Close()
+	f.mux = httpx.Mux(pool, "", Routes(Deps{DB: pool, Rooms: f.rooms}), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const waiters = 300
+	go Poll(ctx, pool, f.rooms, 100*time.Millisecond)
+
+	bodies := make(chan string, waiters)
+	for range waiters {
+		go func() { bodies <- f.get("roomId="+f.Room+"&after=0&wait=20", "teacher").Body.String() }()
+	}
+	// Hamma kutuvchi kutishga o'tgach (birinchi kuzatuvdagi bir martalik uyg'otish ham tugashi uchun yana 2 s).
+	deadline := time.Now().Add(30 * time.Second)
+	for f.rooms.Count(f.Room) < waiters {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d kutuvchidan %d tasi kutishga o‘tdi", waiters, f.rooms.Count(f.Room))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(2 * time.Second)
+	queries.Store(0)
+	time.Sleep(time.Second) // 10 oraliq
+	idle := queries.Load()
+	if idle < 8 || idle > 13 {
+		t.Fatalf("1 s (10 oraliq) da %d so‘rov, %d kutuvchi bilan ham 8–13 kutilgan edi", idle, waiters)
+	}
+	f.event(t, f.Room, f.lesson, "command.created", `{}`)
+	for range waiters {
+		select {
+		case body := <-bodies:
+			if !strings.Contains(body, `"type":"command.created"`) {
+				t.Fatalf("kutuvchi voqeani olmadi: %s", body)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("kutuvchilar uyg‘onmadi")
+		}
+	}
+}
+
+func connector(t *testing.T, url string) driver.Connector {
+	t.Helper()
+	c, err := pq.NewConnector(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

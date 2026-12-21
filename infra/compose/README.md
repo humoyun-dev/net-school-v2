@@ -211,6 +211,34 @@ Kalit o'g'irlangan bo'lsa ham xuddi shu tartib: avval markazda bekor qilish.
 
   CLI xatoda ham 0 bilan chiqadi: `api` loglarida MeshCentral'ga ulanish xatosi yo'qligini tekshiring.
 
+## Bir nechta Go shlyuzi: thumbnail yo'llari bitta shlyuzga mahkamlanadi
+
+Go hub (`HUB_IMPL=go`) oldida bir nechta shlyuz (nusxa) turganda quyidagi yo'llar ingress'da **doim bitta, belgilangan shlyuzga** yo'naltirilishi shart (ikkinchisi shu yo'llar uchun sovuq zaxira):
+
+- `/api/v1/device/thumbnails` (qurilma: imzolangan POST va WS),
+- `/api/v1/lessons/*/thumbnails/stream` va `/api/v1/rooms/*/thumbnails/stream` (o'qituvchi/admin WS),
+- `/api/v1/lessons/*/devices/*/thumbnail` (oxirgi kadrni o'qish).
+
+Sabab: miniatura kadrlari va "kuzatilmoqda" hisoblagichi faqat jarayon xotirasida turadi (kadr hech qachon DB'ga yozilmaydi). Qurilma A shlyuzga, o'qituvchi B shlyuzga ulansa o'qituvchi kadr ko'rmaydi; darssiz admin kuzatuvi B da turib A ning `IsWatched` ini yoqmaydi, shuning uchun qurilma POST'i 409 oladi. Hech qaysi holat xato bilan bildirilmaydi. Sticky (manzil bo'yicha) balansirovka yetmaydi: qurilma va o'qituvchi turli manzildan keladi. Lesson/room bo'yicha xeshlash ham ishlamaydi: qurilma ingest yo'lida dars yoki xona yo'q.
+
+HAProxy misoli (TLS ingress'da ochiladi; sinov konfiguratsiyasi `apps/api/test/migration/go-message-fixture.ts` dagi `startPinnedIngress`):
+
+```
+frontend classroom
+  bind :443 ssl crt /etc/ssl/hub.pem alpn http/1.1
+  acl pinned_path path_reg ^/api/v1/(device/thumbnails|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
+  use_backend pinned if pinned_path
+  default_backend shared
+backend pinned
+  server hub1 hub1:8443 ssl verify required ca-file /etc/ssl/ca.pem
+backend shared
+  balance roundrobin
+  server hub1 hub1:8443 ssl verify required ca-file /etc/ssl/ca.pem
+  server hub2 hub2:8443 ssl verify required ca-file /etc/ssl/ca.pem
+```
+
+Kadrni PostgreSQL NOTIFY orqali shlyuzlar orasida uzatib bo'lmaydi (8 KB chegarasi, kadr DB orqali o'tmasligi kerak). Faol thumbnail shlyuzi 1 tadan ko'p bo'lishi uchun nusxalararo uzatish alohida vazifa (reja: Task 17). `/rtc` (LiveKit signal) bu qoidaga kirmaydi: u holatsiz tunnel; upstream compose ichidagi oddiy `http://livekit:7880` (Nest `signal-proxy.ts` kabi), hub'ning o'z TLS'i tashqariga beriladi.
+
 ## Brauzer extension'i (P2c)
 
 Extension do'konga (Chrome Web Store, Edge Add-ons) unlisted chiqarilgach `.env`ga 32 harfli ID'larni yozing va `api`ni qayta ishga tushiring: `NETSCHOOL_EXTENSION_ID_CHROME`, `NETSCHOOL_EXTENSION_ID_EDGE`. Bo'sh bo'lsa Helper extension'ni majburan o'rnatmaydi (panelda `extension_unpublished`). Tartib: [runbook A](../../docs/poc/results/windows-x64-2026-11-12-policy-manual.md).

@@ -127,6 +127,10 @@ func TestLoadSettings(t *testing.T) {
 	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_EVENTS_POLL_MS": "250"})); err != nil || s.EventsPoll != 250*time.Millisecond {
 		t.Fatalf("HUB_EVENTS_POLL_MS: %+v %v", s, err)
 	}
+	if (settings{}).eventsPoll() != time.Second || (settings{WorkersGo: true}).eventsPoll() != 30*time.Second ||
+		(settings{WorkersGo: true, EventsPoll: time.Minute}).eventsPoll() != time.Minute {
+		t.Fatal("eventsPoll standart qiymatlari")
+	}
 	for _, poll := range []string{"0", "-1", "1.5", "abc", "3600001"} {
 		if _, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_EVENTS_POLL_MS": poll})); err == nil {
 			t.Errorf("HUB_EVENTS_POLL_MS %q qabul qilindi", poll)

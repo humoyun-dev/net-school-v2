@@ -17,16 +17,18 @@ type Hub = {
   go: Gateway;
   startGateway(): Promise<Gateway>;
   startIngress(backup: Gateway, executable: string): Promise<Gateway>;
+  // HTTP rejimli ingress (TLS ochiladi): thumbnail yo'llari doim `pinned` shlyuzga, qolgani ikkalasiga navbat bilan.
+  startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
 };
 
 async function startEndpoint(
   ca: string,
   stops: (() => Promise<void>)[],
-  launch: (port: number) => ChildProcess,
+  launch: (port: number) => ChildProcess | Promise<ChildProcess>,
 ): Promise<Gateway> {
   const port = await freePort();
   const endpoint = localHttps(port, ca);
-  const child = launch(port);
+  const child = await launch(port);
   let spawnError: Error | undefined;
   child.once('error', (error) => {
     spawnError = error;
@@ -184,7 +186,40 @@ listen classroom
 `);
               return proxy;
             });
-          await use({ nest, go, startGateway, startIngress });
+          const startPinnedIngress = (pinned: Gateway, other: Gateway, executable: string) =>
+            startEndpoint(tls.cert, stops, async (port) => {
+              await writeFile(join(dir, 'bundle.pem'), `${tls.cert}\n${tls.key}`, { mode: 0o600 });
+              const upstream = (name: string, gateway: Gateway) =>
+                `server ${name} 127.0.0.1:${new URL(gateway.origin).port} ssl verify required ca-file cert.pem verifyhost localhost sni str(localhost)`;
+              const proxy = spawn(executable, ['-db', '-f', '/dev/stdin'], {
+                cwd: dir,
+                stdio: ['pipe', 'ignore', 'inherit'],
+                env: { PATH: process.env.PATH },
+              });
+              proxy.stdin.on('error', () => {});
+              proxy.stdin.end(`global
+  maxconn 64
+defaults
+  mode http
+  timeout connect 300ms
+  timeout client 30s
+  timeout server 30s
+  timeout tunnel 1h
+frontend classroom
+  bind 127.0.0.1:${port} ssl crt bundle.pem alpn http/1.1
+  acl pinned_path path_reg ^/api/v1/(device/thumbnails|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
+  use_backend pinned if pinned_path
+  default_backend shared
+backend pinned
+  ${upstream('pinned', pinned)}
+backend shared
+  balance roundrobin
+  ${upstream('a', pinned)}
+  ${upstream('b', other)}
+`);
+              return proxy;
+            });
+          await use({ nest, go, startGateway, startIngress, startPinnedIngress });
         } finally {
           await Promise.all(stops.map((stop) => stop()));
           await rm(dir, { recursive: true, force: true });

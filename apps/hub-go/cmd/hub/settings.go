@@ -22,9 +22,20 @@ type settings struct {
 	Media *media.Config
 	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
 	WorkersGo bool
-	// EventsPoll: HUB_EVENTS_POLL_MS. /events kutish paytida bazani shu oraliqda qayta o‘qiydi (ishora kelmasa ham voqea
-	// kechikmasin: notify.rooms ni NestJS ishchisi bajarsa PostgreSQL ishorasi chiqmaydi). 0 — standart (1 s).
+	// EventsPoll: HUB_EVENTS_POLL_MS. Markaziy so‘rovchi /events kutuvchilari bor xonalarni shu oraliqda bitta so‘rov bilan
+	// tekshiradi (ishora kelmasa ham voqea kechikmasin: notify.rooms ni NestJS ishchisi bajarsa PostgreSQL ishorasi chiqmaydi).
+	// 0 — standart: NestJS ishchilari bilan 1 s, HUB_WORKERS_OWNER=go bilan 30 s (ishora asosiy yo‘l, so‘rovchi faqat zaxira).
 	EventsPoll time.Duration
+}
+
+func (s settings) eventsPoll() time.Duration {
+	switch {
+	case s.EventsPoll > 0:
+		return s.EventsPoll
+	case s.WorkersGo:
+		return 30 * time.Second
+	}
+	return time.Second
 }
 
 // readEnv config.ts `read`: `NAME_FILE` (Docker secret) bo‘lsa fayldan o‘qiladi va JS trim qilinadi.

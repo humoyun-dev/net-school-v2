@@ -272,6 +272,12 @@ func TestIngestRefusalsAndReplacement(t *testing.T) {
 	refusal(t, f, "/api/v1/device/thumbnails", header, 401)
 	first := f.ingest(t)
 	second := f.ingest(t)
+	// Almashtirilgan soketdan kelgan kadr saqlanmaydi.
+	first.WriteMessage(websocket.BinaryMessage, jpeg(9, 16))
+	time.Sleep(300 * time.Millisecond)
+	if _, ok := f.hub.Store.Latest(f.device, f.lesson, true); ok {
+		t.Fatal("almashtirilgan soketdagi kadr saqlandi")
+	}
 	first.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, _, err := first.ReadMessage(); !websocket.IsCloseError(err, 4000) {
 		t.Fatalf("eski soket: %v", err)
@@ -353,5 +359,33 @@ func TestLatestFrameRoute(t *testing.T) {
 	f.DB.QueryRow(`SELECT count(*) FROM audit_events WHERE action = 'remote.view' AND result = 'denied'`).Scan(&denied)
 	if denied != 3 {
 		t.Fatalf("rad etish auditi: %d", denied)
+	}
+}
+
+// Qayta tekshiruv oqim yopilish kodlari: sessiya yo‘q — 4401 (ruxsat avval), dars tugagan — 4410.
+func TestLessonStreamRecheckCloseCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		breakIt string
+		code    int
+	}{
+		{"sessiya o‘chirildi", `DELETE FROM auth_sessions WHERE token_hash = sha256(convert_to('teacher-token', 'UTF8'))`, 4401},
+		{"dars tugadi", `UPDATE lessons SET status = 'ended', ended_at = now(), end_reason = 'teacher' WHERE status = 'active'`, 4410},
+		{"o‘qituvchi xonadan olindi", `DELETE FROM room_memberships`, 4401},
+	} {
+		f := setup(t)
+		viewer, _, err := f.dial("/api/v1/lessons/"+f.lesson+"/thumbnails/stream", f.viewerHeader("teacher", origin))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.DB.Exec(tc.breakIt); err != nil {
+			t.Fatal(err)
+		}
+		f.hub.recheck(t.Context())
+		viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, err := viewer.ReadMessage(); !websocket.IsCloseError(err, tc.code) {
+			t.Errorf("%s: %v, %d kutilgan edi", tc.name, err, tc.code)
+		}
+		viewer.Close()
 	}
 }

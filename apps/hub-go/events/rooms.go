@@ -58,3 +58,21 @@ func (r *Rooms) WakeAll() {
 		}
 	}
 }
+
+// Active kamida bitta kutuvchisi bor xonalar (markaziy so‘rovchi shularni kuzatadi).
+func (r *Rooms) Active() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.waiters))
+	for id := range r.waiters {
+		out = append(out, id)
+	}
+	return out
+}
+
+// Count xonadagi kutuvchilar soni.
+func (r *Rooms) Count(roomID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.waiters[roomID])
+}

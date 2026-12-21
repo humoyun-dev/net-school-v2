@@ -98,6 +98,13 @@ func (h *Hub) serveIngest(ws *websocket.Conn, deviceID, lessonID string) {
 
 // frame false qaytarsa soket yopilgan.
 func (h *Hub) frame(conn *ingestConn, data []byte) bool {
+	// Almashtirilgan (4000) soketdan hali o‘qilmagan kadr yangi soketdan keyin saqlanib qolmasin.
+	h.mu.Lock()
+	current := h.ingest[conn.deviceID] == conn
+	h.mu.Unlock()
+	if !current {
+		return false
+	}
 	at := h.now()
 	if at.Sub(conn.checkedAt) >= membershipEvery {
 		ctx, cancel := ctxTimeout()

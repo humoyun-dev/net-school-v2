@@ -93,7 +93,7 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
 	list = append(list, policy.Routes(policy.Deps{DB: db})...)
 	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin, Signal: svc.signal})...)
-	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms, Poll: cfg.EventsPoll})...)
+	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms})...)
 	list = append(list, thumbnails.Routes(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin, Hub: svc.thumbs})...)
 	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
@@ -171,6 +171,11 @@ func run(ctx context.Context) error {
 	svc := newServices(db, cfg)
 	svc.thumbs.Start(ctx)
 	defer svc.close()
+	// /events kutuvchilarini bitta so‘rovchi tekshiradi (kutuvchilar soniga bog‘liq emas).
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	pollDone := make(chan struct{})
+	go func() { defer close(pollDone); eventsapi.Poll(pollCtx, db, svc.rooms, cfg.eventsPoll()) }()
+	defer func() { stopPoll(); <-pollDone }()
 	channels := &commands.Channels{}
 	closeControl, err := channels.StartControl(ctx, db)
 	if err != nil {

@@ -28,7 +28,8 @@ type Deps struct {
 
 // Hub jarayon xotirasidagi holat: kadrlar do‘koni, kuzatuv hisoblagichi, qurilma soketlari va o‘qituvchi oqimlari.
 // shortcut: holat jarayonga xos (Nest ham shunday): bir shlyuzga ulangan qurilma va boshqasiga ulangan o‘qituvchi bir-birini
-// ko‘rmaydi; kadr/kuzatuvni shlyuzlar orasida bo‘lishish kerak bo‘lsa, ingress sticky qilinadi yoki kanal qo‘shiladi.
+// ko‘rmaydi, xato bildirilmaydi. Shuning uchun thumbnail yo‘llari ingress’da bitta shlyuzga mahkamlanadi (infra/compose/README.md,
+// reja Task 17); nusxalararo uzatish (kadr DB/NOTIFY orqali emas) >1 faol thumbnail shlyuzi kerak bo‘lganda alohida vazifa.
 type Hub struct {
 	Store        *Store
 	Watch        *Watch

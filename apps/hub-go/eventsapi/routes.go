@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"math"
 	"net/http"
 	"regexp"
@@ -23,31 +24,26 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
+	"github.com/lib/pq"
 )
 
 const (
-	page             = 500
+	pageSize         = 500
 	snapshotCommands = 50
 	maxWaitSeconds   = 25
 )
 
-// Deps `GET /events` bog‘liqliklari. Rooms nil bo‘lsa kutish faqat Poll yoki `wait` tugashini kutadi.
-// Poll: kutish paytida bazani shu oraliqda qayta o‘qiydi. `notify.rooms` ni Nest ishchisi bajarsa (HUB_WORKERS_OWNER=nest)
-// PostgreSQL ishorasi chiqmaydi; bu oraliq o‘sha holatda ham voqealar kechikmasligini ta’minlaydi. 0 — 1 s.
+// Deps `GET /events` bog‘liqliklari. Rooms nil bo‘lsa kutish faqat `wait` tugashini kutadi.
 type Deps struct {
 	DB    *sql.DB
 	Rooms *events.Rooms
-	Poll  time.Duration
 }
 
 // Routes events.controller.ts.
 func Routes(d Deps) []httpx.Route {
-	s := &service{db: d.DB, rooms: d.Rooms, poll: d.Poll, lessons: &lessons.Service{DB: d.DB}}
+	s := &service{db: d.DB, rooms: d.Rooms, lessons: &lessons.Service{DB: d.DB}}
 	if s.rooms == nil {
 		s.rooms = &events.Rooms{}
-	}
-	if s.poll == 0 {
-		s.poll = time.Second
 	}
 	return []httpx.Route{{Method: "GET", Pattern: "/api/v1/events", Handle: s.handle}}
 }
@@ -55,7 +51,6 @@ func Routes(d Deps) []httpx.Route {
 type service struct {
 	db      *sql.DB
 	rooms   *events.Rooms
-	poll    time.Duration
 	lessons *lessons.Service
 }
 
@@ -126,24 +121,25 @@ func (s *service) handle(c *httpx.Ctx) {
 	httpx.SendJSON(c.W, c.R, http.StatusOK, out)
 }
 
-// wait yangi voqea yoki `wait` soniya tugaguncha kutadi, so‘ng bir marta qayta o‘qiydi.
+// wait yangi voqea yoki `wait` soniya tugaguncha kutadi. Uyg‘onish ishora yoki markaziy so‘rovchidan (Poll) keladi; har uyg‘onishda
+// faqat sahifa o‘qiladi, saqlash muddati tekshiruvi javob qaytishidan oldin bir marta (finish).
 func (s *service) wait(client, work context.Context, room string, after float64, wait int, woken <-chan struct{}) (*response, error) {
 	deadline := time.NewTimer(time.Duration(wait) * time.Second)
 	defer deadline.Stop()
-	tick := time.NewTicker(s.poll)
-	defer tick.Stop()
 	for {
 		select {
 		case <-woken:
-		case <-tick.C:
 		case <-deadline.C:
 			return s.since(work, room, after)
 		case <-client.Done():
 			return s.since(work, room, after) // Nest kutishdan keyin baribir o‘qiydi; javob yetmaydi
 		}
-		out, err := s.since(work, room, after)
-		if err != nil || out.Resync || len(out.Events) > 0 {
-			return out, err
+		evs, err := s.page(work, room, after)
+		if err != nil || len(evs) > 0 {
+			if err != nil {
+				return nil, err
+			}
+			return s.finish(work, room, after, evs)
 		}
 	}
 }
@@ -192,38 +188,43 @@ type response struct {
 
 // since cursor’dan keyingi voqealar; saqlash muddati o‘tgan cursor snapshot talab qiladi.
 func (s *service) since(ctx context.Context, room string, after float64) (*response, error) {
-	cursor := strconv.FormatFloat(after, 'f', -1, 64)
-	rows, err := s.db.QueryContext(ctx, `SELECT seq::text, type, at, lesson_id, data::text FROM events WHERE room_id = $1 AND seq > $2::bigint
-		ORDER BY seq LIMIT $3`, room, cursor, page)
+	evs, err := s.page(ctx, room, after)
 	if err != nil {
 		return nil, err
 	}
+	return s.finish(ctx, room, after, evs)
+}
+
+func (s *service) page(ctx context.Context, room string, after float64) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT seq::text, type, at, lesson_id, data::text FROM events WHERE room_id = $1 AND seq > $2::bigint
+		ORDER BY seq LIMIT $3`, room, strconv.FormatFloat(after, 'f', -1, 64), pageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	evs := []Event{}
 	for rows.Next() {
 		var e Event
 		var at time.Time
 		var data string
 		if err := rows.Scan(&e.Seq, &e.Type, &at, &e.LessonID, &data); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		v, err := jsonord.Parse([]byte(data))
 		if err != nil {
-			rows.Close()
 			return nil, err
 		}
 		if e.Data, err = jsonord.Marshal(v); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		e.At = httpx.Time(at)
 		evs = append(evs, e)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Kutish yoki sahifani o‘qish paytida ham eski voqealar tozalanishi mumkin.
+	return evs, rows.Err()
+}
+
+// finish kutish yoki sahifani o‘qish paytida ham eski voqealar tozalanishi mumkin: shunda snapshot.
+func (s *service) finish(ctx context.Context, room string, after float64, evs []Event) (*response, error) {
 	purged, err := s.purgedPast(ctx, after)
 	if err != nil {
 		return nil, err
@@ -231,6 +232,7 @@ func (s *service) since(ctx context.Context, room string, after float64) (*respo
 	if purged {
 		return s.snapshot(ctx, room)
 	}
+	cursor := strconv.FormatFloat(after, 'f', -1, 64)
 	if n := len(evs); n > 0 {
 		cursor = evs[n-1].Seq
 	}
@@ -285,4 +287,45 @@ func (s *service) snapshot(ctx context.Context, room string) (*response, error) 
 		}
 	}
 	return &response{Cursor: cursor, Resync: true, Snapshot: snap, Events: []Event{}}, nil
+}
+
+// Poll markaziy so‘rovchi (jarayonga bitta): kamida bitta kutuvchisi bor xonalarning eng katta seq’ini every oralig‘ida bitta
+// so‘rov bilan o‘qiydi va o‘zgargan xonani uyg‘otadi. Kutuvchilar soniga bog‘liq emas: sekundiga 1/every ta so‘rov.
+// PostgreSQL ishorasi (notify.rooms) tezkor yo‘l; Poll NestJS ishchisi (ishora chiqarmaydi) yoki yo‘qolgan ishora uchun zaxira.
+// Xonaning birinchi kuzatuvida ham uyg‘otadi: kutuvchi o‘qigandan keyin va birinchi kuzatuvgacha yozilgan voqea o‘tib ketmasin.
+func Poll(ctx context.Context, db *sql.DB, rooms *events.Rooms, every time.Duration) {
+	seen := map[string]string{}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		active := rooms.Active()
+		current := make(map[string]string, len(active))
+		if len(active) > 0 {
+			rows, err := db.QueryContext(ctx, `SELECT room_id::text, max(seq)::text FROM events WHERE room_id = ANY($1::uuid[]) GROUP BY room_id`, pq.Array(active))
+			if err != nil {
+				log.Printf("events poll: %v", err)
+				continue
+			}
+			for rows.Next() {
+				var room, top string
+				if err := rows.Scan(&room, &top); err == nil {
+					current[room] = top
+				}
+			}
+			rows.Close()
+		}
+		next := make(map[string]string, len(active))
+		for _, room := range active {
+			next[room] = current[room]
+			if last, ok := seen[room]; !ok || last != current[room] {
+				rooms.Wake(room)
+			}
+		}
+		seen = next
+	}
 }

@@ -559,3 +559,51 @@ test.todo(
 test.todo(
   'Task 15: ending a lesson drops the thumbnail stream and /rtc sockets of its remote sessions with the gateway',
 );
+
+// Kadr do'koni va kuzatuv jarayonga xos: thumbnail yo'llari ingress'da bitta shlyuzga mahkamlanadi (infra/compose/README.md).
+// Ingress qolgan yo'llarni navbat bilan ikkala shlyuzga beradi, shuning uchun qurilma va o'qituvchi har safar bir shlyuzga tushishi shart.
+migration.skipIf(!binary || !process.env.MIGRATION_HAPROXY)(
+  'the ingress routes every thumbnail path to the pinned gateway so a viewer on the other port still sees the frames',
+  async ({ hub }) => {
+    const haproxy = process.env.MIGRATION_HAPROXY as string;
+    const other = await hub.startGateway();
+    const ingress = await hub.startPinnedIngress(hub.go, other, haproxy);
+    const c = await classroom(hub.nest);
+    const device = await c.enroll('pc-pinned');
+    const lesson = await startLesson(hub.nest, c.teacher, c.room);
+    expect(lesson.status).toBe(201);
+    const stream = `/api/v1/lessons/${lesson.json.id}/thumbnails/stream`;
+    // Stream Origin'i shlyuzning PUBLIC_ORIGIN'i bo'lishi shart (ingress shu nomni tashqariga beradi).
+    const viewerHeaders = { cookie: c.teacher, origin: hub.go.origin };
+    for (let round = 0; round < 4; round++) {
+      const viewer = connect(ingress, stream, viewerHeaders);
+      await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
+      const ingest = connect(ingress, THUMBNAILS, signedDevice(device.key, device.id, c.stamp));
+      await once(ingest.ws, 'open', { signal: AbortSignal.timeout(5000) });
+      ingest.ws.send(jpeg(round + 1, 24), { binary: true });
+      // Ulanganda oldingi davrdagi oxirgi kadr ham keladi: kutilgan kadr (har davrda boshqa) kelishini kutamiz.
+      await expect
+        .poll(() => viewer.frames.some((f) => f.subarray(16).equals(jpeg(round + 1, 24))), {
+          timeout: 4000,
+          interval: 20,
+        })
+        .toBe(true);
+      viewer.ws.terminate();
+      ingest.ws.terminate();
+      await delay(450);
+    }
+    // Oxirgi kadr o'qish yo'li ham pinned shlyuzdan javob beradi.
+    const read = `/api/v1/lessons/${lesson.json.id}/devices/${device.id}/thumbnail`;
+    for (let i = 0; i < 4; i++) expect((await ingress.request('GET', read, { cookie: c.teacher })).status).toBe(200);
+    // Mahkamlashsiz xato: qurilma boshqa shlyuzga ulansa, pinned shlyuzdagi o'qituvchi kadrni ko'rmaydi.
+    const viewer = connect(hub.go, stream, viewerHeaders);
+    await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
+    const stray = connect(other, THUMBNAILS, signedDevice(device.key, device.id, c.stamp));
+    await once(stray.ws, 'open', { signal: AbortSignal.timeout(5000) });
+    stray.ws.send(jpeg(9, 24), { binary: true });
+    await delay(1500);
+    expect(viewer.frames.filter((f) => f.subarray(16).equals(jpeg(9, 24)))).toEqual([]);
+    viewer.ws.terminate();
+    stray.ws.terminate();
+  },
+);
