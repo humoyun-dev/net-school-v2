@@ -193,6 +193,45 @@ Alohida sinovda HAProxy 3.5.0 ortidagi mijoz bitta TLS manziliga qaytib, tasdiqs
 
 3 000 mijozli sinov ikkita shlyuz manzilini bevosita ishlatadi. Vaqt o‘qituvchining HTTP so‘rovidan olinadi. WSS qayta ulanishi to‘liq qurilma holati sinxronlanganini bildirmaydi. F03 da alohida yuk manbai va 1/2/4 shlyuzli topologiyalar, B06 da haqiqiy Windows x64 oynasi, video va o‘rnatish natijalari talab qilinadi. [Mahalliy ishga tushirish](../../../apps/hub-go/README.md)
 
+### 100 xonaga bir vaqtda xabar
+
+Har bir xonada odatiy o‘qituvchi sessiyasi orqali alohida dars ochildi. 100 o‘qituvchi bir vaqtda 100 xil matn yubordi. Har bir xonaning 30 ta qurilmasi ikki Go shlyuziga teng taqsimlandi. Qurilma o‘z darsi, nishon ID si, matni va muddatini tekshirishi bilan imzolangan qabul tasdig‘ini yubordi. Keyin yakuniy tasdiqni yubordi. Sinov HTTP 202 dagi nishonlarni, WSS kadrlarini va bazadagi har ikkala tasdiqni qurilma bo‘yicha solishtirdi. [Sinovni ishga tushirish](../../../apps/hub-go/README.md#bir-vaqtda-100-xonaga-xabar)
+
+M2 Pro (12 yadro, 32 GB) da PostgreSQL 17.12 mahalliy diskda `fsync`, `synchronous_commit`, `full_page_writes` va tekshirilgan TLS bilan ishladi. Ikki Go jarayoni alohida, NestJS va sintetik mijozlar bitta Node jarayonida ishladi. Qurilmalar WSS ulanishini oldindan ochdi. Qurilmalarning davriy heartbeat trafigi, videoyuk va ekran chizish o‘lchovga kirmadi.
+
+Vaqt har bir o‘qituvchining HTTPS so‘rovi boshlanishidan hisoblanadi. `acknowledged_at` — Go qurilmani tekshirib, tasdiq tranzaksiyasini boshlash oldidan olgan va muvaffaqiyatli saqlagan vaqt. HTTP 204 o‘lchovi commit va mijozga javob qaytishini ham qamraydi. Har xona va kampus uchun p95 va p99 oluvchilar vaqtlarini saralab hisoblanadi.
+
+Go nishon holatini o‘zgartirish va tasdiq yozuvini kiritishni bitta SQL so‘roviga birlashtirdi. Nishon navbatdan chiqqanda xabarnoma yuboriladi. Qabul qilingan xabarga keyin kelgan yakuniy tasdiq navbatdagi xabar uchun yana ishora yubormaydi. Alohida WSS sinovida birinchi xabarning tasdig‘i ikkinchisini uyg‘otdi. Tasdiq yoki outbox yozuvi rad etilgan holatlarda tranzaksiya to‘liq qaytarildi.
+
+Quyidagi oraliqlar har bir versiyaning beshta yurishidan olindi. O‘nta yurishda 30 000 ta kadr, 30 000 ta qabul va 30 000 ta yakuniy tasdiq mos keldi. Javobsiz qurilma, takroriy kadr va boshqa xonaga yetkazilgan xabarlar soni 0. **100 xonada p95 ≤ 250 ms talabi bajarilmadi.** [Kampus va har bir xonaning p95, p99, eng kech javobi va sanog‘i (CSV)](../../poc/results/b01-kampus-xabarlari-2026-12-21.csv)
+
+| Yuborishdan boshlab, ms | `20d2562` | Tuzatish bilan |
+| --- | ---: | ---: |
+| O‘qituvchi HTTP 202 oldi, p95 | 1 547–3 113 | 1 410–3 226 |
+| Qurilma WSS kadrini oldi, p95 | 2 872–3 383 | 2 438–3 231 |
+| Bazada saqlangan qabul tasdig‘i, p95 | 3 364–3 836 | 2 812–3 322 |
+| Bazada saqlangan qabul tasdig‘i, p99 | 3 525–4 075 | 2 879–3 450 |
+| Beshta yurishdagi eng kech qabul tasdig‘i | 4 409 | 3 524 |
+| Qurilma qabul uchun HTTP 204 oldi, p95 | 3 444–4 124 | 2 839–3 643 |
+
+CSV’dagi 1–10-yurishlar beshta juft o‘lchov, 11 va 12 esa yangi kodning 2 va 10 xonali tekshiruvi. Bu ikki kichik sinovda jami 60 va 300 ta qurilma qatnashdi, qabul tasdig‘i p95 mos ravishda 84 va 398 ms bo‘ldi. CSV’dagi `room` xona tartib raqami, `fleet` qatori butun kampus natijasi.
+
+`pg_stat_statements` hisobida nishonni yangilash va tasdiqni saqlash uchun 100 xonali yurishdagi 12 000 SQL chaqiruvi 6 000 taga tushdi. Navbat boshini o‘qish 9 000–9 079 tadan 6 000 taga tushdi. Hodisa va outbox yozuvchi so‘rov har safar 9 000 marta bajarildi. Bunda to‘liq taqqoslanadigan beshta eski va to‘rtta yangi hisob ishlatildi. Oxirgi yangi yurish davomida PostgreSQL so‘rovlar statistikasidan yozuvlar chiqargani uchun uning SQL farqi hisobga olinmadi.
+
+Oxirgi juftlikda o‘qituvchi yuborishidan Nest buyruqqa `issued_at` qo‘yishigacha p95 eski kodda 2 203 ms, yangi kodda 2 094 ms bo‘ldi. Nest bu vaqtni qurilma imkoniyatlarini tekshirish va buyruqni saqlashdan oldin belgilaydi. `issued_at` dan Go tasdiq vaqtigacha p95 mos ravishda 1 348 va 854 ms bo‘ldi. Birinchi ko‘rsatkich 100 ta buyruqdan, ikkinchisi 3 000 ta tasdiqdan hisoblangan.
+
+CSV’dagi 13–16-yurishlar yuk manbai ta’sirini tekshiradi. 13 va 16 da NestJS mijozlar bilan bitta jarayonda ishladi. 14 va 15 da faqat o‘qituvchining o‘lchanayotgan HTTPS so‘rovlari alohida Node jarayonidagi ayni NestJS ilovasiga yo‘naltirildi. Unda o‘zining 10 ulanishli PostgreSQL puli bor edi. Darslar, sessiyalar, sertifikat, qurilmalar, sinov kodi va hub versiyasi bir xil edi.
+
+| Yangi kodda p95, ms | Bitta Node jarayoni | Alohida o‘qituvchi API jarayoni |
+| --- | ---: | ---: |
+| O‘qituvchi HTTP 202 oldi | 1 578 / 2 848 | 1 065 / 1 333 |
+| Qurilma WSS kadrini oldi | 2 541 / 3 024 | 1 859 / 1 826 |
+| Bazada saqlangan qabul tasdig‘i | 3 475 / 3 155 | 3 405 / 3 560 |
+
+To‘rtta yurishda ham 3 000 tadan kadr va ikkala tasdiq to‘liq yetdi. API ajratilganda kadr ertaroq yetib bordi, qabul tasdig‘i p95 izchil yaxshilanmadi. Ikki jarayon hamon bitta Mac resurslarini bo‘lishdi. F03 uchun alohida yuk mashinasida yuboruvchi, shlyuz va bazani mustaqil o‘lchash kerak.
+
+Shlyuz uzilishi alohida tekshirildi. 3 000 WSS mijozidan 1 500 tasi qolgan shlyuzga qaytdi, qayta ulanish p95 1 364 ms bo‘ldi. Faol bitta xonada ikki shlyuz ishlaganda qabul tasdig‘i p95 27 ms, uzilish paytida 1 232 ms, qayta ulangach 32 ms bo‘ldi. 1 230 ta kadrning barchasi aniq bir martadan yetdi. HAProxy orqali qayta ulanish, .NET mijozlari va Go shlyuzlari bilan migratsiyaning 22 ta testi ham o‘tdi.
+
 ## A06. Auditdan qolgan ishlar
 
 [24 bandli jadval](2026-12-21-migratsiya-audit-dalillari.md) 11 ta P1 va 13 ta P2 bo‘yicha mas’ul rolni, avvalgi regressiya sinovini va yangi tizimda talab qilinadigan dalilni ko‘rsatadi. E01 da har bir P1 uchun yangi relizdagi natija tekshiriladi.

@@ -223,19 +223,24 @@ func TestReceiptPostgres(t *testing.T) {
 		}
 	})
 
-	t.Run("outbox-rollback", func(t *testing.T) {
-		reset(t)
-		execReceiptSQL(t, db, "ALTER TABLE outbox ADD CHECK (topic <> 'notify.rooms')")
-		err := apply(success)
-		execReceiptSQL(t, db, "ALTER TABLE outbox DROP CONSTRAINT outbox_topic_check")
-		if err == nil || errors.Is(err, ErrConflict) {
-			t.Fatalf("outbox xatosi: %v", err)
-		}
-		assertEffects(t, 0)
-		if value(t, "SELECT status FROM command_targets") != "pending" {
-			t.Fatal("tranzaksiya to'liq qaytmadi")
-		}
-	})
+	for _, reject := range []struct{ table, check string }{
+		{"command_receipts", "status <> 'succeeded'"},
+		{"outbox", "topic <> 'notify.rooms'"},
+	} {
+		t.Run(reject.table+"-rollback", func(t *testing.T) {
+			reset(t)
+			execReceiptSQL(t, db, "ALTER TABLE "+reject.table+" ADD CONSTRAINT reject_write CHECK ("+reject.check+")")
+			t.Cleanup(func() { execReceiptSQL(t, db, "ALTER TABLE "+reject.table+" DROP CONSTRAINT reject_write") })
+			var pgErr *pq.Error
+			if err := apply(success); !errors.As(err, &pgErr) || pgErr.Constraint != "reject_write" {
+				t.Fatalf("yozish cheklovi: %v", err)
+			}
+			assertEffects(t, 0)
+			if value(t, "SELECT status FROM command_targets") != "pending" {
+				t.Fatal("tranzaksiya to'liq qaytmadi")
+			}
+		})
+	}
 
 	rotated := newReceiptTestKey(t)
 	otherSite := value(t, "INSERT INTO sites (organization_id,name) VALUES ($1,'second site') RETURNING id", org)

@@ -57,3 +57,14 @@ B01_TWO_GATEWAYS_SIZE=3000 pnpm exec vitest run --project load apps/api/load/go-
 ```
 
 Yuk sinovi lokal PostgreSQL talab qiladi. Avval 60 yoki 300 ta mijoz bilan ham ishlatish mumkin. 3 000 ta mijoz uchun test jarayoni va Go shlyuzi har biri 3 000 dan ortiq ochiq fayl deskriptoriga muhtoj. Zarur bo‘lsa shu terminalda `ulimit -n 8192` qo‘ying. Sinov ikkala shlyuzga jami 30 ta sinf oluvchisi va 2 970 ta boshqa xona qurilmasini ulaydi. Sinf avval 20 ta xabar oladi. Bitta shlyuz to‘xtatilgach, uzilgan yarmi ikkinchisiga qaytadi. Tiklanish vaqtida bitta va tiklanishdan keyin yana 20 ta xabar tekshiriladi. JSON natijasida bazaga yozilgan ACK vaqti, HTTP javobi, p95, p99 va eng kech tasdiq bor.
+
+### Bir vaqtda 100 xonaga xabar
+
+Har bir xonada alohida o‘qituvchi 30 ta qurilmaga matn yuboradi. Har xonadan 15 ta qurilma birinchi shlyuzga, 15 tasi ikkinchisiga ulanadi. Tayyorlash va WSS ulanishlari o‘lchovdan oldin tugaydi. `B01_CAMPUS_ROOMS` uchun 2, 10 yoki 100 ni tanlang. Yuqoridagi `MIGRATION_GO_HUB` va lokal `TEST_DATABASE_URL` kerak. Alohida CA bilan PostgreSQL TLS ishlatilsa, `PGSSLROOTCERT` orqali CA faylini ko‘rsating.
+
+```sh
+ulimit -n 16384
+B01_CAMPUS_ROOMS=100 pnpm exec vitest run --project load --maxWorkers=1 apps/api/load/go-campus-messages.load.ts
+```
+
+`B01_CAMPUS` JSON satrida har bir xona va butun kampus uchun p95, p99, eng kech javob hamda javobsiz qurilmalar soni chiqadi. Boshlanish nuqtasi o‘qituvchining HTTPS so‘rovi. Sinov WSS kadri, bazadagi qabul tasdig‘i va ikkala HTTPS 204 javobini alohida hisoblaydi. Xato yoki yo‘qolgan xabar sinovni yiqitadi. 100 xonada `success` yetkazish va saqlash tekshiruvlari natijasini, `campusAckTarget.met` esa barcha 3 000 tasdiq uchun p95 ≤ 250 ms mezoni bajarilganini ko‘rsatadi.

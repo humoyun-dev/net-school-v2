@@ -58,6 +58,21 @@ async function startEndpoint(
 }
 
 export const binary = process.env.MIGRATION_GO_HUB;
+
+export function requireLocalGoLoad() {
+  if (!binary) throw new Error('MIGRATION_GO_HUB sinov binariga ishora qilishi kerak');
+  const db = URL.parse(process.env.TEST_DATABASE_URL ?? '');
+  // Yuk sinovida ulanish parametrlaridan foydalanib boshqa hostga o‘tib ketmaslik kerak.
+  if (
+    !db ||
+    !['postgres:', 'postgresql:'].includes(db.protocol) ||
+    !['127.0.0.1', '[::1]', 'localhost'].includes(db.hostname) ||
+    [...db.searchParams].some(([k, v]) => k !== 'sslmode' || !['disable', 'require', 'verify-full'].includes(v))
+  ) {
+    throw new Error('TEST_DATABASE_URL mahalliy sinov PostgreSQL manzili bo‘lishi kerak');
+  }
+}
+
 export const migration = test.extend<{ hub: Hub }>({
   // Vitest fixture bog‘liqliklarini birinchi argumentdan o‘qiydi.
   // biome-ignore lint/correctness/noEmptyPattern: Vitest API
@@ -89,6 +104,7 @@ export const migration = test.extend<{ hub: Hub }>({
                   HUB_MESSAGE_PROTOTYPE: '1',
                   DATABASE_URL: databaseUrl,
                   ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
+                  ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
                   TLS_CERT_FILE: cert,
                   TLS_KEY_FILE: key,
                 },

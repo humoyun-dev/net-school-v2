@@ -120,11 +120,16 @@ func Apply(ctx context.Context, db *sql.DB, device deviceauth.Device, commandID 
 	// Nest singari faqat o'qilgan holatdan o'tamiz. Boshqa tasdiq, bekor qilish yoki expiry yutsa, yozmaymiz.
 	now = now.Truncate(time.Millisecond)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE command_targets
-		SET status = $1, reason = NULLIF($2, ''), updated_at = $3,
-		    acknowledged_at = CASE WHEN $1 = 'acknowledged' THEN $3 ELSE acknowledged_at END,
-		    finished_at = CASE WHEN $1 IN ('succeeded','failed') THEN $3 ELSE finished_at END
-		WHERE command_id = $4 AND device_id = $5 AND organization_id = $6 AND status = $7`,
+		WITH changed AS (
+			UPDATE command_targets
+			SET status = $1, reason = NULLIF($2, ''), updated_at = $3,
+			    acknowledged_at = CASE WHEN $1 = 'acknowledged' THEN $3 ELSE acknowledged_at END,
+			    finished_at = CASE WHEN $1 IN ('succeeded','failed') THEN $3 ELSE finished_at END
+			WHERE command_id = $4 AND device_id = $5 AND organization_id = $6 AND status = $7
+			RETURNING command_id, device_id, status, reason, updated_at
+		)
+		INSERT INTO command_receipts (command_id, device_id, status, reason, received_at)
+		SELECT command_id, device_id, status, reason, updated_at FROM changed`,
 		input.Status, input.Reason, now, commandID, device.ID, device.OrganizationID, current)
 	if err != nil {
 		return err
@@ -137,12 +142,6 @@ func Apply(ctx context.Context, db *sql.DB, device deviceauth.Device, commandID 
 		return &ConflictError{"Target changed concurrently"}
 	}
 
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO command_receipts (command_id,device_id,status,reason,received_at)
-		VALUES ($1,$2,$3,NULLIF($4,''),$5)`, commandID, device.ID, input.Status, input.Reason, now)
-	if err != nil {
-		return err
-	}
 	if err = appendTargetUpdate(ctx, tx, device, roomID, lessonID, commandID, input.Status, now); err != nil {
 		return err
 	}

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { commandSchema, deviceCommandSchema, eventsResponseSchema } from '@netschool/contracts';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import pg from 'pg';
 import { expect } from 'vitest';
 import { devices } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
@@ -44,6 +45,47 @@ async function frame(
     payload: { text },
   });
 }
+
+migration.skipIf(!binary)(
+  'an ACK releases the next classroom message without a second wake on completion',
+  async ({ hub: { nest, go } }) => {
+    const { room, teacher, enroll, stamp } = await classroom(nest);
+    const peer = await enroll('ws-queue');
+    const lesson = await startLesson(nest, teacher, room);
+    expect(lesson.status).toBe(201);
+    const clients = sockets(go, stamp);
+    const observer = new pg.Client({ connectionString: nest.db.databaseUrl });
+    await observer.connect();
+    try {
+      const link = await clients.connect(peer);
+      const wakes: string[] = [];
+      let observed = false;
+      observer.on('notification', ({ channel, payload }) => {
+        if (channel === 'ns_message_target') wakes.push(payload ?? '');
+        if (channel === 'ns_queue_test_end') observed = true;
+      });
+      await observer.query('LISTEN ns_message_target; LISTEN ns_queue_test_end');
+      const first = await sendText(nest, teacher, lesson.json.id, [peer.id], 'Birinchi');
+      await frame(link, 0, first, peer, 'Birinchi');
+      const next = await sendText(nest, teacher, lesson.json.id, [peer.id], 'Keyingi');
+      const receipt = (id: string, status: string) =>
+        deviceRequest(go, peer.key, peer.id, 'POST', receiptPath(id), { status }, stamp());
+      expect((await receipt(first.id, 'acknowledged')).status).toBe(204);
+      await frame(link, 1, next, peer, 'Keyingi');
+      expect((await receipt(first.id, 'succeeded')).status).toBe(204);
+      expect((await receipt(next.id, 'succeeded')).status).toBe(204);
+      // Alohida kanaldagi belgi oldingi commitlardan kelgan barcha ishoralar yetganini bildiradi.
+      await nest.db.db.execute(sql`SELECT pg_notify('ns_queue_test_end', '')`);
+      await expect.poll(() => observed).toBe(true);
+      // Ikkita yangi nishon va navbatdan chiqqan ikkita nishon.
+      expect(wakes).toEqual([peer.id, peer.id, peer.id, peer.id]);
+      expect(link.frames).toHaveLength(2);
+    } finally {
+      clients.close();
+      await observer.end();
+    }
+  },
+);
 
 migration.skipIf(!binary)(
   'WSS pushes text after issue, resumes the same ID, and respects room and lesson release',

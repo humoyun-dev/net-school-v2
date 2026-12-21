@@ -8,8 +8,17 @@ END;
 $$;
 
 CREATE OR REPLACE TRIGGER ns_message_target_changed
-AFTER INSERT OR UPDATE OF status ON command_targets
-FOR EACH ROW WHEN (NEW.status <> 'sent')
+AFTER INSERT ON command_targets
+FOR EACH ROW WHEN (NEW.status IN ('pending', 'sent'))
+EXECUTE FUNCTION ns_wake_message_target();
+
+-- ACK navbat boshini bo‘shatadi. Undan keyingi yakuniy tasdiq navbatni o‘zgartirmaydi.
+CREATE OR REPLACE TRIGGER ns_message_queue_changed
+AFTER UPDATE OF status ON command_targets
+FOR EACH ROW WHEN (
+  (OLD.status IN ('pending', 'sent')) <> (NEW.status IN ('pending', 'sent'))
+  OR (OLD.status = 'sent' AND NEW.status = 'pending')
+)
 EXECUTE FUNCTION ns_wake_message_target();
 
 -- Har nazorat ulanishi uchun qayta ishlatilmaydigan raqam. Qurilma boshiga PG ulanishi kerak emas.

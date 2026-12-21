@@ -8,7 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
 import { WebSocket } from 'ws';
 import { commandReceipts, commandTargets, rooms } from '../src/db/schema.ts';
-import { binary, classroom, migration, receiptPath } from '../test/migration/go-message-fixture.ts';
+import { classroom, migration, receiptPath, requireLocalGoLoad } from '../test/migration/go-message-fixture.ts';
 import { type MessageSocket, type SignedDevice, sockets } from '../test/migration/go-message-sockets.ts';
 import type { TestApp } from '../test/support/app.ts';
 import { deviceRequest, makeDeviceKey, seedDevice } from '../test/support/device.ts';
@@ -20,18 +20,8 @@ const width = 24;
 const roundsByPhase = { 'ikki gateway': 20, 'qayta ulanish paytida': 1, 'bitta gateway': 20 } as const;
 type PhaseName = keyof typeof roundsByPhase;
 if (requested !== undefined) {
-  // Vitest hub fixture'ni ochishidan oldin tekshiramiz. URI orqali hostni qayta berishga ham yo‘l yo‘q.
-  if (!['60', '300', '3000'].includes(requested) || !binary)
-    throw new Error('60, 300 yoki 3000 va Go sinov binari kerak');
-  const db = URL.parse(process.env.TEST_DATABASE_URL ?? '');
-  if (
-    !db ||
-    !['postgres:', 'postgresql:'].includes(db.protocol) ||
-    !['127.0.0.1', '[::1]', 'localhost'].includes(db.hostname) ||
-    [...db.searchParams].some(([k, v]) => k !== 'sslmode' || !['disable', 'require', 'verify-full'].includes(v))
-  ) {
-    throw new Error('TEST_DATABASE_URL mahalliy sinov PostgreSQL manzili bo‘lishi kerak');
-  }
+  if (!['60', '300', '3000'].includes(requested)) throw new Error('60, 300 yoki 3000 qurilma kerak');
+  requireLocalGoLoad();
 }
 
 type Peer = { device: SignedDevice; target: boolean; first: boolean; links: MessageSocket[]; onFrame?: () => void };
