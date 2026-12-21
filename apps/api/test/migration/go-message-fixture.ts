@@ -195,7 +195,7 @@ export async function classroom(app: TestApp) {
     expect((await deviceRequest(app, key, id, 'POST', '/api/v1/device/heartbeat', {}, stamp())).status).toBe(200);
     return { key, helper, id };
   };
-  return { orgId, room, otherRoom, teacher, otherTeacher, enroll, stamp };
+  return { orgId, siteId, admin, room, otherRoom, teacher, otherTeacher, enroll, stamp };
 }
 
 export const receiptPath = (commandId: string) => `/api/v1/device/commands/${commandId}/receipt`;

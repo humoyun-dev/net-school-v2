@@ -86,6 +86,25 @@
                             </ListBox>
                             <Button x:Name="ClearHelp" Content="Tanlangan so‘rovni yopish" Click="ClearHelp_Click"/>
                         </StackPanel>
+                        <StackPanel x:Name="RosterPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                            <TextBlock Text="Xonadagi kompyuterlar" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="RosterStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            <ScrollViewer MaxHeight="156" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="RosterList" AutomationProperties.Name="Xonadagi kompyuterlar holati">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                                <WrapPanel>
+                                                    <TextBlock Text="{Binding Companion, StringFormat='Companion: {0}'}" Margin="0,0,12,0"/>
+                                                    <TextBlock Text="{Binding Agent, StringFormat='MeshAgent: {0}'}"/>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
                         <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
                                Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>
                         <TextBox x:Name="Message" IsUndoEnabled="False" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="500"

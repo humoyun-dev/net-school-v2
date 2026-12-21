@@ -59,6 +59,7 @@ public partial class MainWindow : Window
     private async Task LoadRoomsAsync()
     {
         var hub = session!;
+        ResetRoster();
         ClearLesson();
         Rooms.ItemsSource = null;
         profile = null;
@@ -106,6 +107,7 @@ public partial class MainWindow : Window
 
     private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
+        ResetRoster();
         StopPreview("Hisobdan chiqish boshlandi.");
         await broadcastWork;
         await session!.SignOutAsync();
@@ -115,6 +117,8 @@ public partial class MainWindow : Window
 
     private async Task EndSessionAsync()
     {
+        ResetRoster();
+        rosterSessionExpired = false;
         loadingRooms?.Cancel();
         StopPreview("Sessiya tugadi.");
         await broadcastWork;
@@ -133,6 +137,7 @@ public partial class MainWindow : Window
 
     private async void Room_Changed(object sender, SelectionChangedEventArgs e)
     {
+        ResetRoster();
         if (busy) return;
         ClearLesson();
         if (Rooms.SelectedItem is AssignedRoom) await RunAsync(LoadLessonAsync);
@@ -147,6 +152,7 @@ public partial class MainWindow : Window
         if (Rooms.SelectedItem is not AssignedRoom selected || session is not { } hub || profile is not { } account) return;
         bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub &&
             profile?.OrganizationId == account.OrganizationId && profile.User.Id == account.User.Id;
+        ResetRoster();
         lessonVerified = false;
         ResetHelp();
         LessonDetails.Text = "Faol dars tekshirilmoqda…";
@@ -155,7 +161,12 @@ public partial class MainWindow : Window
             var (fresh, snapshot) = await HelpRequestSelection.ReadRoomAsync(hub.Classroom, account.OrganizationId,
                 account.User.Id, selected, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            if (IsCurrent()) ShowRoom(selected, fresh, snapshot);
+            if (IsCurrent())
+            {
+                ShowRoom(selected, fresh, snapshot);
+                _ = roster.RefreshAsync(hub.Classroom, fresh, selected, snapshot.Lesson?.SiteId,
+                    IsCurrent, ShowRoster, RosterSessionExpired);
+            }
         }
         finally
         {
@@ -322,6 +333,11 @@ public partial class MainWindow : Window
         }
         finally
         {
+            if (rosterSessionExpired)
+            {
+                await EndSessionAsync();
+                Notice.Text = "Sessiya tugadi. Qayta kiring.";
+            }
             busy = false;
             Actions.IsEnabled = true;
             UpdateControls();
@@ -330,6 +346,7 @@ public partial class MainWindow : Window
 
     protected override async void OnClosing(CancelEventArgs e)
     {
+        ResetRoster();
         StopPreview("Oyna yopilmoqda.");
         if (busy || session != null) e.Cancel = true;
         base.OnClosing(e);

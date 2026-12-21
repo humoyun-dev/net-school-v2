@@ -39,7 +39,7 @@ internal sealed record AssignedRoom(Guid Id, Guid? SiteId, string Label)
         return choices.Select(r => r with { Label = roomLabels[r.Id] }).ToArray();
     }
 
-    private static string DisplayName(string? name, string fallback)
+    internal static string DisplayName(string? name, string fallback)
     {
         if (name == null) return fallback;
         var chars = name.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c);
@@ -47,7 +47,7 @@ internal sealed record AssignedRoom(Guid Id, Guid? SiteId, string Label)
         return string.IsNullOrWhiteSpace(line) ? fallback : line;
     }
 
-    private static Dictionary<Guid, string> Disambiguate(Dictionary<Guid, string> labels)
+    internal static Dictionary<Guid, string> Disambiguate(Dictionary<Guid, string> labels)
     {
         var comparer = StringComparer.OrdinalIgnoreCase;
         var duplicates = labels.Values.CountBy(label => label, comparer).Where(g => g.Value > 1)

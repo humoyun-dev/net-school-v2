@@ -43,6 +43,8 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             body = SitesBody(await client.GetSitesAsync());
         else if (path.Split('/') is ["", "api", "v1", "sites", var site, "rooms"])
             body = RoomsBody(await client.GetRoomsAsync(Guid.Parse(site)));
+        else if (path.Split('/') is ["", "api", "v1", "rooms", var rosterRoom, "devices"])
+            body = DevicesBody(await client.GetRoomDevicesAsync(Guid.Parse(rosterRoom)));
         else if (path.Split('/') is ["", "api", "v1", "rooms", var room, "lessons", "active"])
         {
             var roomId = Guid.Parse(room);
@@ -126,6 +128,7 @@ if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] !
     await RejectSaved<InvalidDataException>(active.ToJsonString(), client => client.GetActiveLessonAsync(activeRoom));
 }
 await CheckDirectoryAsync();
+await CheckRosterAsync();
 await CheckLessonWritesAsync();
 await CheckHelpAsync();
 if (root.GetProperty("requests").EnumerateArray().Any(r => r.TryGetProperty("show", out _)))
@@ -146,6 +149,61 @@ Console.WriteLine(results.ToJsonString());
 
 static JsonObject SitesBody(Site[] sites) => new() { ["sites"] = JsonSerializer.SerializeToNode(sites, ProbeJson.Default.SiteArray) };
 static JsonObject RoomsBody(Room[] rooms) => new() { ["rooms"] = JsonSerializer.SerializeToNode(rooms, ProbeJson.Default.RoomArray) };
+
+static JsonObject DevicesBody(RoomDevice[] devices) => new() { ["devices"] = JsonSerializer.SerializeToNode(devices, ProbeJson.Default.RoomDeviceArray) };
+
+static async Task CheckRosterAsync()
+{
+    var room = Guid.NewGuid();
+    var site = Guid.NewGuid();
+    const string time = "2024-02-29T18:40:29.123456789+05:00";
+    var caps = JsonNode.Parse("""{"protocolVersion":1,"os":"linux","architecture":"arm64","desktopSession":"wayland","capabilities":{"future.some_feature":{"state":"degraded","reason":"sinov"}}}""");
+    JsonObject Device(string presence, string agent) => new() {
+        ["id"] = Guid.NewGuid(), ["siteId"] = site, ["roomId"] = room,
+        ["hostname"] = "  A\tB\n101!  ", ["enrolledAt"] = time, ["agent"] = agent,
+        ["companion"] = new JsonObject { ["presence"] = presence, ["lastHeartbeatAt"] = presence == "never" ? null : time },
+        ["capabilities"] = caps!.DeepClone()
+    };
+    var first = Device("online", "offline");
+    var second = Device("never", "unbound");
+    second["helperVersion"] = null;
+    second["capabilities"] = null;
+    var third = Device("stale", "unknown");
+    third["helperVersion"] = "v1.0-local";
+    var body = new JsonObject { ["devices"] = new JsonArray(first, second, third, Device("online", "online")) };
+    Task<RoomDevice[]> Read(ClassroomClient client) => client.GetRoomDevicesAsync(room);
+    using (var hub = FixtureHub(body.ToJsonString()))
+    {
+        var rows = await Read(new ClassroomClient(hub));
+        if (!JsonNode.DeepEquals(body, DevicesBody(rows)) || rows[0].HasHelperVersion || rows[0].HelperVersion != null ||
+            !rows[1].HasHelperVersion || rows[1].HelperVersion != null || rows[2].HelperVersion != "v1.0-local")
+            throw new InvalidOperationException("Xona ro‘yxati yoki ixtiyoriy helper maydoni o‘zgardi.");
+    }
+    using (var hub = FixtureHub("""{"devices":[]}"""))
+        if ((await Read(new ClassroomClient(hub))).Length != 0) throw new InvalidOperationException("Xona bo‘sh bo‘lishi kerak.");
+    Task Bad<T>(Action<JsonObject> change) where T : Exception
+    {
+        var copy = body.DeepClone().AsObject();
+        change(copy["devices"]![1]!.AsObject());
+        return RejectSaved<T>(copy.ToJsonString(), Read);
+    }
+    await Bad<InvalidDataException>(d => d["id"] = first["id"]!.DeepClone());
+    await Bad<InvalidDataException>(d => d["id"] = Guid.Empty);
+    await Bad<InvalidDataException>(d => d["siteId"] = Guid.Empty);
+    await Bad<InvalidDataException>(d => d["siteId"] = Guid.NewGuid());
+    await Bad<InvalidDataException>(d => d["roomId"] = Guid.NewGuid());
+    await Bad<JsonException>(d => d["roomId"] = null);
+    await Bad<InvalidDataException>(d => d["agent"] = "stale");
+    await Bad<InvalidDataException>(d => d["companion"]!["presence"] = "offline");
+    await Bad<InvalidDataException>(d => d["enrolledAt"] = "2023-02-29T12:00:00Z");
+    await Bad<InvalidDataException>(d => d["companion"]!["lastHeartbeatAt"] = "2024-02-29T12:00:00");
+    await Bad<InvalidDataException>(d => d["helperVersion"] = 123);
+    await Bad<InvalidDataException>(d => d["capabilities"] = new JsonArray());
+    await Bad<JsonException>(d => d.Remove("capabilities"));
+    await Bad<JsonException>(d => d["companion"] = null);
+    await RejectSaved<InvalidDataException>("""{"devices":[null]}""", Read);
+    await RejectSaved<ArgumentException>("""{"devices":[]}""", c => c.GetRoomDevicesAsync(Guid.Empty));
+}
 
 static async Task CheckDirectoryAsync()
 {
@@ -323,6 +381,7 @@ sealed class SavedResponse(string body, HttpStatusCode status = HttpStatusCode.O
 [JsonSerializable(typeof(SessionProfile))]
 [JsonSerializable(typeof(Site[]))]
 [JsonSerializable(typeof(Room[]))]
+[JsonSerializable(typeof(RoomDevice[]))]
 [JsonSerializable(typeof(Lesson))]
 [JsonSerializable(typeof(ClassroomCommand))]
 [JsonSerializable(typeof(RoomEventsPage))]

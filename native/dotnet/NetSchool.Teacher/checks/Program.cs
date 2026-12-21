@@ -5,6 +5,7 @@ using NetSchool.Teacher;
 await PublisherFeedbackChecks.RunAsync();
 await PreviewChecks.RunAsync();
 await RoomDirectoryChecks.RunAsync();
+await RoomRosterChecks.RunAsync();
 await LessonChangeChecks.RunAsync();
 await HelpRequestChecks.RunAsync();
 if (args is ["--feedback"] or ["--portable"]) return;

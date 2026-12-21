@@ -105,6 +105,20 @@ NETSCHOOL_COMPANION_TEST_BUILD=1 pnpm --filter @netschool/companion build
 NETSCHOOL_A03_XVFB=1 NETSCHOOL_A04_NATIVE_HELP=1 xvfb-run -a pnpm exec vitest run --project classroom-lab apps/companion/e2e/native-help.load.ts
 ```
 
+## A04. Xonadagi kompyuterlar
+
+Teacher 0.1.9 tanlangan xonaga biriktirilgan kompyuterlarni faol dars bo‘lmaganda ham ko‘rsatadi. «Darsni yangilash» ro‘yxatni qayta oladi. Har bir qatorda Companion’ning oxirgi aloqa holati va MeshAgent holati alohida ko‘rinadi. Masalan, Companion aloqada bo‘lsa ham MeshAgent «bog‘lanmagan» bo‘lishi mumkin. Nomlar takrorlansa, o‘qituvchi qurilmalarni ID orqali ajrata oladi. [O‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md)
+
+`GET /api/v1/rooms/{roomId}/devices` marshruti uchta NestJS versiyasida (`dbb4a09`, `9e9137c`, `5125c69`) PGlite va PostgreSQL 17.12 bilan tekshirildi. Har muhitda HTTPS, .NET va Go mijozlarining 11 tadan javobi mos keldi (jami 198). Sinov 30 soniyalik aloqa chegarasi, MeshAgent’ning to‘rt holati, bo‘sh xona, boshqa filial, bekor qilingan sessiya va hisobdan chiqarilgan qurilmani qamraydi. [V1 moslik sinovi](../../../apps/api/test/migration/room-devices.e2e.ts)
+
+Joriy hubda ham, ikkala tarixiy versiyada ham o‘sha versiyaning Companion dasturi ro‘yxatdan o‘tib, imzolangan aloqa xabarini yubordi. Ro‘yxatni 0.1.9 MSI ichidagi .NET mijoz o‘qidi. Administrator kompyuterni boshqa xonaga ko‘chirgach, avvalgi xonaning ro‘yxati bo‘shadi. Yangi xonaga biriktirilgan o‘qituvchi o‘sha qurilma ID sini ko‘rdi, avvalgi o‘qituvchining yangi xonaga so‘rovi 403 qaytardi. [Ro‘yxatdan o‘tish va xona almashishi](../../../apps/api/test/migration/room-roster-live.e2e.ts)
+
+Windows x64 uchun imzosiz 0.1.9 laboratoriya paketidagi 414 ta fayl asl publish bilan solishtirildi. Ikki yig‘ilishda MSI va manifest bir xil chiqdi, Setup ichidagi MSI xeshi ham mos keldi. MSI dan chiqarilgan mijoz kutubxonasi bilan migratsiyaning 26 ta sinovi o‘tdi. [Paketni yig‘ish](../../../packaging/windows/teacher/README.md)
+
+Wine 10 va Xvfb da WPF oynasiga to‘rtta sun’iy qurilma javobi berildi. Oynadagi nomlar va ikkala aloqa ustuni tekshirildi. Bo‘sh javob eski qatorlarni olib tashladi. Jismoniy Windows x64 da o‘qituvchi hisobi bilan kirib, xonalar orasida o‘tish qabul sinovida tekshiriladi.
+
+Wine 10 da 0.1.8 ustidan 0.1.9 o‘rnatildi. Eski MSI ni yangisi ustidan o‘rnatish 1603 kodi bilan rad etildi. 0.1.9 olib tashlangach, aynan avvalgi MSI 414 ta faylni va yorliqni tikladi. Yakuniy olib tashlashda foydalanuvchining boshqa fayli va registr qiymati saqlandi. Wine dasturlar ro‘yxati yozuvini HKLM64 ga joyladi. Tiklash paytida faol bo‘lmagan mahsulot registratsiyasini alohida o‘qish tekshiruvlaridan biri Rosetta’da uzildi. Windows’dagi HKCU qaydi va imzolangan oflayn o‘rnatish ochiq qoladi.
+
 ## A01 va A03. Inventar va amaldagi tezlik
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.
