@@ -21,6 +21,7 @@ internal sealed class SpoolHolder : ISpoolStore
     public void Remove(string key) => _current?.Remove(key);
     public void Archive(string key) => _current?.Archive(key);
     public long TotalBytes() => _current?.TotalBytes() ?? 0;
+    public bool Attached => _current != null;
 }
 
 // Bitta tozalagich ishlagan davrdagi spool ulanishi. `Trust(true/false)` tozalagichdan keladi, `Dispose` ulanishni qaytarib bo'lmas yopadi: ishlab

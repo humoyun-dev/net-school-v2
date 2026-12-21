@@ -11,6 +11,9 @@ internal sealed class FakeStore : ISpoolStore
     private int _n;
 
     public bool Archives { get; set; }
+    // Spool ajratilgan (SpoolHolder.Current == null): ro'yxat bo'sh, `Attached` false.
+    public volatile bool Detached;
+    public bool Attached => !Detached;
     // Berilsa arxivlash/o'chirish shu istisnoni beradi (zanjir ishonchsiz, kutilmagan Win32 xatosi).
     public Func<Exception?> ReleaseFault { get; set; } = () => null;
     public Func<string, Exception?> ReadFault { get; set; } = _ => null;
@@ -29,7 +32,7 @@ internal sealed class FakeStore : ISpoolStore
         }
     }
 
-    public IReadOnlyList<SpoolEntry> List() { lock (_gate) return _items.Values.Select(v => v.Entry).OrderBy(e => e.StartedAt).ThenBy(e => e.Seq).ToList(); }
+    public IReadOnlyList<SpoolEntry> List() { lock (_gate) return Detached ? [] : _items.Values.Select(v => v.Entry).OrderBy(e => e.StartedAt).ThenBy(e => e.Seq).ToList(); }
 
     public Stream OpenRead(string key)
     {
@@ -84,6 +87,7 @@ internal static class UploaderChecks
         await Hub();
         await Release();
         await AcceptedMemo();
+        await DetachedSpool();
     }
 
     // `_accepted` eslab qolish: spool'dan yo'qolgan bo'lak unutiladi (evict), Start'da tozalanadi.
@@ -105,6 +109,26 @@ internal static class UploaderChecks
         await uploader.StopAsync();
         uploader.Start();
         Check.Eq(uploader.AcceptedCount, 0, "Start eslashni tozalaydi (yangi sikl boshidan)");
+        await uploader.StopAsync();
+    }
+
+    // Spool ajratilganda ro'yxat bo'sh: bu "bo'lak yo'qoldi" emas. Hub qabul qilgan bo'lak qayta ulangach qayta yuklanmasligi kerak.
+    private static async Task DetachedSpool()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
+        var up = new FakeUploader();
+        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        uploader.Start();
+        await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "ajratishdan oldin: qabul qilingan bo'lak eslab qolindi");
+        store.Detached = true;
+        await Task.Delay(200);
+        Check.Eq(uploader.AcceptedCount, 1, "spool ajratilgan: bo'sh ro'yxat eslashni tozalamaydi");
+        store.Detached = false;
+        store.ReleaseFault = () => null;
+        await Checks.Eventually(() => store.Count == 0, "qayta ulangach bo'lak bo'shatildi");
+        Check.Eq(up.Sent.Count, 1, "ajratish va qayta ulashdan keyin hub qabul qilgan bo'lak qayta yuklanmadi");
         await uploader.StopAsync();
     }
 

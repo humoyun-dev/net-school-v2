@@ -33,6 +33,9 @@ public sealed class HubClient : IDisposable
     private readonly HttpClient _http;
     private readonly RequestSigner _signer;
     private readonly SemaphoreSlim _control = new(1, 1);
+    // Sertifikat tekshiruvi rad etgan handshake'lar soni: faqat shu o'zgarsa uzilish `Tls`, aks holda `Network` (hub qayta ishga tushayotganda
+    // handshake uzilishi ham AuthenticationException beradi, lekin bu ishonch xatosi emas va tez qayta uriniladi).
+    private int _certRejections;
 
     public HubClient(Uri origin, string? caPem, RequestSigner signer)
     {
@@ -59,7 +62,12 @@ public sealed class HubClient : IDisposable
     internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body) =>
         _signer.Sign(method.Method, pathAndQuery, body);
 
-    internal bool ValidateServer(X509Certificate2? leaf, X509Chain? chain, SslPolicyErrors errors) => PinnedCa.Validate(leaf, chain, errors, _caPem);
+    internal bool ValidateServer(X509Certificate2? leaf, X509Chain? chain, SslPolicyErrors errors)
+    {
+        var ok = PinnedCa.Validate(leaf, chain, errors, _caPem);
+        if (!ok) Interlocked.Increment(ref _certRejections);
+        return ok;
+    }
 
     public void Dispose()
     {
@@ -102,6 +110,7 @@ public sealed class HubClient : IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(call.Timeout);
+        var rejections = Volatile.Read(ref _certRejections);
         try
         {
             using var request = Signed(method, path, payload);
@@ -116,7 +125,7 @@ public sealed class HubClient : IDisposable
             var ok = status is >= 200 and < 300;
             return (status, await ReadCappedAsync(response, ok ? MaxResponseBytes : MaxErrorBytes, ok, deadline.Token));
         }
-        catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
+        catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, rejections); }
     }
 
     // Javob tanasini `limit` gacha o'qiydi. `strict`: oshsa xato; aks holda (xato konverti) qolgani tashlanadi.
@@ -183,13 +192,14 @@ public sealed class HubClient : IDisposable
     }
 
     // Chaqiruvchi bekor qilsa OperationCanceledException qoladi. TLS xatosi (zanjir, nom, CA) hech qachon qayta urinilmaydi.
-    private static Exception Wrap(Exception e, CancellationToken ct)
+    private Exception Wrap(Exception e, CancellationToken ct, int rejectionsBefore)
     {
         if (e is OperationCanceledException)
             return ct.IsCancellationRequested ? e : new HubException(HubErrorKind.Timeout, null, null, null, "hub request timed out", e);
-        for (var inner = e; inner != null; inner = inner.InnerException)
-            if (inner is AuthenticationException || (inner is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }))
-                return new HubException(HubErrorKind.Tls, null, null, null, e.Message, e);
+        if (Volatile.Read(ref _certRejections) != rejectionsBefore)
+            for (var inner = e; inner != null; inner = inner.InnerException)
+                if (inner is AuthenticationException || (inner is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }))
+                    return new HubException(HubErrorKind.Tls, null, null, null, e.Message, e);
         return new HubException(HubErrorKind.Network, null, null, null, e.Message, e);
     }
 
@@ -209,7 +219,7 @@ public sealed class HubClient : IDisposable
                 {
                     int read;
                     try { read = await body.ReadAsync(chunk, idle.Token); }
-                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
+                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, _certRejections); }
                     if (read == 0) break;
                     idle.CancelAfter(StreamIdle);
                     total += read;
@@ -243,13 +253,14 @@ public sealed class HubClient : IDisposable
         {
             idle.CancelAfter(StreamIdle);
             HttpResponseMessage response;
+            var rejections = Volatile.Read(ref _certRejections);
             try
             {
                 using var request = Signed(method, path, null);
                 if (from != null) request.Content = new IdleContent(from, size, idle, StreamIdle);
                 response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             }
-            catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
+            catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, rejections); }
             using (response)
             {
                 SyncClock(response);
@@ -265,7 +276,7 @@ public sealed class HubClient : IDisposable
                 {
                     byte[] body;
                     try { body = await ReadCappedAsync(response, MaxErrorBytes, false, idle.Token); }
-                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
+                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, _certRejections); }
                     throw HttpError(status, body);
                 }
                 await consume(response, idle);

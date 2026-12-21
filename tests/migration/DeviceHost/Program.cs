@@ -15,6 +15,10 @@ using NetSchool.Device;
 //       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
 //       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
 //       `{"type":"recording","event":"start"|"segment"|"stop"}` qatorlari yozuvchi hayotini ko'rsatadi (bo'lak baytlari hech qachon).
+//   run --agents N --profile <root> --state <root> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
+//       bitta jarayonda N agent: profil va holat katalogi `<root>/<i>` (i = 0..N-1). Har qatorga `agent` (i) va `at` (unix ms) qo'shiladi,
+//       har poll so'rovi oldidan `{"type":"poll","event":"begin"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va poll'ni o'lchaydi).
+//       stdin: faqat `quit`. Miniatura va yozuv bu rejimda yo'q.
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
@@ -77,6 +81,20 @@ static async Task<int> RunAsync(string[] rest)
         return 64;
     }
     int Number(string name, int fallback) => options.TryGetValue(name, out var v) ? int.Parse(v) : fallback;
+    var agentOptions = new AgentOptions
+    {
+        Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
+        PollWaitSeconds = Number("--poll-wait", 25),
+        CapabilityCheck = TimeSpan.FromMilliseconds(Number("--capability-ms", 30_000)),
+    };
+    var quit = new TaskCompletionSource();
+    using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => quit.TrySetResult());
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, context =>
+    {
+        context.Cancel = true;
+        quit.TrySetResult();
+    });
+    if (options.TryGetValue("--agents", out var count)) return await RunFleetAsync(int.Parse(count), profileDir, stateDir, agentOptions, quit);
 
     var profile = DeviceProfile.Load(profileDir) ?? throw new InvalidOperationException("Profil yo'q.");
     Directory.CreateDirectory(stateDir);
@@ -108,20 +126,9 @@ static async Task<int> RunAsync(string[] rest)
         maintenance.RunOnce();
         maintenance.Start();
     }
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }, new AgentOptions
-    {
-        Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
-        PollWaitSeconds = Number("--poll-wait", 25),
-        CapabilityCheck = TimeSpan.FromMilliseconds(Number("--capability-ms", 30_000)),
-    });
+    using var network = new SystemNetworkSignal();
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Network = network, HubTime = signer.HubTimeMs }, agentOptions);
 
-    var quit = new TaskCompletionSource();
-    using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => quit.TrySetResult());
-    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, context =>
-    {
-        context.Cancel = true;
-        quit.TrySetResult();
-    });
     agent.Start();
     _ = Task.Run(async () =>
     {
@@ -151,7 +158,56 @@ static async Task<int> RunAsync(string[] rest)
     }
 }
 
-internal sealed class HostUi : IStudentUi, IDisposable
+// N agent bitta jarayonda (yuk sinovi). Har agent o'z profili, holati va HubClient'i bilan; faqat heartbeat, poll va kvitansiya sikllari.
+static async Task<int> RunFleetAsync(int count, string profileRoot, string stateRoot, AgentOptions agentOptions, TaskCompletionSource quit)
+{
+    var parts = new List<(Agent Agent, HubClient Hub, HostUi Ui)>();
+    var facts = new PlatformFacts(PlatformKind.Windows, "x64");
+    using var network = new SystemNetworkSignal();
+    for (var i = 0; i < count; i++)
+    {
+        var profile = DeviceProfile.Load(Path.Combine(profileRoot, i.ToString())) ?? throw new InvalidOperationException($"Profil yo'q: {i}");
+        var state = Path.Combine(stateRoot, i.ToString());
+        Directory.CreateDirectory(state);
+        var clock = new DeviceClock();
+        var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
+        var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
+        var ui = new HostUi(i);
+        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
+        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+        var source = new LoggedSource(new LongPollSource(hub, agentOptions.PollWaitSeconds), ui);
+        parts.Add((new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Source = source, Network = network, HubTime = signer.HubTimeMs }, agentOptions), hub, ui));
+    }
+    foreach (var part in parts) part.Agent.Start();
+    _ = Task.Run(async () =>
+    {
+        string? line;
+        while ((line = await Console.In.ReadLineAsync()) != null)
+            if (line.Trim() == "quit") break;
+        quit.TrySetResult();
+    });
+    await quit.Task;
+    await Task.WhenAll(parts.Select(p => p.Agent.StopAsync()));
+    foreach (var part in parts)
+    {
+        part.Hub.Dispose();
+        part.Ui.Dispose();
+    }
+    return 0;
+}
+
+// `--agents` rejimida har poll so'rovi oldidan qator yozadi: uzilishdan keyin poll qachon tiklangani shundan o'lchanadi.
+internal sealed class LoggedSource(ICommandSource inner, HostUi ui) : ICommandSource
+{
+    public Task<IReadOnlyList<JsonElement>> NextAsync(CancellationToken ct)
+    {
+        ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "begin" });
+        return inner.NextAsync(ct);
+    }
+}
+
+// `agent`: `--agents` rejimidagi tartib raqami; berilsa har qatorga `agent` va `at` (unix ms) qo'shiladi (yakka rejim chiqishi o'zgarmaydi).
+internal sealed class HostUi(int? agent = null) : IStudentUi, IDisposable
 {
     private readonly Lock _out = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<bool>> _pending = new();
@@ -198,6 +254,11 @@ internal sealed class HostUi : IStudentUi, IDisposable
 
     internal void Write(JsonObject line)
     {
+        if (agent is { } index)
+        {
+            line["agent"] = index;
+            line["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
         lock (_out)
         {
             Console.Out.WriteLine(line.ToJsonString());

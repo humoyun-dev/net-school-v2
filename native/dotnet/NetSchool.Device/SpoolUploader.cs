@@ -135,7 +135,8 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
             Note($"spool unreadable ({e.GetType().Name})");
             entries = null;
         }
-        if (entries != null)
+        // Ajratilgan spool'ning bo'sh ro'yxati "bo'laklar yo'qoldi" degani emas: eslab qolingan bo'laklar qayta ulangach qayta yuklanmasin.
+        if (entries != null && (entries.Count > 0 || store.Attached))
         {
             var present = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
             lock (_acceptedGate) _accepted.RemoveWhere(key => !present.Contains(key));

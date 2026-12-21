@@ -7,6 +7,12 @@ if (args is ["--thumbnails"])
     await ThumbnailChecks.RunAsync();
     return 0;
 }
+// `--reconnect`: faqat D05 (uzilishdan keyin holatni tiklash) sinovlari.
+if (args is ["--reconnect"])
+{
+    await ReconnectChecks.RunAsync();
+    return 0;
+}
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
 if (args is ["--recording"])
 {
@@ -20,7 +26,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect");
     return 64;
 }
 SignerChecks.Run();
@@ -32,6 +38,7 @@ I18nChecks.Run();
 OverlayChecks.Run();
 await CommandChecks.RunAsync();
 await AgentChecks.RunAsync();
+await ReconnectChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
 await RecordingChecks.RunAsync();
 return 0;

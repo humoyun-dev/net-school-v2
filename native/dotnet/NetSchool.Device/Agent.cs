@@ -32,8 +32,9 @@ public sealed record AgentOptions
     // Heartbeat tez qayta uriniladi (Task 10): u hub holatining yagona egasi, uzilish qisqa bo'lsa darhol tiklanishi kerak.
     public TimeSpan HeartbeatBackoffMin { get; init; } = TimeSpan.FromMilliseconds(250);
     public TimeSpan HeartbeatBackoffMax { get; init; } = TimeSpan.FromMilliseconds(1500);
-    // Shuncha ketma-ket heartbeat xatosidan keyin (hub uzoq o'chgan yoki TLS noto'g'ri sozlangan) tez qayta urinish `BackoffMin`-`BackoffMax`
-    // ga o'tadi: minglab kompyuter hubni sekundiga minglab handshake bilan urmasin. Birinchi muvaffaqiyatda tez tartibga qaytadi.
+    // Shuncha ketma-ket TLS xatosidan keyin (sertifikat/CA noto'g'ri sozlangan: hub qaytsa ham o'tmaydi) tez qayta urinish `BackoffMin`-`BackoffMax`
+    // ga o'tadi: minglab kompyuter hubni sekundiga minglab handshake bilan urmasin. Hub o'chiq (tarmoq xatosi) bo'lsa tez backoff saqlanadi:
+    // qaytganda holat 2 s ichida moslashishi kerak (D05). Birinchi muvaffaqiyatda tez tartibga qaytadi.
     public int HeartbeatFastRetries { get; init; } = 3;
     public TimeSpan BackoffMin { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan BackoffMax { get; init; } = TimeSpan.FromSeconds(30);
@@ -62,13 +63,17 @@ public sealed record AgentDeps(
     public SpoolUploader? RecordingUpload { get; init; }
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
     public Func<long>? HubTime { get; init; }
+    // Tarmoq hodisalari; berilmasa faqat backoff.
+    public INetworkSignal? Network { get; init; }
 }
 
 // Qurilma sikllari (Companion `agent.ts`): heartbeat (hub holatining yagona egasi), buyruq long-poll, capability yangilash
 // va overlay ijarasi. Yozuv, miniatura, namoyish va siyosat sikllari keyingi vazifalarda qo'shiladi.
 public sealed class Agent
 {
-    private static readonly TimeSpan PollGate = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan SignOrderGap = TimeSpan.FromMilliseconds(50);
+    // `_resume` uyg'otadi; bu faqat zaxira (signal yo'qolsa ham sikl 1 s ichida shartni qayta tekshiradi).
+    private static readonly TimeSpan GateFallback = TimeSpan.FromSeconds(1);
 
     private readonly AgentDeps deps;
     private readonly AgentOptions _opts;
@@ -88,6 +93,14 @@ public sealed class Agent
     // Ekran yozuvi (Companion `agent.ts`): ruxsat tugashidan oldin to'xtatish taymeri va uzilishlar hisobi (poll/capability xatosi).
     private CancellationTokenSource? _recordingTimer;
     private int _disconnects;
+    // Qayta ulanish (D05). `_heartbeats`: muvaffaqiyatli heartbeatlar soni (poll yiqilgach undan keyingisini kutadi). `_epoch`: tarmoq
+    // hodisalari soni. `_resume`: heartbeat o'tdi (poll/capability uyg'onadi). `_kick`: heartbeat'ni kutmasdan uyg'otadi (tarmoq, poll yiqildi).
+    // `_netAbort`: offline'da osilib qolgan so'rovlarni uzadi.
+    private long _heartbeats;
+    private long _epoch;
+    private readonly Signal _resume = new();
+    private readonly Signal _kick = new();
+    private CancellationTokenSource _netAbort = new();
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
     public Agent(AgentDeps deps, AgentOptions? options = null)
@@ -111,6 +124,7 @@ public sealed class Agent
     {
         if (_stop != null) return;
         var stop = _stop = new CancellationTokenSource();
+        if (deps.Network != null) deps.Network.Changed += OnNetworkChanged;
         deps.Overlay.Restore();
         deps.RecordingUpload?.Start();
         Emit(s => s);
@@ -122,6 +136,7 @@ public sealed class Agent
     {
         var stop = _stop;
         if (stop == null) return;
+        if (deps.Network != null) deps.Network.Changed -= OnNetworkChanged;
         await stop.CancelAsync();
         await Task.WhenAll(_loops);
         // Sikllar tugadi: endi hech narsa oqimni qayta ishga tushirmaydi.
@@ -136,6 +151,21 @@ public sealed class Agent
         _loops = [];
         _stop = null;
         stop.Dispose();
+    }
+
+    // Poll yiqilganda heartbeat `[0, 2 * HeartbeatBackoffMax)` (3 s) ichida tasodifiy vaqtdan keyin tekshiriladi: hub o'lgan zahoti hamma agentning
+    // poll'i bir vaqtda uziladi. 300 agent uchun 100 ms oraliqqa tushadigan urinish 2000 ta urug'ning hammasida <= 10% (eng ko'pi 29/300);
+    // [0, 1,5 s) da urug'larning 62% i 10% dan oshardi, backoff'ning birinchi [0, 250 ms) tanlovi esa ~40%. Hub qaytgach holat moslashishi
+    // bundan kechikmaydi: heartbeat o'z backoff'i (<= 1,5 s) bilan allaqachon uriniyotgan bo'ladi.
+    internal static TimeSpan KickDelay(AgentOptions o) => TimeSpan.FromTicks((long)(o.Rng.NextDouble() * 2 * o.HeartbeatBackoffMax.Ticks));
+
+    // Kabel qaytdi yoki manzil o'zgardi: kutayotgan sikllar uyg'onadi, backoff qaytadan boshlanadi. Offline paytida osilib qolgan so'rov
+    // (javob hech qachon kelmaydi) timeout'ni kutmay uziladi; online paytda ishlayotgan so'rovga tegilmaydi.
+    private void OnNetworkChanged()
+    {
+        Interlocked.Increment(ref _epoch);
+        if (HubState != HubState.Online) Interlocked.Exchange(ref _netAbort, new CancellationTokenSource()).Cancel();
+        _kick.Set();
     }
 
     // Xizmat: o'quvchi oynasi uzoq vaqt ulanmagan (true) yoki qayta ulandi (false).
@@ -164,25 +194,24 @@ public sealed class Agent
 
     private async Task HeartbeatLoopAsync(CancellationToken ct)
     {
-        var fast = new Backoff(_opts.HeartbeatBackoffMin, _opts.HeartbeatBackoffMax, _opts.Rng);
-        var slow = new Backoff(_opts.BackoffMin, _opts.BackoffMax, _opts.Rng);
+        var retry = new HeartbeatRetry(_opts);
         var unauthorized = 0;
-        var failures = 0;
         while (!ct.IsCancellationRequested)
         {
+            var epoch = Volatile.Read(ref _epoch);
+            TimeSpan delay;
             try
             {
                 // Poll/capability xatosi heartbeat javobi kutilayotganda bo'lsa, eskirgan ruxsat yozuvni qayta boshlamasin.
                 var requested = Stopwatch.GetTimestamp();
                 var disconnects = Volatile.Read(ref _disconnects);
                 var path = deps.Recorder != null ? "/api/v1/device/heartbeat?recording=visible-lesson" : "/api/v1/device/heartbeat";
+                using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, Volatile.Read(ref _netAbort).Token);
                 var hb = await deps.Hub.SendJsonAsync(HttpMethod.Post, path, new JsonObject(),
-                    DeviceJson.Default.HeartbeatResponse, HubCall.Default, ct)
+                    DeviceJson.Default.HeartbeatResponse, HubCall.Default, call.Token)
                     ?? throw new HubException(HubErrorKind.Http, 200, "invalid_response", null, "hub answered with an empty body");
                 unauthorized = 0;
-                failures = 0;
-                fast.Reset();
-                slow.Reset();
+                retry.Reset();
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
                 if (ct.IsCancellationRequested) return;
@@ -203,7 +232,10 @@ public sealed class Agent
                         Thumbnails = SyncThumbnails(),
                     };
                 });
-                await Sleep(_opts.Heartbeat, ct);
+                // Holat Online bo'lgach (poll shuni kutadi) hisoblagich oshadi va kutayotganlar uyg'onadi.
+                Interlocked.Increment(ref _heartbeats);
+                _resume.Set();
+                delay = _opts.Heartbeat;
             }
             catch (Exception e)
             {
@@ -211,8 +243,24 @@ public sealed class Agent
                 await StopRecordingAsync();
                 var hub = Classify(e, ref unauthorized);
                 Emit(s => s with { Hub = hub });
-                failures++;
-                await Sleep(hub == HubState.Rejected ? _opts.RejectedProbe : failures > _opts.HeartbeatFastRetries ? slow.Next() : fast.Next(), ct);
+                delay = retry.Next(hub);
+            }
+            // Tarmoq hodisasi (so'rov paytida kelgan bo'lsa ham) backoff'ni qaytadan boshlaydi: birinchi urinish [0, 250 ms). Uxlayotgan heartbeat'ni
+            // tarmoq hodisasi va yiqilgan poll ham uyg'otadi; poll yiqilishida urinish `KickDelay` bo'ylab yoyiladi.
+            if (Volatile.Read(ref _epoch) != epoch)
+            {
+                retry.Reset();
+                await Sleep(retry.Next(HubState.Offline), ct);
+            }
+            else if (await SleepOrWake(delay, _kick, ct))
+            {
+                if (Volatile.Read(ref _epoch) != epoch)
+                {
+                    retry.Reset();
+                    delay = retry.Next(HubState.Offline);
+                }
+                else delay = KickDelay(_opts);
+                await Sleep(delay, ct);
             }
         }
     }
@@ -232,25 +280,25 @@ public sealed class Agent
         return HubState.Offline;
     }
 
-    // Buyruqlar faqat heartbeat muvaffaqiyatli bo'lgandan keyin olinadi (qayta ulanishda eskirgan lock ko'rinmasin):
-    // rad etilgan, TLS xatosi bor yoki offline qurilma poll qilmaydi, heartbeat tiklangach davom etadi.
+    // Buyruqlar faqat heartbeat muvaffaqiyatli bo'lgandan keyin olinadi (qayta ulanishda eskirgan lock ko'rinmasin): rad etilgan, TLS xatosi bor yoki
+    // offline qurilma poll qilmaydi. Poll yiqilsa undan keyingi poll YANGI muvaffaqiyatli heartbeat'dan keyin bo'ladi (heartbeat, kvitansiya, poll
+    // tartibi): heartbeat yiqilgan pollni ko'rib darhol tekshiriladi.
     private async Task PollLoopAsync(CancellationToken ct)
     {
         var backoff = new Backoff(_opts.BackoffMin, _opts.BackoffMax, _opts.Rng);
         var source = deps.Source ?? new LongPollSource(deps.Hub, _opts.PollWaitSeconds);
         var quick = TimeSpan.FromMilliseconds(_opts.PollWaitSeconds * 250.0);
+        var after = 0L;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                while (HubState != HubState.Online)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    await Sleep(PollGate, ct);
-                }
+                await WaitHeartbeatAsync(after, ct);
                 await deps.Commands.FlushReceiptsAsync(ct);
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                var batch = await source.NextAsync(ct);
+                IReadOnlyList<JsonElement> batch;
+                using (var call = CancellationTokenSource.CreateLinkedTokenSource(ct, Volatile.Read(ref _netAbort).Token))
+                    batch = await source.NextAsync(call.Token);
                 // Hub `wait` ga rioya qilsa bo'sh javob uzoq kechikadi; darhol qaytgan bo'sh javob (wait e'tiborsiz) ham ish emas.
                 var progress = batch.Count > 0 || System.Diagnostics.Stopwatch.GetElapsedTime(started) >= quick;
                 if (batch.Count > 0)
@@ -267,8 +315,30 @@ public sealed class Agent
                 if (ct.IsCancellationRequested) return;
                 Interlocked.Increment(ref _disconnects);
                 await StopRecordingAsync();
+                after = Volatile.Read(ref _heartbeats);
+                _kick.Set();
                 await Sleep(backoff.Next(), ct);
             }
+        }
+    }
+
+    // `after` dan keyin kamida bitta heartbeat muvaffaqiyatli o'tguncha va holat Online bo'lguncha kutadi. Kutgan bo'lsa, heartbeat tufayli ochilgan
+    // miniatura WS handshake'i (imzosi poll'dan oldin olingan) hubga poll'dan oldin yetib borishi uchun qisqa kutiladi: hub `ts` o'sishini talab qiladi,
+    // aks holda handshake 401 oladi va backoff bilan qayta uriniladi.
+    private async Task WaitHeartbeatAsync(long after, CancellationToken ct)
+    {
+        var waited = false;
+        for (;;)
+        {
+            ct.ThrowIfCancellationRequested();
+            var resumed = _resume.Task;
+            if (HubState == HubState.Online && Volatile.Read(ref _heartbeats) > after)
+            {
+                if (waited) await Sleep(SignOrderGap, ct);
+                return;
+            }
+            waited = true;
+            await SleepOrWake(GateFallback, resumed, ct);
         }
     }
 
@@ -306,7 +376,10 @@ public sealed class Agent
                 if (ct.IsCancellationRequested) return;
                 Interlocked.Increment(ref _disconnects);
                 await StopRecordingAsync();
+                var after = Volatile.Read(ref _heartbeats);
                 await Sleep(TimeSpan.FromTicks(Math.Min(backoff.Next().Ticks, _opts.CapabilityCheck.Ticks)), ct);
+                // Hub o'chiq bo'lsa capability ham heartbeat tiklanguncha urinmaydi.
+                await WaitHeartbeatAsync(after, ct);
             }
         }
     }
@@ -477,5 +550,48 @@ public sealed class Agent
     {
         try { await Task.Delay(delay, ct); }
         catch (OperationCanceledException) { }
+    }
+
+    // true: `wake` muddatdan oldin ishga tushdi (bekor qilinmagan).
+    private static async Task<bool> SleepOrWake(TimeSpan delay, Task wake, CancellationToken ct)
+    {
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var sleep = Task.Delay(delay, timer.Token);
+        var first = await Task.WhenAny(sleep, wake);
+        await timer.CancelAsync();
+        return first == wake && !ct.IsCancellationRequested;
+    }
+
+    private static Task<bool> SleepOrWake(TimeSpan delay, Signal signal, CancellationToken ct) => SleepOrWake(delay, signal.Task, ct);
+
+    // Bir martalik uyg'otuvchi: `Set` shu paytgacha olingan `Task` ni tugatadi va yangisini beradi.
+    private sealed class Signal
+    {
+        private TaskCompletionSource _current = New();
+        public Task Task => Volatile.Read(ref _current).Task;
+        public void Set() => Interlocked.Exchange(ref _current, New()).TrySetResult();
+        private static TaskCompletionSource New() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+}
+
+// Heartbeat xatosidan keyingi kutish. Hub o'chiq (tarmoq xatosi) bo'lsa har doim tez backoff (250 ms - 1,5 s): qaytganda holat 2 s ichida
+// moslashadi. Faqat ketma-ket TLS xatosi (CA/sertifikat noto'g'ri, hub qaytsa ham o'tmaydi) `HeartbeatFastRetries` dan keyin sekin backoff'ga o'tadi.
+internal sealed class HeartbeatRetry(AgentOptions o)
+{
+    private readonly Backoff _fast = new(o.HeartbeatBackoffMin, o.HeartbeatBackoffMax, o.Rng);
+    private readonly Backoff _slow = new(o.BackoffMin, o.BackoffMax, o.Rng);
+    private int _tls;
+
+    public void Reset()
+    {
+        _fast.Reset();
+        _slow.Reset();
+        _tls = 0;
+    }
+
+    public TimeSpan Next(HubState state)
+    {
+        _tls = state == HubState.TlsError ? _tls + 1 : 0;
+        return state == HubState.Rejected ? o.RejectedProbe : _tls > o.HeartbeatFastRetries ? _slow.Next() : _fast.Next();
     }
 }

@@ -134,6 +134,9 @@ internal sealed class TestHub : IAsyncDisposable
     public Uri Origin { get; }
     // Birinchi shuncha ulanish handshake'dan oldin uziladi (hub qayta ishga tushayotgandek).
     public int DropFirst { get; set; }
+    // true: hub yopiq (ulanish qabul qilinadi-yu, handshake'dan oldin uziladi). Reconnect sinovlari uzilish va tiklanishni taqlid qiladi.
+    private volatile bool _down;
+    public bool Down { get => _down; set => _down = value; }
     // Qabul qilingan TCP ulanishlar soni (TLS rad etilgan urinishlar ham).
     public int Accepted => Volatile.Read(ref _accepted);
     public System.Collections.Concurrent.ConcurrentQueue<TestRequest> Seen { get; } = new();
@@ -164,7 +167,7 @@ internal sealed class TestHub : IAsyncDisposable
     private async Task ServeAsync(TcpClient tcp)
     {
         using var _ = tcp;
-        if (Interlocked.Increment(ref _accepted) <= DropFirst) return;
+        if (Interlocked.Increment(ref _accepted) <= DropFirst || _down) return;
         try
         {
             await using var tls = new SslStream(tcp.GetStream());

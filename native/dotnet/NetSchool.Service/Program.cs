@@ -146,10 +146,11 @@ internal static class StudentHost
     // Holat fayllari (`outcomes.json`, `overlay.json`) xizmatning himoyalangan katalogida.
     // `report`: agent ishga tushmasa, sababi UI holat oynasi uchun (yo'q: ro'yxatdan o'tmagan, ishonchsiz/buzilgan: buzilgan).
     // Agent to'xtagach hub ham, miniatura oqimi ham yopiladi.
-    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails) : IDisposable
+    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails, SystemNetworkSignal network) : IDisposable
     {
         public void Dispose()
         {
+            network.Dispose();
             thumbnails.Dispose();
             hub.Dispose();
         }
@@ -201,7 +202,9 @@ internal static class StudentHost
         pipe.RecordingLog = message => log.LogWarning("{Message}", message);
         var recorder = new Recorder(new UiRecordingSink(pipe), clock);
         var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails));
+        // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
+        var network = new SystemNetworkSignal();
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Network = network, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails, network));
     }
 }
 

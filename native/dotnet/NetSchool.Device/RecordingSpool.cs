@@ -15,6 +15,8 @@ public interface ISpoolStore
     // Hub qabul qilgan bo'lakni kompyuterdagi 7 kunlik arxivga ko'chiradi (egasi qarori, 2026-12-20).
     void Archive(string key);
     long TotalBytes();
+    // false: spool vaqtincha ajratilgan (ishonchsiz zanjir); `List()` bo'sh qaytadi, lekin bo'laklar yo'qolgani yo'q.
+    bool Attached => true;
 }
 
 // Xizmatning yozuv spool'i (SYSTEM egaligidagi papka, ACL `RecordingDirs` da). Baytlar faqat shu fayllarda: DB, outbox, audit, log

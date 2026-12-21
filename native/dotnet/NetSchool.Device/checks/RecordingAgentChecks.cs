@@ -181,9 +181,15 @@ internal static class RecordingAgentChecks
         }
     }
 
+    // Poll yiqilishi 150 ms dan keyin keladi: poll yiqilgach keyingi poll yangi heartbeat'dan keyin bo'lgani uchun, yiqilish heartbeat so'rovi
+    // (300 ms) ichiga tushishi uchun shuncha kutiladi.
     private sealed class BrokenSource : ICommandSource
     {
-        public Task<IReadOnlyList<System.Text.Json.JsonElement>> NextAsync(CancellationToken ct) => throw new IOException("poll");
+        public async Task<IReadOnlyList<System.Text.Json.JsonElement>> NextAsync(CancellationToken ct)
+        {
+            await Task.Delay(150, ct);
+            throw new IOException("poll");
+        }
     }
 
     // capability `classroom.recording` va holat satri (uploader holati bilan).

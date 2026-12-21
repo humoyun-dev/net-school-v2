@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,8 +27,11 @@ export function makeHostKey(): HostKey {
 export async function writeProfile(
   hub: { origin: string; ca: string },
   device: { id: string; siteId: string; key: HostKey },
+  // Berilmasa vaqtinchalik katalog; `--agents` uchun `<root>/<i>`.
+  into?: string,
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'ns-device-profile-'));
+  const dir = into ?? (await mkdtemp(join(tmpdir(), 'ns-device-profile-')));
+  await mkdir(dir, { recursive: true });
   const config = {
     hubOrigin: hub.origin,
     deviceId: device.id,

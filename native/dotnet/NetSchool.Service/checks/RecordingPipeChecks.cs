@@ -49,7 +49,9 @@ internal static class RecordingPipeChecks
         var t0 = Now;
         await Segment(client, ask.Gen, t0, 1_000, Mp4);
         await Wait(() => spool.List().Count == 1, "spool ulangan: bo'lak qabul qilindi");
+        Check.True(holder.Attached, "spool ulangan: Attached");
         attachment.Trust(false);
+        Check.True(!holder.Attached && holder.List().Count == 0, "spool ajratilgan: Attached false, ro'yxat bo'sh (yuklovchi buni bo'laklar yo'qoldi deb o'ylamasligi kerak)");
         await Segment(client, ask.Gen, t0 + 1_000, 1_000, Mp4);
         Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, ask.Gen, "ishlab turgan sessiya paytida spool ajratildi: UI ga stop boradi");
         await Wait(() => failures.SequenceEqual(["spool_unavailable"]), "Recorder'ga spool_unavailable xabari yetdi (degraded)");
