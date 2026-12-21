@@ -43,13 +43,16 @@ func writeCA(t *testing.T, cert *x509.Certificate) string {
 	return file
 }
 
+// testIdle tana tanaffusining sinov chegarasi (ishlab chiqarishda BodyIdleTimeout).
+const testIdle = 400 * time.Millisecond
+
 func serve(t *testing.T, upstream, caFile string) *httptest.Server {
 	t.Helper()
 	target, err := url.Parse(upstream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := New(target, caFile)
+	proxy, err := newProxy(target, caFile, testIdle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +125,8 @@ func TestLongResponsesOutliveServerTimeouts(t *testing.T) {
 		time.Sleep(700 * time.Millisecond)
 		w.Write([]byte("kech"))
 	}))
-	slow := io.MultiReader(strings.NewReader("a"), delayed{700 * time.Millisecond}, strings.NewReader("b"))
+	// Tana tanaffuslari idle chegarasidan (400 ms) qisqa, javob esa 700 ms kutiladi.
+	slow := io.MultiReader(strings.NewReader("a"), delayed{200 * time.Millisecond}, strings.NewReader("b"), delayed{200 * time.Millisecond}, strings.NewReader("c"))
 	res, err := front.Client().Post(front.URL+"/api/v1/events", "application/octet-stream", slow)
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +134,71 @@ func TestLongResponsesOutliveServerTimeouts(t *testing.T) {
 	defer res.Body.Close()
 	if body, _ := io.ReadAll(res.Body); string(body) != "kech" || res.StatusCode != 200 {
 		t.Fatalf("%d %q", res.StatusCode, body)
+	}
+}
+
+// Content-Length ma’lum tana tugagach ham javob idle chegarasidan uzoq kutilishi mumkin (long-poll).
+func TestKnownLengthBodyDoesNotLeaveDeadline(t *testing.T) {
+	front, _, _ := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		time.Sleep(3 * testIdle)
+		w.Write([]byte("kech"))
+	}))
+	res, err := front.Client().Post(front.URL+"/api/v1/events", "application/json", strings.NewReader(`{"a":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if body, _ := io.ReadAll(res.Body); string(body) != "kech" || res.StatusCode != 200 {
+		t.Fatalf("%d %q", res.StatusCode, body)
+	}
+}
+
+func TestStalledBodyIsCutButSteadyStreamPasses(t *testing.T) {
+	var received int
+	front, _, _ := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		received = len(b)
+		w.WriteHeader(204)
+	}))
+	post := func(feed func(*io.PipeWriter)) (*http.Response, error) {
+		pr, pw := io.Pipe()
+		go feed(pw)
+		return front.Client().Post(front.URL+"/api/v1/software/upload", "application/octet-stream", pr)
+	}
+
+	// Jami davomiylik 6 * 150 ms = 900 ms: server taymauti (300 ms) va idle (400 ms) dan uzun, lekin tanaffuslar qisqa.
+	res, err := post(func(pw *io.PipeWriter) {
+		for range 6 {
+			pw.Write([]byte("xx"))
+			time.Sleep(150 * time.Millisecond)
+		}
+		pw.Close()
+	})
+	if err != nil || res.StatusCode != 204 || received != 12 {
+		t.Fatalf("barqaror oqim o‘tishi kerak: %v %v %d", res, err, received)
+	}
+	res.Body.Close()
+
+	// Bitta bayt, so‘ng idle dan uzun jimlik: so‘rov 408 bilan uziladi.
+	began := time.Now()
+	res, err = post(func(pw *io.PipeWriter) {
+		pw.Write([]byte("x"))
+		time.Sleep(3 * testIdle)
+		pw.CloseWithError(io.ErrClosedPipe)
+	})
+	if err == nil {
+		defer res.Body.Close()
+		var env struct {
+			Error struct{ Code, Message string }
+		}
+		json.NewDecoder(res.Body).Decode(&env)
+		if res.StatusCode != 408 || env.Error.Code != "validation_failed" {
+			t.Fatalf("to‘xtagan tana 408 olishi kerak: %d %+v", res.StatusCode, env)
+		}
+	}
+	if time.Since(began) > 2*testIdle+300*time.Millisecond {
+		t.Fatalf("uzish idle chegarasida bo‘lishi kerak, %v o‘tdi", time.Since(began))
 	}
 }
 
@@ -180,7 +249,9 @@ func TestUntrustedUpstreamCertificateIsRefused(t *testing.T) {
 }
 
 func TestNewRejectsInsecureSetups(t *testing.T) {
-	good := writeCA(t, httptest.NewTLSServer(http.NotFoundHandler()).Certificate())
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	good := writeCA(t, srv.Certificate())
 	empty := filepath.Join(t.TempDir(), "empty.pem")
 	os.WriteFile(empty, []byte("not a cert"), 0o600)
 	https, _ := url.Parse("https://127.0.0.1:8446")
@@ -200,7 +271,7 @@ func TestNewRejectsInsecureSetups(t *testing.T) {
 
 func TestWebSocketUpgradeIsProxiedBothWays(t *testing.T) {
 	var origin, xff string
-	front, up, _ := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	front, _, _ := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin, xff = r.Header.Get("Origin"), r.Header.Get("X-Forwarded-For")
 		conn, err := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
 		if err != nil {
@@ -215,7 +286,6 @@ func TestWebSocketUpgradeIsProxiedBothWays(t *testing.T) {
 			conn.WriteMessage(kind, append([]byte("echo:"), msg...))
 		}
 	}))
-	_ = up
 	dialer := websocket.Dialer{TLSClientConfig: &tls.Config{RootCAs: rootsOf(front)}}
 	conn, res, err := dialer.Dial("wss"+strings.TrimPrefix(front.URL, "https")+"/api/v1/device/thumbnails", http.Header{"Origin": {"https://hub.example"}})
 	if err != nil {

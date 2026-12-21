@@ -2,22 +2,34 @@
 package nestproxy
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 )
 
+// BodyIdleTimeout uzatilayotgan so‘rov tanasida ketma-ket ikki o‘qish orasidagi eng uzun tanaffus. Node’ning standart
+// headersTimeout qiymati (60 s) yarmi: LAN’dagi haqiqiy yuklash bundan uzoq to‘xtamaydi, sekin tomchilatuvchi mijoz esa
+// NestJS requestTimeout’i (300 s) tugaguncha goroutine va ulanishni ushlab tura olmaydi.
+const BodyIdleTimeout = 30 * time.Second
+
 // New upstream manziliga uzatuvchi ishlovchi qaytaradi. Ulanish faqat caFile dagi CA bilan tekshiriladi,
 // server nomi upstream URL’idan olinadi. https bo‘lmagan manzil yoki CA’siz sozlama rad etiladi.
 func New(upstream *url.URL, caFile string) (http.Handler, error) {
+	return newProxy(upstream, caFile, BodyIdleTimeout)
+}
+
+func newProxy(upstream *url.URL, caFile string, idle time.Duration) (http.Handler, error) {
 	if upstream == nil || upstream.Scheme != "https" || upstream.Hostname() == "" {
 		return nil, errors.New("HUB_NEST_UPSTREAM https manzili bo‘lishi kerak")
 	}
@@ -48,18 +60,67 @@ func New(upstream *url.URL, caFile string) (http.Handler, error) {
 		Transport:     transport,
 		FlushInterval: -1, // long-poll va oqimlar kechikmasin
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("nestproxy: %s %s: %v", r.Method, r.URL.Path, err)
+			// Server o‘qish muddati tugasa so‘rov konteksti bekor bo‘ladi, shuning uchun sabab idleBody’da yoziladi.
+			stalled := false
+			if b, ok := r.Context().Value(idleKey{}).(*idleBody); ok {
+				stalled = b.stalled.Load()
+			}
+			if stalled || !errors.Is(err, context.Canceled) {
+				log.Printf("nestproxy: %s %s: %v", r.Method, r.URL.Path, err)
+			}
 			w.Header().Set(httpx.CorrelationHeader, r.Header.Get(httpx.CorrelationHeader))
+			if stalled {
+				httpx.FailStatus(w, r, http.StatusRequestTimeout, "validation_failed", "Request body timed out", "")
+				return
+			}
 			httpx.Fail(w, r, "upstream_unavailable", "", "")
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Hub serverining 10 s o‘qish/yozish taymautlari yuklash, long-poll va oqimlarni kesmasin.
+		// Javob tomonini upstream cheklaydi; tana tomonini idleBody (har o‘qishdan keyin yangilanadigan muddat).
 		rc := http.NewResponseController(w)
-		rc.SetReadDeadline(time.Time{})
-		rc.SetWriteDeadline(time.Time{})
+		setDeadline(rc.SetReadDeadline(time.Time{}))
+		setDeadline(rc.SetWriteDeadline(time.Time{}))
+		if r.Body != nil && r.Body != http.NoBody {
+			body := &idleBody{ReadCloser: r.Body, rc: rc, idle: idle}
+			r.Body = body
+			r = r.WithContext(context.WithValue(r.Context(), idleKey{}, body))
+		}
 		// ID bir marta chiqariladi: Nest’ga, 503 konvertiga va javob sarlavhasiga bir xil boradi.
 		r.Header.Set(httpx.CorrelationHeader, httpx.CorrelationID(r.Header))
 		proxy.ServeHTTP(w, r)
 	}), nil
+}
+
+// setDeadline muddat o‘rnatish xatosini yozadi; qo‘llab-quvvatlanmaslik (sinov yozuvchisi) xato emas.
+func setDeadline(err error) {
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		log.Printf("nestproxy: muddat o‘rnatilmadi: %v", err)
+	}
+}
+
+// idleBody har o‘qishdan oldin o‘qish muddatini idle ga suradi: to‘xtab qolgan tana timeout bilan uziladi, ammo
+// uzoq davom etadigan, lekin to‘xtamaydigan yuklash o‘tadi. Tana tugagach muddat olib tashlanadi, aks holda u fon
+// o‘qishini (mijoz uzilganini bilish) buzib, long-poll’ni kesardi.
+type idleBody struct {
+	io.ReadCloser
+	rc   *http.ResponseController
+	idle time.Duration
+	// stalled idle muddati tugaganini bildiradi: ErrorHandler 408 qaytaradi (503 emas).
+	stalled atomic.Bool
+}
+
+type idleKey struct{}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	setDeadline(b.rc.SetReadDeadline(time.Now().Add(b.idle)))
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		b.stalled.Store(true)
+	}
+	if err != nil {
+		setDeadline(b.rc.SetReadDeadline(time.Time{}))
+	}
+	return n, err
 }
