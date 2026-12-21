@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # E01: jonli `netschool` loyihasiga tegmaydigan Compose. Ishlatilishi: nsmig-compose.sh <nsmig-nom> <compose argumentlari...>
-# infra/compose lab nusxasiga (secrets/ va .env siz) ko'chiriladi, CA va sirlar shu nusxada yaratiladi (~/.netschool ga tegilmaydi).
+# infra/compose lab nusxasiga (secrets/ va .env siz) har safar yangilanadi, CA va sirlar shu nusxada bir marta yaratiladi (~/.netschool/hub-ca.key ga tegilmaydi).
 # NSMIG_DRY_RUN=1: faqat muhit va argv chiqariladi, hech narsa yaratilmaydi.
 set -euo pipefail
 project=${1:-}
@@ -27,12 +27,11 @@ if [ "${NSMIG_DRY_RUN:-}" = 1 ]; then
   printf '%s\n' "${argv[*]}"
   exit 0
 fi
-if [ ! -e "$dir/compose.yaml" ]; then
-  mkdir -p "$dir"
-  # init.sh yangi nusxada bir marta: sirlar va lab CA shu katalogda.
-  tar -C "$repo/infra/compose" --exclude=./secrets --exclude=./.env --exclude=./test -cf - . | tar -C "$dir" -xf -
-  (cd "$dir" && NETSCHOOL_CA_DIR="$dir/ca" ./init.sh localhost)
-fi
+mkdir -p "$dir"
+# Har ishga tushirishda repo'dagi compose fayllari nusxaga yangilanadi (sirlar, .env va CA tegilmaydi).
+tar -C "$repo/infra/compose" --exclude=./secrets --exclude=./.env --exclude=./test -cf - . | tar -C "$dir" -xf -
+# init.sh bir marta: sirlar va lab CA shu katalogda.
+[ -e "$dir/.env" ] || (cd "$dir" && NETSCHOOL_CA_DIR="$dir/ca" ./init.sh localhost)
 cp "$repo/scripts/migration/compose.nsmig.yaml" "$dir/compose.nsmig.yaml"
 export "${env_lines[@]}"
 # .env dagi COMPOSE_FILE o'rniga aniq -f lar beriladi.

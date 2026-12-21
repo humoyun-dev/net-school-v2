@@ -127,5 +127,49 @@ class CheckTest(unittest.TestCase):
         self.assertIn("faqat P2 uchun", err)
 
 
+class ClosedEvidenceTest(unittest.TestCase):
+    """`yopiq (dalil)` faqat windows-pc dalili bilan; apply S1 va egasi qarorlarini ezmaydi."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        (self.root / "docs/poc/results").mkdir(parents=True)
+
+    def evidence(self, name, environment="windows-pc", status="passed", step="E01.02"):
+        doc = {"environment": environment, "steps": [{"id": step, "status": status}]}
+        (self.root / "docs/poc/results" / name).write_text(json.dumps(doc))
+
+    def problems(self, text, band="02"):
+        with unittest.mock.patch.object(e01_audit, "ROOT", self.root):
+            return e01_audit.closed_problems(band, text)
+
+    def test_closed_needs_a_cited_passing_windows_pc_step(self):
+        self.assertTrue(self.problems("Yopiq"))
+        self.assertTrue(self.problems("results/x.json#E01.02"), "fayl yo'q")
+        self.evidence("x.json", environment="lab")
+        self.assertTrue(self.problems("results/x.json#E01.02"))
+        self.evidence("y.json", status="partial")
+        self.assertTrue(self.problems("results/y.json#E01.02"))
+        self.evidence("z.json")
+        self.assertEqual(self.problems("results/z.json#E01.02"), [])
+        self.assertTrue(self.problems("results/z.json#E01.02", band="04"), "boshqa band qadami")
+
+    def test_apply_keeps_closed_and_restricted_rows(self):
+        text = e01_audit.AUDIT.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for number, status in (("02", "yopiq (dalil)"), ("03", "cheklangan (qaror)")):
+            i = next(n for n, l in enumerate(lines) if l.startswith(f"| {number} |"))
+            lines[i] = lines[i].rsplit("|", 2)[0] + f"| {status} |"
+        with tempfile.TemporaryDirectory() as scratch:
+            doc = Path(scratch) / "audit.md"
+            doc.write_text("\n".join(lines), encoding="utf-8")
+            rows = e01_audit.classify(MAPPING, vitest(), ROOT)
+            with unittest.mock.patch.object(e01_audit, "AUDIT", doc):
+                e01_audit.apply_doc(MAPPING, rows, "note")
+            kept = {l.split("|")[1].strip(): l.rsplit("|", 2)[1].strip() for l in doc.read_text().splitlines() if l.startswith("| 0")}
+        self.assertEqual((kept["02"], kept["03"], kept["01"]), ("yopiq (dalil)", "cheklangan (qaror)", "ochiq"))
+
+
 if __name__ == "__main__":
     unittest.main()

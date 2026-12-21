@@ -78,7 +78,9 @@ def classify(mapping, vitest, repo):
         if state == "lab (dalil)":
             reason = "lokal holatlar o'tdi"
         elif declared:
-            reason = f"{declared - ok} / {declared} holat o'tmadi" + (f"; {band['needs']}" if band["needs"] else "")
+            unwritten = sum(t in set(mapping.get("unwritten", [])) for t in band["cases"])
+            reason = (f"{declared - ok} / {declared} holat o'tmadi" + (f", shundan {unwritten} tasining ssenariysi hali yozilmagan (probe)" if unwritten else "")
+                      + (f"; {band['needs']}" if band["needs"] else ""))
         else:
             reason = band["needs"] or "E01 lokal holati yo'q"
         rows.append({"band": band["band"], "priority": band["priority"], "status": state, "expected": declared,
@@ -92,7 +94,14 @@ def cell(band, row):
     parts = []
     if row["status"] == "lab (dalil)":
         where = "e01-device.e2e.ts" if band["band"] == "18" else "scripts/migration/e01-band12.sh" if band["band"] == "12" else "e01-audit.e2e.ts"
-        parts.append(f"Lab (Mac): `{where}` holatlari o'tdi, Go hub binari bilan. Bu mashq, fizik dalil emas")
+        extra = ""
+        if band["band"] == "18":
+            host = os.environ.get("MIGRATION_DEVICE_HOST")
+            extra = (f", .NET DeviceHost sha256 `{sha256(host)[:16]}`, manba commiti noma'lum" if host and Path(host).is_file()
+                     else ", .NET DeviceHost binari berilmagan")
+        if band["band"] == "12":
+            extra = ". Uzilgan nusxa qismi faqat `scripts/auto-update/test/cycle.test.ts` bilan yopilgan"
+        parts.append(f"Lab (Mac): `{where}` holatlari o'tdi, Go hub binari bilan{extra}. Bu mashq, fizik dalil emas")
     else:
         parts.append(f"Ochiq: {row['reason']}")
     parts.append(f"Yopuvchi: {band['closer']}" + (f" (bu daraxtda yo'q: {', '.join(f'`{f}`' for f in row['closerMissing'])})" if row["closerMissing"] else ""))
@@ -170,12 +179,15 @@ def apply_doc(mapping, rows, vitest_note):
         cols = split_row(body)
         band = next(b for b in mapping["bands"] if b["band"] == cols[0])
         row = next(r for r in rows if r["band"] == cols[0])
+        if cols[7:] and cols[7] in ("yopiq (dalil)", "cheklangan (qaror)"):
+            out.append("| " + " | ".join(cols) + " |")  # S1 yoki egasi qarori: yig'uvchi ustidan yozmaydi
+            continue
         evidence_cell, status = cell(band, row)
         out.append("| " + " | ".join([*cols[:6], evidence_cell, status]) + " |")
     note = [RUN_MARK, vitest_note]
     tail = [l for l in lines[end:] if not l.startswith(RUN_MARK) and not (l.startswith("Lab yurishi:") or l.startswith("Statuslar:"))]
     legend = ("Statuslar: `ochiq` | `lab (dalil)` | `yopiq (dalil)` | `cheklangan (qaror)`. `lab (dalil)` Mac mashqi, P1 faqat S1 da `yopiq` bo'ladi; "
-              "`cheklangan (qaror)` faqat P2 uchun, tasdiqlangan egasi qarori bilan. Holat `scripts/migration/e01_audit.py apply` bilan vitest natijasidan yoziladi, qo'lda tahrirlanmaydi.")
+              "`cheklangan (qaror)` faqat P2 uchun, tasdiqlangan egasi qarori bilan. `ochiq` va `lab (dalil)` `scripts/migration/e01_audit.py` bilan vitest natijasidan yoziladi. `yopiq (dalil)` (katakda `results/<fayl>.json#E01.NN`) va `cheklangan (qaror)` (katakda `qaror: docs/...md`) S1 dalili yoki qaror fayli bilan qo'lda kiritiladi, `check` ularni tekshiradi va yig'uvchi ularga tegmaydi.")
     while tail and not tail[0].strip():
         tail.pop(0)
     new = [*lines[:start], *out, "", legend, "", *note, "", *tail]
@@ -189,6 +201,25 @@ def titles_in_tests(files):
         if path.exists():
             found.update(TITLE.findall(path.read_text(encoding="utf-8")))
     return found
+
+
+def closed_problems(band, text):
+    """`yopiq (dalil)`: katak `results/<fayl>.json#E01.<band>` ni keltiradi, qadam `passed`, muhit `windows-pc`."""
+    ref = re.search(r"results/([\w./-]+\.json)#E01\.%s\b" % band, text)
+    if not ref:
+        return [f"`yopiq (dalil)` katagi `results/<fayl>.json#E01.{band}` dalilini keltirishi shart (faqat S1)"]
+    path = ROOT / "docs/poc/results" / ref.group(1)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        step = next(s for s in doc["steps"] if s["id"] == f"E01.{band}")
+    except (OSError, ValueError, StopIteration, KeyError):
+        return [f"dalil fayli {path.name} yo'q yoki `E01.{band}` qadami topilmadi"]
+    problems = []
+    if doc.get("environment") != "windows-pc":
+        problems.append(f"dalil muhiti `windows-pc` bo'lishi shart, {doc.get('environment')!r} topildi")
+    if step.get("status") != "passed":
+        problems.append(f"dalil qadami `passed` emas: {step.get('status')!r}")
+    return problems
 
 
 def check():
@@ -231,9 +262,13 @@ def check():
             if status == "lab (dalil)" and not (band["cases"] or band.get("scriptCase")):
                 problems.append(f"band {cols[0]}: lokal holatsiz `lab (dalil)`")
             if status == "yopiq (dalil)":
-                problems.append(f"band {cols[0]}: `yopiq (dalil)` faqat S1 dalili bilan (windows-pc bayonnomasi); bu yig'uvchi uni yozmaydi")
-            if status == "cheklangan (qaror)" and band["priority"] != "P2":
-                problems.append(f"band {cols[0]}: `cheklangan (qaror)` faqat P2 uchun")
+                problems.extend(f"band {cols[0]}: {p}" for p in closed_problems(cols[0], cols[6]))
+            if status == "cheklangan (qaror)":
+                if band["priority"] != "P2":
+                    problems.append(f"band {cols[0]}: `cheklangan (qaror)` faqat P2 uchun")
+                decision = re.search(r"qaror: (\S+\.md)", cols[6])
+                if not (decision and (ROOT / decision.group(1)).is_file()):
+                    problems.append(f"band {cols[0]}: `cheklangan (qaror)` mavjud qaror faylini keltirishi shart (`qaror: docs/...md`)")
     for problem in problems:
         print(f"e01_audit: {problem}", file=sys.stderr)
     print("e01_audit: mos" if not problems else f"e01_audit: {len(problems)} nomuvofiqlik")
@@ -247,7 +282,8 @@ def run_vitest(repo, out):
         raise ValueError(f"REPO={repo} da E01 test fayllari yo'q: {missing}; ularni shu daraxtga ko'chiring")
     cmd = ["pnpm", "exec", "vitest", "run", "--project", "migration", *files, "--reporter=json", f"--outputFile={out}"]
     # Yiqilgan holatlar kutiladi (ochiq bandlar): chiqish kodi emas, JSON hisobot muhim.
-    subprocess.run(cmd, cwd=repo, env=os.environ.copy(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # E01_PROBE=1: hali yozilmagan ssenariylar ham ro'yxatga kiradi va yiqiladi (ochiq bandlar).
+    subprocess.run(cmd, cwd=repo, env={**os.environ, "E01_PROBE": "1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not Path(out).exists():
         raise ValueError("vitest hisobot fayli yaratilmadi")
 
@@ -280,7 +316,7 @@ def main(argv=None):
     print_table(mapping, rows)
     if args.command == "apply" or getattr(args, "apply", False):
         hub = os.environ.get("MIGRATION_GO_HUB")
-        apply_doc(mapping, rows, f"Lab yurishi: repo `{git_head(repo)}`, Go hub binari sha256 `{sha256(hub)[:16]}`." if hub and Path(hub).is_file() else "Lab yurishi: Go hub binari berilmagan (MIGRATION_GO_HUB).")
+        apply_doc(mapping, rows, f"Lab yurishi: Go hub binari sha256 `{sha256(hub)[:16]}`; lab dalili `e01-audit-*.json` repodan tashqarida (`~/.netschool/migration-lab/evidence`)." if hub and Path(hub).is_file() else "Lab yurishi: Go hub binari berilmagan (MIGRATION_GO_HUB).")
     if not args.no_write:
         print(write_lab(rows, repo))
     return 0

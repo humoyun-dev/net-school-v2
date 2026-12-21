@@ -211,7 +211,7 @@
       "physical": "—",
       "p2": "tuzatish",
       "needs": "",
-      "rerun": ""
+      "rerun": "D shoxi (feat/dotnet-clients) DeviceHost binari bilan; lab binarining manba commiti noma'lum"
     },
     {
       "band": "19",
@@ -232,7 +232,7 @@
       "cases": [],
       "physical": "—",
       "p2": "cheklash: Unix PC yo'q",
-      "needs": "`packaging/linux/student` konteynerlari bilan uch xil natija mashqi bajarilmagan",
+      "needs": "Mavjud `unix_test.go` linux/arm64 konteynerda yurildi va o'tdi; E01 qo'shimchasi (`packaging/linux/student` konteynerlarida uch xil natija) bajarilmagan",
       "rerun": "B05 tekshiruvlari"
     },
     {
@@ -283,5 +283,15 @@
       "needs": "",
       "rerun": ""
     }
+  ],
+  "unwritten": [
+    "band 02 › the forced restart second stage of lesson A does not leave the queue after B starts",
+    "band 03 › 50 unanswered devices and 1 healthy one: the second building is served in the second turn",
+    "band 05 › two cuts and a lost reply leave one file and one audit row; a cancelled upload frees its place",
+    "band 06 › a cut after the headers is retried and the file is stored once",
+    "band 10 › the Go hub and PostgreSQL in nsmig-e01 accept only a healthy release and stay ready after the rollback (C17 image)",
+    "band 11 › the Go hub image carries org.opencontainers.image.revision (C17)",
+    "band 13 › a Windows x64 rollout leaves the active Linux and the paused macOS rollouts untouched",
+    "band 14 › the mixed OS/arch preview count equals the created targets"
   ]
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # E01 band 12 mashqi (lab): nsmig-e01 ichidagi PostgreSQL'dan 256 MiB dan katta haqiqiy pg_dump oqimi diskka yoziladi,
-# alohida bazaga tiklanadi, restore-check.sh 0 qaytaradi. Uzilgan oqim tugash belgisiz qoladi va yakuniy nom olmaydi.
+# alohida bazaga tiklanadi, restore-check.sh 0 qaytaradi. Uzilgan oqimning yakuniy nom olmasligi shu yerda emas, scripts/auto-update/test/cycle.test.ts da.
 # Natija lab dalili: ~/.netschool/migration-lab/evidence (repoda emas, `passed` bo'lmaydi).
 # Ishlatilishi: scripts/migration/e01-band12.sh   (docker kerak; jonli netschool loyihasiga tegmaydi)
 set -euo pipefail
@@ -46,18 +46,12 @@ env -i PATH="$PATH" HOME="$HOME" PGPASSWORD="$(cat "$secrets/postgres_superuser_
 # restore-check.sh o'zi maxfiy qiymat chiqarmaydi (faqat nomlar va sonlar): xato bo'lsa ko'rsatiladi.
 [ "$restore_exit" = 0 ] || cat "$work/restore-check.out" >&2
 
-# Uzilgan oqim: boshidan kesilgan nusxada tugash belgisi yo'q va yakuniy nom yaratilmaydi.
-cut="$work/interrupted.sql.part"
-compose exec -T postgres pg_dump -U postgres -d netschool 2>/dev/null | head -c 1048576 >"$cut" || true
-if tail -c 4096 "$cut" | grep -qFe "$marker"; then interrupted_final=1; else interrupted_final=0; fi
-[ ! -e "$work/interrupted.sql" ] || interrupted_final=1
-
 script_sha=$(shasum -a 256 "$here/e01-band12.sh" | cut -d' ' -f1)
-failures=$((restore_exit != 0 || interrupted_final != 0))
-python3 - "$repo" "$size" "$source_rows" "$restore_exit" "$interrupted_final" "$script_sha" "$failures" <<'PY'
+failures=$((restore_exit != 0))
+python3 - "$repo" "$size" "$source_rows" "$restore_exit" "$script_sha" "$failures" <<'PY'
 import subprocess, sys, time
 sys.dont_write_bytecode = True
-repo, size, rows, restore_exit, interrupted, script_sha, failures = sys.argv[1:]
+repo, size, rows, restore_exit, script_sha, failures = sys.argv[1:]
 sys.path.insert(0, f"{repo}/scripts/migration")
 import evidence
 head = subprocess.run(["git", "-C", repo, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -69,8 +63,8 @@ path = evidence.write(
     protocol="results/e01-band12-lab-manual.md",
     steps=[{"id": "E01.12", "stat": "count", "unit": "ta", "value": int(failures), "limit": 0,
             "details": {"dumpBytes": int(size), "rows:sum": rows, "restoreCheckExit": int(restore_exit),
-                        "interruptedGotFinalName": int(interrupted), "scriptSha256": script_sha}}],
+                        "scriptSha256": script_sha}}],
 )
 print(path)
 PY
-echo "band12: dump=$size bayt, qatorlar=$source_rows, restore-check=$restore_exit, uzilgan nusxa yakuniy nom=$interrupted_final"
+echo "band12: dump=$size bayt, qatorlar=$source_rows, restore-check=$restore_exit"

@@ -85,9 +85,10 @@ async function lossyProxy(upstream: { origin: string; ca: string }) {
   };
 }
 
+const probe = process.env.E01_PROBE === '1' ? describe : describe.skip;
 const FAST = ['--heartbeat-ms', '1000', '--poll-wait', '2', '--capability-ms', '1000'];
 
-describe('band 05', () => {
+probe('band 05', () => {
   blocked(
     'band 05 › two cuts and a lost reply leave one file and one audit row; a cancelled upload frees its place',
     'POST /api/v1/device/files',
@@ -95,7 +96,7 @@ describe('band 05', () => {
   );
 });
 
-describe('band 06', () => {
+probe('band 06', () => {
   blocked(
     'band 06 › a cut after the headers is retried and the file is stored once',
     'GET /api/v1/device/files/:fileId',
@@ -141,6 +142,7 @@ describe('band 18', () => {
         const status = async () =>
           (await hub.go.request('GET', `/api/v1/commands/${commandId}`, { cookie: c.teacher })).json.targets[0].status;
         await first.waitFor((l) => l.type === 'message' && l.commandId === commandId, 'xabar chizish');
+        expect(first.lines.filter((l) => l.type === 'message' && l.commandId === commandId)).toHaveLength(1);
         await expect.poll(status, { timeout: 20_000, interval: 100 }).toBe('acknowledged');
 
         first.send(`rendered ${commandId}`);

@@ -79,6 +79,8 @@ Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/r
 2. Darsdan tashqarida, oflayn kirishda, qayta ishga tushganda va ruxsat tugagach: yangi video yaratilmaydi.
 3. Yozing: PC ID, har holat uchun `D:` dagi yangi fayllar soni (0 bo'lishi shart).
 
+**Band 13, 16, 23, 24 (P1) · alohida PC qadami yo'q.** Brief ularga fizik qadam bermagan, lekin P1 faqat S1 da yopiladi. Taklif: S1 da C/D shoxlaridagi Go hub bilan (hub kompyuterida, staging bazasida) `REPO=<daraxt> python3 scripts/migration/e01_audit.py run --apply` takrorlanadi. 13 uchun Windows x64 PC'li aralash park, 23 va 24 uchun haqiqiy arxiv diski (24: diskni ajratib qayta ulash, Go hubini qayta ishga tushirish). Natija `windows-pc` bayonnomasi va `E01.<band>` dalili bilan yoziladi. Egasi bu taklifni tasdiqlashi kerak.
+
 **Boshqa bandlar** (qisqa): 01 Go hub panelida soni teng ikki xona, tanlov almashganda qayta tasdiq so'raladi. 10 va 11 S3 da hub kompyuterida qo'lda reliz sikli (11 `prep/f07-rollout` qo'llangunicha ochiq).
 
 ### P2 qarorlari
@@ -92,4 +94,6 @@ Quyidagilar **tavsiya**, egasi tasdiqlamagan. `cheklangan (qaror)` faqat tasdiqd
 
 - **Band 07** `60 s da ≤ 3 so'rov` o'lchovi: kutish chegarasi 25 s, shuning uchun 60 s ichida kutilmaydigan 3 ta javob (nusxa va ikki bo'sh kutish) hisoblanadi, 4-so'rov yo'lda bo'ladi. Test shu ma'noda yozilgan.
 - **Band 23/24** oxirgi tozalash vaqti va hisob Go jurnalida (`checkedAt=… removed=N`), HTTP yoki bazada emas. O'qib bo'lmaydigan arxivda tozalash o'tishi xato bilan tugaydi (`maintenance ishchisi tick xatosi`) va `checkedAt` yozilmaydi. Panelda ko'rinishi uchun C shoxida alohida ish kerak. E01 mahsulot kodini yozmaydi.
+- **Yozilmagan ssenariylar** (probe): 02, 03, 05, 06, 11, 13, 14 va 10 ning Compose qismi. Ular `E01_PROBE=1` da (yig'uvchi o'rnatadi) ro'yxatga kiradi va yiqiladi, oddiy `vitest run --project migration` ularni ko'rmaydi (CI qizarmasin). Go yo'llari paydo bo'lgach ssenariylar yozilishi kerak: 13 va 14 uchun avval NestJS'ga qarshi (`apps/api/test/self-update.test.ts` sozlamasi) sinab ko'rish tavsiya etiladi.
+- **Band 20** mavjud `native/helper/internal/software` testi linux/arm64 `golang` konteynerida yurdi va o'tdi. E01 qo'shimchasi (`packaging/linux/student` konteynerlarida uch xil natija) bajarilmagan.
 - **Band 18** lab `DeviceHost` binari manbasi (D commiti) noma'lum: dalilda `sourceCommit: noma'lum` yozilgan. S1 da D relizi bilan qayta yuriting.

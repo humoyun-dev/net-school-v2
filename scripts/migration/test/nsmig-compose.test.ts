@@ -44,6 +44,22 @@ describe('nsmig-compose.sh', () => {
     expect(ca.startsWith(join(homedir(), '.netschool'))).toBe(false);
   });
 
+  test('default lab directory keeps the CA under migration-lab, not in ~/.netschool', () => {
+    const home = mkdtempSync(join(tmpdir(), 'nsmig-home-'));
+    try {
+      const run = spawnSync('bash', [script, 'nsmig-e01', 'ps'], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: home, NSMIG_DRY_RUN: '1' },
+      });
+      const ca = /^NETSCHOOL_CA_DIR=(.+)$/m.exec(run.stdout)?.[1] ?? '';
+      expect(ca).toBe(join(home, '.netschool', 'migration-lab', 'compose', 'nsmig-e01', 'ca'));
+      expect(ca).not.toBe(join(home, '.netschool'));
+      expect(existsSync(join(home, '.netschool'))).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('subnet and ports cannot collide with the live hub', () => {
     const out = dry('nsmig-e01', 'ps').stdout;
     expect(out).toMatch(/^HUB_SUBNET=172\.30\.\d+\.0\/24$/m);
