@@ -26,7 +26,8 @@ import { dismissArgSchema, isTrustedSender } from './ipc.ts';
 import { currentSessionId, platformFacts } from './platform.ts';
 import { ElectronRecorderSink } from './recorder-capture.ts';
 import { moveFiles, recordingBaseDir } from './recording-dir.ts';
-import { FileSpoolStore, pruneArchive } from './recording-spool.ts';
+import { startRecordingRetention } from './recording-retention.ts';
+import { FileSpoolStore } from './recording-spool.ts';
 import { HubRecordingUploader } from './recording-upload.ts';
 import { hardenSession } from './security.ts';
 import { createTray } from './tray.ts';
@@ -41,11 +42,6 @@ const here = __dirname;
 // esbuild `define` (scripts/build.mjs): faqat e2e test build'ida true.
 declare const __NETSCHOOL_TEST_BUILD__: boolean;
 
-// Kompyuterdagi yozuv arxivi (egasi qarori, 2026-12-20): hub qabul qilgan bo'laklar 7 kun turadi, jami 2 GiB dan oshmaydi.
-const ARCHIVE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-const ARCHIVE_PRUNE_MS = 60 * 60 * 1000;
-
 // Ishga tushganda: RAM davridagi eski `recordings-tmp`, yarim yozilgan `.part` va qolib ketgan yuklash temp'lari o'chiriladi
 // (tugallangan `*.webm` spool'da qoladi). Best-effort: xato ishga tushishni to'smaydi.
 async function cleanRecordingLeftovers(userData: string, spoolDir: string, uploadTmp: string): Promise<void> {
@@ -59,7 +55,11 @@ async function cleanRecordingLeftovers(userData: string, spoolDir: string, uploa
 
 async function main(): Promise<void> {
   // Bitta OS user ichida bitta nusxa; per-user holat katalogi testlar uchun almashtiriladi.
-  if (process.env.NETSCHOOL_COMPANION_STATE_DIR) app.setPath('userData', process.env.NETSCHOOL_COMPANION_STATE_DIR);
+  if (
+    (!app.isPackaged || __NETSCHOOL_TEST_BUILD__ || process.platform !== 'win32') &&
+    process.env.NETSCHOOL_COMPANION_STATE_DIR
+  )
+    app.setPath('userData', process.env.NETSCHOOL_COMPANION_STATE_DIR);
   if (!app.requestSingleInstanceLock()) {
     app.quit(); // ikkinchi nusxa hech narsa qilmaydi
     return;
@@ -226,12 +226,6 @@ async function main(): Promise<void> {
         await moveFiles(join(userData, 'recordings-archive'), archiveDir);
         await rm(join(userData, 'recordings-upload-tmp'), { recursive: true, force: true }).catch(() => undefined);
       }
-      const prune = () =>
-        pruneArchive(archiveDir, Date.now(), ARCHIVE_MAX_AGE_MS, ARCHIVE_MAX_BYTES).catch((err: unknown) =>
-          console.warn(`recording: archive prune failed (${(err as NodeJS.ErrnoException | null)?.code ?? 'error'})`),
-        );
-      void prune();
-      setInterval(prune, ARCHIVE_PRUNE_MS).unref();
       recordingUploader = new SpoolUploader({
         store: new FileSpoolStore(spoolDir, archiveDir),
         uploader: new HubRecordingUploader({ hub, dir: uploadTmp }),
@@ -348,6 +342,11 @@ async function main(): Promise<void> {
         app.quit();
       });
     });
+  }
+
+  if (app.isPackaged && process.platform === 'win32') {
+    const stopPruning = startRecordingRetention(app.getPath('userData'));
+    app.once('will-quit', stopPruning);
   }
 
   // Bo'sh oyna ro'yxati bilan qayta faollashtirish (macOS) hech narsa ochmaydi.

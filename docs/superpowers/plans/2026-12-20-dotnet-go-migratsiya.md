@@ -35,6 +35,20 @@ Boshlang‘ich versiya `9e9137c`, 2026-12-20/21. NestJS health sinovlari PGlite 
 
 A05 uchun `apps/api/test/{recordings-admin,recordings-device}.test.ts` va `apps/companion/test/{recording,recorder-indicator}.test.ts` to‘plamlaridagi 74 ta test o‘tdi. Ekrandagi belgini haqiqiy darsda ko‘rish alohida qabul dalilini talab qiladi.
 
+## A05. Talaba kompyuteridagi eski arxiv
+
+Pilot Companion ro‘yxat ma’lumotini yoki SQLite keshini o‘qiy olmasa, avvalgi darslardan qolgan arxiv ham tozalanmay qolardi. O‘rnatilgan Windows ilovasi endi hubga ulanmasdan muddat va kvotani tekshiradi. Profil hamda unga tegishli doimiy D: diskdagi arxiv uchun jami 2 GiB chegara amal qiladi. D: mavjud bo‘lmasa, profil alohida tozalanadi. Keyingi soatlik tekshiruv D: dagi manzilni profildagi ko‘rsatkichdan qayta o‘qiydi.
+
+Yozuvga oid beshta to‘plamda 73 ta test o‘tdi. Ishga tushish sinovi ro‘yxat ma’lumoti yo‘q, buzilgan yoki kesh ochilmaydigan holatlarda sakkiz kunlik sun’iy bo‘lak o‘chishini va yangi bo‘lak saqlanishini tekshirdi. C: dan D: ga nusxalash o‘rtasida uzilish berilganda navbatda yarim fayl ko‘rinmadi. Qayta urinishda 150 000 bayt to‘liq ko‘chdi. Nishonda nom band bo‘lsa, ikkala asl fayl ham saqlandi.
+
+```sh
+pnpm exec vitest run --project unit apps/companion/test/recording
+```
+
+Wine 10 muhitida Electron 45.2.1 tarkibidagi Windows x64 Node 24.22.1 bilan C: va D: ikkita alohida fayl tizimiga ulandi. Muddati o‘tgan ikki bo‘lak va kvotadan oshgan eng eski ikki bo‘lak o‘chirildi. Oltita boshqa fayl saqlandi. Alohida sinovda diskda joy band qilmaydigan 1,1 GB va 1,2 GB fayllarga 2 GiB chegara qo‘llandi. Faqat yangiroq 1,2 GB fayl qoldi. D: dagi foydalanuvchi papkasi yo‘qolganda C: dagi manba saqlandi. Papka qaytarilgach, 200 003 bayt to‘liq ko‘chdi.
+
+Mahalliy PostgreSQL 17.12 bilan 194 fayldagi 2 474 ta unit test o‘tdi. Companion odatiy sozlamalarda yig‘ildi. Fizik Windows qurilmasida NTFS, darsdagi indikator va qayta ishga tushish hali alohida qabul qilinadi.
+
 ## A04. Sessiya va faol dars
 
 `GET /api/v1/me` sessiyadagi foydalanuvchi, tashkilot, rollar va xonalarni qaytaradi. `GET /api/v1/rooms/{roomId}/lessons/active` uchun dars tugagach `200` va `{"lesson": null}` keladi. Sessiya yo‘q yoki bekor qilingan bo‘lsa `401 unauthenticated` qaytadi. Parolni almashtirishi kerak bo‘lgan o‘qituvchi profilini o‘qiy oladi, dars so‘rovida `403 password_change_required` oladi.

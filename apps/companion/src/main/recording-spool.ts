@@ -1,10 +1,11 @@
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { BigIntStats } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import type { SpoolEntry, SpoolStore } from '../core/recording.ts';
 
 // Fayl nomi: `<startedAt>_<seq>_<durationMs>_<lessonId>.webm` (sink yozadi). lessonId (UUID) ichida `_` yo'q, lekin
 // baribir 3-`_`dan keyingi hamma narsa lessonId deb olinadi. `size` fayldan. Darssiz bo'lakda lessonId o'rnida NO_LESSON.
-const NAME = /^(\d+)_(\d+)_(\d+)_([A-Za-z0-9_-]+)\.webm$/;
+export const SEGMENT_NAME = /^(\d+)_(\d+)_(\d+)_([A-Za-z0-9_-]+)\.webm$/;
 export const NO_LESSON = 'none';
 
 // Diskdagi spool: faqat tugallangan `*.webm` fayllar (sink `.part` temp'ga yozib rename qiladi) ko'rinadi.
@@ -21,7 +22,7 @@ export class FileSpoolStore implements SpoolStore {
   async list(): Promise<SpoolEntry[]> {
     const out: SpoolEntry[] = [];
     for (const name of await this.#names()) {
-      const m = NAME.exec(name);
+      const m = SEGMENT_NAME.exec(name);
       const size = await this.#size(name);
       // O'qib bo'lmaydigan (nom noto'g'ri yoki 0 bayt) fayl hech qachon yuborilmaydi: tozalanadi, navbatni to'smaydi.
       if (!m || size === null || size === 0) {
@@ -90,32 +91,97 @@ export class FileSpoolStore implements SpoolStore {
   }
 }
 
-// Kompyuterdagi arxiv: `maxAgeMs`dan eski (bo'lak boshlangan vaqt bo'yicha) va jami `maxBytes`dan oshgan eng eski
-// bo'laklar o'chiriladi. Faqat bizning nomdagi `.webm` fayllarga tegiladi. Qaytaradi: o'chirilganlar soni.
-export async function pruneArchive(dir: string, now: number, maxAgeMs: number, maxBytes: number): Promise<number> {
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-    throw err;
+async function archiveDirectory(path: string): Promise<BigIntStats> {
+  const root = await lstat(path, { bigint: true });
+  if (!root.isDirectory() || relative(path, await realpath(path)) !== '') {
+    throw Object.assign(new Error("Arxiv papkasi yoki unga olib boruvchi yo'l yaroqsiz"), { code: 'ENOTDIR' });
   }
-  const files: { name: string; startedAt: number; size: number }[] = [];
-  for (const name of names) {
-    const m = NAME.exec(name);
-    if (!m) continue;
+  return root;
+}
+
+// Barcha arxivlar uchun yosh va hajm chegarasi umumiy. Faqat bizning nomdagi oddiy fayllar o'chiriladi.
+// Yo'qolgan fayl hisoblanmaydi. Boshqa xato bo'lsa, qolganlarini tozalab bo'lgach birinchi xato qaytariladi.
+export async function pruneArchive(
+  dir: string | readonly string[],
+  now: number,
+  maxAgeMs: number,
+  maxBytes: number,
+): Promise<number> {
+  type Archive = { path: string; stat: BigIntStats; bytes: bigint; unavailable: boolean };
+  const files: { archive: Archive; path: string; startedAt: number; stat: BigIntStats }[] = [];
+  const seen = new Set<string>();
+  let total = 0n;
+  let firstError: unknown;
+  const recordFailure = (err: unknown) => {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    firstError ??= err;
+    return true;
+  };
+  const sameNode = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
+
+  for (const input of typeof dir === 'string' ? [dir] : dir) {
+    if (!input) continue; // Bo'sh yo'l joriy ish papkasini anglatmasin.
+    const path = resolve(input);
+    let root: BigIntStats;
+    let names: string[];
     try {
-      files.push({ name, startedAt: Number(m[1]), size: (await stat(join(dir, name))).size });
-    } catch {}
+      root = await archiveDirectory(path);
+      const id = root.ino === 0n ? path : `${root.dev}:${root.ino}`;
+      if (seen.has(id)) continue;
+      names = await readdir(path);
+      seen.add(id);
+    } catch (err) {
+      recordFailure(err);
+      continue;
+    }
+
+    const archive: Archive = { path, stat: root, bytes: 0n, unavailable: false };
+    for (const name of names) {
+      const match = SEGMENT_NAME.exec(name);
+      if (!match) continue;
+      const entry = join(path, name);
+      try {
+        const stat = await lstat(entry, { bigint: true });
+        if (!stat.isFile()) continue;
+        files.push({ archive, path: entry, startedAt: Number(match[1]), stat });
+        archive.bytes += stat.size;
+      } catch (err) {
+        recordFailure(err);
+      }
+    }
+    total += archive.bytes;
   }
+
   files.sort((a, b) => a.startedAt - b.startedAt);
-  let total = files.reduce((n, f) => n + f.size, 0);
   let removed = 0;
-  for (const f of files) {
-    if (f.startedAt >= now - maxAgeMs && total <= maxBytes) break;
-    await rm(join(dir, f.name), { force: true });
-    total -= f.size;
-    removed++;
+  for (const file of files) {
+    if (file.startedAt >= now - maxAgeMs && total <= maxBytes) break;
+    const { archive } = file;
+    if (archive.unavailable) continue;
+    try {
+      const root = await archiveDirectory(archive.path);
+      if (!sameNode(root, archive.stat)) {
+        throw Object.assign(new Error('Arxiv papkasi almashdi'), { code: 'ESTALE' });
+      }
+    } catch (err) {
+      recordFailure(err);
+      // Bu papka endi hisobda yo'q; undagi baytlar uchun boshqa arxivdan fayl o'chirilmaydi.
+      total -= archive.bytes;
+      archive.unavailable = true;
+      continue;
+    }
+    try {
+      const current = await lstat(file.path, { bigint: true });
+      if (current.isFile() && sameNode(current, file.stat)) {
+        await unlink(file.path);
+        removed++;
+      }
+    } catch (err) {
+      if (recordFailure(err)) continue; // O'chmay qolgan fayl hajmi hisobda qoladi.
+    }
+    total -= file.stat.size;
+    archive.bytes -= file.stat.size;
   }
+  if (firstError) throw firstError;
   return removed;
 }

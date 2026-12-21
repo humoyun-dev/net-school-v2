@@ -89,8 +89,13 @@ Chiqish kodlari: `0` muvaffaqiyat, `2` noto'g'ri argument yoki mashina katalogig
 |---|---|
 | Mashina (kalit, `device.json`, `hub-ca.pem`) | Windows `%ProgramData%\NetSchool\companion`, macOS `/Library/Application Support/NetSchool/companion`, Linux `/var/lib/netschool/companion` |
 | Foydalanuvchi holati (`state.sqlite`) | Electron `userData` |
+| Hub qabul qilgan mahalliy yozuvlar (Windows) | `userData/recordings-archive` yoki profilda qayd etilgan `D:\NetSchool\yozuvlar\<foydalanuvchi>-<tasodifiy>\recordings-archive` |
 
 Muhit o'zgaruvchilari (dev/sinov): `NETSCHOOL_COMPANION_DIR` (mashina katalogi), `NETSCHOOL_COMPANION_STATE_DIR` (holat), `NETSCHOOL_COMPANION_LOCALE` (`uz`/`ru`/`en`), `NETSCHOOL_COMPANION_SHOW_STATUS=1` (holat oynasini ochiq boshlash).
+
+O‘rnatilgan Windows paketida profilni Electron tanlaydi. Companion ochilganda va har soatda ikkala arxivga yetti kunlik muddat hamda jami 2 GiB chegara qo‘llanadi. Ro‘yxatdan o‘tish ma’lumoti yoki hub bilan aloqa yo‘q bo‘lsa ham profil tozalanadi. Uzilgan D: disk ulangach, Companion navbatdagi tekshiruvda profilda qayd etilgan papkaga qaytadi.
+
+Profildagi `recordings-dir.txt` yo‘qolgan yoki buzilgan bo‘lsa, avvalgi D: arxivi avtomatik tozalashdan tashqarida qoladi. Bunday papkani IT mas’uli foydalanuvchiga tegishliligini tekshirgach ko‘rib chiqadi.
 
 ## Sinovlar
 

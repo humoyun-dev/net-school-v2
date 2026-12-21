@@ -10,6 +10,8 @@ Companion har safar yangi ruxsat kutadi. Windows’da ekranning yuqori burchagid
 
 `RECORDINGS_DIR` arxiv joyini bildiradi. Yangi yozuv o‘chiq bo‘lsa ham avvalgi darsli va darssiz yozuvlarga administrator kirishi, audit, saqlash muddati va kvota ishlaydi. O‘chirilayotgan segment `deleting` holatida turadi. Disk xatosidan keyin hub yana urinadi. Keyingi qadamlar va eski oflayn klientlar cheklovi [o‘rnatish yo‘riqnomasida](../../infra/compose/README.md#dars-ekran-yozuvi-monitoring).
 
+O‘rnatilgan Windows Companion ishga tushganda va har soatda eski mahalliy arxivni tekshiradi. Ro‘yxat ma’lumoti yo‘qolsa yoki kesh ochilmasa ham tozalash ishlaydi. Profil va unda qayd etilgan doimiy D: diskdagi arxivlar uchun chegara umumiy. Boshlanganiga yetti kundan oshgan bo‘laklar o‘chiriladi, so‘ng hajm 2 GiB dan oshsa, eng eskilaridan boshlab joy bo‘shatiladi. Bu ish yangi dars yozuvini boshlash uchun ruxsat bermaydi.
+
 ## Tarixiy qarorlar
 
 Quyidagi yozuvlar avvalgi versiyalarning rivojlanishini hujjatlashtiradi. Joriy ruxsat, indikator va retention uchun yuqoridagi qaror amal qiladi.
