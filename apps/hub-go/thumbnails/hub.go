@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/lib/pq"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 )
 
 // Deps thumbnails yo‘llari uchun bog‘liqliklar. Hub nil bo‘lsa Routes o‘zi yaratadi (sinovlar); ishlab chiqarishda
-// cmd/hub bitta Hub yaratib Start/Close qiladi va heartbeat (devices.Presence.Watched) shu Hub.Watch ni o‘qiydi.
+// cmd/hub bitta Hub yaratib Start/Close qiladi.
 type Deps struct {
 	DB           *sql.DB
 	Now          func() time.Time
@@ -165,6 +166,48 @@ func Routes(d Deps) []httpx.Route {
 		{Method: "GET", Pattern: "/api/v1/device/thumbnails", Device: true, Handle: h.ingestSocket},
 		{Method: "GET", Pattern: "/api/v1/lessons/{lessonId}/thumbnails/stream", Public: true, Handle: h.lessonStream},
 		{Method: "GET", Pattern: "/api/v1/rooms/{roomId}/thumbnails/stream", Public: true, Handle: h.roomStream},
+	}
+}
+
+// watchTTL umumiy kuzatuv qatori (thumbnail_watches) muddati: qayta tekshiruv (StreamRecheckMS) ikki marta o‘tkazib yuborilsa
+// ham qator qoladi, shlyuz o‘lsa shundan keyin heartbeat yo‘riqnomani to‘xtatadi.
+const watchTTL = 2*StreamRecheckMS*time.Millisecond + 15*time.Second
+
+// persistWatch xona oqimi a’zolarini umumiy kuzatuvga yozadi yoki uzaytiradi: heartbeat qaysi shlyuzga kelmasin darssiz qurilmaga
+// «rasm yubor» deydi (devices.Presence). Faqat metama’lumot, kadr emas. Qatorlar device_id tartibida qulflanadi (ikki shlyuz
+// bir-birini deadlock qilmaydi); xato faqat loglanadi — kuzatuv yordamchi, keyingi qayta tekshiruv tiklaydi.
+func (h *Hub) persistWatch(deviceIDs []string) {
+	if len(deviceIDs) == 0 {
+		return
+	}
+	ctx, cancel := ctxTimeout()
+	defer cancel()
+	if _, err := h.db.ExecContext(ctx, `INSERT INTO thumbnail_watches (device_id, organization_id, watched_until)
+		SELECT id, organization_id, $2 FROM devices WHERE id = ANY($1::uuid[]) ORDER BY id
+		ON CONFLICT (device_id) DO UPDATE SET watched_until = GREATEST(thumbnail_watches.watched_until, EXCLUDED.watched_until)`,
+		pq.Array(deviceIDs), h.now().Add(watchTTL)); err != nil {
+		log.Printf("thumbnail watch: %v", err)
+	}
+}
+
+// clearWatch shu shlyuzda endi kuzatilmayotgan qurilmalarning umumiy qatorini o‘chiradi.
+// shortcut: boshqa shlyuzdagi oqim ham shu qurilmani kuzatsa, uning qatori keyingi qayta tekshiruvigacha (≤30 s) yo‘q bo‘ladi;
+// bir nechta faol oqim shlyuzi kerak bo‘lsa qatorga shlyuz bo‘yicha hisoblagich qo‘shiladi.
+func (h *Hub) clearWatch(deviceIDs []string) {
+	var gone []string
+	for _, id := range deviceIDs {
+		if !h.Watch.IsWatched(id) {
+			gone = append(gone, id)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	ctx, cancel := ctxTimeout()
+	defer cancel()
+	if _, err := h.db.ExecContext(ctx, `DELETE FROM thumbnail_watches WHERE device_id IN
+		(SELECT device_id FROM thumbnail_watches WHERE device_id = ANY($1::uuid[]) ORDER BY device_id FOR UPDATE)`, pq.Array(gone)); err != nil {
+		log.Printf("thumbnail watch: %v", err)
 	}
 }
 

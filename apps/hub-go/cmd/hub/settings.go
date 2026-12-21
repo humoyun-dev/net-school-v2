@@ -27,6 +27,9 @@ type settings struct {
 	RecordingsDir           string
 	RecordingsRetentionDays int
 	RecordingsQuotaBytes    int64
+	// TrustedProxies: TRUSTED_PROXY_ADDRESSES (config.ts): shu soket manzillaridan kelgan X-Forwarded-For ishoniladi
+	// (login va claim cheklovi mijoz manzili bo‘yicha); bo‘sh — hech biri.
+	TrustedProxies map[string]bool
 	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
 	WorkersGo bool
 	// EventsPoll: HUB_EVENTS_POLL_MS. Markaziy so‘rovchi /events kutuvchilari bor xonalarni shu oraliqda bitta so‘rov bilan
@@ -94,6 +97,9 @@ func loadSettings(getenv func(string) string) (settings, error) {
 			return s, errors.New(field.name + " must be a positive integer")
 		}
 		field.dst(n)
+	}
+	if s.TrustedProxies, err = httpx.ParseTrustedProxies(getenv("TRUSTED_PROXY_ADDRESSES")); err != nil {
+		return s, err
 	}
 	switch getenv("HUB_WORKERS_OWNER") {
 	case "", "nest":

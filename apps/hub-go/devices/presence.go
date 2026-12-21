@@ -32,14 +32,12 @@ type Thumbnails struct {
 }
 
 // Presence presence.service.ts: heartbeat, capability va helper hisobotlari, helper bloklash holati.
-// Watched admin darssiz kuzatayotgan qurilma (thumbnails.Watch.IsWatched); nil bo‘lsa hech kim kuzatmaydi.
 // AgentOnline MeshAgent holati (Nest AgentStatus); nil bo‘lsa `null` — hub bilmaydi.
 // shortcut: AgentOnline’ni MeshCentral adapteri (Task 15) beradi; ungacha lock-state `meshAgentOnline: null` (Nest’da MeshCentral’siz ham shunday).
 type Presence struct {
 	DB               *sql.DB
 	Now              func() time.Time
 	RecordingEnabled bool
-	Watched          func(deviceID string) bool
 	AgentOnline      func(ctx context.Context, deviceID string) *bool
 }
 
@@ -57,21 +55,25 @@ type activeLesson struct {
 	show     *string
 }
 
-// activeLock `#activeLock`: qurilmaning faol darsi, overlay holati va jonli ko‘rsatuv (yo‘q bo‘lsa nil).
-func (p *Presence) activeLock(ctx context.Context, deviceID string, now time.Time) (*activeLesson, error) {
+// activeLock `#activeLock`: qurilmaning faol darsi, overlay holati va jonli ko‘rsatuv (yo‘q bo‘lsa nil). Dars yo‘q bo‘lsa
+// watched — biror shlyuzdagi admin xona oqimi qurilmani kuzatyaptimi (umumiy thumbnail_watches, thumbnails.Hub.persistWatch).
+func (p *Presence) activeLock(ctx context.Context, deviceID string, now time.Time) (*activeLesson, bool, error) {
 	var a activeLesson
+	var lessonID, showID sql.NullString
+	var locked, watched sql.NullBool
 	var seq sql.NullInt64
-	var showID sql.NullString
 	var seen sql.NullTime
-	err := p.DB.QueryRowContext(ctx, `SELECT ld.lesson_id, ld.overlay_locked, ld.overlay_seq, l.show_id, l.show_seen_at
-		FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
-		WHERE ld.device_id = $1 AND ld.released_at IS NULL AND l.status = 'active'`, deviceID).Scan(&a.lessonID, &a.locked, &seq, &showID, &seen)
-	if err == sql.ErrNoRows {
-		return nil, nil
+	err := p.DB.QueryRowContext(ctx, `SELECT a.lesson_id, a.overlay_locked, a.overlay_seq, a.show_id, a.show_seen_at,
+			CASE WHEN a.lesson_id IS NULL THEN EXISTS (SELECT 1 FROM thumbnail_watches w WHERE w.device_id = $1 AND w.watched_until > $2) END
+		FROM (SELECT 1) one LEFT JOIN LATERAL (
+			SELECT ld.lesson_id, ld.overlay_locked, ld.overlay_seq, l.show_id, l.show_seen_at
+			FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
+			WHERE ld.device_id = $1 AND ld.released_at IS NULL AND l.status = 'active' LIMIT 1) a ON true`, deviceID, now).
+		Scan(&lessonID, &locked, &seq, &showID, &seen, &watched)
+	if err != nil || !lessonID.Valid {
+		return nil, watched.Bool, err
 	}
-	if err != nil {
-		return nil, err
-	}
+	a.lessonID, a.locked = lessonID.String, locked.Bool
 	if seq.Valid {
 		s := strconv.FormatInt(seq.Int64, 10)
 		a.sequence = &s
@@ -80,7 +82,7 @@ func (p *Presence) activeLock(ctx context.Context, deviceID string, now time.Tim
 	if showID.Valid && seen.Valid && now.UnixMilli()-seen.Time.UnixMilli() < showLeaseMS {
 		a.show = &showID.String
 	}
-	return &a, nil
+	return &a, false, nil
 }
 
 type Overlay struct {
@@ -129,7 +131,7 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 	if _, err := p.DB.ExecContext(ctx, `UPDATE devices SET last_heartbeat_at = $2 WHERE id = $1`, device.ID, now); err != nil {
 		return nil, err
 	}
-	joined, err := p.activeLock(ctx, device.ID, now)
+	joined, watched, err := p.activeLock(ctx, device.ID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +143,7 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 			Overlay: Overlay{Locked: joined.locked, Sequence: joined.sequence, LeaseExpiresAt: httpx.Time(now.Add(overlayLeaseSeconds * time.Second)),
 				LeaseSeconds: overlayLeaseSeconds}}
 		if visibleRecorder && p.RecordingEnabled {
-			if lesson.RecordingLease, err = p.grantRecording(ctx, device.ID, joined.lessonID, now); err != nil {
+			if lesson.RecordingLease, err = p.grantRecording(ctx, device.ID, joined.lessonID); err != nil {
 				return nil, err
 			}
 		}
@@ -157,7 +159,7 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 			return nil, err
 		}
 		out.Lesson = lesson
-	} else if p.Watched != nil && p.Watched(device.ID) {
+	} else if watched {
 		out.Thumbnails = &thumbnailDirective
 	}
 	if out.Policy, err = policy.HintOf(ctx, p.DB, device.OrganizationID, device.SiteID, lessonID); err != nil {
@@ -167,7 +169,7 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 }
 
 // grantRecording `#grantRecording`: faqat tutash ruxsatlar uzaytiriladi, oflayn bo‘shliq bitta ruxsatga qo‘shilib ketmaydi.
-func (p *Presence) grantRecording(ctx context.Context, deviceID, lessonID string, now time.Time) (*RecordingLease, error) {
+func (p *Presence) grantRecording(ctx context.Context, deviceID, lessonID string) (*RecordingLease, error) {
 	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -178,6 +180,7 @@ func (p *Presence) grantRecording(ctx context.Context, deviceID, lessonID string
 	err = tx.QueryRowContext(ctx, `SELECT l.organization_id, l.site_id, l.scheduled_end_at FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
 		WHERE ld.device_id = $1 AND l.id = $2 AND ld.released_at IS NULL AND l.status = 'active' AND l.recording_authorized
 		FOR UPDATE OF ld`, deviceID, lessonID).Scan(&org, &site, &end)
+	now := p.now() // Nest kabi qulfdan keyin: kutilgan vaqt lease’ga qo‘shilmaydi
 	if err == sql.ErrNoRows || err == nil && end.UnixMilli() <= now.UnixMilli() {
 		return nil, tx.Commit()
 	}
@@ -288,7 +291,7 @@ type LockState struct {
 // shortcut: hisob, dastur amali va dastur taqiqi istisnosi yo‘llari Task 12/13 da; bu yerda faqat ularning eng eski kutilayotgan id’si.
 func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*LockState, error) {
 	now := p.now()
-	active, err := p.activeLock(ctx, device.ID, now)
+	active, _, err := p.activeLock(ctx, device.ID, now)
 	if err != nil {
 		return nil, err
 	}

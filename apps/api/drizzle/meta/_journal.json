@@ -330,6 +330,13 @@
       "when": 1797845505342,
       "tag": "0046_message_notify",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797861696077,
+      "tag": "0047_thumbnail_watches",
+      "breakpoints": true
     }
   ]
 }

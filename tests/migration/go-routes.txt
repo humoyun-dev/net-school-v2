@@ -56,4 +56,3 @@ POST /api/v1/device/heartbeat
 PUT /api/v1/device/capabilities
 PUT /api/v1/device/helper/status
 GET /api/v1/device/helper/lock-state
-GET /api/v1/device/mesh-agent

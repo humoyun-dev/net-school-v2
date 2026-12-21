@@ -9,6 +9,7 @@ import {
   commands,
   commandTargets,
   events,
+  helpRequests,
   idempotencyKeys,
   lessonDevices,
   lessons,
@@ -1160,3 +1161,112 @@ run('concurrent overlay commands in one lesson both succeed without a deadlock',
     await f.db.execute(sql.raw('DROP TRIGGER gate_7431904 ON commands'));
   }
 });
+
+// Go ko'chirish (ochiq yordam so'rovi bilan) va o'sha qurilmaning long-poll'i bir vaqtda. Sinov xona lock'ini ushlab,
+// ikkala tranzaksiyani uning navbatiga qo'yadi (FIFO). Uch holat:
+//   0. nishon oldindan bor, long-poll navbatda birinchi: u nishonni yetkazadi, ko'chirish keyin bekor qiladi (Nest kabi).
+//   1. nishon oldindan bor, ko'chirish birinchi: long-poll imzosi devices qatorida kutadi, nishon bekor (Nest kabi).
+//   2. long-poll kutib turibdi, ko'chirish xona lock'ini kutayotganda yangi nishon paydo bo'ladi va long-poll uyg'onadi: u
+//      nishon qatorini ushlab xona lock'ini kutadi. Eski tartibda (xona lock'i → command_targets) ko'chirish shu qatorda kutib
+//      sikl (40P01 → 500) bo'lardi; endi ko'chirish nishonlarni xona lock'idan oldin bekor qiladi (devices → lesson_devices →
+//      command_targets → yordam/sessiya → xona). Yangi qator SQL bilan yoziladi (haqiqiy Issue a'zolik qulfida kutadi), shuning
+//      uchun u ko'chirishdan keyin yetkaziladi.
+run(
+  'a Go move with an open help request never deadlocks with the device long-poll',
+  { timeout: 180_000 },
+  async ({ hub }) => {
+    const db = hub.nest.db.db;
+    const c = await classroom(hub.nest);
+    const lesson = await start(hub.nest, c.cookies.teacher, c.r1);
+    const [teacher] = (
+      (await db.execute(sql`select id from users where username = 'teacher'`)) as unknown as { rows: { id: string }[] }
+    ).rows;
+    let ts = Date.now();
+    const stamp = () => {
+      ts = Math.max(ts + 1, Date.now());
+      return ts;
+    };
+    const waiters = (n: number) =>
+      expect
+        .poll(
+          async () =>
+            (
+              (await db.execute(
+                sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+              )) as unknown as { rows: { n: number }[] }
+            ).rows[0]?.n,
+          { timeout: 5000, interval: 10 },
+        )
+        .toBe(n);
+    const target = async (deviceId: string) => {
+      const [cmd] = (
+        (await db.execute(sql`insert into commands (organization_id, site_id, lesson_id, issued_by, type, payload, issued_at, expires_at)
+        values (${c.orgId}, ${c.siteId}, ${lesson}, ${teacher?.id}, 'message.show', '{"text":"Salom"}', now(), now() + interval '5 minutes')
+        returning id`)) as unknown as { rows: { id: string }[] }
+      ).rows;
+      await db.insert(commandTargets).values({
+        commandId: cmd?.id as string,
+        deviceId,
+        organizationId: c.orgId,
+        status: 'pending',
+        updatedAt: new Date(),
+      });
+    };
+    for (let round = 0; round < 21; round++) {
+      const mode = round % 3;
+      const d = await pc(db, c.orgId, c.siteId, c.r1);
+      await db.insert(lessonDevices).values({
+        lessonId: lesson,
+        deviceId: d.id,
+        organizationId: c.orgId,
+        siteId: c.siteId,
+        joinedAt: new Date(),
+      });
+      await db.insert(helpRequests).values({
+        organizationId: c.orgId,
+        siteId: c.siteId,
+        roomId: c.r1,
+        lessonId: lesson,
+        deviceId: d.id,
+        raisedAt: new Date(),
+      });
+      if (mode !== 2) await target(d.id);
+      const take = (wait: number) =>
+        deviceRequest(hub.go, d.key, d.id, 'GET', `/api/v1/device/commands?wait=${wait}`, undefined, stamp());
+      const move = () =>
+        hub.go.request('PUT', `/api/v1/devices/${d.id}/room`, { cookie: c.cookies.admin, body: { roomId: c.r2 } });
+      // Holat 2: long-poll navbat bo'sh ekanini ko'rib kutishga o'tadi (imzo shu yerda, keyingi o'qish imzosiz).
+      const sleeping = mode === 2 ? take(25) : undefined;
+      if (sleeping) await delay(500);
+      const holder = new pg.Client({ connectionString: hub.nest.db.databaseUrl });
+      await holder.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT pg_advisory_xact_lock(7310001, hashtext($1))', [c.r1]);
+        let taking: ReturnType<typeof take>;
+        let moving: ReturnType<typeof move>;
+        if (mode === 0) {
+          taking = take(0);
+          await waiters(1);
+          moving = move();
+        } else {
+          moving = move();
+          await waiters(1);
+          if (sleeping) await target(d.id);
+          taking = sleeping ?? take(0);
+        }
+        await waiters(2);
+        await holder.query('COMMIT');
+        const [taken, moved] = await Promise.all([taking, moving]);
+        expect([taken.status, moved.status], `raund ${round}`).toEqual([200, 200]);
+        const [row] = await db.select().from(commandTargets).where(eq(commandTargets.deviceId, d.id));
+        expect(row?.status, `raund ${round}`).toBe(mode === 2 ? 'sent' : 'cancelled');
+        expect(taken.json.commands, `raund ${round}`).toHaveLength(mode === 1 ? 0 : 1);
+      } finally {
+        await holder.end();
+      }
+      const [help] = await db.select().from(helpRequests).where(eq(helpRequests.deviceId, d.id));
+      expect(help?.clearReason, `raund ${round}`).toBe('device_left');
+    }
+  },
+);

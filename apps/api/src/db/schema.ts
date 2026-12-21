@@ -378,6 +378,25 @@ export const nsMessageSessions = pgTable(
   ],
 );
 
+// Darssiz qurilmani admin xona oqimi kuzatayotgani (Go hubi): qaysi shlyuzga ulangan bo'lmasin heartbeat "rasm yubor" deydi.
+// Faqat metama'lumot (kadr emas). Oqim ochilganda yoziladi, qayta tekshiruvda uzaytiriladi, yopilganda o'chiriladi; shlyuz
+// o'lsa `watched_until` o'tib ketadi va maintenance qatorni tozalaydi.
+export const thumbnailWatches = pgTable(
+  'thumbnail_watches',
+  {
+    deviceId: uuid('device_id').primaryKey(),
+    organizationId: uuid('organization_id').notNull(),
+    watchedUntil: timestamp('watched_until', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'thumbnail_watches_device_fk',
+      columns: [t.organizationId, t.deviceId],
+      foreignColumns: [devices.organizationId, devices.id],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const lessons = pgTable(
   'lessons',
   {

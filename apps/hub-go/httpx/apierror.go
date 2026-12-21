@@ -6,6 +6,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
@@ -50,10 +53,44 @@ func Work(c *Ctx) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(c.R.Context()), 30*time.Second)
 }
 
-// PeerIP Go old eshik: mijoz manzili soket manzili (X-Forwarded-For e’tiborga olinmaydi).
-func PeerIP(r *http.Request) string {
+// PeerIP request-context.ts `clientIpOf`: soket manzili ishonchli proksi (TRUSTED_PROXY_ADDRESSES) bo‘lsa X-Forwarded-For ning
+// eng o‘ng yozuvi (proksi o‘zi qo‘shgan), aks holda soket manzili. Ishonchsiz manbadan kelgan sarlavha soxta bo‘lishi mumkin.
+func PeerIP(r *http.Request, trusted map[string]bool) string {
+	socket := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
+		socket = host
 	}
-	return r.RemoteAddr
+	if socket == "" || !trusted[NormalizeIP(socket)] {
+		return socket
+	}
+	forwarded := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	last := strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:])
+	if _, err := netip.ParseAddr(last); err != nil {
+		return socket
+	}
+	return NormalizeIP(last)
+}
+
+var mappedIPv4 = regexp.MustCompile(`^::ffff:(\d+\.\d+\.\d+\.\d+)$`)
+
+// NormalizeIP common/ip.ts `normalizeIp`: kichik harf va IPv4-mapped IPv6 (`::ffff:10.0.0.2`) IPv4 ko‘rinishiga.
+func NormalizeIP(ip string) string {
+	return mappedIPv4.ReplaceAllString(strings.ToLower(ip), "$1")
+}
+
+// ParseTrustedProxies config.ts `TRUSTED_PROXY_ADDRESSES`: vergul bilan ajratilgan IP manzillar; bo‘sh — hech biri.
+func ParseTrustedProxies(raw string) (map[string]bool, error) {
+	out := map[string]bool{}
+	entries := strings.Split(raw, ",")
+	if len(entries) == 1 && JSTrim(entries[0]) == "" {
+		return out, nil
+	}
+	for _, entry := range entries {
+		entry = JSTrim(entry)
+		if _, err := netip.ParseAddr(entry); err != nil {
+			return nil, errors.New("TRUSTED_PROXY_ADDRESSES must be a comma-separated list of IP addresses")
+		}
+		out[NormalizeIP(entry)] = true
+	}
+	return out, nil
 }

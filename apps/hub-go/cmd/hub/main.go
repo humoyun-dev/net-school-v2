@@ -87,10 +87,10 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 			httpx.SendJSON(c.W, c.R, res.status, json.RawMessage(bytes.TrimSuffix(res.Bytes(), []byte("\n"))))
 		}},
 	}
-	list = append(list, identity.Routes(identity.Deps{DB: db})...)
+	list = append(list, identity.Routes(identity.Deps{DB: db, TrustedProxies: cfg.TrustedProxies})...)
 	list = append(list, organization.Routes(organization.Deps{DB: db})...)
-	list = append(list, devices.Routes(devices.Deps{DB: db, Watched: svc.thumbs.Watch.IsWatched, RecordingEnabled: cfg.RecordingsEnabled})...)
-	list = append(list, enrollments.Routes(enrollments.Deps{DB: db})...)
+	list = append(list, devices.Routes(devices.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
+	list = append(list, enrollments.Routes(enrollments.Deps{DB: db, TrustedProxies: cfg.TrustedProxies})...)
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
 	list = append(list, policy.Routes(policy.Deps{DB: db})...)

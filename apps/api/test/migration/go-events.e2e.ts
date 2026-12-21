@@ -555,42 +555,60 @@ noPoll.skipIf(!binary)(
   },
 );
 
-// Darssiz qurilma faqat admin xona oqimini kuzatayotganda rasm yuboradi: Go heartbeat'i Go kuzatuvini (Hub.Watch) o'qiydi.
-// Kuzatuv jarayonga xos: Nest o'z (bo'sh) kuzatuvini o'qiydi va yo'riqnoma bermaydi.
+// Darssiz qurilma faqat admin xona oqimini kuzatayotganda rasm yuboradi. Kuzatuv metama'lumoti umumiy `thumbnail_watches`
+// jadvalida: oqim A shlyuzda, heartbeat B shlyuzda bo'lsa ham yo'riqnoma keladi (heartbeat mahkamlanmaydi). Oqim yopilsa qator
+// o'chadi; shlyuz o'lsa qator `watched_until` gacha qoladi va undan keyin heartbeat yo'riqnoma bermaydi. Nest o'z (bo'sh)
+// kuzatuvini o'qiydi.
 migration.skipIf(!binary)(
-  'Go heartbeat tells a device outside a lesson to send thumbnails while an admin watches its room on the Go stream',
+  'Go heartbeat on any gateway tells a device outside a lesson to send thumbnails while an admin watches its room',
   async ({ hub }) => {
     const c = await classroom(hub.nest);
+    const db = hub.nest.db.db;
     const device = await c.enroll('pc-watched');
+    const b = await hub.startGateway();
     const beat = async (app: Endpoint) => {
       const res = await deviceRequest(app, device.key, device.id, 'POST', '/api/v1/device/heartbeat', {}, c.stamp());
       expect(res.status).toBe(200);
       return res.json;
     };
-    expect((await beat(hub.go)).thumbnails).toBeUndefined();
-    const viewer = connect(hub.go, `/api/v1/rooms/${c.room}/thumbnails/stream`, {
-      cookie: c.admin,
-      origin: hub.go.origin,
-    });
-    try {
-      await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
-      await expect
-        .poll(async () => (await beat(hub.go)).thumbnails, { timeout: 5000, interval: 50 })
-        .toEqual({ intervalMs: 1000, maxWidth: 480 });
-      expect((await beat(hub.nest)).thumbnails).toBeUndefined();
-      // Darsda yo'riqnoma `lesson.thumbnails` da, yuqori darajada emas.
-      const lesson = await startLesson(hub.nest, c.teacher, c.room);
-      expect(lesson.status).toBe(201);
-      const inLesson = await beat(hub.go);
-      expect([inLesson.thumbnails, inLesson.lesson.thumbnails]).toEqual([
-        undefined,
-        { intervalMs: 1000, maxWidth: 480 },
-      ]);
-      expect((await endLesson(hub.nest, c.teacher, lesson.json.id)).status).toBe(200);
-    } finally {
-      viewer.ws.terminate();
-    }
-    await expect.poll(async () => (await beat(hub.go)).thumbnails, { timeout: 5000, interval: 50 }).toBeUndefined();
+    const directive = { intervalMs: 1000, maxWidth: 480 };
+    const watchRow = async () =>
+      (
+        (await db.execute(
+          sql`select extract(epoch from watched_until - now())::float as left from thumbnail_watches where device_id = ${device.id}`,
+        )) as unknown as { rows: { left: number }[] }
+      ).rows[0];
+    const view = () =>
+      connect(hub.go, `/api/v1/rooms/${c.room}/thumbnails/stream`, { cookie: c.admin, origin: hub.go.origin });
+    expect((await beat(b)).thumbnails).toBeUndefined();
+    const viewer = view();
+    await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
+    await expect.poll(async () => (await beat(b)).thumbnails, { timeout: 5000, interval: 50 }).toEqual(directive);
+    // Qator ~75 s yashaydi (qayta tekshiruv 30 s).
+    expect((await watchRow())?.left).toBeGreaterThan(60);
+    expect((await watchRow())?.left).toBeLessThanOrEqual(75);
+    expect((await beat(hub.go)).thumbnails).toEqual(directive);
+    expect((await beat(hub.nest)).thumbnails).toBeUndefined();
+    // Darsda yo'riqnoma `lesson.thumbnails` da, yuqori darajada emas.
+    const lesson = await startLesson(hub.nest, c.teacher, c.room);
+    expect(lesson.status).toBe(201);
+    const inLesson = await beat(b);
+    expect([inLesson.thumbnails, inLesson.lesson.thumbnails]).toEqual([undefined, directive]);
+    expect((await endLesson(hub.nest, c.teacher, lesson.json.id)).status).toBe(200);
+    // Oqim yopildi: qator o'chadi, B dagi heartbeat yo'riqnoma bermaydi.
+    viewer.ws.close();
+    await expect.poll(async () => (await beat(b)).thumbnails, { timeout: 5000, interval: 50 }).toBeUndefined();
+    expect(await watchRow()).toBeUndefined();
+    // A shlyuz o'ldi (qatorni o'chira olmaydi): muddat tugaguncha yo'riqnoma qoladi, keyin to'xtaydi.
+    const again = view();
+    await once(again.ws, 'open', { signal: AbortSignal.timeout(5000) });
+    await expect.poll(async () => (await beat(b)).thumbnails, { timeout: 5000, interval: 50 }).toEqual(directive);
+    await hub.go.kill();
+    expect((await beat(b)).thumbnails).toEqual(directive);
+    await db.execute(
+      sql`update thumbnail_watches set watched_until = now() - interval '1 second' where device_id = ${device.id}`,
+    );
+    expect((await beat(b)).thumbnails).toBeUndefined();
   },
 );
 test.todo(

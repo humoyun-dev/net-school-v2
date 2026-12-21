@@ -16,6 +16,8 @@ import (
 type Deps struct {
 	DB  *sql.DB
 	Now func() time.Time
+	// TrustedProxies TRUSTED_PROXY_ADDRESSES: login cheklovi kaliti (httpx.PeerIP).
+	TrustedProxies map[string]bool
 }
 
 // Routes kirish, chiqish, parol, joriy foydalanuvchi va /users yo‘llari (auth.controller.ts va users.controller.ts).
@@ -28,7 +30,7 @@ func Routes(d Deps) []httpx.Route {
 	users := &Users{DB: d.DB, Now: d.Now}
 	return []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/me", AllowDuringPasswordChange: true, Handle: profile},
-		{Method: "POST", Pattern: "/api/v1/auth/login", Public: true, Handle: login(auth)},
+		{Method: "POST", Pattern: "/api/v1/auth/login", Public: true, Handle: login(auth, d.TrustedProxies)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", AllowDuringPasswordChange: true, Handle: logout(auth)},
 		{Method: "POST", Pattern: "/api/v1/auth/password", AllowDuringPasswordChange: true, Handle: changePassword(auth)},
 		{Method: "GET", Pattern: "/api/v1/users", Handle: listUsers(users)},
@@ -46,7 +48,7 @@ func profile(c *httpx.Ctx) {
 	httpx.SendJSON(c.W, c.R, http.StatusOK, c.Session.Profile())
 }
 
-func login(auth *Auth) func(*httpx.Ctx) {
+func login(auth *Auth, trusted map[string]bool) func(*httpx.Ctx) {
 	return func(c *httpx.Ctx) {
 		b, ok := httpx.ReadBody(c, "username", "password")
 		username, ok1 := b.Text("username", 1, 64)
@@ -57,7 +59,7 @@ func login(auth *Auth) func(*httpx.Ctx) {
 		}
 		ctx, cancel := httpx.Work(c)
 		defer cancel()
-		token, user, err := auth.Login(ctx, username, password, httpx.PeerIP(c.R), c.CorrelationID)
+		token, user, err := auth.Login(ctx, username, password, httpx.PeerIP(c.R, trusted), c.CorrelationID)
 		if err != nil {
 			httpx.Respond(c, err)
 			return

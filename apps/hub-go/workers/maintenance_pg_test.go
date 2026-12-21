@@ -211,7 +211,11 @@ func TestMaintenancePurge(t *testing.T) {
 	for _, at := range []time.Time{ago(7 * day), ago(7*day - time.Millisecond)} {
 		f.exec(`INSERT INTO events (organization_id, site_id, room_id, type, data, at) VALUES ($1, $2, $3, 'lesson.started', '{}', $4)`, f.Org, f.Site, f.Room, at)
 	}
-	eq(t, "o‘chirildi", f.tick(f.at).Purged, 3)
+	for _, until := range []time.Time{f.at, f.at.Add(time.Millisecond)} {
+		f.exec(`INSERT INTO thumbnail_watches (device_id, organization_id, watched_until) VALUES ($1, $2, $3)`, f.Device(t, f.Room, nil), f.Org, until)
+	}
+	eq(t, "o‘chirildi", f.tick(f.at).Purged, 4)
+	eq(t, "kuzatuv", f.count(`SELECT 1 FROM thumbnail_watches`), 1)
 	eq(t, "kalit", f.one(`SELECT key FROM idempotency_keys`), "new-key-1")
 	eq(t, "outbox", f.count(`SELECT 1 FROM outbox`), 2)
 	eq(t, "voqealar", f.count(`SELECT 1 FROM events`), 1)

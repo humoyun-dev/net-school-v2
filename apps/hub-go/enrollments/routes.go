@@ -15,6 +15,8 @@ import (
 type Deps struct {
 	DB  *sql.DB
 	Now func() time.Time
+	// TrustedProxies TRUSTED_PROXY_ADDRESSES: claim cheklovi kaliti (httpx.PeerIP).
+	TrustedProxies map[string]bool
 }
 
 // Routes enrollments.controller.ts.
@@ -30,7 +32,7 @@ func Routes(d Deps) []httpx.Route {
 		{Method: "POST", Pattern: "/api/v1/enrollments/chromeos", Handle: createChromeos(s)},
 		{Method: "POST", Pattern: "/api/v1/enrollments/chromeos/{tokenId}/revoke", Handle: revokeChromeos(s)},
 		{Method: "GET", Pattern: "/api/v1/sites/{siteId}/enrollments/chromeos", Handle: listChromeos(s)},
-		{Method: "POST", Pattern: "/api/v1/enrollments/claim", Device: true, Handle: claim(s)},
+		{Method: "POST", Pattern: "/api/v1/enrollments/claim", Device: true, Handle: claim(s, d.TrustedProxies)},
 		{Method: "DELETE", Pattern: "/api/v1/enrollments/{enrollmentId}", Handle: revoke(s)},
 		{Method: "GET", Pattern: "/api/v1/sites/{siteId}/enrollments", Handle: list(s)},
 	}
@@ -279,7 +281,7 @@ func list(s *Service) func(*httpx.Ctx) {
 	}
 }
 
-func claim(s *Service) func(*httpx.Ctx) {
+func claim(s *Service, trusted map[string]bool) func(*httpx.Ctx) {
 	return func(c *httpx.Ctx) {
 		in, ok := parseClaim(c)
 		if !ok {
@@ -288,7 +290,7 @@ func claim(s *Service) func(*httpx.Ctx) {
 		}
 		ctx, cancel := httpx.Work(c)
 		defer cancel()
-		claimed, err := s.Claim(ctx, in, httpx.PeerIP(c.R), c.CorrelationID)
+		claimed, err := s.Claim(ctx, in, httpx.PeerIP(c.R, trusted), c.CorrelationID)
 		sendCreated(c, claimed, err)
 	}
 }

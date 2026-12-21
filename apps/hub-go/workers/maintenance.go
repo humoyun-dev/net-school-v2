@@ -273,7 +273,7 @@ func (m *Maintenance) expireSessions(ctx context.Context, now time.Time) (int, e
 	return closed, err
 }
 
-// purge idempotentlik kalitlari, bajarilgan outbox va eski voqealar, so‘ng fayllar va yozuvlar. Birinchi xatoda to‘xtaydi
+// purge idempotentlik kalitlari, bajarilgan outbox, eski voqealar va muddati o‘tgan kuzatuvlar, so‘ng fayllar va yozuvlar. Birinchi xatoda to‘xtaydi
 // (lastPurge o‘rnatilmaydi, keyingi tick qayta urinadi).
 func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool) (int, error) {
 	total := 0
@@ -284,6 +284,8 @@ func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool
 		{`DELETE FROM idempotency_keys WHERE created_at <= $1`, now.Add(-idempotencyRetention)},
 		{`DELETE FROM outbox WHERE processed_at IS NOT NULL AND processed_at <= $1`, now.Add(-outboxRetention)},
 		{`DELETE FROM events WHERE at <= $1`, now.Add(-eventsRetention)},
+		// O‘lgan shlyuz qoldirgan kuzatuv qatorlari (heartbeat muddati o‘tganini o‘zi e’tiborsiz qoldiradi; bu faqat tozalash).
+		{`DELETE FROM thumbnail_watches WHERE watched_until <= $1`, now},
 	} {
 		res, err := m.DB.ExecContext(ctx, q.query, q.cut)
 		if err != nil {

@@ -205,6 +205,9 @@ func (h *Hub) serveViewer(v *viewer) {
 	}
 	members := keys(v.members)
 	v.mu.Unlock()
+	if v.isRoom() {
+		h.persistWatch(members)
+	}
 	off := h.Store.OnFrame(func(deviceID, lessonID string) { h.onFrame(v, deviceID, lessonID) })
 	defer off()
 	// Ulanganda mavjud oxirgi kadrlar darhol.
@@ -281,13 +284,21 @@ func (v *viewer) push(deviceID string, jpeg []byte) bool {
 
 // closeViewer kuzatuv darhol bo‘shatiladi: yopilish tasdig‘ini kutib qurilmalar ortiqcha rasm yubormasin.
 func (h *Hub) closeViewer(v *viewer, code int, reason string) {
-	v.mu.Lock()
-	if v.release != nil {
-		v.release()
-		v.release = nil
-	}
-	v.mu.Unlock()
+	h.unwatch(v)
 	closeWith(v.ws, code, reason)
+}
+
+// unwatch xona oqimi kuzatuvini bo‘shatadi; shu shlyuzda boshqa oqim kuzatmayotgan qurilmalarning umumiy qatori o‘chiriladi.
+func (h *Hub) unwatch(v *viewer) {
+	v.mu.Lock()
+	release := v.release
+	v.release = nil
+	members := keys(v.members)
+	v.mu.Unlock()
+	if release != nil {
+		release()
+		h.clearWatch(members)
+	}
 }
 
 func (h *Hub) drop(v *viewer) {
@@ -297,15 +308,12 @@ func (h *Hub) drop(v *viewer) {
 		return
 	}
 	v.dropped = true
-	if v.release != nil {
-		v.release()
-		v.release = nil
-	}
 	for _, t := range v.pending {
 		t.Stop()
 	}
 	clear(v.pending)
 	v.mu.Unlock()
+	h.unwatch(v)
 	h.mu.Lock()
 	delete(h.viewers, v)
 	h.mu.Unlock()
@@ -362,10 +370,13 @@ func (h *Hub) recheckOne(ctx context.Context, v *viewer) error {
 			release()
 			return nil
 		}
-		old := v.release
+		old, before := v.release, keys(v.members)
 		v.release, v.members = release, members
 		v.mu.Unlock()
 		old()
+		// Umumiy kuzatuv uzaytiriladi; xonadan chiqqan qurilmalar (boshqa oqim kuzatmasa) o‘chiriladi.
+		h.persistWatch(keys(members))
+		h.clearWatch(before)
 		return nil
 	}
 	l, err := h.lessonByID(ctx, v.lessonID)

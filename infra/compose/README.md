@@ -218,16 +218,15 @@ Go hub (`HUB_IMPL=go`) oldida bir nechta shlyuz (nusxa) turganda quyidagi yo'lla
 - `/api/v1/device/thumbnails` (qurilma: imzolangan POST va WS),
 - `/api/v1/lessons/*/thumbnails/stream` va `/api/v1/rooms/*/thumbnails/stream` (o'qituvchi/admin WS),
 - `/api/v1/lessons/*/devices/*/thumbnail` (oxirgi kadrni o'qish).
-- `/api/v1/device/heartbeat` (darssiz qurilmaga "rasm yubor" yo'riqnomasi shu shlyuzdagi kuzatuvdan olinadi).
 
-Sabab: miniatura kadrlari va "kuzatilmoqda" hisoblagichi faqat jarayon xotirasida turadi (kadr hech qachon DB'ga yozilmaydi). Qurilma A shlyuzga, o'qituvchi B shlyuzga ulansa o'qituvchi kadr ko'rmaydi; darssiz admin kuzatuvi B da turib A ning `IsWatched` ini yoqmaydi, shuning uchun qurilma POST'i 409 oladi, A dagi heartbeat esa qurilmaga rasm yuborishni aytmaydi. Hech qaysi holat xato bilan bildirilmaydi. Sticky (manzil bo'yicha) balansirovka yetmaydi: qurilma va o'qituvchi turli manzildan keladi. Lesson/room bo'yicha xeshlash ham ishlamaydi: qurilma ingest yo'lida dars yoki xona yo'q.
+Sabab: miniatura kadrlari va "kuzatilmoqda" hisoblagichi faqat jarayon xotirasida turadi (kadr hech qachon DB'ga yozilmaydi). Qurilma A shlyuzga, o'qituvchi B shlyuzga ulansa o'qituvchi kadr ko'rmaydi; darssiz admin kuzatuvi B da turib A ning `IsWatched` ini yoqmaydi, shuning uchun qurilma POST'i 409 oladi. Heartbeat'ning "rasm yubor" yo'riqnomasi esa mahkamlashni talab qilmaydi: kuzatuv metama'lumoti umumiy `thumbnail_watches` jadvalida (kadr emas). Hech qaysi holat xato bilan bildirilmaydi. Sticky (manzil bo'yicha) balansirovka yetmaydi: qurilma va o'qituvchi turli manzildan keladi. Lesson/room bo'yicha xeshlash ham ishlamaydi: qurilma ingest yo'lida dars yoki xona yo'q.
 
 HAProxy misoli (TLS ingress'da ochiladi; sinov konfiguratsiyasi `apps/api/test/migration/go-message-fixture.ts` dagi `startPinnedIngress`):
 
 ```
 frontend classroom
   bind :443 ssl crt /etc/ssl/hub.pem alpn http/1.1
-  acl pinned_path path_reg ^/api/v1/(device/(thumbnails|heartbeat)|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
+  acl pinned_path path_reg ^/api/v1/(device/thumbnails|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
   use_backend pinned if pinned_path
   default_backend shared
 backend pinned

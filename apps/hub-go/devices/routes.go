@@ -20,11 +20,10 @@ type Deps struct {
 	Agents func(ctx context.Context, siteID string) (map[string]bool, error)
 	// AgentOnline helper lock-state uchun bitta qurilmaning MeshAgent holati (Presence.AgentOnline); nil — `null`.
 	AgentOnline func(ctx context.Context, deviceID string) *bool
-	// Watched darssiz admin kuzatayotgan qurilma (thumbnails.Watch.IsWatched).
-	Watched func(deviceID string) bool
 	// RecordingEnabled RECORDINGS_ENABLED=true: heartbeat ko‘rinadigan yozuvchiga ruxsat (lease) beradi.
 	RecordingEnabled bool
-	// MeshAgents MeshAgent o‘rnatuvchisi manbai; nil — `409 capability_unavailable` (MeshAgentSource).
+	// MeshAgents MeshAgent o‘rnatuvchisi manbai; nil bo‘lsa GET /device/mesh-agent ro‘yxatdan o‘tmaydi va old eshik uni NestJS’ga
+	// uzatadi (MeshAgentSource).
 	MeshAgents MeshAgentSource
 }
 
@@ -33,7 +32,7 @@ type Deps struct {
 func Routes(d Deps) []httpx.Route {
 	r := &Roster{DB: d.DB, Now: d.Now, Agents: d.Agents}
 	admin := &Admin{DB: d.DB, Now: d.Now}
-	p := &Presence{DB: d.DB, Now: d.Now, RecordingEnabled: d.RecordingEnabled, Watched: d.Watched, AgentOnline: d.AgentOnline}
+	p := &Presence{DB: d.DB, Now: d.Now, RecordingEnabled: d.RecordingEnabled, AgentOnline: d.AgentOnline}
 	agents := NewMeshAgent(d.DB, d.Now, d.MeshAgents)
 	roster := func(list func(context.Context, *access.Actor, string, string) ([]Device, error), param string) func(*httpx.Ctx) {
 		return func(c *httpx.Ctx) {
@@ -49,7 +48,7 @@ func Routes(d Deps) []httpx.Route {
 			}{devices})
 		}
 	}
-	return []httpx.Route{
+	routes := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/rooms/{roomId}/devices", Handle: roster(r.List, "roomId")},
 		{Method: "GET", Pattern: "/api/v1/sites/{siteId}/devices", Handle: roster(r.ListSite, "siteId")},
 		{Method: "PUT", Pattern: "/api/v1/devices/{deviceId}/room", Handle: func(c *httpx.Ctx) {
@@ -161,7 +160,9 @@ func Routes(d Deps) []httpx.Route {
 			}
 			httpx.SendJSON(c.W, c.R, http.StatusOK, state)
 		}},
-		{Method: "GET", Pattern: "/api/v1/device/mesh-agent", Device: true, Handle: func(c *httpx.Ctx) {
+	}
+	if d.MeshAgents != nil {
+		routes = append(routes, httpx.Route{Method: "GET", Pattern: "/api/v1/device/mesh-agent", Device: true, Handle: func(c *httpx.Ctx) {
 			device, ok := c.AuthenticateDevice()
 			if !ok {
 				return
@@ -173,6 +174,7 @@ func Routes(d Deps) []httpx.Route {
 				return
 			}
 			agents.Download(c, device, arch[0])
-		}},
+		}})
 	}
+	return routes
 }

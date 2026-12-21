@@ -151,27 +151,25 @@ func (s *Admin) Retire(ctx context.Context, a *access.Actor, corr, deviceID stri
 
 // leaveLesson devices.service.ts `#leaveLesson`: xonadan chiqqan yoki retire qilingan qurilma eski xona darsida qolmaydi —
 // a’zolik tugaydi, yordam so‘rovi va masofaviy sessiyalari yopiladi, ochiq nishonlar bekor qilinadi.
-// Lock tartibi Nest bilan bir xil: devices qatori (chaqiruvchi) → lesson_devices → yordam va sessiya qatorlari → xona lock’i →
-// command_targets. Buyruq berish (commands.Service.issue) lessons (SHARE) → lesson_devices (NO KEY UPDATE, device_id tartibida) →
-// command_targets INSERT → xona lock’i: ko‘chirish oldin kelsa Issue a’zolik qatorida kutib, chiqqan qurilmani qayta tekshirishda
-// tashlaydi; Issue oldin kelsa ko‘chirish a’zolik qatorida kutadi va uning yangi nishonlarini ham bekor qiladi.
+// Lock tartibi (Go dars tugashi kabi): devices qatori (chaqiruvchi) → lesson_devices → command_targets → yordam va sessiya
+// qatorlari → xona lock’i. Nest nishonlarni xona lock’idan keyin bekor qiladi; long-poll (receipts.Take) esa nishon qatorlarini
+// ushlab xona lock’ini kutadi, shuning uchun Nest tartibida sikl (40P01) mumkin edi. Yordam/sessiya yopish nishonlarga tegmaydi:
+// javob, voqealar tartibi va baza oqibati Nest bilan bir xil. Buyruq berish (commands.Service.issue) lessons (SHARE) →
+// lesson_devices (NO KEY UPDATE, device_id tartibida) → command_targets INSERT → xona lock’i: ko‘chirish oldin kelsa Issue a’zolik
+// qatorida kutib, chiqqan qurilmani qayta tekshirishda tashlaydi; Issue oldin kelsa ko‘chirish a’zolik qatorida kutadi va uning
+// yangi nishonlarini ham bekor qiladi.
 func leaveLesson(ctx context.Context, tx *sql.Tx, a *access.Actor, corr, deviceID string, at time.Time) error {
-	rows, err := tx.QueryContext(ctx, `UPDATE lesson_devices SET released_at = $2 WHERE device_id = $1 AND released_at IS NULL RETURNING lesson_id`, deviceID, at)
+	left, err := ids(tx.QueryContext(ctx, `UPDATE lesson_devices SET released_at = $2 WHERE device_id = $1 AND released_at IS NULL RETURNING lesson_id`, deviceID, at))
 	if err != nil {
 		return err
 	}
-	var left []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+	cancelled := make([][]string, len(left))
+	for i, lessonID := range left {
+		if cancelled[i], err = ids(tx.QueryContext(ctx, `UPDATE command_targets SET status = 'cancelled', updated_at = $3, finished_at = $3
+			WHERE device_id = $1 AND command_id IN (SELECT id FROM commands WHERE lesson_id = $2)
+			  AND status IN ('pending', 'sent', 'acknowledged') RETURNING command_id`, deviceID, lessonID, at)); err != nil {
 			return err
 		}
-		left = append(left, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	actor := a.UserID
 	var cleared []helprequests.Cleared
@@ -189,7 +187,7 @@ func leaveLesson(ctx context.Context, tx *sql.Tx, a *access.Actor, corr, deviceI
 	if err := helprequests.AnnounceCleared(ctx, tx, cleared, at); err != nil {
 		return err
 	}
-	for _, lessonID := range left {
+	for i, lessonID := range left {
 		var org, site, room string
 		err := tx.QueryRowContext(ctx, `SELECT organization_id, site_id, room_id FROM lessons WHERE id = $1`, lessonID).Scan(&org, &site, &room)
 		if err == sql.ErrNoRows {
@@ -198,27 +196,8 @@ func leaveLesson(ctx context.Context, tx *sql.Tx, a *access.Actor, corr, deviceI
 		if err != nil {
 			return err
 		}
-		cancelled, err := tx.QueryContext(ctx, `UPDATE command_targets SET status = 'cancelled', updated_at = $3, finished_at = $3
-			WHERE device_id = $1 AND command_id IN (SELECT id FROM commands WHERE lesson_id = $2)
-			  AND status IN ('pending', 'sent', 'acknowledged') RETURNING command_id`, deviceID, lessonID, at)
-		if err != nil {
-			return err
-		}
-		var commandIDs []string
-		for cancelled.Next() {
-			var id string
-			if err := cancelled.Scan(&id); err != nil {
-				cancelled.Close()
-				return err
-			}
-			commandIDs = append(commandIDs, id)
-		}
-		cancelled.Close()
-		if err := cancelled.Err(); err != nil {
-			return err
-		}
 		lesson := lessonID
-		for _, id := range commandIDs {
+		for _, id := range cancelled[i] {
 			if err := events.Append(ctx, tx, events.Event{OrganizationID: org, SiteID: site, RoomID: room, LessonID: &lesson,
 				Type: "command.target_updated", Data: map[string]any{"commandId": id, "deviceId": deviceID, "status": "cancelled"}}, at); err != nil {
 				return err
@@ -232,4 +211,21 @@ func leaveLesson(ctx context.Context, tx *sql.Tx, a *access.Actor, corr, deviceI
 		}
 	}
 	return nil
+}
+
+// ids bitta uuid ustunli `RETURNING` natijasi.
+func ids(rows *sql.Rows, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

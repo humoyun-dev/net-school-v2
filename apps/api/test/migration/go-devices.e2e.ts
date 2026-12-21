@@ -410,11 +410,6 @@ run('Go and Nest answer the signed device channel alike', async ({ hub }) => {
     ['helper status: accepted', 'helper', 'PUT', '/api/v1/device/helper/status', HELPER],
     ['lock-state: companion signature', 'companion', 'GET', '/api/v1/device/helper/lock-state'],
     ['lock-state: no lesson', 'helper', 'GET', '/api/v1/device/helper/lock-state'],
-    ['mesh-agent: unsigned', 'raw', 'GET', '/api/v1/device/mesh-agent?arch=x64'],
-    ['mesh-agent: no arch', 'companion', 'GET', '/api/v1/device/mesh-agent'],
-    ['mesh-agent: bad arch', 'companion', 'GET', '/api/v1/device/mesh-agent?arch=ia32'],
-    ['mesh-agent: repeated arch', 'companion', 'GET', '/api/v1/device/mesh-agent?arch=x64&arch=x64'],
-    ['mesh-agent: no source', 'companion', 'GET', '/api/v1/device/mesh-agent?arch=arm64'],
   ]);
 
   // Helper holati zod chiqishi sifatida saqlanadi: noma'lum kalitlar va yaroqsiz features/inventory tashlanadi.
@@ -1291,4 +1286,39 @@ run('Go and Nest refuse and accept the same claim edge cases', async ({ hub }) =
   expect(go.steps).toEqual(nest.steps);
   expect(go.devices).toEqual(nest.devices);
   expect(go.audit).toEqual(nest.audit);
+});
+
+// Cheklov kaliti Nest `clientIpOf` kabi: X-Forwarded-For faqat TRUSTED_PROXY_ADDRESSES dagi soketdan (eng o'ng yozuv) ishoniladi.
+// TLS ochadigan ingress orqasida aks holda hamma claim va login bitta chelakka tushardi.
+run('Go keys the claim and login throttles on the forwarded client only behind a trusted proxy', async ({ hub }) => {
+  const behindProxy = await hub.startGateway({ TRUSTED_PROXY_ADDRESSES: '127.0.0.1' });
+  const claim = (endpoint: Endpoint, client: string) =>
+    endpoint.request('POST', '/api/v1/enrollments/claim', {
+      origin: null,
+      body: claimBody(`nse_${'A'.repeat(43)}`, makeDeviceKey()),
+      headers: { 'x-forwarded-for': `203.0.113.250, ${client}` },
+    });
+  const login = (endpoint: Endpoint, client: string) =>
+    endpoint.request('POST', '/api/v1/auth/login', {
+      body: { username: 'nobody', password: 'x' },
+      headers: { 'x-forwarded-for': client },
+    });
+  for (const [name, send] of [
+    ['claim', claim],
+    ['login', login],
+  ] as const) {
+    const spread: number[] = [];
+    const same: number[] = [];
+    for (let i = 0; i < 31; i++) {
+      spread.push((await send(behindProxy, `198.51.100.${i}`)).status);
+      same.push((await send(behindProxy, '198.51.100.250')).status);
+    }
+    // Ishonchli proksi: har mijoz o'z chelagida, bitta mijoz 31-urinishda 429.
+    expect(spread, name).toEqual(Array(31).fill(401));
+    expect(same, name).toEqual([...Array(30).fill(401), 429]);
+  }
+  // Ishonchsiz soket (standart Go hub): sarlavha e'tiborsiz, hamma urinish soket manzili chelagida.
+  const untrusted: number[] = [];
+  for (let i = 0; i < 31; i++) untrusted.push((await claim(hub.go, `198.51.100.${i}`)).status);
+  expect(untrusted).toEqual([...Array(30).fill(401), 429]);
 });
