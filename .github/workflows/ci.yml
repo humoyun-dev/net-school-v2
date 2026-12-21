@@ -38,6 +38,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - run: python3 tests/migration/test_room_survey.py
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/hub-go/go.mod

@@ -109,6 +109,10 @@ NETSCHOOL_A03_XVFB=1 NETSCHOOL_A04_NATIVE_HELP=1 xvfb-run -a pnpm exec vitest ru
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.
 
+PostgreSQL 17.12 laboratoriyasida 2 tashkilot, 4 bino va 100 xonaga 30 tadan sun’iy talaba qurilmasi kiritildi. Faqat o‘qish huquqidagi rol bilan bino, xona, OS va platforma kesimlarining har biri 3 000 tani berdi. Eski hisobotning 1 204 qatori dastlabki 12 ustun bo‘yicha mos keldi. Yangi 1 500 qator OS versiyasi, arxitektura va grafik sessiyani birga ko‘rsatdi.
+
+[Xona varag‘i](../../poc/migration-inventory.md#xonani-joyida-sanash) shu eksportdan 100 qator yaratdi. Har biriga 30 ta talaba, bitta o‘qituvchi PC va sinov tarmoq yo‘li kiritilganda 100 ta xona soni mos keldi. Ikkinchi sinovda ikki xonada son farqi, ikkitasida chala ma’lumot va hubda yo‘q bitta qo‘shimcha xona aniqlandi. Fizik xatlov ochiq.
+
 [Mahalliy yuk sinovi](../../../apps/api/load/classroom.load.ts) alohida PostgreSQL 17 bazasiga ulangan NestJS hubi va 30 ta Companion yadrosida o‘tdi. Har biriga 20 tadan xabar yetdi. 600 ta tasdiqdan yo‘qolgani 0, sinov oynasi chaqiruvlarida takror 0. O‘qituvchi so‘rovi boshlanishidan hubdagi qabul tasdig‘igacha p95 **441 ms**, p99 **645 ms**, eng kech javob **669 ms**. Sintetik miniatura oqimida 30 ta mijoz ko‘rindi. Sinov Windows oynasining haqiqiy chizilish vaqtini o‘lchamaydi.
 
 ```sh
