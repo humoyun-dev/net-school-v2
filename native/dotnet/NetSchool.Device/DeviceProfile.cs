@@ -17,12 +17,14 @@ public sealed partial record DeviceProfile(
     // null: qurilma ro'yxatdan o'tmagan (device.json yo'q). Buzilgan profil: ProfileException.
     public static DeviceProfile? Load(string dir)
     {
-        var configPath = Path.Combine(dir, "device.json");
-        if (!File.Exists(configPath)) return null;
+        // Faqat "fayl/katalog yo'q" ro'yxatdan o'tmaganlikni bildiradi (ENOENT); ruxsat va boshqa o'qish xatolari profilni buzilgan qiladi.
+        byte[] configBytes;
+        try { configBytes = File.ReadAllBytes(Path.Combine(dir, "device.json")); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProfileException($"Profil o'qilmadi: {e.Message}", e); }
         try
         {
-            using var json = JsonDocument.Parse(File.ReadAllBytes(configPath),
-                new JsonDocumentOptions { AllowDuplicateProperties = false });
+            using var json = JsonDocument.Parse(configBytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object) throw new ProfileException("device.json obyekt emas.");
             var values = new Dictionary<string, string>();
@@ -43,14 +45,14 @@ public sealed partial record DeviceProfile(
                 !DateTimeOffset.TryParse(values["enrolledAt"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var enrolledAt))
                 throw new ProfileException("device.json: enrolledAt ISO vaqt emas.");
 
-            var keyPath = Path.Combine(dir, "device.key");
-            if (!File.Exists(keyPath)) throw new ProfileException("device.key yo'q.");
-            var key = DeviceKey.FromPem(File.ReadAllText(keyPath));
+            var key = DeviceKey.FromPem(File.ReadAllText(Path.Combine(dir, "device.key")));
             if (key.PublicKey != publicKey) throw new ProfileException("device.key device.json ga mos kelmaydi.");
 
-            var caPath = Path.Combine(dir, "hub-ca.pem");
+            string? ca = null;
+            try { ca = File.ReadAllText(Path.Combine(dir, "hub-ca.pem")); }
+            catch (FileNotFoundException) { }
             return new DeviceProfile(origin, Guid.Parse(values["deviceId"]), Guid.Parse(values["siteId"]), publicKey,
-                enrolledAt, key, File.Exists(caPath) ? File.ReadAllText(caPath) : null);
+                enrolledAt, key, ca);
         }
         catch (Exception e) when (e is JsonException or FormatException or IOException or UnauthorizedAccessException)
         {

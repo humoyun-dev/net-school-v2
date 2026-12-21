@@ -12,6 +12,7 @@
       "!**/*.md",
       "!**/test/fixtures/*.html",
       "!pnpm-lock.yaml",
+      "!**/packages.lock.json",
       "!apps/api/drizzle",
       "!tests/migration/authorize-vectors.json"
     ]

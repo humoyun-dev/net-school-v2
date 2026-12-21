@@ -73,6 +73,13 @@ internal static partial class ProfileChecks
             Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(bad[i], pem)), $"buzilgan device.json rad etiladi #{i}");
         Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), null)), "device.key yo'q bo'lsa ProfileException");
         Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), "garbage")), "buzilgan device.key ProfileException");
+        var junk = "-----BEGIN PRIVATE KEY-----\n" + Convert.ToBase64String(new byte[64]) + "\n-----END PRIVATE KEY-----\n";
+        Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), junk)), "PRIVATE KEY yorlig'i, lekin DER buzuq: ProfileException");
+        using var ec = System.Security.Cryptography.ECDsa.Create();
+        Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), ec.ExportPkcs8PrivateKeyPem())), "Ed25519 bo'lmagan PKCS#8 kalit: ProfileException");
+        var directory = Directory.CreateTempSubdirectory("ns-dirjson-").FullName;
+        Directory.CreateDirectory(Path.Combine(directory, "device.json"));
+        Check.Throws<ProfileException>(() => DeviceProfile.Load(directory), "device.json o'qib bo'lmasa (katalog) null emas, ProfileException");
         var other = DeviceKey.Generate().Key.ToPem();
         Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), other)), "kalit device.json ga mos kelmasa ProfileException");
     }

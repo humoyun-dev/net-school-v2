@@ -17,7 +17,28 @@ internal static class HubClientChecks
         await Responses(ca);
         await Lanes(ca);
         await Streams(ca);
+        await SignedBody(ca);
         Transient();
+    }
+
+    // SendJsonAsync tana bilan: server qabul qilgan metod, yo'l, timestamp va tana baytlari ustidan imzoni tekshiradi.
+    private static async Task SignedBody(TestCa ca)
+    {
+        await using var hub = new TestHub(ca.Issue("localhost"), _ => TestReply.Json(200, "{\"ok\":true}"));
+        var (key, publicKey) = DeviceKey.Generate();
+        var id = Guid.NewGuid();
+        using var client = new HubClient(hub.Origin, ca.Pem, new RequestSigner(key, id, null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        var reply = await client.SendJsonAsync(HttpMethod.Post, "/api/v1/device/heartbeat?x=a%20b", new { note = "o‘quvchi", n = 1 },
+            CheckJson.Default.JsonNode, HubCall.Default, CancellationToken.None);
+        Check.Eq(reply?["ok"]?.GetValue<bool>(), true, "tanali POST javobi o'qiladi");
+        var seen = hub.Requests.Single();
+        Check.Eq(seen.Headers["content-type"], "application/json", "tana content-type");
+        var input = $"NSDEV1\nPOST\n{seen.Path}\n{seen.Headers["x-ns-timestamp"]}\n{Convert.ToHexStringLower(SHA256.HashData(seen.Body))}";
+        var verifier = new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
+        verifier.Init(false, new Org.BouncyCastle.Crypto.Parameters.Ed25519PublicKeyParameters(System.Buffers.Text.Base64Url.DecodeFromChars(publicKey)[^32..], 0));
+        verifier.BlockUpdate(Encoding.UTF8.GetBytes(input));
+        Check.True(verifier.VerifySignature(System.Buffers.Text.Base64Url.DecodeFromChars(seen.Headers["x-ns-signature"])), "imzo yuborilgan metod, yo'l va tana baytlarini qamraydi");
+        Check.Eq(seen.Headers["x-ns-device-id"], id.ToString(), "tanali POST: qurilma id");
     }
 
     private static HubClient Client(TestHub hub, string? caPem, Func<long>? wall = null) =>
