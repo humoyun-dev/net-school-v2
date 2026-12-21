@@ -502,9 +502,11 @@ internal static class LegacyGateChecks
         var legacy = new FakeLegacy();
         var host = new FakeHost();
         var agents = 0;
+        PipeStudentUi? gateUi = null;
         var service = new StudentService(legacy, host, ui =>
         {
             agents++;
+            gateUi = (PipeStudentUi)ui;
             var client = new HubClient(hub.Origin, ca.Pem,
                 new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
             var overlay = new OverlayLease(clock, Path.Combine(dir, "overlay.json"), _ => { });
@@ -512,7 +514,8 @@ internal static class LegacyGateChecks
                 () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             var agent = new Agent(new AgentDeps(client, processor, overlay, ui, _ => Task.FromResult(new PlatformFacts(PlatformKind.Windows, "x64")))
             { Clock = clock });
-            return (agent, client);
+            // Agent to'xtaganda UI da lock qolib ketgan holat (oxirgi chiqarish): xizmat uni bo'shatishi kerak.
+            return (agent, new LockLeftBehind(client, () => ui.Publish(PipeChecks.Status with { OverlayRemainingMs = 100_000 })));
         }, clock);
         try
         {
@@ -550,6 +553,7 @@ internal static class LegacyGateChecks
             await Task.Delay(300);
             Check.Eq(hub.Requests.Count, before, "eski stek qaytsa agent to'xtaydi: yangi so'rov yo'q");
             Check.Eq(service.Supervisor.State, SupervisorState.Stopped, "eski stek qaytsa UI to'xtatiladi");
+            Check.True(gateUi!.Latest is { Overlay.Locked: false, OverlayRemainingMs: 0 }, "agent to'xtagach UI dagi lock bo'shatiladi (ijarani yangilovchi qolmadi)");
         }
         finally
         {
@@ -605,5 +609,14 @@ internal sealed class StagedTree : IDisposable
             try { action(); return; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
+    }
+}
+
+internal sealed class LockLeftBehind(IDisposable inner, Action after) : IDisposable
+{
+    public void Dispose()
+    {
+        inner.Dispose();
+        after();
     }
 }

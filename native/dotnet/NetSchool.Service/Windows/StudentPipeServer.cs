@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -23,6 +24,9 @@ internal sealed class PipeStudentUi : IStudentUi
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<bool>> _pending = new();
     private AgentStatus? _status;
+    // `_status` saqlangan vaqt (monoton). Ijara qoldig'i UI ga yozilganda shuncha kamaytiriladi: agent to'xtab, quvur tirik
+    // qolsa ham qayta ulangan UI eski qiymat bilan yangi hisobni boshlamasin (lock ijaradan uzoq turmasin).
+    private long _statusAt;
     private bool _statusQueued;
     // Joriy ulanishning chiqish navbati; `null` elementi "oxirgi holatni yubor" belgisi.
     private Channel<PipeMessage?>? _out;
@@ -118,7 +122,7 @@ internal sealed class PipeStudentUi : IStudentUi
                     lock (_gate)
                     {
                         _statusQueued = false;
-                        message = new StatusMessage { Status = _status! };
+                        message = new StatusMessage { Status = Aged(_status!, _statusAt) };
                     }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 timeout.CancelAfter(WriteTimeout);
@@ -171,10 +175,36 @@ internal sealed class PipeStudentUi : IStudentUi
         lock (_gate)
         {
             _status = status;
+            _statusAt = Stopwatch.GetTimestamp();
             _enrollment = null;
             if (_out != null && !_statusQueued) _statusQueued = _out.Writer.TryWrite(null);
         }
     }
+
+    // Agent to'xtadi (eski stek qaytdi, xizmat to'xtaydi): bloklash bo'shatiladi, UI ulangan bo'lsa darhol, qayta ulansa ham.
+    public void Release()
+    {
+        lock (_gate)
+        {
+            if (_status is not { } last) return;
+            _status = last with { Overlay = last.Overlay with { Locked = false, Message = null }, OverlayRemainingMs = 0 };
+            _statusAt = Stopwatch.GetTimestamp();
+            if (_out != null && !_statusQueued) _statusQueued = _out.Writer.TryWrite(null);
+        }
+    }
+
+    // UI ga yoziladigan holat (sinov uchun): ijara qoldig'i saqlangandan beri o'tgan vaqtga kamaygan.
+    public AgentStatus? Latest
+    {
+        get
+        {
+            lock (_gate) return _status is { } s ? Aged(s, _statusAt) : null;
+        }
+    }
+
+    private static AgentStatus Aged(AgentStatus status, long at) =>
+        status.OverlayRemainingMs <= 0 ? status
+        : status with { OverlayRemainingMs = Math.Max(0, status.OverlayRemainingMs - (long)Stopwatch.GetElapsedTime(at).TotalMilliseconds) };
 
     // Agent ishga tushmadi (null: tushdi, holat keladi). O'zgarsagina UI ga boradi; UI ulanganda oxirgisi yuboriladi.
     public void Enrollment(EnrollmentIssue? issue)

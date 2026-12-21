@@ -164,6 +164,8 @@ internal sealed class StudentService : BackgroundService
             _helpTarget = null;
             await running.Agent.StopAsync();
             running.Owned.Dispose();
+            // Agent yo'q: overlay ijarasini yangilovchi qolmadi, UI dagi lock bo'shatiladi.
+            _ui.Release();
         }
         Supervisor.Move(null);
         _uiSession?.Dispose();

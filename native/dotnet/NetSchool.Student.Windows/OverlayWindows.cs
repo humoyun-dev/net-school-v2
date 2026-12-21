@@ -26,6 +26,7 @@ internal sealed class OverlayWindows : IDisposable
     // Monoton soatdagi tugash vaqti (Stopwatch ticks).
     private long deadline;
     private int screenQueries;
+    private int ticks;
     private bool disposed;
 
     internal OverlayWindows(Control ui, Strings strings, Func<IReadOnlyList<Rectangle>>? screens = null)
@@ -37,6 +38,9 @@ internal sealed class OverlayWindows : IDisposable
     }
 
     internal IReadOnlyList<OverlayWindow> Windows => windows;
+
+    // Sinov uchun: ijaradan qolgan vaqt (UI ning monoton soati bo'yicha).
+    internal long RemainingMs => windows.Count == 0 ? 0 : Math.Max(0, (long)Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), deadline).TotalMilliseconds);
 
     // Sinov uchun: ekranlar ro'yxati necha marta so'ralgan.
     internal int ScreenQueries => Volatile.Read(ref screenQueries);
@@ -50,13 +54,17 @@ internal sealed class OverlayWindows : IDisposable
             Release();
             return;
         }
-        deadline = Stopwatch.GetTimestamp() + (long)(status.OverlayRemainingMs / 1000.0 * Stopwatch.Frequency);
+        // Ijara hubdagi 120 s dan uzun bo'lmaydi: noto'g'ri yoki eskirgan qiymat soatni cheksiz uzaytirmasin. Haqiqiy lock uchun
+        // xizmat har sekund yangi holat yuboradi (har biri hisobni qayta boshlaydi).
+        var remaining = Math.Min(status.OverlayRemainingMs, OverlayLease.DefaultLeaseMs);
+        deadline = Stopwatch.GetTimestamp() + checked((long)(remaining / 1000.0 * Stopwatch.Frequency));
         var nextNote = strings[status.Enforcement == Enforcement.Hard ? "overlayNoteHard" : "overlayNote"];
         var nextReason = ServiceLink.Capped(status.Overlay.Message ?? "", MaxReasonChars);
         var changed = nextNote != note || nextReason != reason;
         (note, reason) = (nextNote, nextReason);
-        Layout(changed);
+        // Taymer oyna ochishdan oldin: ochishda xato bo'lsa ham ijara tugagach oynalar yopiladi.
         timer.Start();
+        Layout(changed);
     }
 
     // Displey ro'yxati yoki o'lchami o'zgardi: oynalar qayta joylanadi (oyna yo'qolmaydi).
@@ -106,7 +114,10 @@ internal sealed class OverlayWindows : IDisposable
             Release();
             return;
         }
-        foreach (var window in windows) window.Reassert();
+        // Displey o'zgarishi hodisasi yetib kelmasa ham (quvur uzilgan, hodisa yo'qolgan) ~1 s da qoplam tiklanadi.
+        if (++ticks % 4 == 0) Layout(false);
+        else
+            foreach (var window in windows) window.Reassert();
     }
 
     private void Release()
@@ -133,6 +144,7 @@ internal sealed class OverlayWindow : Form
     private const int WsExToolWindow = 0x80, WsExTopmost = 0x8, GwlExStyle = -20;
     private const int WmSysCommand = 0x0112, ScSize = 0xF000, ScMove = 0xF010, ScMinimize = 0xF020, ScMaximize = 0xF030, ScClose = 0xF060;
     private const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoActivate = 0x10;
+    private const int WmQueryEndSession = 0x0011, WmEndSession = 0x0016, SwShowNoActivate = 4;
     private static readonly nint HwndTopmost = -1;
 
     private readonly string title;
@@ -176,7 +188,7 @@ internal sealed class OverlayWindow : Form
         void Row(string text, float size, bool bold = false, bool muted = false)
         {
             var label = Theme.Label(text, muted, size, bold);
-            label.MaximumSize = new Size(Math.Max(300, Math.Min(900, target.Width - 80)), 0);
+            label.MaximumSize = LabelLimit();
             label.TextAlign = ContentAlignment.TopCenter;
             label.Anchor = AnchorStyles.None;
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -194,12 +206,17 @@ internal sealed class OverlayWindow : Form
     internal void Cover(Rectangle bounds)
     {
         target = bounds;
+        foreach (var label in Labels) label.MaximumSize = LabelLimit();
         Reassert();
     }
+
+    private Size LabelLimit() => new(Math.Max(300, Math.Min(900, target.Width - 80)), 0);
 
     internal void Reassert()
     {
         if (IsDisposed || !IsHandleCreated) return;
+        // Yashirilgan oyna (ShowWindow(SW_HIDE), boshqa jarayondan) qaytariladi; fokus olinmaydi.
+        if (!IsWindowVisible(Handle)) ShowWindow(Handle, SwShowNoActivate);
         if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
         if (Bounds != target) Bounds = target;
         // Faqat eng ustki holat yo'qolgan bo'lsa: ustida turgan xabar va yordam oynalarini yopib qo'ymaslik uchun har safar ko'tarilmaydi.
@@ -226,13 +243,26 @@ internal sealed class OverlayWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Tizim o'chirilayotganda to'sib qo'yilmaydi ("ilova o'chirishga to'sqinlik qilmoqda").
-        if (!releasing && e.CloseReason != CloseReason.WindowsShutDown) e.Cancel = true;
+        // `Application.Exit()` (ApplicationExitCall) o'z jarayonimizdan: to'sib bo'lmaydi, aks holda chiqish bekor bo'ladi.
+        // Tizim o'chirilishi bu yerda emas, WndProc'da: begona jarayon yuborgan WM_QUERYENDSESSION/WM_CLOSE oynani yopa olmasin.
+        if (!releasing && e.CloseReason != CloseReason.ApplicationExitCall) e.Cancel = true;
         base.OnFormClosing(e);
     }
 
     protected override void WndProc(ref Message m)
     {
+        // Tizim o'chirilishi/chiqish: o'chirishni to'sib qo'ymaymiz (TRUE), lekin WinForms'ga bermaymiz. Aks holda `CloseReason`
+        // `WindowsShutDown` ga o'tib, keyingi (soxta) WM_CLOSE oynani yopib yuborardi. Jarayonni tizim o'zi tugatadi.
+        if (m.Msg == WmQueryEndSession)
+        {
+            m.Result = 1;
+            return;
+        }
+        if (m.Msg == WmEndSession)
+        {
+            m.Result = 0;
+            return;
+        }
         // Alt+F4 DefWindowProc'da SC_CLOSE ga aylanadi; kichraytirish, siljitish va o'lchamni o'zgartirish ham rad etiladi.
         if (!releasing && m.Msg == WmSysCommand && ((int)m.WParam & 0xFFF0) is ScClose or ScMinimize or ScMaximize or ScMove or ScSize) return;
         base.WndProc(ref m);
@@ -240,6 +270,14 @@ internal sealed class OverlayWindow : Form
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint GetWindowLongPtrW(nint window, int index);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint window, int command);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

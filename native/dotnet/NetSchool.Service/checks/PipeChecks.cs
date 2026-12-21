@@ -27,6 +27,7 @@ internal static class PipeChecks
         Security();
         await Session();
         await EnrollmentSession();
+        await LeaseAging();
     }
 
     // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
@@ -225,6 +226,49 @@ internal static class PipeChecks
         await server2.DisposeAsync();
     }
 
+    // Ijara qoldig'idan boshqa hamma maydon bir xil, qoldiq esa faqat kamaygan (qayta yuborish vaqtida o'tgan millisekundlar).
+    private static void Same(AgentStatus actual, AgentStatus expected, string name) =>
+        Check.True(actual with { OverlayRemainingMs = expected.OverlayRemainingMs } == expected
+            && actual.OverlayRemainingMs <= expected.OverlayRemainingMs && actual.OverlayRemainingMs >= expected.OverlayRemainingMs - 2_000, name);
+
+    // Eskirgan holat ijarani yangidan boshlamaydi: qayta ulangan UI faqat qolgan vaqtni oladi; agent to'xtasa lock bo'shaydi.
+    private static async Task LeaseAging()
+    {
+        var ui = new PipeStudentUi();
+        ui.Publish(Status with { OverlayRemainingMs = 3_000 });
+        await Task.Delay(2_500);
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        var replay = (await Next<StatusMessage>(client)).Status;
+        Check.True(replay.Overlay.Locked && replay.OverlayRemainingMs is > 0 and <= 700, $"2,5 s dan keyin qayta yuborilgan holat 3000 emas, qolgani ({replay.OverlayRemainingMs} ms)");
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+
+        await Task.Delay(700);
+        var (server2, client2) = await Pair();
+        var run2 = ui.RunAsync(server2, CancellationToken.None);
+        await Send(client2, new HelloMessage { Version = "0.2.0" });
+        Check.Eq((await Next<StatusMessage>(client2)).Status.OverlayRemainingMs, 0L, "ijara tugagach har qayta ulanishda 0 (yangi hisob boshlanmaydi)");
+
+        // Yangi `Publish` ijarani yangilaydi.
+        ui.Publish(Status with { OverlayRemainingMs = 60_000 });
+        var fresh = (await Next<StatusMessage>(client2)).Status;
+        Check.True(fresh.OverlayRemainingMs is > 58_000 and <= 60_000, "yangi holat ijarani yangilaydi");
+        // Agent to'xtadi: UI ga bo'shatilgan holat boradi, qayta ulanganda ham.
+        ui.Release();
+        var released = (await Next<StatusMessage>(client2)).Status;
+        Check.True(!released.Overlay.Locked && released.Overlay.Message == null && released.OverlayRemainingMs == 0 && released.Hub == Status.Hub,
+            "agent to'xtadi: UI ga lock bo'shatilgan holat boradi");
+        Check.True(ui.Latest is { Overlay.Locked: false, OverlayRemainingMs: 0 }, "keyingi ulanishlar ham bo'shatilgan holatni oladi");
+        await client2.DisposeAsync();
+        await run2.WaitAsync(TimeSpan.FromSeconds(5));
+        await server2.DisposeAsync();
+        Check.True(new PipeStudentUi().Latest == null, "holat yo'q: Release hech narsa yaratmaydi");
+        new PipeStudentUi().Release();
+    }
+
     private static async Task Session()
     {
         var ui = new PipeStudentUi();
@@ -243,10 +287,10 @@ internal static class PipeChecks
         var (server, client) = await Pair();
         var run = ui.RunAsync(server, CancellationToken.None);
         await Send(client, new HelloMessage { Version = "0.2.0" });
-        Check.Eq((await Next<StatusMessage>(client)).Status, Status, "hello'dan keyin oxirgi holat qayta yuboriladi");
+        Same((await Next<StatusMessage>(client)).Status, Status, "hello'dan keyin oxirgi holat qayta yuboriladi");
         var online = Status with { Hub = HubState.Online, Help = null };
         ui.Publish(online);
-        Check.Eq((await Next<StatusMessage>(client)).Status, online, "yangi holat UI ga boradi");
+        Same((await Next<StatusMessage>(client)).Status, online, "yangi holat UI ga boradi");
 
         var show = ui.ShowMessageAsync(Command, "Salom", TimeSpan.FromSeconds(30), CancellationToken.None);
         var shown = await Next<ShowMessage>(client);
@@ -338,7 +382,7 @@ internal static class PipeChecks
         using (var link = StudentPipeClient.Connect(server.Name, self, TimeSpan.FromSeconds(5)))
         {
             await Send(link, new HelloMessage { Version = "0.2.0" });
-            Check.Eq((await Next<StatusMessage>(link)).Status, Status, "UI PID dan kelgan ulanish qabul qilinadi va hello aylanadi");
+            Same((await Next<StatusMessage>(link)).Status, Status, "UI PID dan kelgan ulanish qabul qilinadi va hello aylanadi");
             var squat = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(server.Name, sid, new PipeStudentUi()).Dispose(),
                 "ikkinchi server nusxasi rad etiladi");
             Check.True(squat.NativeErrorCode is 5 or 231, $"rad etish kodi ERROR_ACCESS_DENIED/ERROR_PIPE_BUSY ({squat.NativeErrorCode})");
