@@ -32,14 +32,13 @@ public sealed class HubClient : IDisposable
     private readonly RequestSigner _signer;
     private readonly SemaphoreSlim _control = new(1, 1);
 
-    // `inner` faqat sinov uchun: berilsa TLS biriktirish o'tkazib yuboriladi.
-    public HubClient(Uri origin, string? caPem, RequestSigner signer, HttpMessageHandler? inner = null)
+    public HubClient(Uri origin, string? caPem, RequestSigner signer)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.PathAndQuery != "/")
             throw new ArgumentException("Hub origin faqat https://host[:port] bo'lishi kerak.", nameof(origin));
         _origin = origin;
         _signer = signer;
-        var handler = inner ?? new SocketsHttpHandler
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
@@ -106,7 +105,7 @@ public sealed class HubClient : IDisposable
             var ok = status is >= 200 and < 300;
             return (status, await ReadCappedAsync(response, ok ? MaxResponseBytes : MaxErrorBytes, ok, deadline.Token));
         }
-        catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, deadline); }
+        catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
     }
 
     // Javob tanasini `limit` gacha o'qiydi. `strict`: oshsa xato; aks holda (xato konverti) qolgani tashlanadi.
@@ -140,7 +139,7 @@ public sealed class HubClient : IDisposable
     }
 
     // Imzolangan matn aynan yuboriladigan `PathAndQuery`: Uri normalizatsiyasi imzoni buzmasin.
-    private HttpRequestMessage Signed(HttpMethod method, string path, byte[]? payload, long? contentLength = null)
+    private HttpRequestMessage Signed(HttpMethod method, string path, byte[]? payload)
     {
         if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal) || path.Contains('#'))
             throw new ArgumentException("Yo'l '/' bilan boshlanishi kerak.", nameof(path));
@@ -173,7 +172,7 @@ public sealed class HubClient : IDisposable
     }
 
     // Chaqiruvchi bekor qilsa OperationCanceledException qoladi. TLS xatosi (zanjir, nom, CA) hech qachon qayta urinilmaydi.
-    private static Exception Wrap(Exception e, CancellationToken ct, CancellationTokenSource deadline)
+    private static Exception Wrap(Exception e, CancellationToken ct)
     {
         if (e is OperationCanceledException)
             return ct.IsCancellationRequested ? e : new HubException(HubErrorKind.Timeout, null, null, null, "hub request timed out", e);
@@ -199,14 +198,14 @@ public sealed class HubClient : IDisposable
                 {
                     int read;
                     try { read = await body.ReadAsync(chunk, idle.Token); }
-                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, idle); }
+                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
                     if (read == 0) break;
                     idle.CancelAfter(StreamIdle);
                     total += read;
                     if (total > size) throw new InvalidDataException("file is larger than declared");
                     await file.WriteAsync(chunk.AsMemory(0, read), CancellationToken.None);
                 }
-                await file.FlushAsync(CancellationToken.None);
+                file.Flush(true); // diskka yetmay turib SHA-256 tekshiruvi va "(2)" qaroriga o'tilmasin
             }
             catch
             {
@@ -239,7 +238,7 @@ public sealed class HubClient : IDisposable
                 if (from != null) request.Content = new IdleContent(from, size, idle, StreamIdle);
                 response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             }
-            catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, idle); }
+            catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
             using (response)
             {
                 SyncClock(response);
@@ -255,7 +254,7 @@ public sealed class HubClient : IDisposable
                 {
                     byte[] body;
                     try { body = await ReadCappedAsync(response, MaxErrorBytes, false, idle.Token); }
-                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct, idle); }
+                    catch (Exception e) when (e is not HubException) { throw Wrap(e, ct); }
                     throw HttpError(status, body);
                 }
                 await consume(response, idle);

@@ -77,6 +77,14 @@ internal static partial class ProfileChecks
         Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), junk)), "PRIVATE KEY yorlig'i, lekin DER buzuq: ProfileException");
         using var ec = System.Security.Cryptography.ECDsa.Create();
         Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), ec.ExportPkcs8PrivateKeyPem())), "Ed25519 bo'lmagan PKCS#8 kalit: ProfileException");
+        var valid = Convert.FromBase64String(string.Concat(pem.Split('\n').Where(l => !l.StartsWith("-----"))));
+        foreach (var cut in new[] { 1, 10, 16, 30, valid.Length - 1 })
+        {
+            var truncated = "-----BEGIN PRIVATE KEY-----\n" + Convert.ToBase64String(valid[..cut]) + "\n-----END PRIVATE KEY-----\n";
+            Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), truncated)), $"kesilgan PKCS#8 ({cut} bayt): ProfileException");
+        }
+        foreach (var blank in new[] { "", "  \n\t\n" })
+            Check.Throws<ProfileException>(() => DeviceProfile.Load(Dir(Config(), pem, blank)), "bo'sh hub-ca.pem: ProfileException");
         var directory = Directory.CreateTempSubdirectory("ns-dirjson-").FullName;
         Directory.CreateDirectory(Path.Combine(directory, "device.json"));
         Check.Throws<ProfileException>(() => DeviceProfile.Load(directory), "device.json o'qib bo'lmasa (katalog) null emas, ProfileException");
@@ -101,6 +109,13 @@ internal static partial class ProfileChecks
         JsonFile.Write(file, new Saved("b", 2), StateJson.Default.Saved);
         Check.Eq(JsonFile.Read(file, StateJson.Default.Saved), new Saved("b", 2), "JSON fayl yozilgach o'qiladi");
         Check.True(Directory.GetFiles(Path.GetDirectoryName(file)!).Length == 1, "vaqtinchalik fayl qolmaydi");
+        var old = file + ".1.old.tmp";
+        var fresh = file + ".2.fresh.tmp";
+        File.WriteAllText(old, "x");
+        File.WriteAllText(fresh, "x");
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-2));
+        JsonFile.Write(file, new Saved("c", 3), StateJson.Default.Saved);
+        Check.True(!File.Exists(old) && File.Exists(fresh), "bir soatdan eski vaqtinchalik fayl o'chiriladi, yangisi qoladi");
         File.WriteAllText(file, "{ buzuq");
         Check.True(JsonFile.Read(file, StateJson.Default.Saved) is null, "buzilgan JSON fayl null");
         File.WriteAllText(file, "null");

@@ -11,6 +11,8 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
 {
     // Hub `Date` (soniya aniqligida) bilan qurilma soati shundan ko'p farq qilsa, imzo soati tuzatiladi.
     public const long ClockSkewToleranceMs = 5_000;
+    // Hub imzo oynasi (device-verifier.ts SIGNATURE_WINDOW_MS): undan uzoqdagi timestamp hech qachon qabul qilinmagan.
+    public const long HubWindowMs = 30_000;
 
     private readonly Lock _gate = new();
     private long _offsetMs;
@@ -42,8 +44,9 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     }
 
     // Hub vaqtiga moslash: farq 5 s dan oshsa offset shunga o'rnatiladi, aks holda nolga qaytadi.
-    // Offset o'zgarsa oxirgi timestamp ham tuzatilgan soatga tortiladi, aks holda oldinda ketgan soatdan
-    // yozilgan kelajakdagi timestamp'lardan keyingi imzolar ham hub oynasidan tashqarida qolardi.
+    // Oxirgi timestamp tuzatilgan soatga faqat hub oynasidan tashqarida qolsa tortiladi: bunday timestamp'lar rad etilgan
+    // va yozilmagan. Oyna ichidagisi hub'da last_signed_ts bo'lib qolgan, uni kamaytirish keyingi imzoni rad ettirardi
+    // (Date soniyaga kesiladi, shuning uchun 5 s chegarasida offset 0 va ~5 s orasida almashib turishi mumkin).
     public void SyncClock(long hubMs)
     {
         lock (_gate)
@@ -53,7 +56,7 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
             var offset = Math.Abs(skew) > ClockSkewToleranceMs ? skew : 0;
             if (offset == _offsetMs) return;
             _offsetMs = offset;
-            _last = Math.Min(_last, now + offset - 1);
+            if (_last > now + offset + HubWindowMs) _last = now + offset - 1;
         }
     }
 }

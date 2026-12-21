@@ -43,7 +43,10 @@ public sealed class DeviceKey
                 ? new DeviceKey(ed)
                 : throw new FormatException("Kalit Ed25519 emas.");
         }
-        catch (Exception e) when (e is ArgumentException or IOException or InvalidKeyException or Org.BouncyCastle.Asn1.Asn1Exception)
+        catch (FormatException) { throw; }
+        // BouncyCastle buzuq DER uchun turli istisnolar beradi (Asn1ParsingException InvalidOperationException'dan ham chiqishi mumkin):
+        // hammasi FormatException bo'lsin, profil esa ProfileException beradi.
+        catch (Exception e)
         {
             throw new FormatException("Kalit PKCS#8 sifatida o'qilmadi.", e);
         }

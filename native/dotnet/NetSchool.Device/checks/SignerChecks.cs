@@ -58,6 +58,19 @@ internal static class SignerChecks
         signer.SyncClock(now + 3_000);
         Check.Eq(signer.HubTimeMs() - now, 0L, "soat farqi 5 s ichida bo'lsa offset nolga qaytadi");
 
+        // Date soniyaga kesilgani uchun 5 s chegarasida offset almashib turadi: timestamp hech qachon kamaymasligi kerak.
+        signer = Fresh(() => now);
+        var last = 0L;
+        var monotone = true;
+        for (var i = 0; i < 20; i++)
+        {
+            signer.SyncClock(now + (i % 2 == 0 ? 5_200 : 4_300));
+            var ts = long.Parse(Header(signer.Sign("GET", "/x", []), "x-ns-timestamp"));
+            monotone &= ts > last;
+            last = ts;
+        }
+        Check.True(monotone, "5 s chegarasida offset almashsa ham timestamp kamaymaydi");
+
         // Oldinda ketgan soat bilan yozilgan timestamp'lar to'g'rilangan soatdan davom etadi.
         signer = Fresh(() => now);
         signer.SyncClock(now + 60_000);

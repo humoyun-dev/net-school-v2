@@ -24,6 +24,7 @@ public static class JsonFile
     {
         var full = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        RemoveStaleTemps(full);
         var temp = $"{full}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -39,5 +40,16 @@ public static class JsonFile
             try { File.Delete(temp); } catch (IOException) { }
             throw;
         }
+    }
+
+    // Yozuv o'rtasida jarayon o'lsa qolgan vaqtinchalik fayllar: bir soatdan eskisi o'chiriladi (yangisi boshqa yozuvchiniki bo'lishi mumkin).
+    private static void RemoveStaleTemps(string full)
+    {
+        try
+        {
+            foreach (var stale in Directory.EnumerateFiles(Path.GetDirectoryName(full)!, Path.GetFileName(full) + ".*.tmp"))
+                if (File.GetLastWriteTimeUtc(stale) < DateTime.UtcNow.AddHours(-1)) File.Delete(stale);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

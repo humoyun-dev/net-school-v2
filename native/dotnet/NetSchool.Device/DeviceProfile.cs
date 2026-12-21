@@ -51,6 +51,8 @@ public sealed partial record DeviceProfile(
             string? ca = null;
             try { ca = File.ReadAllText(Path.Combine(dir, "hub-ca.pem")); }
             catch (FileNotFoundException) { }
+            // Bo'sh hub-ca.pem "CA yo'q" emas, buzilgan fayl: jimgina tizim ildizlariga qaytmaymiz (TLS yumshatilmaydi).
+            if (ca != null && string.IsNullOrWhiteSpace(ca)) throw new ProfileException("hub-ca.pem bo'sh.");
             return new DeviceProfile(origin, Guid.Parse(values["deviceId"]), Guid.Parse(values["siteId"]), publicKey,
                 enrolledAt, key, ca);
         }
