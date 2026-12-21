@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
 import {
+  accountActions,
+  accountActionTargets,
+  appBlockSuspensionDevices,
+  appBlockSuspensions,
   auditEvents,
   chromeosEnrollmentTokens,
   commandTargets,
@@ -14,8 +18,13 @@ import {
   lessonRecordingGrants,
   lessons,
   outbox,
+  policyAssignments,
+  policyVersions,
   remoteSessions,
   sites,
+  softwareActions,
+  softwareActionTargets,
+  softwarePackages,
   users,
 } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
@@ -960,3 +969,326 @@ migration.extend({ recordings: true }).skipIf(!binary)(
     }
   },
 );
+
+// Helper kutayotgan ishlar va siyosat versiyalari: eng eski kutilayotgan hisob amali (muddati o'tgani tashlanadi), dars a'zosiga
+// yangilanish berilmaydi, eng kech tugaydigan faol istisno, tashkilot/sayt bazaviy versiyalari va dars qatlami.
+run('Go and Nest read pending helper work and policy revisions alike', async ({ hub }) => {
+  const db = hub.nest.db.db;
+  const s = await school(hub.nest);
+  const key = makeDeviceKey();
+  const helper = makeDeviceKey();
+  const id = await seedDevice(db, s.orgId, s.siteId, key.publicKey, { roomId: s.room, helperKey: helper });
+  const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.username, 'admin'));
+  const by = admin?.id as string;
+  const at = (ms: number) => new Date(Date.now() + ms);
+  const version = async (siteId: string | null, layer: string, n: number, lessonId: string | null = null) => {
+    const [v] = await db
+      .insert(policyVersions)
+      .values({
+        organizationId: s.orgId,
+        siteId,
+        layer,
+        lessonId,
+        version: n,
+        document: {},
+        contentHash: `h${n}`,
+        createdBy: by,
+      })
+      .returning();
+    await db.insert(policyAssignments).values({
+      organizationId: s.orgId,
+      siteId,
+      layer,
+      lessonId,
+      versionId: v?.id as string,
+      version: n,
+      updatedAt: new Date(),
+    });
+  };
+  await version(null, 'baseline', 2);
+  await version(s.siteId, 'baseline', 3);
+  await version(s.otherSiteId, 'baseline', 9);
+  const account = async (createdAt: number, expiresAt: number, status = 'pending') => {
+    const [a] = await db
+      .insert(accountActions)
+      .values({
+        organizationId: s.orgId,
+        type: 'demote',
+        accounts: ['student'],
+        scope: {},
+        siteIds: [],
+        requestedBy: by,
+        createdAt: at(createdAt),
+        expiresAt: at(expiresAt),
+      })
+      .returning();
+    await db.insert(accountActionTargets).values({
+      actionId: a?.id as string,
+      deviceId: id,
+      organizationId: s.orgId,
+      siteId: s.siteId,
+      status,
+      updatedAt: new Date(),
+    });
+  };
+  await account(-30_000, -1000); // muddati o'tgan
+  await account(-20_000, 600_000, 'done');
+  await account(-10_000, 600_000);
+  await account(-5000, 600_000);
+  const [pkg] = await db
+    .insert(softwarePackages)
+    .values({
+      organizationId: s.orgId,
+      name: 'Dastur',
+      version: '1',
+      fileName: 'd.msi',
+      size: 1,
+      format: 'msi',
+      sha256: 'a'.repeat(64),
+      createdBy: by,
+      createdAt: new Date(),
+    })
+    .returning();
+  const software = async (type: string, createdAt: number) => {
+    const [a] = await db
+      .insert(softwareActions)
+      .values({
+        organizationId: s.orgId,
+        packageId: pkg?.id as string,
+        type,
+        scope: {},
+        siteIds: [],
+        batchSize: 10,
+        status: 'running',
+        requestedBy: by,
+        createdAt: at(createdAt),
+        updatedAt: new Date(),
+      })
+      .returning();
+    await db.insert(softwareActionTargets).values({
+      actionId: a?.id as string,
+      deviceId: id,
+      organizationId: s.orgId,
+      siteId: s.siteId,
+      status: 'pending',
+      updatedAt: new Date(),
+    });
+  };
+  await software('update', -20_000);
+  await software('install', -10_000);
+  const suspension = async (endsAt: number, cancelled = false) => {
+    const [x] = await db
+      .insert(appBlockSuspensions)
+      .values({
+        organizationId: s.orgId,
+        siteId: s.siteId,
+        scope: {},
+        createdBy: by,
+        createdAt: new Date(),
+        endsAt: at(endsAt),
+        cancelledAt: cancelled ? new Date() : null,
+      })
+      .returning();
+    await db
+      .insert(appBlockSuspensionDevices)
+      .values({ suspensionId: x?.id as string, deviceId: id, organizationId: s.orgId, siteId: s.siteId });
+  };
+  await suspension(-1000);
+  await suspension(300_000);
+  await suspension(600_000);
+  await suspension(900_000, true);
+  let ts = Date.now();
+  const views: Record<string, unknown>[] = [];
+  const both = async (name: string, signer: 'companion' | 'helper', method: string, path: string, body?: unknown) => {
+    const replies: Reply[] = [];
+    for (const endpoint of [hub.nest, hub.go]) {
+      ts = Math.max(ts + 1, Date.now());
+      const [k, who] = signer === 'helper' ? [helper, 'helper'] : [key, undefined];
+      replies.push((await deviceRequest(endpoint, k, id, method, path, body, ts, who)) as Reply);
+    }
+    const view = (r: Reply) => [r.status, r.bytes.toString().replace(TIME_RE, 'TS')];
+    expect(view(replies[1] as Reply), name).toEqual(view(replies[0] as Reply));
+    views.push((replies[0] as Reply).json);
+  };
+  await both('lock-state without a lesson', 'helper', 'GET', '/api/v1/device/helper/lock-state');
+  await both('heartbeat without a lesson', 'companion', 'POST', '/api/v1/device/heartbeat', {});
+  const lesson = await hub.nest.request('POST', `/api/v1/rooms/${s.room}/lessons`, {
+    cookie: s.cookies.teacher,
+    body: {},
+    headers: idem(),
+  });
+  expect(lesson.status).toBe(201);
+  await both('lock-state in a lesson without a layer', 'helper', 'GET', '/api/v1/device/helper/lock-state');
+  await version(s.siteId, 'lesson', 4, lesson.json.id);
+  await both('lock-state in a lesson', 'helper', 'GET', '/api/v1/device/helper/lock-state');
+  await both('heartbeat in a lesson', 'companion', 'POST', '/api/v1/device/heartbeat', {});
+  // Haqiqatan har ish o'qildi (ikkala server bir xil null qaytarib o'tib ketmasin).
+  expect(views[0]).toMatchObject({ baseline: { org: 2, site: 3 }, lesson: null });
+  expect(views[0]?.accountAction).toEqual(expect.any(String));
+  expect(views[0]?.appBlockSuspension).toEqual(expect.any(String));
+  expect(views[3]).toMatchObject({ lesson: { lessonId: lesson.json.id, version: 4 } });
+  expect(views[3]?.softwareAction).not.toBe(views[0]?.softwareAction);
+  expect(views[4]).toMatchObject({ policy: { baseline: { org: 2, site: 3 }, lesson: { version: 4 } } });
+});
+
+// Claim chegaralari: onlayn qurilma kalitini almashtirish, retire qilingan kalit, chegaralar, aralash tokenlar, bir kalit ikki
+// qurilmada va parallel claim'lar. Har server o'z saytida; javoblar va audit normallashtirilib solishtiriladi.
+async function claimEdges(
+  who: 'nest' | 'go',
+  hub: { nest: TestApp; go: Endpoint },
+  s: Awaited<ReturnType<typeof school>>,
+) {
+  const endpoint = hub[who];
+  const db = hub.nest.db.db;
+  const names = new Names();
+  const correlationId = `scenario-${who}`;
+  const [site] = await db
+    .insert(sites)
+    .values({ organizationId: s.orgId, name: `chegara-${who}` })
+    .returning();
+  if (!site) throw new Error('site');
+  const room = await seedRoom(db, s.orgId, site.id, 'A');
+  names.set(site.id, 'SITE');
+  names.set(room, 'ROOM');
+  names.set(s.orgId, 'ORG');
+  const steps: string[] = [];
+  const send = async (name: string, method: string, path: string, body?: unknown, cookie?: string) => {
+    const res = (await endpoint.request(method, path, {
+      cookie,
+      body,
+      origin: cookie ? undefined : null,
+      headers: { 'x-correlation-id': correlationId },
+    })) as Reply;
+    const text = res.bytes.toString();
+    for (const id of text.match(UUID_RE) ?? []) names.register(id, 'ID');
+    steps.push(names.text(`${name} ${res.status} ${text}`));
+    return res;
+  };
+  const claim = (name: string, body: unknown) => send(name, 'POST', '/api/v1/enrollments/claim', body);
+  const token = async (body: object) =>
+    (await send('token', 'POST', '/api/v1/enrollments/chromeos', { siteId: site.id, ...body }, s.cookies.admin)).json;
+  const chromeos = (t: string, k: DeviceKey, machineId: string) =>
+    claimBody(t, k, { hostname: machineId, platform: 'chromeos', machineId, capabilities: CHROMEOS });
+  const windows = (t: string, k: DeviceKey, machineId: string, helper?: DeviceKey) =>
+    claimBody(t, k, { hostname: machineId, platform: 'windows', machineId }, helper);
+
+  const cb = await token({ expiresInDays: 1, maxDevices: 1 });
+  const k1 = makeDeviceKey();
+  const first = await claim('chromeos A', chromeos(cb.token, k1, 'CB-A'));
+  const cbA = first.json.deviceId as string;
+  await db.update(devices).set({ lastHeartbeatAt: new Date() }).where(eq(devices.id, cbA));
+  await claim('chromeos A with another key while online', chromeos(cb.token, makeDeviceKey(), 'CB-A'));
+  await claim('chromeos A with its own key while online', chromeos(cb.token, k1, 'CB-A'));
+  await send('retire chromeos A', 'DELETE', `/api/v1/devices/${cbA}`, undefined, s.cookies.admin);
+  await claim('retired chromeos key', chromeos(cb.token, k1, 'CB-A'));
+  await claim('chromeos A with a new profile', chromeos(cb.token, makeDeviceKey(), 'CB-A'));
+  await claim('chromeos B over the limit', chromeos(cb.token, makeDeviceKey(), 'CB-B'));
+
+  const win = await token({ roomId: room, expiresInDays: 1, maxDevices: 1, platform: 'windows' });
+  const h1 = makeDeviceKey();
+  const pcA = (await claim('windows A', windows(win.token, makeDeviceKey(), 'GUID-A', h1))).json.deviceId as string;
+  await claim('windows B over the limit', windows(win.token, makeDeviceKey(), 'GUID-B'));
+  await claim('chromeos token sends the windows machineId', chromeos(cb.token, makeDeviceKey(), 'GUID-A'));
+  await claim('windows token on a plain claim', claimBody(win.token, makeDeviceKey()));
+  await claim('windows token with a bad helper proof', {
+    ...windows(win.token, makeDeviceKey(), 'GUID-C', makeDeviceKey()),
+    helperProof: 'AAAA',
+  });
+  await send('retire windows A', 'DELETE', `/api/v1/devices/${pcA}`, undefined, s.cookies.admin);
+  const win2 = await token({ roomId: room, expiresInDays: 1, platform: 'windows' });
+  await claim('a helper key of a retired device', windows(win2.token, makeDeviceKey(), 'GUID-D', h1));
+  await claim('windows A again after retire', windows(win.token, makeDeviceKey(), 'GUID-A'));
+  await db
+    .update(chromeosEnrollmentTokens)
+    .set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(chromeosEnrollmentTokens.id, win2.id));
+  await claim('expired windows token', windows(win2.token, makeDeviceKey(), 'GUID-E'));
+
+  // Parallel: bitta bir martalik token — bitta qurilma; max_devices=1 tokenga ikki xil kompyuter — bittasi.
+  const once = (await send('one-time token', 'POST', '/api/v1/enrollments', { siteId: site.id }, s.cookies.admin)).json;
+  const raced = await Promise.all(
+    [1, 2].map(() =>
+      endpoint.request('POST', '/api/v1/enrollments/claim', {
+        origin: null,
+        body: claimBody(once.token, makeDeviceKey()),
+      }),
+    ),
+  );
+  steps.push(`parallel one-time ${raced.map((r) => r.status).sort()}`);
+  const limited = await token({ roomId: room, expiresInDays: 1, maxDevices: 1, platform: 'windows' });
+  const racedLimit = await Promise.all(
+    ['GUID-X', 'GUID-Y'].map((m) =>
+      endpoint.request('POST', '/api/v1/enrollments/claim', {
+        origin: null,
+        body: windows(limited.token, makeDeviceKey(), m),
+      }),
+    ),
+  );
+  steps.push(`parallel max_devices ${racedLimit.map((r) => r.status).sort()}`);
+
+  const rows = await db.select().from(devices).where(eq(devices.siteId, site.id));
+  for (const d of rows) names.register(d.id, 'ID');
+  // Parallel max_devices poygasida qaysi kompyuter yutishi aniqlanmagan.
+  const drop = <T extends Record<string, unknown>>(list: T[], ...keys: string[]) =>
+    list
+      .map((row) =>
+        names
+          .text(Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k))))
+          .replace(/GUID-[XY]/g, 'GUID-RACE'),
+      )
+      .sort();
+  return {
+    steps,
+    devices: drop(
+      rows,
+      'publicKey',
+      'helperPublicKey',
+      'lastSignedTs',
+      'helperLastSignedTs',
+      'hostname',
+      'id',
+      'chromeosTokenId',
+    ),
+    audit: drop(
+      (await db.select().from(auditEvents).where(eq(auditEvents.correlationId, correlationId))).filter(
+        (r) => r.action !== 'chromeos_token.create' && r.action !== 'enrollment.create',
+      ),
+      'id',
+      'targetId',
+    ),
+  };
+}
+
+run('Go and Nest refuse and accept the same claim edge cases', async ({ hub }) => {
+  const s = await school(hub.nest);
+  const nest = await claimEdges('nest', hub, s);
+  const go = await claimEdges('go', hub, s);
+  expect(nest.steps.map((x) => x.split(' {')[0]?.trim())).toEqual([
+    'token 201',
+    'chromeos A 201',
+    'chromeos A with another key while online 409',
+    'chromeos A with its own key while online 201',
+    'retire chromeos A 204',
+    'retired chromeos key 409',
+    'chromeos A with a new profile 201',
+    'chromeos B over the limit 409',
+    'token 201',
+    'windows A 201',
+    'windows B over the limit 409',
+    'chromeos token sends the windows machineId 409',
+    'windows token on a plain claim 401',
+    'windows token with a bad helper proof 400',
+    'retire windows A 204',
+    'token 201',
+    'a helper key of a retired device 409',
+    'windows A again after retire 201',
+    'expired windows token 401',
+    'one-time token 201',
+    'parallel one-time 201,401',
+    'token 201',
+    'parallel max_devices 201,409',
+  ]);
+  expect(go.steps).toEqual(nest.steps);
+  expect(go.devices).toEqual(nest.devices);
+  expect(go.audit).toEqual(nest.audit);
+});
