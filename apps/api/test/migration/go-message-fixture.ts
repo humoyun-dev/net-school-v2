@@ -82,14 +82,17 @@ export const migration = test.extend<{
   media: MediaConfig | undefined;
   // RECORDINGS_ENABLED=true (ikkala serverda).
   recordings: boolean;
+  // HUB_EVENTS_POLL_MS (Go /events kutish paytidagi zaxira o'qish oralig'i); undefined — standart (1 s).
+  eventsPoll: number | undefined;
   hub: Hub;
 }>({
   workersGo: false,
   media: undefined,
   recordings: false,
+  eventsPoll: undefined,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ fallback, workersGo, media, recordings }, use) => {
+  hub: async ({ fallback, workersGo, media, recordings, eventsPoll }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -150,6 +153,7 @@ export const migration = test.extend<{
                     ? { LIVEKIT_URL: media.url, LIVEKIT_API_KEY: media.apiKey, LIVEKIT_API_SECRET: media.apiSecret }
                     : {}),
                   ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
+                  ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
                 },
               }),
             );

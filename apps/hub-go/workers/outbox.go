@@ -62,8 +62,7 @@ type Outbox struct {
 }
 
 // NewOutbox notify.* handler’lari bilan.
-// shortcut: notify.rooms ishorasini Go /events long-poll’i (Task 9) tinglaydi; ungacha HUB_WORKERS_OWNER=go bo‘lsa
-// NestJS /events kutuvchilari faqat `wait` tugaganda yangilanadi.
+// notify.rooms ishorasini (ns_notify_rooms) Go /events long-poll’i (eventsapi) tinglaydi; boshqa nusxadagi kutuvchi ham uyg‘onadi.
 func NewOutbox(db *sql.DB) *Outbox {
 	return &Outbox{DB: db, kick: make(chan struct{}, 1), Handlers: map[string]Handler{
 		"notify.devices": func(ctx context.Context, p Payload) error { return notify(ctx, db, DevicesChannel, p.DeviceIDs) },

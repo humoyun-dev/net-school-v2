@@ -445,3 +445,15 @@ func (s *Service) EndLesson(ctx context.Context, tx *sql.Tx, lessonID, reason st
 	}
 	return s.view(ctx, tx, lesson)
 }
+
+// ActiveOfRoom xonaning faol darsi (ruxsatsiz, hodisalar snapshot’i uchun; chaqiruvchi xonaga ruxsatni tekshirgan) yoki nil.
+func (s *Service) ActiveOfRoom(ctx context.Context, roomID string) (*Lesson, error) {
+	l, err := scanLesson(s.DB.QueryRowContext(ctx, `SELECT `+lessonColumns+` FROM lessons WHERE room_id = $1 AND status = 'active'`, roomID))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.view(ctx, s.DB, l)
+}

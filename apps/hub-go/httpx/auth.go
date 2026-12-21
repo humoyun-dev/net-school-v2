@@ -11,7 +11,12 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/session"
 )
 
-// Nest birinchi nomdosh cookie qiymatini oladi, qo‘shtirnoq va foiz kodlarini ochmaydi.
+// SessionToken Nest birinchi nomdosh cookie qiymatini oladi, qo‘shtirnoq va foiz kodlarini ochmaydi.
+// WS yo‘llari Mux sessiyasidan o‘tmaydi (rad etishlari xom holat qatori), shuning uchun o‘zi o‘qiydi.
+func SessionToken(headers http.Header) string {
+	return sessionToken(headers)
+}
+
 func sessionToken(headers http.Header) string {
 	for _, line := range headers.Values("Cookie") {
 		for part := range strings.SplitSeq(line, ";") {
@@ -38,13 +43,18 @@ func authenticate(c *Ctx, allowDuringPasswordChange bool) bool {
 	case s.User.MustChangePassword && !allowDuringPasswordChange:
 		Fail(c.W, c.R, "password_change_required", "", "")
 	default:
-		actor := &access.Actor{UserID: s.User.ID, OrganizationID: s.OrganizationID, RoomIDs: s.RoomIDs,
-			Assignments: make([]access.Assignment, len(s.Assignments))}
-		for i, a := range s.Assignments {
-			actor.Assignments[i] = access.Assignment{Role: a.Role, OrganizationID: s.OrganizationID, SiteID: a.SiteID}
-		}
-		c.Actor, c.Session, c.SessionID = actor, s, s.ID
+		c.Actor, c.Session, c.SessionID = ActorOf(s), s, s.ID
 		return true
 	}
 	return false
+}
+
+// ActorOf sessiyadan ruxsat tekshiruvi aktorini yig‘adi (AuthGuard va WS yo‘llari uchun bir xil).
+func ActorOf(s *session.Session) *access.Actor {
+	actor := &access.Actor{UserID: s.User.ID, OrganizationID: s.OrganizationID, RoomIDs: s.RoomIDs,
+		Assignments: make([]access.Assignment, len(s.Assignments))}
+	for i, a := range s.Assignments {
+		actor.Assignments[i] = access.Assignment{Role: a.Role, OrganizationID: s.OrganizationID, SiteID: a.SiteID}
+	}
+	return actor
 }

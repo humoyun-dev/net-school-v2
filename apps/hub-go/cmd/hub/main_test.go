@@ -124,6 +124,14 @@ func TestLoadSettings(t *testing.T) {
 	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_WORKERS_OWNER": "go"})); err != nil || !s.WorkersGo {
 		t.Fatalf("HUB_WORKERS_OWNER=go: %+v %v", s, err)
 	}
+	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_EVENTS_POLL_MS": "250"})); err != nil || s.EventsPoll != 250*time.Millisecond {
+		t.Fatalf("HUB_EVENTS_POLL_MS: %+v %v", s, err)
+	}
+	for _, poll := range []string{"0", "-1", "1.5", "abc", "3600001"} {
+		if _, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_EVENTS_POLL_MS": poll})); err == nil {
+			t.Errorf("HUB_EVENTS_POLL_MS %q qabul qilindi", poll)
+		}
+	}
 	secret := strings.Repeat("s", 32)
 	s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "RECORDINGS_ENABLED": "true", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret}))
 	if err != nil || !s.RecordingsEnabled || s.Media == nil || s.Media.APIKey != "k" {

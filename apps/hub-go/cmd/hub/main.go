@@ -20,6 +20,8 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
+	"github.com/humoyun-dev/net-school/apps/hub-go/events"
+	"github.com/humoyun-dev/net-school/apps/hub-go/eventsapi"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
@@ -29,6 +31,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
 	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
 	"github.com/lib/pq"
 )
@@ -43,13 +46,36 @@ type healthResponse struct {
 func (res *healthResponse) Header() http.Header    { return res.headers }
 func (res *healthResponse) WriteHeader(status int) { res.status = status }
 
+// services jarayon xotirasidagi holat: ularni run() ishga tushiradi va to‘xtatadi, yo‘llar esa shu nusxalarni ishlatadi.
+type services struct {
+	rooms  *events.Rooms   // /events kutuvchilari (ns_notify_rooms ishorasi uyg‘otadi)
+	thumbs *thumbnails.Hub // miniatura do‘koni, kuzatuv va soketlar
+	signal *media.Signal   // /rtc tunnellari (ekran uzatish yoqilgan bo‘lsa)
+}
+
+func newServices(db *sql.DB, cfg settings) *services {
+	svc := &services{rooms: &events.Rooms{}, thumbs: thumbnails.New(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin})}
+	if cfg.Media != nil {
+		svc.signal = media.NewSignal(*cfg.Media)
+	}
+	return svc
+}
+
+func (svc *services) close() {
+	svc.thumbs.Close()
+	if svc.signal != nil {
+		svc.signal.Close()
+	}
+}
+
 // routes sozlamasiz (yozuv va ekran uzatish o‘chiq) yig‘adi; sinovlar shuni ishlatadi.
 func routes(db *sql.DB, channels *commands.Channels, publicOrigin string, fallback http.Handler) http.Handler {
-	return buildRoutes(db, channels, settings{PublicOrigin: publicOrigin}, fallback)
+	cfg := settings{PublicOrigin: publicOrigin}
+	return buildRoutes(db, channels, cfg, fallback, newServices(db, cfg))
 }
 
 // buildRoutes fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
-func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback http.Handler) http.Handler {
+func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback http.Handler, svc *services) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
@@ -66,7 +92,9 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
 	list = append(list, policy.Routes(policy.Deps{DB: db})...)
-	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin})...)
+	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin, Signal: svc.signal})...)
+	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms, Poll: cfg.EventsPoll})...)
+	list = append(list, thumbnails.Routes(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin, Hub: svc.thumbs})...)
 	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
 }
@@ -133,13 +161,16 @@ func run(ctx context.Context) error {
 	defer listener.Close()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
-	channelNames := []string{commands.TargetChannel, workers.DevicesChannel}
+	channelNames := []string{commands.TargetChannel, workers.DevicesChannel, workers.RoomsChannel}
 	if cfg.WorkersGo {
 		channelNames = append(channelNames, workers.OutboxChannel)
 	}
 	if err := listen(listener, 10*time.Second, channelNames...); err != nil {
 		return err
 	}
+	svc := newServices(db, cfg)
+	svc.thumbs.Start(ctx)
+	defer svc.close()
 	channels := &commands.Channels{}
 	closeControl, err := channels.StartControl(ctx, db)
 	if err != nil {
@@ -161,6 +192,7 @@ func run(ctx context.Context) error {
 			switch {
 			case n == nil: // LISTEN qayta ulandi: orada yo‘qolgan ishoralar o‘rniga hamma navbat qayta o‘qiladi
 				channels.WakeAll()
+				svc.rooms.WakeAll()
 				if outbox != nil {
 					outbox.Kick()
 				}
@@ -168,6 +200,8 @@ func run(ctx context.Context) error {
 				if outbox != nil {
 					outbox.Kick()
 				}
+			case n.Channel == workers.RoomsChannel:
+				svc.rooms.Wake(n.Extra)
 			default:
 				channels.Wake(n.Extra)
 			}
@@ -178,7 +212,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	server := &http.Server{
-		Addr: addr, Handler: buildRoutes(db, channels, cfg, fallback),
+		Addr: addr, Handler: buildRoutes(db, channels, cfg, fallback, svc),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,

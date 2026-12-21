@@ -393,3 +393,33 @@ func applyOverlay(ctx context.Context, tx *sql.Tx, lessonID string, deviceIDs []
 		lessonID, pq.Array(deviceIDs), locked, seq)
 	return err
 }
+
+// Recent darsning oxirgi n buyrug‘i, eskisidan yangisiga (hodisalar snapshot’i: Nest `desc(seq).limit(50)` keyin `reverse`).
+func Recent(ctx context.Context, db *sql.DB, lessonID string, n int) ([]*Command, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id FROM commands WHERE lesson_id = $1 ORDER BY seq DESC LIMIT $2`, lessonID, n)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]*Command, 0, len(ids))
+	for _, id := range slices.Backward(ids) {
+		c, err := view(ctx, db, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}

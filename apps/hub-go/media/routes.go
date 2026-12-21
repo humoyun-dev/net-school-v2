@@ -17,6 +17,8 @@ type Deps struct {
 	Config       *Config
 	Rooms        RoomService
 	PublicOrigin string
+	// Signal /rtc proksisi (Config nil bo‘lmasa kerak). Chaqiruvchi to‘xtatishda Close qiladi.
+	Signal *Signal
 }
 
 // Routes media.controller.ts dan ko‘rsatuv yo‘llari va `GET /device/show` (qurilma).
@@ -26,11 +28,32 @@ func Routes(d Deps) []httpx.Route {
 		rooms = &HTTPRooms{Config: *d.Config}
 	}
 	s := &Service{DB: d.DB, Now: d.Now, Config: d.Config, Rooms: rooms, PublicOrigin: d.PublicOrigin}
-	return []httpx.Route{
+	routes := []httpx.Route{
+		// media.controller.ts `info`: sessiyali har foydalanuvchi uchun, ekran uzatish yoqilganmi.
+		{Method: "GET", Pattern: "/api/v1/media", Handle: info(d.Config != nil)},
 		{Method: "POST", Pattern: "/api/v1/lessons/{lessonId}/show", Handle: start(s)},
 		{Method: "POST", Pattern: "/api/v1/lessons/{lessonId}/show/renew", Handle: showID(s.Renew)},
 		{Method: "DELETE", Pattern: "/api/v1/lessons/{lessonId}/show", Handle: showID(s.Stop)},
 		{Method: "GET", Pattern: "/api/v1/device/show", Device: true, Handle: watch(s)},
+	}
+	if d.Config != nil {
+		signal := d.Signal
+		if signal == nil {
+			signal = NewSignal(*d.Config)
+		}
+		// Nest SignalProxy faqat `config.media` bo‘lsa yo‘lni ulaydi; WS bo‘lmagan so‘rov Mux’da 404 oladi.
+		routes = append(routes,
+			httpx.Route{Method: "GET", Pattern: "/rtc", Public: true, Handle: signal.handle},
+			httpx.Route{Method: "GET", Pattern: "/rtc/{rest...}", Public: true, Handle: signal.handle})
+	}
+	return routes
+}
+
+func info(enabled bool) func(*httpx.Ctx) {
+	return func(c *httpx.Ctx) {
+		httpx.SendJSON(c.W, c.R, http.StatusOK, struct {
+			Enabled bool `json:"enabled"`
+		}{enabled})
 	}
 }
 

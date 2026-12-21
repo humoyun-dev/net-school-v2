@@ -65,3 +65,14 @@ func FailStatus(w http.ResponseWriter, r *http.Request, status int, code, messag
 		Error errorBody `json:"error"`
 	}{errorBody{code, message, reason, w.Header().Get(CorrelationHeader)}})
 }
+
+// Refuse Nest `refuse` (upgrade-router.ts): WS yo‘llarida bo‘sh tanali xom rad etish, ulanish yopiladi (JSON konvertsiz).
+// 1xx holat WriteHeader’da oraliq javob bo‘lib qolardi, shuning uchun 502.
+func Refuse(w http.ResponseWriter, status int) {
+	if status < 200 || status > 599 {
+		status = http.StatusBadGateway
+	}
+	w.Header().Set("Connection", "close")
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(status)
+}

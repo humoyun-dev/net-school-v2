@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
@@ -21,6 +22,9 @@ type settings struct {
 	Media *media.Config
 	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
 	WorkersGo bool
+	// EventsPoll: HUB_EVENTS_POLL_MS. /events kutish paytida bazani shu oraliqda qayta o‘qiydi (ishora kelmasa ham voqea
+	// kechikmasin: notify.rooms ni NestJS ishchisi bajarsa PostgreSQL ishorasi chiqmaydi). 0 — standart (1 s).
+	EventsPoll time.Duration
 }
 
 // readEnv config.ts `read`: `NAME_FILE` (Docker secret) bo‘lsa fayldan o‘qiladi va JS trim qilinadi.
@@ -54,6 +58,13 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		s.WorkersGo = true
 	default:
 		return s, errors.New("HUB_WORKERS_OWNER must be nest or go")
+	}
+	if raw := getenv("HUB_EVENTS_POLL_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil || ms < 1 || ms > 3_600_000 {
+			return s, errors.New("HUB_EVENTS_POLL_MS must be a whole number of milliseconds between 1 and 3600000")
+		}
+		s.EventsPoll = time.Duration(ms) * time.Millisecond
 	}
 	var url, key, secret string
 	// Tartib qat’iy: bir nechta `_FILE` o‘qilmasa, doim birinchisi (URL, kalit, sir) xabar qilinadi.

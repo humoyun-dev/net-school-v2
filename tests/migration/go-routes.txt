@@ -37,3 +37,7 @@ GET /api/v1/device/show
 POST /api/v1/lessons/:lessonId/commands
 GET /api/v1/commands/:commandId
 GET /api/v1/device/commands
+GET /api/v1/events
+GET /api/v1/media
+GET /api/v1/lessons/:lessonId/devices/:deviceId/thumbnail
+POST /api/v1/device/thumbnails
