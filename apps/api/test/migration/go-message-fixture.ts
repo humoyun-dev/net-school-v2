@@ -104,6 +104,8 @@ export const migration = test.extend<{
       const tls = await makeCert('localhost');
       // Go hubi har doim vaqtinchalik arxiv papkasi bilan ishlaydi: maintenance tozalashi hech qachon standart yo'lga tegmaydi.
       const recordingsDir = await mkdtemp(join(tmpdir(), 'ns-go-recordings-'));
+      // Ulangan hajm belgisi: bo'sh arxiv + qatorlar bo'lsa Go tozalash ENOENT ni "o'chgan" deb o'qimaydi (README), sinov hajmi esa ulangan.
+      await writeFile(join(recordingsDir, '.netschool-archive'), '');
       const nest = await startTestApp({
         db,
         tls,

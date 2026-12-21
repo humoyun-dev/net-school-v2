@@ -298,6 +298,7 @@ Mavjud `healthz`, `/me` va receipt yo‘llari `httpx.Route` sifatida ro‘yxatga
 **Files:** `apps/hub-go/cmd/netschool-admin/*.go`, `infra/compose/hub-go.Dockerfile`, `infra/compose/README.md` (`HUB_IMPL=go` bo‘limi)
 - `bootstrap`, `reset-password`, `campus-join`, `mesh-agent` buyruqlarining chiqish kodlari va matni `src/cli` bilan bir xil (sinov: `apps/api/test/cli*.test.ts` holatlari Go binari bilan).
 - Thumbnail/stream yo‘llari ingress’da bitta shlyuzga mahkamlanadi (`/device/thumbnails`, `*/thumbnails/stream`, `*/devices/*/thumbnail`; `infra/compose/README.md` va `apps/hub-go/README.md` dagi qoida). Nusxalararo kadr uzatish (>1 faol thumbnail shlyuzi) alohida vazifa, u bajarilguncha ingress sozlamasiga qo‘llanma kiradi (Task 9 `shortcut:`).
+- `FILES_DIR` va `RECORDINGS_DIR` hajmlari (NestJS bilan bir xil volume) compose/launchd’da Go konteyneriga ulanishi `HUB_WORKERS_OWNER=go` dan oldin qat’iy shart (Task 10: ulanmagan bo‘sh papka belgi fayli `.netschool-archive` yo‘qligi bilan tozalashni to‘xtatadi, lekin ulanishning o‘rnini bosmaydi; `apps/hub-go/README.md`). Joylashtirish sinovi: hajm ulangan, belgi bor, ikkala jarayon bir papkani ko‘radi.
 - [ ] TDD → commit `feat(hub-go): port the admin CLI and container image`
 
 ### Task 18: Eski va yangi API’ni to‘liq solishtirish (C08)

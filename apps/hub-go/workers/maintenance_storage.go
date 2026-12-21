@@ -22,7 +22,56 @@ const (
 	archivePage = 500
 	// archiveLock Nest recordings.service.ts `lockArchive`: yuklash va tozalash bir-birini kutadi (Nest hali yuklashni qabul qiladi).
 	archiveLock = 7310002
+	// archiveSentinel hajm (volume) ulanganini isbotlaydigan belgi fayli: FILES_DIR va RECORDINGS_DIR ichida.
+	archiveSentinel = ".netschool-archive"
 )
+
+// archiveTrusted fayl yo‘qligi (ENOENT) "o‘chgan" degani ekanini hal qiladi. Hub arxiv hajmisiz ishga tushsa papka bo‘sh va
+// mavjud bo‘ladi (Dockerfile yaratadi): ENOENT ni "o‘chgan" deb o‘qish qatorlarni o‘chiradi, haqiqiy fayllar esa hajmda
+// yetim bo‘lib qoladi. Shuning uchun belgi fayli bor bo‘lsa ishoniladi. Belgi yo‘q bo‘lsa: bazada saqlanishi kerak qatorlar
+// yo‘q (yangi o‘rnatish) yoki papkada arxiv fayllari bor (haqiqiy hajm) bo‘lsa belgi yoziladi va ishoniladi; qatorlar bor, papka
+// bo‘sh bo‘lsa ishonilmaydi va ogohlantirish yoziladi. Belgini egasi qo‘lda ham yozishi mumkin (README).
+// rowsQuery: arxivda fayli bo‘lishi kerak qatorlar bormi (EXISTS ichidagi so‘rov).
+func archiveTrusted(ctx context.Context, db *sql.DB, name, dir, rowsQuery string) (bool, error) {
+	sentinel := filepath.Join(dir, archiveSentinel)
+	if _, err := os.Lstat(sentinel); err == nil {
+		return true, nil
+	}
+	var rows bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (`+rowsQuery+`)`).Scan(&rows); err != nil {
+		return false, err
+	}
+	if rows && !hasArchiveFiles(dir) {
+		log.Printf("%s: %s papkasida belgi fayli (%s) ham, arxiv fayllari ham yo‘q, lekin bazada qatorlar bor: hajm ulanmagan bo‘lishi mumkin, "+
+			"yo‘q fayllar uchun qatorlar o‘chirilmaydi (ulangan hajmga `touch %s/%s` qiling)", name, dir, archiveSentinel, dir, archiveSentinel)
+		return false, nil
+	}
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		_ = os.WriteFile(sentinel, nil, 0o600) // yozib bo‘lmasa keyingi o‘tishda qayta uriniladi
+	}
+	return true, nil
+}
+
+// hasArchiveFiles papkada kamida bitta arxiv fayli (UUID yoki `.upload-<UUID>`) bormi.
+func hasArchiveFiles(dir string) bool {
+	d, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	for {
+		entries, err := d.ReadDir(archivePage)
+		for _, e := range entries {
+			name := strings.TrimPrefix(e.Name(), ".upload-")
+			if e.Type().IsRegular() && httpx.IsUUID(name) {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
 
 // FilesStore dars fayllari (FILES_DIR, FILES_RETENTION_DAYS).
 type FilesStore struct {
@@ -34,6 +83,11 @@ type FilesStore struct {
 func (s *FilesStore) purge(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	if s == nil {
 		return 0, nil
+	}
+	// Hajm ulanmagan bo‘lsa qatorlar o‘chirilmaydi: fayllar hajmda yetim bo‘lib qolardi (arxiv belgisi).
+	trusted, err := archiveTrusted(ctx, db, "lesson files", s.Dir, `SELECT 1 FROM lesson_files WHERE status = 'ready'`)
+	if err != nil || !trusted {
+		return 0, err
 	}
 	rows, err := db.QueryContext(ctx, `DELETE FROM lesson_files WHERE created_at < $1 OR (status = 'pending' AND created_at < $2) RETURNING id`,
 		now.Add(-time.Duration(s.RetentionDays)*day), now.Add(-pendingTTL))
@@ -53,12 +107,14 @@ func (s *FilesStore) purge(ctx context.Context, db *sql.DB, now time.Time) (int,
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	// Xato qolgan fayllarni to‘xtatmaydi (qatorlar allaqachon o‘chgan): hammasi urinib ko‘riladi, xatolar birlashtiriladi.
+	var failures []error
 	for _, id := range removed {
 		if err := os.Remove(filepath.Join(s.Dir, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return len(removed), err
+			failures = append(failures, err)
 		}
 	}
-	return len(removed), nil
+	return len(removed), errors.Join(failures...)
 }
 
 // RecordingsStore ekran yozuvi arxivi (RECORDINGS_DIR, RECORDINGS_RETENTION_DAYS, RECORDINGS_QUOTA_BYTES).
@@ -96,7 +152,11 @@ func (s *RecordingsStore) purge(ctx context.Context, db *sql.DB, now time.Time, 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	removed, err := s.drain(ctx, db)
+	trusted, err := archiveTrusted(ctx, db, "recordings", s.Dir, `SELECT 1 FROM lesson_recordings WHERE status IN ('ready', 'deleting')`)
+	if err != nil {
+		return 0, err
+	}
+	removed, err := s.drain(ctx, db, trusted)
 	if err != nil {
 		return removed, err
 	}
@@ -128,7 +188,7 @@ func (s *RecordingsStore) queueOverQuota(ctx context.Context, tx *sql.Tx) error 
 
 // drain `deleting` qatorlarini sahifalab o‘chiradi. Katalog ulanmagan bo‘lsa ENOENT faylning o‘chganini isbotlamaydi:
 // qator qoladi va keyingi tick qayta urinadi.
-func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB) (int, error) {
+func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB, trusted bool) (int, error) {
 	after, removed := "", 0
 	for {
 		rows, err := db.QueryContext(ctx, `SELECT id FROM lesson_recordings WHERE status = 'deleting' AND ($1 = '' OR id > $1::uuid) ORDER BY id LIMIT $2`, after, archivePage)
@@ -149,7 +209,7 @@ func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB) (int, error) {
 			return removed, err
 		}
 		for _, id := range queued {
-			done, err := s.removeOne(ctx, db, id)
+			done, err := s.removeOne(ctx, db, id, trusted)
 			if err != nil {
 				return removed, err
 			}
@@ -164,7 +224,7 @@ func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB) (int, error) {
 	}
 }
 
-func (s *RecordingsStore) removeOne(ctx context.Context, db *sql.DB, id string) (bool, error) {
+func (s *RecordingsStore) removeOne(ctx context.Context, db *sql.DB, id string, trusted bool) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -187,8 +247,10 @@ func (s *RecordingsStore) removeOne(ctx context.Context, db *sql.DB, id string) 
 	err = os.Remove(path)
 	if err != nil {
 		missing := errors.Is(err, fs.ErrNotExist)
-		if info, statErr := os.Stat(s.Dir); !missing || statErr != nil || !info.IsDir() {
-			log.Printf("recordings purge: %s will be retried: %v", id, err)
+		if info, statErr := os.Stat(s.Dir); !missing || statErr != nil || !info.IsDir() || !trusted {
+			if trusted || !missing { // ishonchsiz arxivda ogohlantirish o‘tishga bir marta (archiveTrusted)
+				log.Printf("recordings purge: %s will be retried: %v", id, err)
+			}
 			return false, nil
 		}
 	}

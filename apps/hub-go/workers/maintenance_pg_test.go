@@ -2,9 +2,12 @@ package workers
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -397,6 +400,7 @@ func TestMaintenancePurgesLessonFilesAndRecordings(t *testing.T) {
 	eq(t, "eski yetim", exists(archive, orphanOld), false)
 	eq(t, "vaqtinchalik", exists(archive, tempOld), false)
 	eq(t, "boshqa fayl", exists(archive, "notes.txt"), true)
+	eq(t, "arxiv belgisi", exists(archive, archiveSentinel) && exists(files, archiveSentinel), true)
 }
 
 func TestMaintenanceRecordingsQuotaKeepsNewestSegments(t *testing.T) {
@@ -487,7 +491,9 @@ func TestMaintenanceRecordingsRetryUnlinkErrors(t *testing.T) {
 // Kvota qisqarsa bir necha sahifa (500) o‘chiriladi va eng yangi bo‘laklar qoladi.
 func TestMaintenanceRecordingsDrainsMultiplePages(t *testing.T) {
 	f := newMaintenance(t)
-	f.m.Recordings = &RecordingsStore{Dir: t.TempDir(), RetentionDays: 7, QuotaBytes: 10_000}
+	archive := t.TempDir()
+	writeFile(t, archive, archiveSentinel) // ulangan (hozircha bo‘sh) hajm
+	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 10_000}
 	dev := f.Device(t, f.Room, &f.at)
 	f.exec(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		SELECT $1, $2, $3, n, $4::timestamptz + n * interval '1 millisecond', 1, 5000, 'sha', 'ready', $4::timestamptz + n * interval '1 millisecond'
@@ -495,4 +501,170 @@ func TestMaintenanceRecordingsDrainsMultiplePages(t *testing.T) {
 	eq(t, "o‘chirildi", f.tick(f.at).Purged, 501)
 	eq(t, "qoldi", f.count(`SELECT 1 FROM lesson_recordings WHERE seq >= 501`), 2)
 	eq(t, "jami", f.count(`SELECT 1 FROM lesson_recordings`), 2)
+}
+
+// logs sinov davomida log chiqishini yig‘adi.
+func logs(t *testing.T) *strings.Builder {
+	t.Helper()
+	var out strings.Builder
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &out
+}
+
+// Hub arxiv hajmisiz ishga tushsa papka bo‘sh va mavjud: ENOENT "o‘chgan" deb o‘qilmaydi, qatorlar saqlanadi va ogohlantirish
+// o‘tishga bir marta yoziladi. Belgi fayli (`.netschool-archive`) bo‘lsa Nest bilan bir xil xatti-harakat.
+func TestMaintenanceEmptyArchiveWithRowsKeepsRowsUntilSentinel(t *testing.T) {
+	f := newMaintenance(t)
+	archive, files := t.TempDir(), t.TempDir()
+	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Files = &FilesStore{Dir: files, RetentionDays: 30}
+	dev := f.Device(t, f.Room, &f.at)
+	lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
+	day := 24 * time.Hour
+	ready := f.one(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 1, $4, 1000, 10, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, dev, f.at.Add(-day))
+	for i, status := range []string{"ready", "deleting"} { // birinchisi retention bilan deleting ga o‘tadi
+		f.exec(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+			VALUES ($1, $2, $3, $4, $5, 1000, 10, 'sha', $6, $5)`, f.Org, f.Site, dev, 2+i, f.at.Add(-8*day), status)
+	}
+	f.exec(`INSERT INTO lesson_files (organization_id, site_id, lesson_id, kind, name, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 'material', 'a', 1, 'sha', 'ready', $4)`, f.Org, f.Site, lesson, f.at.Add(-31*day))
+	out := logs(t)
+	eq(t, "hech narsa o‘chmadi", f.tick(f.at).Purged, 0)
+	eq(t, "yozuvlar", f.count(`SELECT 1 FROM lesson_recordings`), 3)
+	eq(t, "deleting", f.count(`SELECT 1 FROM lesson_recordings WHERE status = 'deleting'`), 2)
+	eq(t, "fayl qatori", f.count(`SELECT 1 FROM lesson_files`), 1)
+	eq(t, "belgi yozilmadi", exists(archive, archiveSentinel) || exists(files, archiveSentinel), false)
+	eq(t, "yozuvlar ogohlantirishi bir marta", strings.Count(out.String(), "recordings: "+archive), 1)
+	eq(t, "fayllar ogohlantirishi bir marta", strings.Count(out.String(), "lesson files: "+files), 1)
+	eq(t, "qayta urinish shovqini yo‘q", strings.Contains(out.String(), "will be retried"), false)
+	// Egasi hajmni tasdiqlaydi (belgi): hozirgi xatti-harakat.
+	writeFile(t, archive, archiveSentinel)
+	writeFile(t, files, archiveSentinel)
+	eq(t, "belgi bilan", f.tick(f.at.Add(time.Minute)).Purged, 2+1)
+	eq(t, "tirik yozuv", f.one(`SELECT id FROM lesson_recordings`), ready)
+	eq(t, "fayl qatori o‘chdi", f.count(`SELECT 1 FROM lesson_files`), 0)
+}
+
+// Yangi o‘rnatishda (qatorlar yo‘q) belgi yoziladi; keyin papka bo‘sh qolsa ham ishoniladi.
+func TestMaintenanceFreshArchiveGetsSentinel(t *testing.T) {
+	f := newMaintenance(t)
+	archive := t.TempDir()
+	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.tick(f.at)
+	eq(t, "belgi", exists(archive, archiveSentinel), true)
+}
+
+// Dars fayllari: o‘chirish xatosi qolgan fayllarni to‘xtatmaydi, xatolar birlashtiriladi, qatorlar o‘chgan hisoblanadi.
+func TestMaintenanceFilesContinuePastUnlinkErrors(t *testing.T) {
+	f := newMaintenance(t)
+	files := t.TempDir()
+	writeFile(t, files, archiveSentinel)
+	f.m.Files = &FilesStore{Dir: files, RetentionDays: 30}
+	lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
+	var ids []string
+	for range 3 {
+		ids = append(ids, f.one(`INSERT INTO lesson_files (organization_id, site_id, lesson_id, kind, name, size, sha256, status, created_at)
+			VALUES ($1, $2, $3, 'material', 'a', 1, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, lesson, f.at.Add(-31*24*time.Hour)))
+	}
+	// Birinchisi bo‘sh bo‘lmagan katalog (o‘chirib bo‘lmaydi), qolganlari oddiy fayl.
+	if err := os.MkdirAll(filepath.Join(files, ids[0], "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, files, ids[1])
+	writeFile(t, files, ids[2])
+	f.at = f.at.Add(time.Minute)
+	n, err := f.m.Files.purge(t.Context(), f.DB, f.at)
+	if err == nil || n != 3 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	eq(t, "ikkinchi fayl", exists(files, ids[1]) || exists(files, ids[2]), false)
+	eq(t, "qatorlar", f.count(`SELECT 1 FROM lesson_files`), 0)
+}
+
+// Arxiv papkasidagi simvolik havola va fayl bo‘lmagan yozuvlar reconcile'da e‘tiborga olinmaydi, havola nishoniga tegilmaydi.
+func TestMaintenanceReconcileIgnoresSymlinksAndDirectories(t *testing.T) {
+	f := newMaintenance(t)
+	archive, outside := t.TempDir(), t.TempDir()
+	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	target := f.one(`SELECT gen_random_uuid()::text`)
+	writeFile(t, outside, target)
+	age(t, outside, target, f.at.Add(-30*24*time.Hour))
+	link, dir := f.one(`SELECT gen_random_uuid()::text`), f.one(`SELECT gen_random_uuid()::text`)
+	if err := os.Symlink(filepath.Join(outside, target), filepath.Join(archive, link)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(archive, dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "tegilmadi", f.tick(f.at).Purged, 0)
+	eq(t, "nishon", exists(outside, target), true)
+	_, err := os.Lstat(filepath.Join(archive, link))
+	eq(t, "havola", err == nil, true)
+	eq(t, "katalog", exists(archive, dir), true)
+}
+
+// Mid-tick ustma-ustlik (qulf ulanishi uzilgach eski tick pool'da davom etadi, yangi ega ishga tushadi): ikki tick bir
+// vaqtda bir xil ishni qilsa ham har oqibat bir marta yoziladi (shartli UPDATE va qator qulflari).
+func TestConcurrentTicksAreIdempotent(t *testing.T) {
+	for round := range 5 {
+		t.Run(fmt.Sprint(round), func(t *testing.T) {
+			f := newMaintenance(t)
+			f.m.Media = &media.Service{DB: f.DB, Now: f.clock, Config: &media.Config{URL: "http://livekit.internal:7880", APIKey: "k", APISecret: strings.Repeat("s", 32)}, Rooms: &fakeRooms{}}
+			ends := f.at.Add(time.Minute)
+			late := ends.Add(time.Hour)
+			a, b := f.Device(t, f.Room, &late), f.Device(t, f.Room, &late)
+			lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
+			other := f.Lesson(t, f.OtherRoom, f.OtherRoomTeacher, f.at)
+			f.exec(`UPDATE lessons SET show_id = gen_random_uuid(), show_seen_at = $2 WHERE id = $1`, other, f.at.Add(-time.Minute))
+			f.command(lesson, ends, map[string]string{a: "pending", b: "sent"})
+			f.exec(`INSERT INTO remote_sessions (organization_id, site_id, room_id, device_id, actor_user_id, mode, status, opened_at, expires_at)
+				VALUES ($1, $2, $3, $4, $5, 'view', 'active', $6, $7) `, f.Org, f.Site, f.Room, a, f.Teacher, f.at, ends)
+			action := f.one(`INSERT INTO account_actions (organization_id, type, accounts, scope, site_ids, requested_by, created_at, expires_at)
+				VALUES ($1, 'demote', '["ali"]', '{}', '[]', $2, $3, $4) RETURNING id`, f.Org, f.Admin, f.at, ends)
+			f.exec(`INSERT INTO account_action_targets (action_id, device_id, organization_id, site_id, status, updated_at) VALUES ($1, $2, $3, $4, 'pending', $5)`, action, a, f.Org, f.Site, f.at)
+			f.exec(`INSERT INTO app_block_suspensions (organization_id, site_id, scope, created_by, created_at, ends_at) VALUES ($1, $2, '{}', $3, $4, $5)`, f.Org, f.Site, f.Admin, f.at, ends)
+			hub := f.one(`INSERT INTO campus_hubs (organization_id, name, public_key, created_by) VALUES ($1, 'Markaz', '\x01', $2) RETURNING id`, f.Org, f.Admin)
+			f.exec(`INSERT INTO campus_actions (organization_id, hub_id, kind, payload, requested_by, created_at, expires_at, status, updated_at)
+				VALUES ($1, $2, 'power', '{}', $3, $4, $5, 'pending', $4)`, f.Org, hub, f.Admin, f.at, ends)
+			pkg := f.one(`INSERT INTO software_packages (organization_id, name, version, file_name, size, sha256, created_by, created_at)
+				VALUES ($1, 'p', '1', 'p.msi', 1, 'sha', $2, $3) RETURNING id`, f.Org, f.Admin, f.at)
+			rollout := f.one(`INSERT INTO software_actions (organization_id, package_id, type, scope, site_ids, batch_size, status, requested_by, created_at, updated_at)
+				VALUES ($1, $2, 'install', '{}', '[]', 1, 'running', $3, $4, $4) RETURNING id`, f.Org, pkg, f.Admin, f.at)
+			released := f.at.Add(-25 * time.Hour)
+			f.exec(`INSERT INTO software_action_targets (action_id, device_id, organization_id, site_id, batch, status, released_at, updated_at) VALUES ($1, $2, $3, $4, 0, 'pending', $5, $6)`, rollout, a, f.Org, f.Site, released, f.at)
+			f.exec(`INSERT INTO software_action_targets (action_id, device_id, organization_id, site_id, batch, status, updated_at) VALUES ($1, $2, $3, $4, 1, 'queued', $5)`, rollout, b, f.Org, f.Site, f.at)
+			f.exec(`UPDATE lessons SET show_id = gen_random_uuid(), show_seen_at = $2 WHERE id = $1`, lesson, f.at)
+
+			// Dars ham tugaydi (muddati) va ikkala nusxa bir vaqtda ishlaydi.
+			f.exec(`UPDATE lessons SET scheduled_end_at = $2 WHERE id = $1`, lesson, ends)
+			second := &Maintenance{DB: f.DB, Now: f.clock, Lessons: f.m.Lessons, Media: f.m.Media}
+			f.at = ends
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for i, m := range []*Maintenance{f.m, second} {
+				wg.Go(func() { _, errs[i] = m.Tick(t.Context(), ends) })
+			}
+			wg.Wait()
+			for _, err := range errs {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for action, want := range map[string]int{
+				"lesson.end": 1, "remote_session.close": 1, "account.result": 1, "policy.app_block_expired": 1,
+				"campus.action_expired": 1, "software.result": 1, "software.pause": 1,
+			} {
+				eq(t, action, f.count(`SELECT 1 FROM audit_events WHERE action = $1`, action), want)
+			}
+			eq(t, "command.target_updated", f.count(`SELECT 1 FROM events WHERE type = 'command.target_updated'`), 2)
+			eq(t, "lesson.ended", f.count(`SELECT 1 FROM events WHERE type = 'lesson.ended'`), 1)
+			eq(t, "remote_session.closed", f.count(`SELECT 1 FROM events WHERE type = 'remote_session.closed'`), 1)
+			// media.close: tugagan dars ko‘rsatuvi (EndLesson) va yangilanmagan ko‘rsatuv (ExpireShows), har biri bir marta.
+			eq(t, "media.close", f.count(`SELECT 1 FROM outbox WHERE topic = 'media.close'`), 2)
+			eq(t, "remote.revoke", f.count(`SELECT 1 FROM outbox WHERE topic = 'remote.revoke'`), 1)
+			eq(t, "qayta yuklash", f.count(`SELECT 1 FROM power_actions`), 1)
+		})
+	}
 }
