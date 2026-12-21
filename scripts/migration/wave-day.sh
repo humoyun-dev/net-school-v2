@@ -36,7 +36,9 @@
 #   --watch        reconnect_watch.py watch natijasi (takrorlanishi mumkin): tekshiriladi va nusxalanadi, muhiti
 #                  --environment bilan, `date` va `conditions.wave` esa <sana> va <G0n> bilan bir xil bo'lishi shart
 #                  (watch ni `--date <sana> --conditions '{"wave":"G0n",...}'` bilan yozing). campus da G01 K05 ni, G05 K05 va K06 ni shunday talab qiladi.
-#   --server       G04/G05: sample_host.py summarize --server <nom> --central (K08, K09). campus da G04/G05 uchun majburiy.
+#   --server       G04/G05: sample_host.py summarize --server <nom> --central (K08, K09). To'liq campus G05 (100 xona) dan boshqa
+#                  hamma yurishda `--stage <G0n>` beriladi: K08/K09 `partial` qoladi. <nom> `#start` dagi host nomi;
+#                  --conditions da `server` kaliti bo'lmasligi shart (u o'lchovdan olinadi). campus da G04/G05 uchun majburiy.
 #
 # Ketma-ketlik: campus-report.sql (psql, faqat o'qish) -> campus_report.py -> sample_host.py summarize -> legacy-report.sql.
 # Natijalar avval vaqtinchalik `.stage-*` nomlarga yoziladi va faqat hamma tekshiruv o'tgach joyiga ko'chiriladi: kod 2 da
@@ -469,7 +471,7 @@ contract campus_report.py "$help_text" --wave --rooms-file --files-lost --heartb
 if [ -n "$server" ]; then
   [ -f "$here/sample_host.py" ] || fail "kerakli fayl yo'q: scripts/migration/sample_host.py"
   help_text=$(python3 -I "$here/sample_host.py" summarize --help 2>/dev/null) || fail "sample_host.py summarize --help ishlamadi"
-  contract sample_host.py "$help_text" --server --central --from --to --environment --protocol --conditions --clock --out --date \
+  contract sample_host.py "$help_text" --server --central --stage --from --to --environment --protocol --conditions --clock --out --date \
     --hub --student --teacher
 fi
 
@@ -582,7 +584,10 @@ py roomscsv "$rooms_file" "$s_rooms" || exit 2
 # 2. xost va baza (G04, G05)
 if [ -n "$server" ]; then
   set +e
-  python3 -I "$here/sample_host.py" summarize "${host_csvs[@]}" --server "$server" --central --environment "$environment" \
+  # To'liq kampus (campus G05, 100 xona) bo'lmasa K08/K09 `partial` qolishi uchun --stage: bosqich indeks qatorini yopmaydi.
+  stage_args=()
+  [ "$full" -eq 1 ] || stage_args=(--stage "$wave")
+  python3 -I "$here/sample_host.py" summarize "${host_csvs[@]}" --server "$server" --central ${stage_args[@]+"${stage_args[@]}"} --environment "$environment" \
     --from "$from" --to "$to" --protocol "$protocol" --conditions "$conditions" --clock "$clock" --out "$s_host" --date "$date" \
     --hub "$hub" --student "$student" --teacher "$teacher" >>"$log" 2>&1
   rc=$?

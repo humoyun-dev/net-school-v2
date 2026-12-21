@@ -18,7 +18,7 @@ BANNER = "TARQATISH TO'XTATILSIN"
 ROOM_A, ROOM_B = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 CAMPUS_FLAGS = ["--wave", "--rooms-file", "--files-lost", "--heartbeats", "--sends", "--scope", "--clock", "--environment",
                 "--protocol", "--conditions", "--out", "--rooms-out", "--date", "--hub", "--student", "--teacher"]
-HOST_FLAGS = ["--server", "--central", "--from", "--to", "--environment", "--protocol", "--conditions", "--clock", "--out", "--date",
+HOST_FLAGS = ["--server", "--central", "--stage", "--from", "--to", "--environment", "--protocol", "--conditions", "--clock", "--out", "--date",
               "--hub", "--student", "--teacher"]
 
 # campus_report.py / sample_host.py bu yerda soxta: wave-day.sh faqat ularning `--help` shartnomasi, chiqish kodi va dalil
@@ -626,6 +626,7 @@ class WaveDayTest(WaveDayBase):
         run = self.run_cli("--server", "hub-central", "--expect-rooms", "100", *watches, wave="G05", environment="campus",
                            rooms=rooms)
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("--stage", self.calls("sample_host")[0])  # faqat 100 xonali campus G05 to'liq
 
     def test_g04_needs_host_samples_and_server_name_on_campus(self):
         self.prepare("G04")
@@ -644,6 +645,7 @@ class WaveDayTest(WaveDayBase):
         self.assertIn("--central", call)
         self.assertEqual(call[call.index("--server") + 1], "hub-central")
         self.assertEqual(call[call.index("--from") + 1], "2026-12-21T03:00:00Z")
+        self.assertEqual(call[call.index("--stage") + 1], "G04")  # to'liq kampus emas: K08/K09 partial qoladi
         self.assertIn("2026-12-21-g04-host.json", self.listing(self.results))
 
     def test_g04_on_lab_lists_the_skipped_host_step(self):
@@ -836,7 +838,7 @@ class RealCollectorTest(WaveDayBase):
         self.rooms.write_text(f"{ROOM_A}\n{ROOM_B}\n")
         self.write_inputs()
 
-    def write_inputs(self, foreign=False):
+    def write_inputs(self, foreign=False, wave="G01"):
         rows, sends, beats = [], [], []
         base_ms = datetime(2026, 12, 21, 3, 1, tzinfo=timezone.utc).timestamp() * 1000
         for index, room in enumerate((ROOM_A, ROOM_B)):
@@ -859,8 +861,8 @@ class RealCollectorTest(WaveDayBase):
             writer.writeheader()
             writer.writerows(rows)
         header = "command_id,room_id,sent_at_ms,http202_ms\n"
-        (self.journal / "G01-fanout-2026-12-21.csv").write_text(header + "\n".join(sends) + "\n")
-        with (self.journal / "G01-heartbeat-2026-12-21.csv").open("w", encoding="utf-8", newline="") as out:
+        (self.journal / f"{wave}-fanout-2026-12-21.csv").write_text(header + "\n".join(sends) + "\n")
+        with (self.journal / f"{wave}-heartbeat-2026-12-21.csv").open("w", encoding="utf-8", newline="") as out:
             writer = csv.writer(out)
             writer.writerow(["device_id", "heartbeat_at", "polled_at", "room_id"])
             writer.writerow(["#start", "", stamp(-60), ""])
@@ -918,6 +920,30 @@ class RealCollectorTest(WaveDayBase):
         self.assertIn("yo'qolgan fayllar = 2", run.stdout)
         doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
         self.assertEqual(doc["conditions"]["fileCheck"]["filesLost"], 2)
+
+    def host_samples(self, wave, host="hub-central", step=5):
+        path = self.journal / f"{wave}-host.csv"
+        with path.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["at", "source", "metric", "value"])
+            writer.writerow([stamp(-step), "proc", "#start", json.dumps({"host": host, "interval": step, "cores": 16,
+                                                                         "memTotalKiB": int(32 * 1024 * 1024 * 0.97)})])
+            for t in range(0, 36000 + 2 * step, step):
+                for metric, value in (("cpu_pct", 40.0), ("mem_used_pct", 50.0), ("busy_cores", 6.4),
+                                      ("nic_rx_bytes", 1000 * (t + step)), ("nic_tx_bytes", 500 * (t + step))):
+                    writer.writerow([stamp(t), "proc", metric, value])
+            writer.writerow([stamp(36000 + step), "proc", "#end", ""])
+
+    def test_real_campus_g04_runs_the_real_sample_host_with_stage(self):
+        self.write_inputs(wave="G04")
+        self.host_samples("G04")
+        run = self.real_run("--server", "hub-central", "--expect-rooms", "2", wave="G04", environment="campus")
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        doc = json.loads((self.results / "2026-12-21-g04-host.json").read_text())
+        self.assertEqual({s["status"] for s in doc["steps"]}, {"partial"})  # --stage K08/K09 ni yopmaydi
+        self.assertEqual(doc["steps"][0]["details"]["stage"], "G04")
+        self.assertEqual(doc["conditions"]["server"], {"cores": 16, "ramGiB": 32})
+        self.assertEqual(doc["conditions"]["wave"], "G04")
 
     def test_real_empty_window_is_exit_2(self):
         self.report.write_text(",".join(REPORT_COLUMNS) + "\n")
