@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
@@ -29,8 +32,7 @@ func readEnv(getenv func(string) string, name string) (string, error) {
 
 func loadSettings(getenv func(string) string) (settings, error) {
 	s := settings{PublicOrigin: getenv("PUBLIC_ORIGIN")}
-	// config.ts: PUBLIC_ORIGIN majburiy va yo‘lsiz https origin; ekran uzatish URL’i shundan `wss:` ga aylanadi.
-	if !strings.HasPrefix(s.PublicOrigin, "https://") {
+	if !isHTTPSOrigin(s.PublicOrigin) {
 		return s, errors.New("PUBLIC_ORIGIN must be an https origin without a path")
 	}
 	enabled, err := readEnv(getenv, "RECORDINGS_ENABLED")
@@ -56,4 +58,29 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	}
 	s.Media, err = media.ParseConfig(url, key, secret)
 	return s, err
+}
+
+// isHTTPSOrigin config.ts `originSchema`: `z.url({ protocol: /^https$/ })` va `new URL(v).origin === v`, ya’ni qiymat o‘zining
+// kanonik origin’i: `https://host[:port]`, yo‘l, so‘rov, fragment, foydalanuvchi ma’lumoti yo‘q, host kichik harfli ASCII,
+// standart port (443) yozilmaydi va port sonining boshida nol yo‘q.
+// shortcut: Unicode host (WHATWG punycode’ga aylantiradi) rad etiladi; origin’ni punycode shaklda yozing.
+func isHTTPSOrigin(v string) bool {
+	host, ok := strings.CutPrefix(v, "https://")
+	if !ok || host == "" || host != strings.ToLower(host) {
+		return false
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host != host || u.User != nil || u.Opaque != "" || strings.ContainsAny(host, "/?#@\\ ") {
+		return false
+	}
+	for _, r := range host {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		return err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port && n != 443 && u.Hostname() != ""
+	}
+	return !strings.HasSuffix(host, ":") && u.Hostname() != ""
 }

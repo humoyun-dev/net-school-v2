@@ -106,9 +106,16 @@ func TestLoadSettings(t *testing.T) {
 	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub"})); err != nil || s.Media != nil || s.RecordingsEnabled || s.PublicOrigin != "https://hub" {
 		t.Fatalf("standart: %+v %v", s, err)
 	}
-	for _, origin := range []string{"", "http://hub", "wss://hub"} {
+	for _, origin := range []string{"", "https://", "http://hub", "wss://hub", "https://hub/", "https://hub/x", "https://hub?x=1", "https://hub#f",
+		"https://u@hub", "https://HUB", "https://hub:443", "https://hub:0443", "https://hub:0", "https://hub:65536", "https://hub:", "https://:8443",
+		"https://hub:8443/path", "https://hub name", "https://bücher.de", " https://hub", "https://hub "} {
 		if _, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": origin})); err == nil {
 			t.Errorf("PUBLIC_ORIGIN %q qabul qilindi", origin)
+		}
+	}
+	for _, origin := range []string{"https://hub", "https://hub.school.lan", "https://hub:8443", "https://127.0.0.1:9443", "https://[::1]:8443", "https://xn--bcher-kva.de"} {
+		if _, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": origin})); err != nil {
+			t.Errorf("PUBLIC_ORIGIN %q rad etildi: %v", origin, err)
 		}
 	}
 	secret := strings.Repeat("s", 32)

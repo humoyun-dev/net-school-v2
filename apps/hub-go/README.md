@@ -23,7 +23,7 @@ Javobdagi `x-correlation-id` so‘rovdagi yagona, 8–64 belgili lotin harflari,
 
 Nest sinov hubi bilan taqqoslanganda tanasiz `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` va `TRACE` uchun `404` qaytdi. Javobdagi `error.code` qiymati `not_found`, `error.message` qiymati `Not found`, `error.correlationId` esa javob sarlavhasidagi identifikatorga teng. Ulanish sarlavhalarini har bir HTTP server o‘zi boshqaradi.
 
-Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xil: correlation ID, `application/json` tanani 64 KiB gacha o‘qish va tekshirish, marshrut, Origin, sessiya va parol almashtirish talabi. Shuning uchun katta tana `413`, buzilgan JSON esa `400` oladi. Bu javoblar `404`, `403` va `401` dan oldin keladi. O‘zgartiruvchi so‘rovdagi `Origin` `PUBLIC_ORIGIN` ga teng bo‘lishi kerak. Bu o‘zgaruvchi berilmasa, bunday so‘rovlar `403 scope_denied` oladi. Qurilma yo‘llari Origin va cookie tekshirmaydi. Go ko‘chirgan yo‘llar [`tests/migration/go-routes.txt`](../../tests/migration/go-routes.txt) da yoziladi. NestJS bilan baytma-bayt solishtirish `apps/api/test/migration/go-pipeline.e2e.ts` da.
+Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xil: correlation ID, `application/json` tanani 64 KiB gacha o‘qish va tekshirish, marshrut, Origin, sessiya va parol almashtirish talabi. Shuning uchun katta tana `413`, buzilgan JSON esa `400` oladi. Bu javoblar `404`, `403` va `401` dan oldin keladi. O‘zgartiruvchi so‘rovdagi `Origin` `PUBLIC_ORIGIN` ga teng bo‘lishi kerak (`PUBLIC_ORIGIN` majburiy). Qurilma yo‘llari Origin va cookie tekshirmaydi. Go ko‘chirgan yo‘llar [`tests/migration/go-routes.txt`](../../tests/migration/go-routes.txt) da yoziladi. NestJS bilan baytma-bayt solishtirish `apps/api/test/migration/go-pipeline.e2e.ts` da.
 
 ## Old eshik va NestJS’ga uzatish
 
@@ -31,7 +31,7 @@ Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xi
 
 | O‘zgaruvchi | Ma’nosi |
 | --- | --- |
-| `PUBLIC_ORIGIN` | Brauzer hubga ulanadigan origin (`https://hub.school.lan`). Go o‘zi xizmat qiladigan o‘zgartiruvchi so‘rovlarda `Origin` shunga teng bo‘lishi shart. Berilmasa, bunday so‘rovlar `403 scope_denied` oladi. NestJS’dagi `PUBLIC_ORIGIN` bilan bir xil bo‘lishi kerak. |
+| `PUBLIC_ORIGIN` | Brauzer hubga ulanadigan origin (`https://hub.school.lan`). **Majburiy**: NestJS `config.ts` bilan bir xil qoida (yo‘lsiz `https://host[:port]`, kichik harf, `:443` yozilmaydi), aks holda hub ishga tushmaydi. Go o‘zi xizmat qiladigan o‘zgartiruvchi so‘rovlarda `Origin` shunga teng bo‘lishi shart, ekran uzatish `wss:` manzili ham shundan olinadi. NestJS’dagi `PUBLIC_ORIGIN` bilan bir xil bo‘lishi kerak. |
 | `HUB_NEST_UPSTREAM` | NestJS ning ichki HTTPS manzili, masalan `https://api:8443`. Bo‘sh bo‘lsa uzatish yo‘q va ko‘chirilmagan yo‘l `404` oladi. `https` bo‘lmasa hub ishga tushmaydi. |
 | `HUB_NEST_CA` | NestJS sertifikatini tekshiradigan CA fayli (PEM). `HUB_NEST_UPSTREAM` bilan birga majburiy. Server nomi upstream URL’idan olinadi, sertifikat shu nomga yozilgan bo‘lishi kerak. TLS tekshiruvi o‘chirilmaydi. |
 

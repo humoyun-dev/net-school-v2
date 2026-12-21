@@ -28,6 +28,7 @@ async function goMigrates(databaseUrl: string) {
     stdio: ['ignore', 'ignore', 'inherit'],
     env: {
       HUB_ADDR: `127.0.0.1:${port}`,
+      PUBLIC_ORIGIN: `https://localhost:${port}`,
       DATABASE_URL: databaseUrl,
       ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
       ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
