@@ -305,6 +305,23 @@ Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/
 
 `0.1.3` talaba paketi bilan `0.1.2` orasida faqat `NetSchool.Media.exe` o‘zgardi. 505 fayl yangi publish bilan tekshirildi. Win-x64 Setup ichidagi 117 580 288 baytli MSI xeshi `1dd8eb8d79290b2d782e5795240a12e9b05af13c8dad875814008cc6ef9688e0`. O‘qituvchi `0.1.4` nashr yo‘li va yangi talaba transporti birga ikki marta sinaldi. Birinchi kadrgacha p95 825 va 827 ms bo‘ldi. Tarmoqsiz Wine’da `0.1.3` Setup ikkala imzosiz faylni ham rad etdi (kod 3).
 
+## B04. Yangilanishdan keyin tiklash
+
+Yangilanish muvaffaqiyatli tugagach quyi versiyani bevosita o‘rnatish bloklanadi. Tiklash uchun operator joriy mahsulotni olib tashlaydi va aynan saqlangan avvalgi paketni qayta o‘rnatadi. Relizda ikkala versiya uchun tashkilot imzolagan Setup va MSI oldindan oflayn tekshiriladi. Student va Teacher qabul skriptlari tiklangan fayllarni avvalgi manifest bilan solishtiradi. [Student sinovi](../../../packaging/windows/student/README.md#mahalliy-tekshiruv) · [Teacher sinovi](../../../packaging/windows/teacher/README.md)
+
+| Mahalliy x64 Wine 10 sinovi | Kuzatilgan natija |
+| --- | --- |
+| Student 0.1.3 → 0.1.4 → 0.1.3 | Avvalgi 505, yangi 507, tiklangan 505 fayl mos. Profil va paketga tegishli bo‘lmagan fayl saqlandi. |
+| Teacher 0.1.7 → 0.1.8 → 0.1.7 | Har o‘rnatishda 414 fayl tekshirildi. Eski MSI yangisi ustidan 1603 kodini qaytardi. Yorliq tiklandi, foydalanuvchining fayli va HKCU qiymati saqlandi. |
+
+Sinov har safar yangi mahalliy Nest HTTPS hub bilan bajarildi. Companion CLI bitta vaqtinchalik qurilmani ro‘yxatdan o‘tkazdi. O‘qituvchining birinchi xabariga qurilma tasdiq berdi. N−1 tiklangach Windows profilidagi `device.json`, `device.key` va `hub-ca.pem` asl baytlar bilan mos keldi. Shu profildan yangidan ochilgan Companion mijozi ikkinchi xabarni oldi. Hub ikkala xabar uchun ham o‘sha qurilma ID si bilan `acknowledged` qaytardi. [Takrorlanadigan sinov](../../../apps/companion/e2e/student-recovery.e2e.ts)
+
+Dastlab yangi Wine muhitida ikkita `services.exe` ishlagan. MSI o‘chirish muvaffaqiyatini qaytargan bo‘lsa ham, xizmat qaydi qolgan. Sinov endi Wine muhitini bir marta yaratadi va paketlar tekshirilguncha Xvfb’da bir foydalanuvchi sessiyasini ochiq saqlaydi. Olib tashlangach Windows xizmat menejeri 1060 kodini qaytarishi, xizmatning registr qaydi ham yo‘qolishi shart. Mac foydalanuvchisining UID/GID qiymatlari konteynerga berilgan ikki takrorda Wine/Rosetta o‘rnatilgan xizmatni topolmadi. Hub sinovi Wine obrazidagi oddiy `tester` hisobidan foydalanadi. Bu muhitdagi SCM natijasi fizik Windows qabulini ochiq qoldiradi.
+
+Alohida ARM64 Wine 10 muhitida ham o‘zgartirilmagan Student x64 MSI paketlari 505 → 507 → 505 fayl bilan tekshirildi. Bitta xizmat menejeri barcha bosqichlarda ishladi. O‘rnatilgan xizmatni `sc query` topdi, ikkala olib tashlashdan keyin 1060 qaytdi. Bu sinovda xizmat ishga tushirilmadi.
+
+Teacher uchun Windows Installer API har o‘rnatishda versiyani joriy foydalanuvchi doirasida qaytardi. Wine dasturlar ro‘yxati yozuvini faqat `HKLM` ning 64 bitli bo‘limiga qo‘ydi. Kutilgan `HKCU` yozuvi fizik Windows qabulida tekshiriladi. Student uchun muvaffaqiyatsiz MSI tranzaksiyasini avtomatik qaytarish ham alohida Windows sinovi bo‘lib qoladi.
+
 ## B04. Imzolangan paketlarning mahalliy sinovi
 
 2026-12-21 kuni har bir rol uchun vaqtinchalik sinov noshiri bilan MSI imzolandi. `stage-msi.py` asl MSI ichki oqimlari va chiqarilgan fayllarni tekshirdi. Shundan keyin imzolangan MSI va yangilangan manifest bilan self-contained win-x64 Setup qayta yig‘ildi. Har bir Setup o‘z MSI si bilan bir xil sertifikat yordamida imzolandi.

@@ -217,10 +217,10 @@ $uiKey = 'HKCU:\Software\NetSchool\StudentInstaller'
 $localLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'NetSchool Student.lnk'
 $existing = @($app, $data, $link, $localLink, $ownerKey, $uiKey, $serviceKey,
     (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'NetSchool'))
-foreach ($code in $old.productCode, $new.productCode) {
-    $existing += "HKLM:\$arp\$code", "HKCU:\$arp\$code", "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+$arpEntries = foreach ($code in $old.productCode, $new.productCode) {
+    "HKLM:\$arp\$code", "HKCU:\$arp\$code", "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$code"
 }
-foreach ($path in $existing) {
+foreach ($path in ($existing + $arpEntries)) {
     if (Test-Path -LiteralPath $path) { throw "Boʻsh sinov muhiti kerak: $path" }
 }
 if (Get-CimInstance Win32_Service -Filter "Name='NetSchoolStudent' OR Name='NetSchoolHelper' OR Name='Mesh Agent'") {
@@ -248,6 +248,25 @@ function Assert-Installed($package) {
     Write-Output "$($package.version) — $($package.files.Count) fayl, MSI qaydi, yorliq va LocalService tekshirildi."
 }
 
+function Assert-Uninstalled {
+    Assert-Registration $null
+    foreach ($path in (@($serviceKey, $link, $localLink, $uiKey) + $arpEntries)) {
+        if (Test-Path -LiteralPath $path) { throw "Olib tashlashdan soʻng qoldiq topildi: $path" }
+    }
+    if (Get-StudentService) { throw 'Talaba xizmati SCM qaydida qoldi.' }
+    foreach ($key in $ownerKey, "$ownerKey\Components") {
+        if ((Test-Path -LiteralPath $key) -and (Get-Item -LiteralPath $key).ValueCount) {
+            throw "MSI egalik yoki komponent belgisi qoldi: $key"
+        }
+    }
+    if ($ownedFiles.Contains($neighbor)) {
+        Assert-OrdinaryPath $app
+        $left = @(Get-ChildItem -LiteralPath $app -Force)
+        if ($left.Count -ne 1 -or $left[0].FullName -ne $neighbor) { throw 'Ilova katalogida faqat qoʻshni sinov fayli qolishi kerak.' }
+    } elseif (Test-Path -LiteralPath $app) { throw 'Toza oʻrnatishdan ilova katalogi qoldi.' }
+    Assert-Profile
+}
+
 $scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "b04-student-$fixtureID")).FullName
 $installAttempted = $false
 $passed = $false
@@ -256,10 +275,7 @@ try {
     Run-Msi '/i' $newMsi 'clean-install' 0
     Assert-Installed $new
     Run-Msi '/x' $new.productCode 'clean-uninstall' 0
-    Assert-Registration $null
-    foreach ($path in $app, $link, $serviceKey, $data) {
-        if (Test-Path -LiteralPath $path) { throw "Toza oʻrnatishdan qolgan obyekt: $path" }
-    }
+    Assert-Uninstalled
 
     New-FixtureDirectory $data
     New-FixtureDirectory $profileDir
@@ -295,20 +311,18 @@ try {
     }
     Assert-Installed $new
 
-    Run-Msi '/x' $new.productCode 'uninstall' 0
-    Assert-Registration $null
-    foreach ($path in $serviceKey, $link, $localLink, "HKLM:\$arp\$($old.productCode)", "HKLM:\$arp\$($new.productCode)") {
-        if (Test-Path -LiteralPath $path) { throw "Olib tashlashdan soʻng qoldiq topildi: $path" }
+    # Yangilanish yakunlangan. Operator N ni olib tashlab, aynan tekshirilgan N−1 paketini tiklaydi.
+    Run-Msi '/x' $new.productCode 'recovery-remove-current' 0
+    Assert-Uninstalled
+    Assert-OrdinaryPath $oldMsi
+    if ((Get-FileHash -LiteralPath $oldMsi).Hash -ne $old.artifacts['NetSchool-Student.msi']) {
+        throw 'Tiklash uchun N−1 paketi dastlabki nusxadan farq qiladi.'
     }
-    if ((Get-StudentService) -or (Get-ItemPropertyValue -LiteralPath $ownerKey -Name ServiceCommand -ErrorAction SilentlyContinue)) {
-        throw 'Xizmat yoki unga egalik belgisi olib tashlanmadi.'
-    }
-    if ((Test-Path -LiteralPath "$ownerKey\Components") -and (Get-Item -LiteralPath "$ownerKey\Components").ValueCount) {
-        throw 'MSI komponent qaydlari qolgan.'
-    }
-    $left = @(Get-ChildItem -LiteralPath $app -Recurse -Force)
-    if ($left.Count -ne 1 -or $left[0].FullName -ne $neighbor) { throw 'Ilova katalogida faqat qoʻshni sinov fayli qolishi kerak.' }
-    Assert-Profile
+    Run-Msi '/i' $oldMsi 'recovery-install-previous' 0
+    Assert-Installed $old
+    Write-Output "Operator $($new.version) dan $($old.version) ni tikladi; LocalService, profil va qoʻshni fayl tekshirildi."
+    Run-Msi '/x' $old.productCode 'final-remove-previous' 0
+    Assert-Uninstalled
     $passed = $true
 }
 finally {
@@ -335,10 +349,11 @@ finally {
         [IO.Directory]::Delete($app, $false)
     }
     if ($passed) {
-        foreach ($stage in 'clean-install','clean-uninstall','old-install','transaction-downgrade','upgrade','downgrade','uninstall') {
+        foreach ($stage in 'clean-install','clean-uninstall','old-install','transaction-downgrade','upgrade','downgrade',
+            'recovery-remove-current','recovery-install-previous','final-remove-previous') {
             [IO.File]::Delete((Join-Path $scratch "$stage.log"))
         }
         [IO.Directory]::Delete($scratch, $false)
     }
 }
-Write-Output 'Windows x64: talaba MSI oʻrnatildi, N−1 ga qaytildi, yangilandi, quyi versiya rad etildi va mahsulot olib tashlandi.'
+Write-Output 'Windows x64: tranzaksiya N−1 ga qaytdi. Yakunlangan yangilanishdan keyin operator N−1 ni tikladi va mahsulotni olib tashladi.'

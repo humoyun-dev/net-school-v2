@@ -60,7 +60,17 @@ docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --se
   netschool-student-b04-wine timeout 150s xvfb-run -a sh /check.sh /packages /payload
 ```
 
-Windows qabuli uchun bir martalik, domenga ulanmagan Windows x64 VM nusxasida PowerShell 7.2+ va mahalliy administrator bilan quyidagi sinov bajariladi. `$packages` ichiga ayni `lab` katalogi ko‘chiriladi. Sinov toza o‘rnatish, LocalService jarayoni, xato tranzaksiyasidan qaytish, yangilash, quyi versiyani rad etish va olib tashlashni tekshiradi.
+Ikkita haqiqiy laboratoriya versiyasini solishtirishda `check-wine.sh PAKETLAR JORIY_PAYLOAD OLDINGI_PAYLOAD` shaklidan foydalaning. Har ikkala payload katalogining ildizida `NetSchool.Student.exe` va `Service/` bo‘ladi. Sinov N−1 ning har bir faylini o‘rnatilgach va tiklangach tekshiradi. N olib tashlanganda SCM qaydi o‘chishi, profil va qo‘shni fayl saqlanishi kerak.
+
+Hub bilan birga tekshirish uchun macOS yoki Linux’da lokal Docker va yuqoridagi Wine obrazidan foydalaning. `$lab` ichida `previous/` va `current/` tegishli MSI kataloglariga, `bootstrap/` joriy Setup katalogiga, `previous-payload/` va `current-payload/` o‘sha versiyalarning tekshirilgan to‘liq fayllariga ishora qilsin. Repo ildizidan bajaring.
+
+```sh
+NETSCHOOL_B04_RECOVERY_LAB="$lab" pnpm exec vitest run --project companion-e2e apps/companion/e2e/student-recovery.e2e.ts
+```
+
+Sinov mahalliy HTTPS hubda bitta vaqtinchalik Companion qurilmasini ro‘yxatdan o‘tkazadi. Tiklashdan keyin `ProgramData` dan qaytgan profil bilan keyingi dars xabarini oladi. O‘qituvchi so‘rovida ayni qurilma uchun `acknowledged` ko‘rinishi kerak. Har bir sinov o‘z kaliti va CA sertifikatini yaratadi.
+
+Windows qabuli uchun bir martalik, domenga ulanmagan Windows x64 VM nusxasida PowerShell 7.2+ va mahalliy administrator bilan quyidagi sinov bajariladi. `$packages` ichiga ayni `lab` katalogi ko‘chiriladi. Sinov toza o‘rnatish, LocalService jarayoni, xato tranzaksiyasidan qaytish, yangilash, quyi versiyani rad etish hamda N ni olib tashlab asl N−1 paketini qayta o‘rnatishni tekshiradi.
 
 ```powershell
 ./packaging/windows/teacher/check-unsigned.ps1 -Role Student -Packages $packages
@@ -75,4 +85,4 @@ Tashkilot avval MSI ni imzolaydi. Umumiy `stage-msi.py --role student` orqali un
 
 Oflayn Windows x64 qabulida umumiy `check-signed.ps1` skriptiga `-Role Student`, yakuniy talaba EXE va MSI yo‘llari hamda reliz egasi alohida tasdiqlagan uchta SHA-256 qiymatini bering. [Buyruq namunasi](../teacher/README.md#windowsda-oflayn-tekshiruv)
 
-O‘rnatishdan avval Setup mavjud Companion profili, `NetSchoolHelper` va `Mesh Agent` qaydlarini tekshiradi. O‘rnatishdan keyin profil, eski xizmatlar, yangi xizmatning hisobi va aniq bajariladigan fayli hamda o‘rnatilgan paket fayllari tekshiriladi. Profilga tegishli fayllar MSI tarkibiga kirmaydi. Haqiqiy talaba qurilmasi bilan ro‘yxatdan o‘tish va hub tasdiqlagan birinchi dars xabari reliz qabulida sinaladi. [Profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) · [Windows Installer xizmat jadvallari](https://learn.microsoft.com/en-us/windows/win32/msi/serviceinstall-table)
+O‘rnatishdan avval Setup mavjud Companion profili, `NetSchoolHelper` va `Mesh Agent` qaydlarini tekshiradi. O‘rnatishdan keyin profil, eski xizmatlar, yangi xizmatning hisobi va aniq bajariladigan fayli hamda o‘rnatilgan paket fayllari tekshiriladi. Profilga tegishli fayllar MSI tarkibiga kirmaydi. Reliz qabulida oldindan ro‘yxatga olingan talaba qurilmasi yangilash va tiklashdan so‘ng o‘sha ID bilan birinchi dars xabarini tasdiqlashi kerak. [Imzolangan avvalgi paketni tiklash](../teacher/README.md#yakunlangan-yangilanishdan-qaytish) [Profil tekshiruvi](../../../native/dotnet/NetSchool.Setup.Preflight/README.md) · [Windows Installer xizmat jadvallari](https://learn.microsoft.com/en-us/windows/win32/msi/serviceinstall-table)
