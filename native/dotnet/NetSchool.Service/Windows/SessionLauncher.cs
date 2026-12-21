@@ -136,7 +136,8 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
     private sealed class UiSession(SessionLauncher launcher, Session session, StudentPipeServer pipe) : IUiSession
     {
         // PID jarayon dastagi yopilguncha boshqa jarayonga berilmaydi; dastak yopilganda quvur uni kutmaydi.
-        public IChildProcess Launch() => launcher.Start(session, "", pid => pipe.ExpectedPid = pid, () => pipe.ExpectedPid = 0);
+        // Quvur nomi tasodifiy, UI uni faqat buyruq qatoridan biladi.
+        public IChildProcess Launch() => launcher.Start(session, $"--pipe {pipe.Name}", pid => pipe.ExpectedPid = pid, () => pipe.ExpectedPid = 0);
 
         public void Dispose() => pipe.Dispose();
     }

@@ -41,6 +41,35 @@ internal static class SupervisorChecks
         ExitCodeAndNull();
         StopAndMove();
         KillFails();
+        Recycle();
+    }
+
+    // Tirik, lekin ulanmagan UI: o'ldiriladi va tez yiqilish kabi kutiladi (1, 2, 4 s ...).
+    private static void Recycle()
+    {
+        var clock = new FakeClock();
+        var started = new List<FakeChild>();
+        var sup = new Supervisor(() =>
+        {
+            var c = new FakeChild(started.Count + 1);
+            started.Add(c);
+            return c;
+        }, clock);
+        sup.Move(S1);
+        var waits = new List<long>();
+        for (var i = 0; i < 3; i++)
+        {
+            sup.Step();
+            clock.Advance(20_000);
+            sup.Recycle();
+            waits.Add((sup.RetryAtMs - clock.MonotonicMs) / 1000);
+            clock.Advance(sup.RetryAtMs - clock.MonotonicMs);
+        }
+        Check.True(started.All(c => c.Kills == 1 && c.Disposed) && string.Join(',', waits) == "1,2,4",
+            $"Recycle UI ni o'ldiradi va kutish ikki baravar oshadi ({string.Join(',', waits)})");
+        sup.Move(null);
+        sup.Recycle();
+        Check.Eq(sup.State, SupervisorState.Stopped, "to'xtagan supervisorda Recycle hech narsa qilmaydi");
     }
 
     // Har jarayon berilgan muddat yashaydi; qayta ishga tushishdan oldingi kutishlar (soniya) qaytariladi.
@@ -185,24 +214,130 @@ internal sealed class FakeHost : ISessionHost
     public Session? Current { get; set; } = new(1, "S-1-5-21-1-2-3-1001");
     public int Opens { get; private set; }
     public int Launches { get; private set; }
+    public List<FakeChild> Children { get; } = [];
+    // true: ochilgan "UI" haqiqiy quvur juftligi orqali hello yuborib ulanadi.
+    public bool Connect { get; set; }
+    public System.IO.Pipes.NamedPipeClientStream? Link { get; private set; }
+    private PipeStudentUi? _ui;
     public Session? Active() => Current;
 
     public IUiSession Open(Session session, PipeStudentUi ui)
     {
         Opens++;
+        _ui = ui;
         return new FakeUiSession(this);
+    }
+
+    private FakeChild Launch()
+    {
+        var child = new FakeChild(++Launches);
+        Children.Add(child);
+        if (Connect)
+        {
+            var name = "ns-ui-" + Guid.NewGuid().ToString("N")[..12];
+            var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1,
+                System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+            var client = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            Task.WhenAll(server.WaitForConnectionAsync(), client.ConnectAsync(5_000)).GetAwaiter().GetResult();
+            _ = _ui!.RunAsync(server, CancellationToken.None).ContinueWith(_ => server.Dispose(), TaskScheduler.Default);
+            NetSchool.Device.Ipc.PipeFrame.WriteAsync(client, new NetSchool.Device.Ipc.HelloMessage { Version = "fake" }, ReadOnlyMemory<byte>.Empty)
+                .GetAwaiter().GetResult();
+            Link = client;
+        }
+        return child;
     }
 
     private sealed class FakeUiSession(FakeHost host) : IUiSession
     {
-        public IChildProcess Launch() => new FakeChild(++host.Launches);
+        public IChildProcess Launch() => host.Launch();
         public void Dispose() { }
+    }
+}
+
+// Tirik, lekin xizmatga ulanmagan UI 15 s dan keyin qayta ochiladi va `UiDown` ko'rinadi (soxta soat).
+internal static class UiWatchdogChecks
+{
+    public static async Task RunAsync()
+    {
+        var clock = new FakeClock();
+        var host = new FakeHost();
+        var service = new StudentService(new FakeLegacy { Value = false }, host, _ => null, clock);
+        var tick = (long)service.Options.Tick.TotalMilliseconds;
+        async Task For(long ms)
+        {
+            for (long t = 0; t < ms; t += tick)
+            {
+                await service.TickAsync();
+                clock.Advance(tick);
+            }
+        }
+        try
+        {
+            await For(14_500);
+            Check.True(host.Launches == 1 && host.Children[0].Kills == 0 && !service.UiDown, "ulanmagan UI 15 s gacha tegilmaydi");
+            await For(1_000);
+            Check.True(host.Children[0].Kills == 1 && service.UiDown && service.Supervisor.State == SupervisorState.Backoff,
+                "15 s ulanmagan UI o'ldiriladi, UiDown=true");
+            await For(16_500);
+            Check.True(host.Launches == 2 && host.Children[1].Kills == 1, "qayta ochilgan UI ham ulanmasa yana o'ldiriladi");
+            Check.True(service.Supervisor.RetryAtMs - clock.MonotonicMs >= 1_000, "takroriy qayta ochish kutishi oshadi (2 s)");
+
+            host.Connect = true;
+            await For(5_000);
+            for (var i = 0; i < 200; i++)
+            {
+                await service.TickAsync();
+                if (!service.UiDown) break;
+                await Task.Delay(10);
+            }
+            var connected = host.Children[^1];
+            Check.True(!service.UiDown && connected.Kills == 0, "UI ulangach UiDown=false");
+            await For(60_000);
+            Check.True(connected.Kills == 0 && !service.UiDown && host.Launches == 3, "ulangan UI 60 s davomida qayta ochilmaydi");
+
+            await host.Link!.DisposeAsync();
+            for (var i = 0; i < 200; i++)
+            {
+                await service.TickAsync();
+                await Task.Delay(10);
+                if (!service.UiConnected) break;
+            }
+            await For(15_500);
+            Check.True(connected.Kills == 1 && service.UiDown, "uzilgan va 15 s qaytmagan UI o'ldiriladi, UiDown=true");
+
+            host.Current = null;
+            await For(1_000);
+            Check.True(!service.UiDown && service.Supervisor.State == SupervisorState.Stopped, "sessiyada foydalanuvchi yo'q: UI kerak emas, UiDown=false");
+        }
+        finally
+        {
+            host.Connect = false;
+            await service.ShutdownAsync();
+        }
     }
 }
 
 // `NetSchoolHelper` yoki Electron turganda xizmat hech narsa qilmaydi: imzo ham, UI ham yo'q.
 internal static class LegacyGateChecks
 {
+    public static void RunPortable()
+    {
+        const string files = @"C:\Program Files";
+        const string real = @"C:\Program Files\NetSchool\companion\NetSchool Companion.exe";
+        Check.True(LegacyStack.IsCompanionImage(real, files), "Program Files'dagi Companion eski stek hisoblanadi");
+        Check.True(LegacyStack.IsCompanionImage(real.ToUpperInvariant(), files + @"\") && LegacyStack.IsCompanionImage(@"\\?\" + real, files),
+            "yo'l harf kattaligisiz va uzun yo'l prefiksisiz solishtiriladi");
+        foreach (var fake in new[] { @"C:\Users\ali\Downloads\NetSchool Companion.exe", real + ".bak", @"D:\Program Files\NetSchool\companion\NetSchool Companion.exe",
+                     @"C:\Program Files\NetSchool\NetSchool Companion.exe", "", null })
+            Check.True(!LegacyStack.IsCompanionImage(fake, files), $"boshqa joydagi shu nomli exe darvozani yopmaydi: {fake ?? "null"}");
+
+        (int, uint)[] ok = [(1, 1000), (1, 1000), (1, 5000)];
+        Check.True(ProcessSecurity.RecoveryMatches(86_400, ok) && ProcessSecurity.RecoveryMatches(86_400, [.. ok, (1, 5000)]), "1/1/5 s recovery taniladi");
+        Check.True(!ProcessSecurity.RecoveryMatches(0, ok) && !ProcessSecurity.RecoveryMatches(86_400, ok[..2]) &&
+                   !ProcessSecurity.RecoveryMatches(86_400, [(0, 1000), (1, 1000), (1, 5000)]) && !ProcessSecurity.RecoveryMatches(86_400, [(1, 60_000), (1, 1000), (1, 5000)]),
+            "recovery yo'q yoki boshqacha bo'lsa ogohlantiriladi");
+    }
+
     // Wine/Windows: fail-closed yo'llar (eski stek, SCM, holat katalogi) haqiqiy API bilan ishlaydi.
     [SupportedOSPlatform("windows")]
     public static void RunWindows()
@@ -210,6 +345,15 @@ internal static class LegacyGateChecks
         Check.True(!Scm.Exists("NetSchoolHelper"), "toza tizimda NetSchoolHelper SCM qaydi yo'q");
         Check.True(Scm.Exists("PlugPlay") || Scm.Exists("RpcSs"), "o'rnatilgan xizmat SCM'da topiladi (ijobiy nazorat)");
         Check.True(!new LegacyStack().Present(), "toza tizimda eski stek yo'q: darvoza ochiladi");
+        try
+        {
+            Check.True(!ProcessSecurity.RecoveryConfigured("PlugPlay"), "recovery sozlanmagan xizmat taniladi (faqat o'qish)");
+        }
+        catch (System.ComponentModel.Win32Exception e) when (PipeChecks.IsWine)
+        {
+            Console.WriteLine($"SKIP recovery o'qish: Wine QueryServiceConfig2W ({e.NativeErrorCode})");
+        }
+        FakeCompanion();
 
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), $"ns-datadir-{Guid.NewGuid():N}");
         var service = Path.Combine(root, "service");
@@ -235,6 +379,51 @@ internal static class LegacyGateChecks
             try { Directory.Delete(root, true); }
             catch (Exception) { }
         }
+    }
+
+    // O'quvchi Downloads'dan "NetSchool Companion.exe" ishga tushirsa darvoza ochiq qoladi; faqat Program Files'dagi exe yopadi.
+    [SupportedOSPlatform("windows")]
+    private static void FakeCompanion()
+    {
+        var publish = AppContext.BaseDirectory;
+        string Stage(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            foreach (var file in Directory.GetFiles(publish)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+            var exe = Path.Combine(dir, "NetSchool Companion.exe");
+            File.Copy(Environment.ProcessPath!, exe, true);
+            return exe;
+        }
+        var downloads = Path.Combine(Path.GetTempPath(), $"ns-downloads-{Guid.NewGuid():N}");
+        var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool", "companion");
+        System.Diagnostics.Process? fake = null, real = null;
+        try
+        {
+            fake = System.Diagnostics.Process.Start(Stage(downloads), "--child-sleep");
+            Until(() => System.Diagnostics.Process.GetProcessesByName("NetSchool Companion").Length > 0, "soxta Companion jarayoni ishlamoqda");
+            Check.True(!new LegacyStack().Present(), "Downloads'dagi shu nomli exe darvozani yopmaydi");
+            real = System.Diagnostics.Process.Start(Stage(installed), "--child-sleep");
+            Until(() => new LegacyStack().Present(), "Program Files'dagi Companion darvozani yopadi (ijobiy nazorat)");
+        }
+        finally
+        {
+            foreach (var p in new[] { fake, real })
+                if (p != null)
+                {
+                    try { p.Kill(); p.WaitForExit(5_000); }
+                    catch (Exception) { }
+                    p.Dispose();
+                }
+            foreach (var dir in new[] { downloads, installed })
+                try { Directory.Delete(dir, true); }
+                catch (Exception) { }
+        }
+    }
+
+    private static void Until(Func<bool> condition, string what)
+    {
+        for (var i = 0; i < 200 && !condition(); i++) Thread.Sleep(50);
+        Check.True(condition(), what);
     }
 
     public static async Task RunAsync()

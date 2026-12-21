@@ -50,8 +50,18 @@ internal static partial class DataDir
         var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Environment.ProcessId}";
         if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
         if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
+        else Seal(aside);
         Create(path, PrivateDir);
         return aside;
+    }
+
+    // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
+    private static void Seal(string path)
+    {
+        using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
+        if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
+        using var sd = ProcessSecurity.Descriptor(PrivateDir);
+        if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
     }
 
     // Katalog ishonchlimi: reparse point emas, egasi Administrators yoki SYSTEM, DACL himoyalangan (meros olinmaydi).

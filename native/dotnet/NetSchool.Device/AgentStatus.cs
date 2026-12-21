@@ -19,7 +19,12 @@ public sealed record AgentStatus(
     Enforcement Enforcement,
     HelpState? Help,
     string Thumbnails,
-    string Recording);
+    string Recording)
+{
+    // Sessiyada foydalanuvchi bor, lekin o'quvchi oynasi xizmatga ulanmagan (xizmat `Agent.ReportUi` bilan qo'yadi).
+    // Task 4/10 uni ko'rsatadi; hub shartnomasi bu vazifada o'zgarmaydi.
+    public bool UiDown { get; init; }
+}
 
 public enum NoticeKind { FileReceived, DiskFull }
 

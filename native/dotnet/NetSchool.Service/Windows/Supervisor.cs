@@ -85,6 +85,15 @@ internal sealed class Supervisor(Func<IChildProcess> start, IClock clock)
         _delayMs = Math.Min(_delayMs * 2, MaxBackoffMs);
     }
 
+    // Tirik, lekin xizmatga ulanmagan UI: tez yiqilish kabi o'ldiriladi, kutish ikki baravar oshadi (doim ulanmaydigan buzilgan
+    // UI 30 s dan tez aylanmasin).
+    public void Recycle()
+    {
+        if (State != SupervisorState.Running) return;
+        Kill();
+        Wait(clock.MonotonicMs);
+    }
+
     // Kill xatosida ham dastak yopiladi: Job yopilishi jarayonni baribir o'ldiradi.
     private void Kill()
     {

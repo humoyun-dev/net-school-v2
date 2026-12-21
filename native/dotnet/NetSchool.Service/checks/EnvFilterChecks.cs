@@ -173,6 +173,13 @@ internal static class EnvFilterChecks
                 sleeper.Kill();
                 await Until(() => sleeper.HasExited, "Kill jarayonni to'xtatadi");
             }
+            // Open + Launch: UI quvur nomini faqat buyruq qatoridan oladi, server esa to'xtatilgan holda berilgan PID ni kutadi.
+            var ui = new PipeStudentUi();
+            using (var uiSession = launcher.Open(session!, ui))
+            using (uiSession.Launch())
+                await Until(() => ui.Connected, "ochilgan UI tasodifiy nomli quvurga ulanadi va PID tekshiruvidan o'tadi");
+            await Until(() => !ui.Connected, "UI yopilganda (Job) ulanish tugaydi");
+
             var orphan = launcher.Start(session!, "--child-sleep");
             var pid = orphan.Id;
             await Task.Delay(500);

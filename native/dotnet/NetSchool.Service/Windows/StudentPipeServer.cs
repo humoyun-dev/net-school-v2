@@ -3,7 +3,7 @@ using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 using NetSchool.Device;
@@ -27,7 +27,15 @@ internal sealed class PipeStudentUi : IStudentUi
     // Joriy ulanishning chiqish navbati; `null` elementi "oxirgi holatni yubor" belgisi.
     private Channel<PipeMessage?>? _out;
 
+    private int _helpBusy;
+
     public Func<HelpAction, Task>? Help { get; set; }
+
+    // UI ulangan va `hello` yuborgan.
+    public bool Connected
+    {
+        get { lock (_gate) return _out != null; }
+    }
 
     // Ulanish uzilsa (EOF, quvur xatosi, bekor qilish) jim tugaydi; protokol buzilsa InvalidDataException. Oqimni yopmaydi:
     // quvurni chaqiruvchi uzadi. Ulanish tugaganda kutilayotgan hamma xabar `false` oladi.
@@ -60,8 +68,11 @@ internal sealed class PipeStudentUi : IStudentUi
                     case RenderedMessage r:
                         if (_pending.TryGetValue(r.CommandId, out var rendered)) rendered.TrySetResult(r.Ok);
                         break;
-                    case HelpMessage h:
+                    // Oldingi so'rov hub'da tugamaguncha yangi `help` tashlanadi: tugmani bosib turish hub'ni so'rovga ko'mmasin.
+                    case HelpMessage h when Interlocked.CompareExchange(ref _helpBusy, 1, 0) == 0:
                         _ = InvokeHelpAsync(h.Action);
+                        break;
+                    case HelpMessage:
                         break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
@@ -89,7 +100,6 @@ internal sealed class PipeStudentUi : IStudentUi
     {
         var (message, _) = await PipeFrame.ReadAsync(link, ct);
         if (!PipeMessages.FromUi(message)) throw new InvalidDataException($"UI {message.GetType().Name} yubora olmaydi");
-        if (message.Bytes != 0 && !PipeMessages.CarriesBytes(message)) throw new InvalidDataException($"{message.GetType().Name} bayt tashimaydi");
         return message;
     }
 
@@ -126,6 +136,10 @@ internal sealed class PipeStudentUi : IStudentUi
             if (Help is { } help) await help(action);
         }
         catch (Exception) { }
+        finally
+        {
+            Volatile.Write(ref _helpBusy, 0);
+        }
     }
 
     public async Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct)
@@ -165,7 +179,7 @@ internal sealed class PipeStudentUi : IStudentUi
     }
 }
 
-// Sessiya quvuri serveri. `\\.\pipe\netschool-student-<sessiya>`: faqat SYSTEM va sessiya foydalanuvchisi, bitta nusxa
+// Sessiya quvuri serveri. `\\.\pipe\netschool-student-<sessiya>-<128 bit tasodifiy>`: faqat SYSTEM va sessiya foydalanuvchisi, bitta nusxa
 // (FILE_FLAG_FIRST_PIPE_INSTANCE, nMaxInstances=1). GW huquqi FILE_CREATE_PIPE_INSTANCE ni ham beradi, lekin bitta
 // nusxali quvurga o'quvchi ikkinchi server qo'sha olmaydi; dastak sessiya tugaguncha qayta ishlatiladi (DisconnectNamedPipe),
 // nom bo'shamaydi. Har ulanishda mijoz PID i supervisor ishga tushirgan UI PID i bilan solishtiriladi.
@@ -177,13 +191,18 @@ internal sealed partial class StudentPipeServer : IDisposable
     private int _expectedPid;
     private int _rejected;
 
-    public static string PipeName(uint session) => $@"\\.\pipe\netschool-student-{session}";
+    // Bashorat qilib bo'lmaydigan nom: xizmat qayta ishga tushganda yoki token so'rovi yiqilganda o'quvchi jarayoni nomni
+    // oldindan egallab, UI ochilishini jim to'sib qo'ya olmaydi. Nom UI ga buyruq qatorida beriladi.
+    public static string NewName(uint session) => $"netschool-student-{session}-{RandomNumberGenerator.GetHexString(32, lowercase: true)}";
+
+    public string Name { get; }
 
     // GR/GW: o'qish, yozish (va FILE_CREATE_PIPE_INSTANCE, lekin nusxa bitta). Boshqa foydalanuvchilar umuman kira olmaydi.
     public static string Sddl(string userSid) => $"D:P(A;;GA;;;SY)(A;;GRGW;;;{ProcessSecurity.CheckSid(userSid)})";
 
-    private StudentPipeServer(SafePipeHandle handle, PipeStudentUi ui)
+    private StudentPipeServer(string name, SafePipeHandle handle, PipeStudentUi ui)
     {
+        Name = name;
         _pipe = new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, handle);
         _loop = Task.Run(() => ServeAsync(ui));
     }
@@ -199,8 +218,11 @@ internal sealed partial class StudentPipeServer : IDisposable
 
     // Nom band bo'lsa (o'quvchi jarayoni oldin yaratgan) Win32Exception: xizmat soxta quvurga ishonmaydi.
     [SupportedOSPlatform("windows")]
-    public static StudentPipeServer Listen(uint session, string userSid, PipeStudentUi ui) =>
-        new(CreateInstance(PipeName(session), userSid, first: true), ui);
+    public static StudentPipeServer Listen(uint session, string userSid, PipeStudentUi ui) => Listen(NewName(session), userSid, ui);
+
+    [SupportedOSPlatform("windows")]
+    internal static StudentPipeServer Listen(string name, string userSid, PipeStudentUi ui) =>
+        new(name, CreateInstance(name, userSid, first: true), ui);
 
     [SupportedOSPlatform("windows")]
     // `maxInstances` faqat sinov uchun (o'quvchi yaratgan cheksiz nusxali soxta quvur); xizmat doim bitta nusxa ochadi.
@@ -209,7 +231,7 @@ internal sealed partial class StudentPipeServer : IDisposable
         const uint duplex = 0x3, overlapped = 0x4000_0000, firstInstance = 0x0008_0000, rejectRemote = 0x8;
         using var sd = ProcessSecurity.Descriptor(Sddl(userSid));
         var sa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = sd.DangerousGetHandle() };
-        var handle = CreateNamedPipeW(name, duplex | overlapped | (first ? firstInstance : 0), rejectRemote, maxInstances, 64 * 1024, 64 * 1024, 0, &sa);
+        var handle = CreateNamedPipeW(@"\\.\pipe\" + name, duplex | overlapped | (first ? firstInstance : 0), rejectRemote, maxInstances, 64 * 1024, 64 * 1024, 0, &sa);
         if (handle == -1) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{name} yaratilmadi");
         return new SafePipeHandle(handle, ownsHandle: true);
     }

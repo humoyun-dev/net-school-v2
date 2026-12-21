@@ -3,21 +3,29 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 namespace NetSchool.Service;
 
 // UI tomoni. Task 4 `ServiceLink` shu faylni havola orqali ulaydi (boshqa xizmat fayli kerak emas). Quvur serveri SCM'dagi
 // `NetSchoolStudent` jarayoni ekani tekshiriladi, aks holda o'quvchi yaratgan soxta serverga ulanib qolinmaydi.
-// Identification darajasi: server UI nomidan ish bajara olmaydi.
-[SupportedOSPlatform("windows")]
+// Identification darajasi: server UI nomidan ish bajara olmaydi. Quvur nomini xizmat UI buyruq qatorida beradi (`--pipe`).
 internal static partial class StudentPipeClient
 {
     public const string ServiceName = "NetSchoolStudent";
 
-    public static NamedPipeClientStream Connect(uint session, int expectedServerPid, TimeSpan timeout)
+    // `netschool-student-<sessiya>-<128 bit hex>`: xizmat har sessiya quvuri uchun yangi tasodifiy nom yaratadi.
+    public static bool IsValidName(string name) => NameShape().IsMatch(name);
+
+    [GeneratedRegex(@"^netschool-student-[0-9]{1,10}-[0-9a-f]{32}\z")]
+    private static partial Regex NameShape();
+
+    [SupportedOSPlatform("windows")]
+    public static NamedPipeClientStream Connect(string name, int expectedServerPid, TimeSpan timeout)
     {
-        var client = new NamedPipeClientStream(".", $"netschool-student-{session}", PipeDirection.InOut, PipeOptions.Asynchronous,
+        if (!IsValidName(name)) throw new ArgumentException($"quvur nomi yaroqsiz: {name}", nameof(name));
+        var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous,
             TokenImpersonationLevel.Identification);
         try
         {

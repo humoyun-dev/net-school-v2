@@ -13,7 +13,8 @@ public static class PipeFrame
 
     public static async Task WriteAsync(Stream s, PipeMessage header, ReadOnlyMemory<byte> bytes, CancellationToken ct = default)
     {
-        if (bytes.Length > MaxPayloadBytes) throw new InvalidDataException($"quvur baytlari {bytes.Length} > {MaxPayloadBytes}");
+        if (bytes.Length > Math.Min(MaxPayloadBytes, PipeMessages.MaxBytes(header)))
+            throw new InvalidDataException($"{header.GetType().Name} uchun {bytes.Length} bayt ko'p");
         var json = JsonSerializer.SerializeToUtf8Bytes(header with { Bytes = bytes.Length }, PipeJson.Default.PipeMessage);
         if (json.Length > MaxHeaderBytes) throw new InvalidDataException($"quvur sarlavhasi {json.Length} > {MaxHeaderBytes}");
         // Uzunlik va sarlavha bitta yozuvda: yarim kadr kamroq.
@@ -25,7 +26,11 @@ public static class PipeFrame
         await s.FlushAsync(ct);
     }
 
-    public static async Task<(PipeMessage Header, byte[] Bytes)> ReadAsync(Stream s, CancellationToken ct = default)
+    public static Task<(PipeMessage Header, byte[] Bytes)> ReadAsync(Stream s, CancellationToken ct = default) =>
+        ReadAsync(s, PipeMessages.MaxBytes, ct);
+
+    // `maxBytes`: turga ruxsat etilgan bayt chegarasi. Sinov bayt tashiydigan tur hali yo'qligida o'z qoidasini beradi.
+    internal static async Task<(PipeMessage Header, byte[] Bytes)> ReadAsync(Stream s, Func<PipeMessage, int> maxBytes, CancellationToken ct)
     {
         var prefix = new byte[4];
         await s.ReadExactlyAsync(prefix, ct);
@@ -42,7 +47,9 @@ public static class PipeFrame
         {
             throw new InvalidDataException($"quvur sarlavhasi rad etildi: {e.Message}", e);
         }
-        if (header.Bytes is < 0 or > MaxPayloadBytes) throw new InvalidDataException($"quvur baytlari {header.Bytes} yaroqsiz");
+        // Bufer ajratilishidan oldin: bayt tashimaydigan tur 32 MiB ajrattira olmaydi.
+        if (header.Bytes < 0 || header.Bytes > Math.Min(MaxPayloadBytes, maxBytes(header)))
+            throw new InvalidDataException($"{header.GetType().Name}: {header.Bytes} bayt yaroqsiz");
         var bytes = header.Bytes == 0 ? [] : new byte[header.Bytes];
         await s.ReadExactlyAsync(bytes, ct);
         return (header, bytes);

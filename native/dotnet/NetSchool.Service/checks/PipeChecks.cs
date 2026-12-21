@@ -89,12 +89,19 @@ internal static class PipeChecks
 
         await Check.ThrowsAsync<EndOfStreamException>(() => Read(Raw("""{"type":"hello","bytes":0,"version":"1"}""", declared: 80)),
             "e'lon qilinganidan qisqa sarlavha EndOfStreamException");
-        await Check.ThrowsAsync<EndOfStreamException>(() => Read(Raw("""{"type":"hello","bytes":5,"version":"1"}""", [1, 2])),
+        // Hozirgi turlarning hammasi bayt tashimaydi: e'lon bufer ajratilishidan (va baytlar o'qilishidan) oldin rad etiladi.
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"hello","bytes":5,"version":"1"}""")),
+            "bayt tashimaydigan turda bytes>0 bufer ajratilishidan oldin rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(new MemoryStream(), new HelloMessage { Version = "1" }, new byte[1]),
+            "bayt tashimaydigan turga bayt yozilmaydi");
+        // Bayt tashiydigan tur (6, 7, 11-vazifalar) qoidasi: sinov o'z chegarasini beradi.
+        Task<(PipeMessage, byte[])> Carrying(byte[] raw) => PipeFrame.ReadAsync(new MemoryStream(raw), _ => PipeFrame.MaxPayloadBytes, CancellationToken.None);
+        await Check.ThrowsAsync<EndOfStreamException>(() => Carrying(Raw("""{"type":"hello","bytes":5,"version":"1"}""", [1, 2])),
             "e'lon qilinganidan qisqa baytlar EndOfStreamException");
-        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw($$"""{"type":"hello","bytes":{{PipeFrame.MaxPayloadBytes + 1}},"version":"1"}""")),
+        await Check.ThrowsAsync<InvalidDataException>(() => Carrying(Raw($$"""{"type":"hello","bytes":{{PipeFrame.MaxPayloadBytes + 1}},"version":"1"}""")),
             "32 MiB dan katta bayt e'loni rad etiladi");
-        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"hello","bytes":-1,"version":"1"}""")), "manfiy bytes rad etiladi");
-        var (_, payload) = await Read(Raw("""{"type":"hello","bytes":3,"version":"1"}""", [7, 8, 9]));
+        await Check.ThrowsAsync<InvalidDataException>(() => Carrying(Raw("""{"type":"hello","bytes":-1,"version":"1"}""")), "manfiy bytes rad etiladi");
+        var (_, payload) = await Carrying(Raw("""{"type":"hello","bytes":3,"version":"1"}""", [7, 8, 9]));
         Check.Eq(Convert.ToHexString(payload), "070809", "e'lon qilingan baytlar sarlavhadan keyin o'qiladi");
     }
 
@@ -154,7 +161,13 @@ internal static class PipeChecks
         }
         Check.Throws<ArgumentException>(() => StudentPipeServer.Sddl(""), "quvur SDDL foydalanuvchisiz bo'lmaydi");
         Check.Eq(StudentPipeServer.Sddl(sid), $"D:P(A;;GA;;;SY)(A;;GRGW;;;{sid})", "quvur SDDL: faqat SYSTEM va sessiya foydalanuvchisi");
-        Check.Eq(StudentPipeServer.PipeName(3), @"\\.\pipe\netschool-student-3", "quvur nomi sessiyaga xos");
+        var name = StudentPipeServer.NewName(3);
+        Check.True(StudentPipeClient.IsValidName(name) && name.StartsWith("netschool-student-3-", StringComparison.Ordinal) && name.Length == 20 + 32,
+            $"quvur nomi sessiya va 128 bit tasodifiy qismdan iborat ({name})");
+        Check.True(StudentPipeServer.NewName(3) != name, "har quvur uchun yangi nom");
+        foreach (var bad in new[] { "netschool-student-3", "netschool-student-3-" + new string('A', 32), "netschool-student-3-" + new string('a', 31),
+                     "netschool-student-3-" + new string('a', 32) + "\n", @"..\netschool-student-3-" + new string('a', 32) })
+            Check.True(!StudentPipeClient.IsValidName(bad), $"UI boshqa shakldagi quvur nomiga ulanmaydi: {bad.Trim()}");
 
         var adr = File.ReadAllText(Check.RepoFile("docs/adr/0014-windows-helper.md"));
         Check.True(adr.Contains($"`{ProcessSecurity.ServiceSddl}`", StringComparison.Ordinal), "xizmat DACL ADR 0014 dagi satr bilan bir xil");
@@ -216,6 +229,23 @@ internal static class PipeChecks
         await Send(client, new HelpMessage { Action = HelpAction.Raise });
         for (var i = 0; i < 100 && helps.Count == 0; i++) await Task.Delay(20);
         lock (helps) Check.Eq(string.Join(',', helps), "Raise", "help{raise} agentga uzatiladi");
+        var hubCall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ui.Help = a =>
+        {
+            lock (helps) helps.Add(a);
+            return hubCall.Task;
+        };
+        await Send(client, new HelpMessage { Action = HelpAction.Raise });
+        await Send(client, new HelpMessage { Action = HelpAction.Raise });
+        await Send(client, new HelpMessage { Action = HelpAction.Withdraw });
+        await Send(client, new RenderedMessage { CommandId = Guid.NewGuid(), Ok = false });
+        await Task.Delay(200);
+        lock (helps) Check.Eq(string.Join(',', helps), "Raise,Raise", "hub so'rovi tugamaguncha yangi help tashlanadi");
+        hubCall.SetResult();
+        await Task.Delay(100);
+        await Send(client, new HelpMessage { Action = HelpAction.Withdraw });
+        for (var i = 0; i < 100 && helps.Count < 3; i++) await Task.Delay(20);
+        lock (helps) Check.Eq(string.Join(',', helps), "Raise,Raise,Withdraw", "so'rov tugagach keyingi help qabul qilinadi");
 
         var pending = ui.ShowMessageAsync(Guid.NewGuid(), "ikkinchi", TimeSpan.FromSeconds(30), CancellationToken.None);
         await Next<ShowMessage>(client);
@@ -266,31 +296,31 @@ internal static class PipeChecks
         var self = Environment.ProcessId;
 
         server.ExpectedPid = self + 4;
-        using (var stranger = StudentPipeClient.Connect(session, self, TimeSpan.FromSeconds(5)))
+        using (var stranger = StudentPipeClient.Connect(server.Name, self, TimeSpan.FromSeconds(5)))
         {
             var closed = await Closed(stranger);
             Check.True(closed && server.Rejected == 1, "boshqa PID dan kelgan ulanish uziladi");
         }
 
         server.ExpectedPid = self;
-        using (var link = StudentPipeClient.Connect(session, self, TimeSpan.FromSeconds(5)))
+        using (var link = StudentPipeClient.Connect(server.Name, self, TimeSpan.FromSeconds(5)))
         {
             await Send(link, new HelloMessage { Version = "0.2.0" });
             Check.Eq((await Next<StatusMessage>(link)).Status, Status, "UI PID dan kelgan ulanish qabul qilinadi va hello aylanadi");
-            var squat = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(session, sid, new PipeStudentUi()).Dispose(),
+            var squat = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(server.Name, sid, new PipeStudentUi()).Dispose(),
                 "ikkinchi server nusxasi rad etiladi");
             Check.True(squat.NativeErrorCode is 5 or 231, $"rad etish kodi ERROR_ACCESS_DENIED/ERROR_PIPE_BUSY ({squat.NativeErrorCode})");
-            var extra = Check.Throws<Win32Exception>(() => StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(session), sid, first: false).Dispose(),
+            var extra = Check.Throws<Win32Exception>(() => StudentPipeServer.CreateInstance(server.Name, sid, first: false).Dispose(),
                 "bayroqsiz qo'shimcha nusxa ham rad etiladi (bitta nusxa)");
             Check.True(extra.NativeErrorCode is 5 or 231, $"qo'shimcha nusxa kodi ({extra.NativeErrorCode})");
         }
 
-        Check.Throws<UnauthorizedAccessException>(() => StudentPipeClient.Connect(session, self + 4, TimeSpan.FromSeconds(5)).Dispose(),
+        Check.Throws<UnauthorizedAccessException>(() => StudentPipeClient.Connect(server.Name, self + 4, TimeSpan.FromSeconds(5)).Dispose(),
             "UI server PID si kutilganidan boshqa bo'lsa ulanmaydi");
 
         // O'quvchi nomni oldin egallagan: xizmat soxta quvurga ishonmaydi.
-        var taken = (uint)Random.Shared.Next(60_000, 62_000);
-        using (StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(taken), sid, first: false))
+        var taken = StudentPipeServer.NewName(session);
+        using (StudentPipeServer.CreateInstance(taken, sid, first: false))
         {
             var e = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(taken, sid, new PipeStudentUi()).Dispose(),
                 "bitta nusxali soxta quvur egallagan nomda xizmat ochilmaydi");
@@ -298,8 +328,8 @@ internal static class PipeChecks
         }
         // Cheksiz nusxali soxta quvurga faqat FILE_FLAG_FIRST_PIPE_INSTANCE to'sqinlik qiladi. Wine bu bayroqni e'tiborsiz
         // qoldiradi (mutatsiya m3 da ko'rilgan), shuning uchun bu holat faqat haqiqiy Windows'da tekshiriladi.
-        var open = (uint)Random.Shared.Next(62_000, 65_000);
-        using (StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(open), sid, first: false, maxInstances: 255))
+        var open = StudentPipeServer.NewName(session);
+        using (StudentPipeServer.CreateInstance(open, sid, first: false, maxInstances: 255))
         {
             if (IsWine)
                 Console.WriteLine("SKIP cheksiz nusxali soxta quvur: Wine FILE_FLAG_FIRST_PIPE_INSTANCE ni qo'llamaydi (Fizik Windows)");

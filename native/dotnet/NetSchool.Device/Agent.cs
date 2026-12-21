@@ -115,6 +115,9 @@ public sealed class Agent
         stop.Dispose();
     }
 
+    // Xizmat: o'quvchi oynasi uzoq vaqt ulanmagan (true) yoki qayta ulandi (false).
+    public void ReportUi(bool down) => Emit(s => s with { UiDown = down });
+
     public async Task RaiseHelpAsync()
     {
         var help = await deps.Hub.SendJsonAsync(HttpMethod.Post, "/api/v1/device/help-request", new JsonObject(),

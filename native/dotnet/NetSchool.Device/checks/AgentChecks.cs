@@ -421,6 +421,11 @@ internal static class AgentChecks
         await Checks.Eventually(() => rig.Ui.Statuses.Last().Help is { Id: var other } && other == Guid.Parse("00000000-0000-4000-8000-0000000000bb"), "heartbeat'dagi ochiq so'rov holatga o'tadi");
         rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, "1"));
         await Checks.Eventually(() => rig.Ui.Statuses.Last().Help is null, "o'qituvchi so'rovni o'chirsa holat tozalanadi");
+
+        rig.Agent.ReportUi(true);
+        await Checks.Eventually(() => rig.Ui.Statuses.Last().UiDown, "xizmat bildirgan UiDown holatda ko'rinadi");
+        rig.Agent.ReportUi(false);
+        await Checks.Eventually(() => !rig.Ui.Statuses.Last().UiDown, "UI qaytsa UiDown tozalanadi");
     }
 
     private static async Task Shutdown()

@@ -11,5 +11,6 @@
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <InternalsVisibleTo Include="NetSchool.DeviceHost" />
+    <InternalsVisibleTo Include="ServiceCheck" />
   </ItemGroup>
 </Project>

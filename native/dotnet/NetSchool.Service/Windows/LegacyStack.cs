@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 
@@ -11,16 +12,20 @@ internal interface ILegacyStack
     bool Present();
 }
 
-[SupportedOSPlatform("windows")]
-internal sealed class LegacyStack : ILegacyStack
+internal sealed partial class LegacyStack : ILegacyStack
 {
     private const string HelperService = "NetSchoolHelper";
-    // P0c `enroll.cmd` yozgan HKLM autostart va Companion exe nomi (Go `install.RunKey`/`RunValue`, `layout.CompanionExe`).
+    // P0c `enroll.cmd` yozgan HKLM autostart va Companion exe (Go `install.RunKey`/`RunValue`, `layout.CompanionExe`).
     private const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "NetSchool Companion";
     private const string CompanionProcess = "NetSchool Companion";
+    private const string CompanionExe = @"NetSchool\companion\NetSchool Companion.exe";
 
-    // So'rov xatosi "bor" deb hisoblanadi: noaniq holatda ikkinchi imzolovchi ishga tushmasin.
+    // SCM qaydi va HKLM yozuvi faqat administrator qo'li bilan paydo bo'ladi. Jarayon esa faqat `%ProgramFiles%` dagi
+    // Companion exe'si bo'lsa hisoblanadi: o'quvchi Downloads'dan shu nomli exe'ni ishga tushirib, xizmatni (agent va UI ni)
+    // o'chirib qo'ya olmasin. SCM/reyestr so'rovi xatosi "bor" deb hisoblanadi (ikkinchi imzolovchi ishga tushmasin);
+    // jarayon yo'lini o'qib bo'lmasa, u Companion emas.
+    [SupportedOSPlatform("windows")]
     public bool Present()
     {
         try
@@ -28,13 +33,44 @@ internal sealed class LegacyStack : ILegacyStack
             if (Scm.Exists(HelperService)) return true;
             using (var run = Registry.LocalMachine.OpenSubKey(RunKey))
                 if (run?.GetValue(RunValue) != null) return true;
-            var companions = Process.GetProcessesByName(CompanionProcess);
-            foreach (var p in companions) p.Dispose();
-            return companions.Length > 0;
         }
         catch (Exception)
         {
             return true;
         }
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var found = false;
+        foreach (var process in Process.GetProcessesByName(CompanionProcess))
+            using (process)
+                found |= IsCompanionImage(ImagePath(process.Id), programFiles);
+        return found;
     }
+
+    // Katta-kichik harfsiz, `\\?\` prefiksisiz to'liq yo'l bo'yicha.
+    internal static bool IsCompanionImage(string? image, string programFiles)
+    {
+        if (string.IsNullOrEmpty(image) || programFiles.Length == 0) return false;
+        if (image.StartsWith(@"\\?\", StringComparison.Ordinal)) image = image[4..];
+        return string.Equals(image, programFiles.TrimEnd('\\') + @"\" + CompanionExe, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static unsafe string? ImagePath(int pid)
+    {
+        var raw = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (raw == 0) return null;
+        using var process = new KernelHandle(raw);
+        var buffer = stackalloc char[1024];
+        var size = 1024;
+        if (!QueryFullProcessImageNameW(process, 0, buffer, ref size)) return null;
+        try { return Path.GetFullPath(new string(buffer, 0, size)); }
+        catch (Exception) { return null; }
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool QueryFullProcessImageNameW(KernelHandle process, uint flags, char* name, ref int size);
 }

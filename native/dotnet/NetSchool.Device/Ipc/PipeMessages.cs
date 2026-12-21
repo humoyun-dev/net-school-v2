@@ -72,8 +72,9 @@ public static class PipeMessages
     // UI yuborishi mumkin bo'lgan turlar. Xizmat boshqa turni UI dan olsa, ulanishni uzadi.
     public static bool FromUi(PipeMessage message) => message is HelloMessage or RenderedMessage or HelpMessage;
 
-    // Xom bayt tashiydigan turlar (miniatura, yozuv bo'lagi, fayl: 6, 7, 11-vazifalar). Qolganlarida `bytes` 0 bo'lishi shart.
-    public static bool CarriesBytes(PipeMessage message) => false;
+    // Tur tashiy oladigan eng ko'p xom bayt (miniatura, yozuv bo'lagi, fayl: 6, 7, 11-vazifalar qo'shadi). Hozirgi
+    // turlarning hammasi 0: ulardagi `bytes>0` bufer ajratilishidan oldin rad etiladi.
+    public static int MaxBytes(PipeMessage message) => 0;
 }
 
 // Raqamli qiymat ("action": 0) va noma'lum nom rad etiladi.

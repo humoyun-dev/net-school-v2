@@ -107,8 +107,14 @@ internal static class StudentHost
             return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, log), new DeviceClock(), log: log);
         });
         using var host = builder.Build();
-        try { ProcessSecurity.ProtectService(ServiceName); }
-        catch (Exception e) { host.Services.GetRequiredService<ILogger<StudentService>>().LogWarning(e, "Xizmat DACL yoki qayta ishga tushirish sozlanmadi"); }
+        // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
+        var startupLog = host.Services.GetRequiredService<ILogger<StudentService>>();
+        try
+        {
+            if (!ProcessSecurity.RecoveryConfigured(ServiceName))
+                startupLog.LogWarning("NetSchoolStudent qulaganda qayta ishga tushmaydi: 1/1/5 s recovery o'rnatilmagan");
+        }
+        catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
         await host.RunAsync();
         return 0;
     }

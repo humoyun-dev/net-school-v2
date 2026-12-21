@@ -23,6 +23,10 @@ internal sealed record StudentServiceOptions
 {
     public TimeSpan Tick { get; init; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan LegacyCheck { get; init; } = TimeSpan.FromSeconds(60);
+    // UI ishga tushgandan yoki uzilgandan keyin shuncha vaqt ulanmasa, u o'ldirilib qayta ochiladi va `UiDown` ko'rsatiladi.
+    // 15 s: self-contained WinForms UI ning logon paytidagi sovuq starti (bir necha soniya) va quvurning 10 s hello
+    // timeoutidan uzunroq (osilgan ulanishni avval server uzadi), lekin o'qituvchiga ko'rinadigan uzilishni qisqa tutadi.
+    public TimeSpan UiConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
 }
 
 // `NetSchoolStudent` (SYSTEM, Session 0): qurilmaning yagona imzolovchisi. Agent (heartbeat, buyruqlar), UI supervisori va
@@ -43,6 +47,10 @@ internal sealed class StudentService : BackgroundService
     private volatile Agent? _helpTarget;
     private bool? _legacyPresent;
     private long _nextLegacyCheck = long.MinValue;
+    // Watchdog: oxirgi marta UI ulangan yoki yangi UI ochilgan vaqt; `UiDown`: oxirgi marta UI kerak emas yoki ulangan vaqt.
+    private IChildProcess? _watched;
+    private long _uiOkMs;
+    private long _uiSeenMs = long.MinValue;
 
     public StudentService(ILegacyStack legacy, ISessionHost host, Func<IStudentUi, (Agent Agent, IDisposable Owned)?> createAgent, IClock clock,
         StudentServiceOptions? options = null, ILogger? log = null)
@@ -56,6 +64,9 @@ internal sealed class StudentService : BackgroundService
 
     public StudentServiceOptions Options { get; }
     public Supervisor Supervisor { get; }
+    // Sessiyada foydalanuvchi bor, lekin UI `UiConnectTimeout` dan beri ulanmagan.
+    public bool UiDown { get; private set; }
+    internal bool UiConnected => _ui.Connected;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -100,6 +111,7 @@ internal sealed class StudentService : BackgroundService
             {
                 _agent = _createAgent(_ui);
                 _agent?.Agent.Start();
+                _agent?.Agent.ReportUi(UiDown);
                 _helpTarget = _agent?.Agent;
             }
         }
@@ -118,6 +130,30 @@ internal sealed class StudentService : BackgroundService
         var before = Supervisor.LastError;
         Supervisor.Step();
         if (Supervisor.LastError is { } error && error != before) _log.LogWarning("O'quvchi oynasi: {Error}", error.Message);
+        Watch(_clock.MonotonicMs);
+    }
+
+    // Jarayon tirik, lekin xizmatga ulanmagan (osilgan, quvurni topa olmagan yoki uzilgan) UI ham qayta ochiladi.
+    private void Watch(long now)
+    {
+        var timeout = (long)Options.UiConnectTimeout.TotalMilliseconds;
+        var connected = _ui.Connected;
+        if (connected || Supervisor.Child != _watched)
+        {
+            _watched = Supervisor.Child;
+            _uiOkMs = now;
+        }
+        else if (Supervisor.State == SupervisorState.Running && now - _uiOkMs >= timeout)
+        {
+            _log.LogWarning("O'quvchi oynasi {Seconds} s ichida xizmatga ulanmadi: qayta ochiladi", (int)Options.UiConnectTimeout.TotalSeconds);
+            Supervisor.Recycle();
+            _watched = null;
+        }
+        if (connected || Supervisor.Session == null || _uiSeenMs == long.MinValue) _uiSeenMs = now;
+        var down = now - _uiSeenMs >= timeout;
+        if (down == UiDown) return;
+        UiDown = down;
+        _helpTarget?.ReportUi(down);
     }
 
     internal async Task ShutdownAsync()
@@ -132,6 +168,8 @@ internal sealed class StudentService : BackgroundService
         Supervisor.Move(null);
         _uiSession?.Dispose();
         _uiSession = null;
+        UiDown = false;
+        _uiSeenMs = long.MinValue;
     }
 
     // Quvur sessiya uchun bir marta, birinchi UI dan oldin ochiladi. Ochilmasa (nom egallangan) supervisor kutib qayta uradi.

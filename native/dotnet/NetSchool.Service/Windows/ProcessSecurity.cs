@@ -8,10 +8,13 @@ using Microsoft.Win32.SafeHandles;
 namespace NetSchool.Service;
 
 // Xizmat va u ochadigan UI jarayonining xavfsizlik deskriptorlari (Go `session/sddl.go`, `install.ServiceSDDL`).
-// UI jarayoni: SYSTEM va Administrators to'liq; o'quvchi va OWNER RIGHTS (S-1-3-4) faqat SYNCHRONIZE, READ_CONTROL va
-// *_QUERY_LIMITED_INFORMATION. OWNER RIGHTS egasining yashirin READ_CONTROL/WRITE_DAC huquqini bekor qiladi: o'quvchi
-// `taskkill /f` qila olmaydi, jarayonni muzlata, xotirasiga yoza yoki DACL'ni qayta yoza olmaydi.
-// Cheklov: UI keyin o'zi ochadigan jarayon va iplarga tokenning standart DACL'i qo'llanadi (ADR 0014, 3-band).
+// Himoyalangan: faqat UI jarayon obyekti va uning birinchi ipi. SYSTEM va Administrators to'liq; o'quvchi va OWNER RIGHTS
+// (S-1-3-4) faqat SYNCHRONIZE, READ_CONTROL va *_QUERY_LIMITED_INFORMATION oladi. OWNER RIGHTS egasining yashirin
+// READ_CONTROL/WRITE_DAC huquqini bekor qiladi. Shuning uchun o'quvchi OpenProcess/OpenThread orqali UI ni to'xtata
+// (`taskkill /f`), muzlata, xotirasiga yoza, dastagini nusxalay yoki DACL'ni qayta yoza olmaydi.
+// Himoyalanmagan (ADR 0014, 3-band, Go bilan bir xil): UI keyin yaratadigan iplar va bola jarayonlar (tokenning standart
+// DACL'i). Bir ish stoli va bir integrity darajasidagi oyna xabarlari, global SetWindowsHookEx/SetWinEventHook hook'lari.
+// HKCU dagi COM/shell almashtirishlari. O'quvchining o'z sessiyasidan kod kiritish shu yo'llar bilan hali mumkin.
 internal static partial class ProcessSecurity
 {
     // SYSTEM boshqaradi, Administrators hammasini qiladi, interaktiv (IU) va xizmat (SU) foydalanuvchilari faqat holatni
@@ -49,29 +52,35 @@ internal static partial class ProcessSecurity
     public static LocalAllocHandle Descriptor(string sddl) =>
         ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var sd, 0) ? sd : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"SDDL o'qilmadi: {sddl}");
 
-    // Xizmat o'z qaydiga DACL va qulaganda qayta ishga tushirishni qo'yadi (o'rnatuvchidan mustaqil kafolat; Task 18 da MSI
-    // ham shu qiymatlarni yozadi). Nol bo'lmagan kod bilan chiqish ham qulash hisoblanadi.
+    // Qulaganda qayta ishga tushirish sozlanganmi (faqat o'qiladi). Xizmatning o'zi uni yoza olmaydi: ADR DACL'ida SYSTEM'da
+    // SERVICE_CHANGE_CONFIG yo'q. Go'dagidek o'rnatuvchi (administrator) yozadi.
+    // TODO(Task 18): MSI `MsiServiceConfigFailureActions` (1/1/5 s, 86400, non-crash) va `MsiLockPermissionsEx` (ServiceSddl).
     [SupportedOSPlatform("windows")]
-    public static unsafe void ProtectService(string name)
+    public static unsafe bool RecoveryConfigured(string name)
     {
-        const uint writeDac = 0x0004_0000, changeConfig = 0x0002, start = 0x0010;
-        using var service = Scm.OpenService(name, writeDac | changeConfig | start);
-        using var sd = Descriptor(ServiceSddl);
-        if (!SetServiceObjectSecurity(service, 4 /* DACL_SECURITY_INFORMATION */, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        var actions = stackalloc ScAction[RecoveryDelaysMs.Count];
-        for (var i = 0; i < RecoveryDelaysMs.Count; i++) actions[i] = new ScAction { Type = 1 /* SC_ACTION_RESTART */, Delay = (uint)RecoveryDelaysMs[i] };
-        var failure = new FailureActions { ResetPeriod = RecoveryResetSeconds, Count = (uint)RecoveryDelaysMs.Count, Actions = actions };
-        if (!ChangeServiceConfig2W(service, 2 /* SERVICE_CONFIG_FAILURE_ACTIONS */, &failure)) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        var nonCrash = 1;
-        if (!ChangeServiceConfig2W(service, 4 /* SERVICE_CONFIG_FAILURE_ACTIONS_FLAG */, &nonCrash)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        using var service = Scm.OpenService(name, 0x0001 /* SERVICE_QUERY_CONFIG */);
+        var buffer = stackalloc byte[8 * 1024];
+        if (!QueryServiceConfig2W(service, 2 /* SERVICE_CONFIG_FAILURE_ACTIONS */, buffer, 8 * 1024, out _))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{name} recovery o'qilmadi");
+        var info = (FailureActions*)buffer;
+        var actions = new List<(int Type, uint Delay)>();
+        for (var i = 0; i < info->Count; i++) actions.Add((info->Actions[i].Type, info->Actions[i].Delay));
+        return RecoveryMatches(info->ResetPeriod, actions);
     }
 
+    // Kamida 1/1/5 s qayta ishga tushirish (keyingi amallar ham restart bo'lishi mumkin) va 86400 s da nollanish.
+    public static bool RecoveryMatches(uint resetSeconds, IReadOnlyList<(int Type, uint Delay)> actions) =>
+        resetSeconds == RecoveryResetSeconds && actions.Count >= RecoveryDelaysMs.Count &&
+        actions.Select((a, i) => a.Type == 1 /* SC_ACTION_RESTART */ && a.Delay == (i < RecoveryDelaysMs.Count ? RecoveryDelaysMs[i] : RecoveryDelaysMs[^1])).All(ok => ok);
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ScAction
     {
         public int Type;
         public uint Delay;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
     private unsafe struct FailureActions
     {
         public uint ResetPeriod;
@@ -87,11 +96,7 @@ internal static partial class ProcessSecurity
 
     [LibraryImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetServiceObjectSecurity(ServiceHandle service, uint info, LocalAllocHandle sd);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool ChangeServiceConfig2W(ServiceHandle service, uint level, void* info);
+    private static unsafe partial bool QueryServiceConfig2W(ServiceHandle service, uint level, void* buffer, uint size, out uint needed);
 }
 
 // LocalAlloc bilan ajratilgan xotira (SDDL'dan olingan SD).
