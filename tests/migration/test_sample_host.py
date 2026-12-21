@@ -242,6 +242,17 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual({s["status"] for s in doc["steps"]}, {"partial"})
         self.assertEqual(doc["environment"], "lab")
 
+    def test_a_stage_label_keeps_the_steps_partial_and_is_recorded(self):
+        # F02 bosqichi (300/1 000 mijoz) K08/K09 ni yopmaydi: faqat to'liq kampus (G05) yopadi.
+        doc = self.summarize([self.host_csv("h")], environment="campus", conditions={"devices": ["srv-1"]},
+                             extra=["--stage", "F02-300"])
+        self.assertEqual({s["status"] for s in doc["steps"]}, {"partial"})
+        self.assertEqual(self.steps(doc)["K08"]["details"]["stage"], "F02-300")
+        (self.dir / "host.json").unlink()
+        failing = self.summarize([self.host_csv("f", cpu=99.0)], environment="campus", conditions={"devices": ["srv-1"]},
+                                 extra=["--stage", "F02-300"])
+        self.assertEqual(self.steps(failing)["K08"]["status"], "failed")  # chegaradan oshgan qadam partial bo'lib yashirinmaydi
+
     def test_gap_in_the_samples_exits_2(self):
         self.summarize([self.host_csv("h", skip=range(40, 60))], expect=2)
         self.summarize([self.host_csv("h2", skip=(40, 41))])  # 3 s dan kam bo'shliq ruxsat

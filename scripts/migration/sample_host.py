@@ -15,6 +15,7 @@ hostlar (LiveKit tuguni, yuk mashinasi) `details.servers[]` da alohida, `central
 Bir nechta server bo'lsa K08/K09 eng yomonidan olinadi. `--central` markaziy hub serveri ekanini bildiradi:
 `conditions.server` (yadrolar va MemTotal ning butun GiB ga yuqoriga yaxlitlangani) yozuvdagi o'lchovdan olinadi (eng kichik
 server bo'yicha), bayroqdan emas. `--central` siz dalilda server sharti yo'q, qo'lda yozilgan `conditions.server` rad etiladi.
+`--stage <yorliq>` (F02: 300 va 1 000 mijoz) qadamlarni `partial` qoldiradi: bosqich K08/K09 ni yopmaydi, faqat to'liq kampus (G05).
 Uzilish (3 interval yoki 5 s dan katta), `#end` yo'q, oynani qoplamaydigan fayl, bo'sh fayl yoki maskalangan baza sessiyalari
 (`pg_read_all_stats` yo'q) 2 kodi bilan tugaydi. `lab` dan tashqarida faqat `proc` (butun xost) namunalari qabul qilinadi.
 """
@@ -403,13 +404,14 @@ def summarize(args):
     elif "server" in conditions:
         raise ValueError("conditions.server faqat --central bilan, o'lchovdan olinadi (qo'lda yozilmaydi)")
     details = {"servers": summaries, "worstServer": worst["name"], "central": args.central,
-               **({"pg": pg} if pg else {})}
+               **({"stage": args.stage} if args.stage else {}), **({"pg": pg} if pg else {})}
     value = {"K08": max(s["cpuP95"] for s in chosen), "K09": max(s["memMax"] for s in chosen)}
     steps = [dict(id="K08", stat="p95", value=value["K08"], limit=LIMITS["K08"], unit="%", details=details),
              dict(id="K09", stat="max", value=value["K09"], limit=LIMITS["K09"], unit="%", details=details)]
     clock = json.loads(Path(args.clock).read_text(encoding="utf-8")) if args.clock else None
     path = evidence.write(args.out, environment=args.environment, release={k: getattr(args, k) for k in evidence.RELEASE_KEYS},
-                          conditions=conditions, protocol=args.protocol, steps=steps, clock_sync=clock, date=args.date)
+                          conditions=conditions, protocol=args.protocol, steps=steps, clock_sync=clock, date=args.date,
+                          scale_only=bool(args.stage))
     print(path)
 
 
@@ -432,6 +434,7 @@ def parser():
     two.add_argument("--conditions", default="{}", help="JSON")
     two.add_argument("--clock", help='{"maxOffsetMs": ..., "hosts": [...]}')
     two.add_argument("--out", required=True)
+    two.add_argument("--stage", help="bosqich yorlig'i (masalan F02-300): qadamlar `partial` qoladi, indeks qatorini yopmaydi")
     two.add_argument("--date")
     for key in sorted(evidence.RELEASE_KEYS):
         two.add_argument(f"--{key}", required=True, help=f"{key} versiyasi")

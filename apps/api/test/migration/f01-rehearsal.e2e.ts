@@ -3,7 +3,6 @@
 // Kerak: MIGRATION_GO_HUB, TEST_DATABASE_URL, MIGRATION_CLASSROOM_PROBE (tests/migration/classroom_probe.go dan yig'ilgan binar), python3, psql.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,12 +10,12 @@ import { promisify } from 'node:util';
 import { expect } from 'vitest';
 import { commandTargets, lessonDevices } from '../../src/db/schema.ts';
 import { setCapabilities } from '../support/caps.ts';
-import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from '../support/device.ts';
+import { type DeviceKey, makeDeviceKey, seedDevice } from '../support/device.ts';
 import { idem } from '../support/lesson.ts';
 import { loginAs } from '../support/login.ts';
 import { PASSWORD, seedOrg, seedRoom, seedUser } from '../support/seed.ts';
-import { binary, migration, receiptPath } from './go-message-fixture.ts';
-import { sockets } from './go-message-sockets.ts';
+import { lab, startAgents } from './f-agents.ts';
+import { binary } from './go-message-fixture.ts';
 import { pgEnv } from './pg-env.ts';
 
 const run = promisify(execFile);
@@ -36,22 +35,6 @@ const absent = [
 if (absent.length) console.warn(`f01-rehearsal o'tkazib yuborildi, yetishmaydi: ${absent.join(', ')}`);
 const agents = 30;
 const messages = 20;
-
-// RoomService uchun soxta LiveKit: bu sinov video yubormaydi.
-const lab = migration.extend({
-  fallback: true,
-  // biome-ignore lint/correctness/noEmptyPattern: vitest fixture imzosi destructuring talab qiladi
-  media: async ({}, use) => {
-    const server = createServer((req, res) => {
-      req.resume();
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-    });
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    const { port } = server.address() as { port: number };
-    await use({ url: `http://127.0.0.1:${port}`, apiKey: 'test', apiSecret: 's'.repeat(40) });
-    await new Promise<void>((done) => server.close(() => done()));
-  },
-});
 
 lab.skipIf(absent.length > 0)(
   '30 agents run one full lesson and the report counts every message',
@@ -75,28 +58,10 @@ lab.skipIf(absent.length > 0)(
         pcs.push({ id, key });
       }
 
-      // Har qurilma so'rovlari ketma-ket (imzo vaqti qurilma bo'yicha o'sib borishi kerak).
-      const queues = new Map(pcs.map((pc) => [pc.id, Promise.resolve()]));
-      const stamps = new Map(pcs.map((pc) => [pc.id, 0]));
-      const asDevice = (pc: { id: string; key: DeviceKey }, method: string, path: string, body?: unknown) => {
-        const next = (queues.get(pc.id) ?? Promise.resolve()).then(() => {
-          const at = Math.max(Date.now(), (stamps.get(pc.id) ?? 0) + 1);
-          stamps.set(pc.id, at);
-          return deviceRequest(go, pc.key, pc.id, method, path, body, at);
-        });
-        queues.set(
-          pc.id,
-          next.then(
-            () => undefined,
-            () => undefined,
-          ),
-        );
-        return next;
-      };
-      const beat = () => Promise.all(pcs.map((pc) => asDevice(pc, 'POST', '/api/v1/device/heartbeat', {})));
-      await beat();
-      const heartbeats = setInterval(() => void beat().catch(() => undefined), 2000);
-      stops.push(() => clearInterval(heartbeats));
+      const fleet = startAgents(go, pcs, 2000);
+      stops.push(() => fleet.stop());
+      await fleet.start();
+      const { asDevice, answered } = fleet;
 
       // Dars davomida heartbeat jurnali yoziladi (oynadan oldin boshlanadi, keyin tugaydi).
       const log = join(dir, 'heartbeats.csv');
@@ -112,22 +77,7 @@ lab.skipIf(absent.length > 0)(
       stops.push(() => void recorder.kill('SIGKILL'));
       await delay(1500);
 
-      const link = sockets(go, () => Date.now());
-      stops.push(() => link.close());
-      const answered = new Set<string>();
-      for (const pc of pcs) {
-        const socket = await link.connect(pc);
-        socket.ws.on('message', (bytes) => {
-          const { commandId } = JSON.parse(bytes.toString()) as { commandId: string };
-          void (async () => {
-            for (const status of ['acknowledged', 'succeeded']) {
-              const res = await asDevice(pc, 'POST', receiptPath(commandId), { status });
-              if (res.status !== 204) return;
-            }
-            answered.add(`${commandId}:${pc.id}`);
-          })();
-        });
-      }
+      await fleet.connect();
 
       const from = new Date().toISOString();
       const { stdout } = await new Promise<{ stdout: string }>((resolveRun, reject) => {
@@ -184,7 +134,6 @@ lab.skipIf(absent.length > 0)(
       await delay(1500);
       recorder.kill('SIGTERM');
       expect(await recorderClosed).toBe(0);
-      clearInterval(heartbeats);
 
       const report = join(dir, 'report.csv');
       const csv = await run(

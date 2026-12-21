@@ -232,7 +232,17 @@ func fanout() error {
 			Timeout:       30 * time.Second,
 		}
 		defer clients[i].CloseIdleConnections()
-		res, _, err := post(clients[i], in.Origin, "/api/v1/auth/login", "", map[string]string{"username": room.Username, "password": room.Password})
+		// Hub bitta IP dan daqiqasiga 30 login qabul qiladi: 429 bo'lsa oyna tugashini kutamiz. Kirish xabarlardan oldin, o'lchovga tegmaydi.
+		var res *http.Response
+		var err error
+		for attempt := 0; attempt < 4; attempt++ {
+			res, _, err = post(clients[i], in.Origin, "/api/v1/auth/login", "", map[string]string{"username": room.Username, "password": room.Password})
+			if err != nil || res.StatusCode != http.StatusTooManyRequests {
+				break
+			}
+			log.Printf("o'qituvchi %d: login 429, 61 s kutiladi", i+1)
+			time.Sleep(61 * time.Second)
+		}
 		if err != nil || res.StatusCode != http.StatusOK || len(res.Cookies()) == 0 {
 			return fmt.Errorf("o'qituvchi %d kira olmadi", i+1)
 		}
