@@ -272,15 +272,15 @@ func TestIngestRefusalsAndReplacement(t *testing.T) {
 	refusal(t, f, "/api/v1/device/thumbnails", header, 401)
 	first := f.ingest(t)
 	second := f.ingest(t)
-	// Almashtirilgan soketdan kelgan kadr saqlanmaydi.
+	// 4000 yopish kadri kelgach (ya'ni second ro'yxatga olingan) eski soketdan yozilgan kadr saqlanmaydi.
+	first.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := first.ReadMessage(); !websocket.IsCloseError(err, 4000) {
+		t.Fatalf("eski soket: %v", err)
+	}
 	first.WriteMessage(websocket.BinaryMessage, jpeg(9, 16))
 	time.Sleep(300 * time.Millisecond)
 	if _, ok := f.hub.Store.Latest(f.device, f.lesson, true); ok {
 		t.Fatal("almashtirilgan soketdagi kadr saqlandi")
-	}
-	first.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, _, err := first.ReadMessage(); !websocket.IsCloseError(err, 4000) {
-		t.Fatalf("eski soket: %v", err)
 	}
 	// Dars tugagach yangi ulanish 409; ochiq soket keyingi tekshiruvda 4409 bilan yopiladi.
 	f.DB.Exec(`UPDATE lessons SET status = 'ended', ended_at = now(), end_reason = 'teacher' WHERE id = $1`, f.lesson)

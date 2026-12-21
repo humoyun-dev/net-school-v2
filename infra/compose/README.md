@@ -231,13 +231,14 @@ frontend classroom
   default_backend shared
 backend pinned
   server hub1 hub1:8443 ssl verify required ca-file /etc/ssl/ca.pem
+  server hub2 hub2:8443 ssl verify required ca-file /etc/ssl/ca.pem backup
 backend shared
   balance roundrobin
   server hub1 hub1:8443 ssl verify required ca-file /etc/ssl/ca.pem
   server hub2 hub2:8443 ssl verify required ca-file /etc/ssl/ca.pem
 ```
 
-Kadrni PostgreSQL NOTIFY orqali shlyuzlar orasida uzatib bo'lmaydi (8 KB chegarasi, kadr DB orqali o'tmasligi kerak). Faol thumbnail shlyuzi 1 tadan ko'p bo'lishi uchun nusxalararo uzatish alohida vazifa (reja: Task 17). `/rtc` (LiveKit signal) bu qoidaga kirmaydi: u holatsiz tunnel; upstream compose ichidagi oddiy `http://livekit:7880` (Nest `signal-proxy.ts` kabi), hub'ning o'z TLS'i tashqariga beriladi.
+Belgilangan shlyuz o'chsa `backup` server ishga tushadi: xotiradagi kadrlar yo'qoladi, qurilmalar qayta ulanadi (kadr TTL 10 s). Kadrni PostgreSQL NOTIFY orqali shlyuzlar orasida uzatib bo'lmaydi (8 KB chegarasi, kadr DB orqali o'tmasligi kerak). Faol thumbnail shlyuzi 1 tadan ko'p bo'lishi uchun nusxalararo uzatish alohida vazifa (reja: Task 17). `/rtc` (LiveKit signal) bu qoidaga kirmaydi: u holatsiz tunnel; upstream compose ichidagi oddiy `http://livekit:7880` (Nest `signal-proxy.ts` kabi), hub'ning o'z TLS'i tashqariga beriladi.
 
 ## Brauzer extension'i (P2c)
 

@@ -367,9 +367,11 @@ withRtc.skipIf(!binary)(
       await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
       const ingest = connect(app, THUMBNAILS, signedDevice(device.key, device.id, stamp));
       await once(ingest.ws, 'open', { signal: AbortSignal.timeout(5000) });
-      ingest.ws.send(jpeg(1, 64), { binary: true });
+      // WS orqali kelgan kadr ham marker bilan: pastda uchala jadvalda uchramasligi tekshiriladi.
+      const wsFrame = Buffer.concat([jpeg(1, 16), Buffer.from('NSFRAMEMARKER')]);
+      ingest.ws.send(wsFrame, { binary: true });
       await expect.poll(() => viewer.frames.length, { timeout: 4000, interval: 20 }).toBe(1);
-      expect(viewer.frames[0]).toEqual(Buffer.concat([idBytes, jpeg(1, 64)]));
+      expect(viewer.frames[0]).toEqual(Buffer.concat([idBytes, wsFrame]));
       // Matn xabari: 1003 bilan yopiladi.
       const closed = once(ingest.ws, 'close', { signal: AbortSignal.timeout(4000) });
       ingest.ws.send('hello');
