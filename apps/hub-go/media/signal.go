@@ -3,6 +3,7 @@ package media
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"log"
@@ -18,8 +19,8 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 )
 
-// handshakeTimeout media serverdan 101 shu vaqtda kelmasa uziladi (signal-proxy.ts HANDSHAKE_TIMEOUT_MS).
-const handshakeTimeout = 10 * time.Second
+// defaultHandshake media serverdan 101 shu vaqtda kelmasa uziladi (signal-proxy.ts HANDSHAKE_TIMEOUT_MS).
+const defaultHandshake = 10 * time.Second
 
 var bearer = regexp.MustCompile(`(?i)^Bearer ([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)$`)
 
@@ -27,9 +28,10 @@ var bearer = regexp.MustCompile(`(?i)^Bearer ([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a
 // WebSocket upgrade uzatiladi, media serverning boshqa HTTP yo‘llariga (Twirp API) tunnel emas. Tokenni LiveKit tekshiradi;
 // media (DTLS-SRTP) bu yo‘ldan o‘tmaydi. Nest `signal-proxy.ts` bilan bir xil qoidalar.
 type Signal struct {
-	host string // LiveKit host:port (ichki http)
-	mu   sync.Mutex
-	open map[net.Conn]struct{}
+	host      string        // LiveKit host:port (ichki http)
+	handshake time.Duration // 0 — defaultHandshake
+	mu        sync.Mutex
+	open      map[net.Conn]struct{}
 }
 
 // NewSignal LiveKit manziliga (ichki `http://host:port`, ParseConfig tekshirgan) uzatuvchi proksi.
@@ -101,7 +103,8 @@ func (s *Signal) handle(c *httpx.Ctx) {
 		httpx.Refuse(w, http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), handshakeTimeout)
+	handshake := cmp.Or(s.handshake, defaultHandshake)
+	ctx, cancel := context.WithTimeout(r.Context(), handshake)
 	defer cancel()
 	upstream, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.host)
 	if err != nil {
@@ -112,7 +115,7 @@ func (s *Signal) handle(c *httpx.Ctx) {
 	// Mijoz tez uzilsa kutish to‘xtaydi; panel cookie’si media serverga bormaydi.
 	stop := context.AfterFunc(ctx, func() { upstream.Close() })
 	defer stop()
-	upstream.SetDeadline(time.Now().Add(handshakeTimeout))
+	upstream.SetDeadline(time.Now().Add(handshake))
 	header := r.Header.Clone()
 	header.Del("Cookie")
 	var request bytes.Buffer
@@ -134,6 +137,9 @@ func (s *Signal) handle(c *httpx.Ctx) {
 		httpx.Refuse(w, status)
 		return
 	}
+	// Qo‘l siqish tugadi: muddat va mijoz konteksti endi tunnelni uzmasin (u soatlab yashaydi).
+	stop()
+	cancel()
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
 		httpx.Fail(w, r, "internal", "", "")

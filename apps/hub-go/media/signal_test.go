@@ -62,7 +62,7 @@ func upstream(t *testing.T, reply string) (host string, seen chan string) {
 
 func signalServer(t *testing.T, host string) *httptest.Server {
 	t.Helper()
-	s := &Signal{host: host, open: map[net.Conn]struct{}{}}
+	s := &Signal{host: host, handshake: 200 * time.Millisecond, open: map[net.Conn]struct{}{}}
 	t.Cleanup(s.Close)
 	mux := httpx.Mux(nil, "", []httpx.Route{{Method: "GET", Pattern: "/rtc/{rest...}", Public: true, Handle: s.handle}}, nil)
 	server := httptest.NewServer(mux)
@@ -109,6 +109,13 @@ func TestSignalTunnelsAndStripsCookie(t *testing.T) {
 	buf := make([]byte, 9)
 	if _, err := r.Read(buf); err != nil || string(buf) != "echo:ping" {
 		t.Fatalf("tunnel: %q %v", buf, err)
+	}
+	// Tunnel qo‘l siqish muddatidan (200 ms) uzoq yashaydi: muddat faqat 101 gacha amal qiladi.
+	time.Sleep(600 * time.Millisecond)
+	conn.Write([]byte("late"))
+	buf = make([]byte, 9)
+	if _, err := r.Read(buf); err != nil || string(buf) != "echo:late" {
+		t.Fatalf("tunnel muddatdan keyin uzildi: %q %v", buf, err)
 	}
 }
 

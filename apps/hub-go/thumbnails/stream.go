@@ -54,7 +54,8 @@ func (h *Hub) stream(c *httpx.Ctx, room bool) {
 		return
 	}
 	// Brauzer WS’da CORS yo‘q: Origin aynan panel origin’i bo‘lishi shart.
-	if origin := r.Header.Get("Origin"); origin == "" || origin != h.publicOrigin {
+	// Node takroriy sarlavhalarni ", " bilan qo‘shadi (httpx sameOrigin kabi).
+	if origin := strings.Join(r.Header.Values("Origin"), ", "); origin == "" || origin != h.publicOrigin {
 		httpx.Refuse(w, http.StatusForbidden)
 		return
 	}

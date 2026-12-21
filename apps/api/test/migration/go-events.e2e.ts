@@ -5,7 +5,15 @@ import { THUMBNAIL_MAX_BYTES } from '@netschool/domain';
 import { and, count, eq, gt, ne, sql } from 'drizzle-orm';
 import { expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
-import { auditEvents, events as eventLog, outbox } from '../../src/db/schema.ts';
+import {
+  auditEvents,
+  controlLeases,
+  events as eventLog,
+  helpRequests,
+  outbox,
+  remoteSessions,
+  users,
+} from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
 import { type DeviceKey, signingInput } from '../support/device.ts';
 import { endLesson, issueCommand, startLesson } from '../support/lesson.ts';
@@ -129,9 +137,70 @@ withRtc.skipIf(!binary)(
     expect(message.status).toBe(202);
     await issueCommand(nest, c.teacher, lesson.json.id, { type: 'overlay.lock', payload: {} });
 
+    // Snapshot'da bo'sh bo'lmagan remoteSessions va helpRequests baytlari ham Nest bilan bir xil bo'lsin:
+    // lease'li va lease'siz ochiq sessiya, yopilgani (kirmaydi), ochiq va yopilgan yordam so'rovi (yopilgani kirmaydi).
+    const db = nest.db.db;
+    const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.username, 'admin'));
+    const scope = { organizationId: c.orgId, siteId: c.siteId, roomId: c.room, lessonId: lesson.json.id };
+    const at = (ms: number) => new Date(Date.parse('2026-12-01T09:00:00.000Z') + ms);
+    await db.insert(helpRequests).values([
+      { ...scope, deviceId: device.id, raisedAt: at(123) },
+      { ...scope, deviceId: quiet.id, raisedAt: at(0), clearedAt: at(500), clearReason: 'teacher' },
+    ]);
+    const [leased, bare] = await db
+      .insert(remoteSessions)
+      .values([
+        {
+          ...scope,
+          deviceId: device.id,
+          actorUserId: admin?.id as string,
+          mode: 'control',
+          status: 'active',
+          openedAt: at(10),
+          expiresAt: at(60_000),
+        },
+        {
+          ...scope,
+          deviceId: quiet.id,
+          actorUserId: admin?.id as string,
+          mode: 'view',
+          status: 'opening',
+          openedAt: at(20),
+          expiresAt: at(60_000),
+        },
+      ])
+      .returning({ id: remoteSessions.id });
+    await db.insert(remoteSessions).values({
+      ...scope,
+      deviceId: quiet.id,
+      actorUserId: admin?.id as string,
+      mode: 'view',
+      status: 'closed',
+      openedAt: at(5),
+      expiresAt: at(60_000),
+      closedAt: at(30),
+      closeReason: 'teacher',
+    });
+    await db.insert(controlLeases).values({
+      deviceId: device.id,
+      organizationId: c.orgId,
+      sessionId: leased?.id as string,
+      fencing: sql`nextval('control_fencing_seq')`,
+      acquiredAt: at(10),
+      expiresAt: at(30_000),
+    });
+    expect(bare?.id).toBeTruthy();
+
     const snapshot = await nest.request('GET', `/api/v1/events?roomId=${c.room}`, { cookie: c.teacher });
     expect(snapshot.status).toBe(200);
     const cursor: string = snapshot.json.cursor;
+    expect(
+      snapshot.json.snapshot.remoteSessions.map((r: { mode: string; lease: unknown }) => [r.mode, r.lease !== null]),
+    ).toEqual([
+      ['control', true],
+      ['view', false],
+    ]);
+    expect(snapshot.json.snapshot.helpRequests).toHaveLength(1);
     const room = `roomId=${c.room}`;
     const events = (path: string, cookie: string | undefined, expectStatus: number, name = path) => ({
       name,
@@ -165,7 +234,6 @@ withRtc.skipIf(!binary)(
       events(room, undefined, 401, 'no session'),
       events(room, 'not-a-cookie', 401, 'bad cookie'),
     ]);
-    const db = nest.db.db;
     const denied = await db
       .select({ n: count() })
       .from(auditEvents)
