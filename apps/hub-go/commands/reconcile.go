@@ -1,4 +1,4 @@
-package main
+package commands
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/receipts"
 	"github.com/lib/pq"
 )
 
@@ -21,8 +22,9 @@ type messageQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+// StartReconciler yo‘qolgan PostgreSQL ishoralarini to‘ldiradi: WSS sessiyalari har 5 soniyada tekshiriladi.
 // Har bir shlyuzda bitta taymer bor. So‘rov ishlamasa, keyingi davrda yana tekshiriladi.
-func (c *messageChannels) startReconciler(parent context.Context, db *sql.DB) func() {
+func (c *Channels) StartReconciler(parent context.Context, db *sql.DB) func() {
 	ctx, stop := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
@@ -46,12 +48,15 @@ func (c *messageChannels) startReconciler(parent context.Context, db *sql.DB) fu
 	return func() { stop(); <-done }
 }
 
-func (c *messageChannels) reconcile(ctx context.Context, db messageQueryer) error {
+func (c *Channels) reconcile(ctx context.Context, db messageQueryer) error {
 	c.mu.Lock()
 	active := make([]messageSubscriber, 0, len(c.devices))
 	for deviceID, channels := range c.devices {
 		for _, sessionID := range channels {
-			active = append(active, messageSubscriber{deviceID, sessionID})
+			// Long-poll kutuvchisi ko‘pi bilan 25 soniya yashaydi, uni faqat ishora uyg‘otadi.
+			if sessionID != "" {
+				active = append(active, messageSubscriber{deviceID, sessionID})
+			}
 		}
 	}
 	c.mu.Unlock()
@@ -64,13 +69,13 @@ func (c *messageChannels) reconcile(ctx context.Context, db messageQueryer) erro
 	return nil
 }
 
-func (c *messageChannels) reconcileBatch(ctx context.Context, db messageQueryer, batch []messageSubscriber) error {
+func (c *Channels) reconcileBatch(ctx context.Context, db messageQueryer, batch []messageSubscriber) error {
 	devices := make([]string, len(batch))
 	sessions := make([]string, len(batch))
 	for i, sub := range batch {
 		devices[i], sessions[i] = sub.deviceID, sub.sessionID
 	}
-	// Bu so‘rov faqat uyg‘otish uchun. Egalik, darsga ruxsat va matnning to‘liq tekshiruvi TakeMessage ichida.
+	// Bu so‘rov faqat uyg‘otish uchun. Egalik va nishonning to‘liq tekshiruvi TakeMessage ichida.
 	rows, err := db.QueryContext(ctx, `
 		SELECT a.device_id, a.session_id
 		FROM unnest($1::uuid[], $2::uuid[]) AS a(device_id, session_id)
@@ -78,10 +83,8 @@ func (c *messageChannels) reconcileBatch(ctx context.Context, db messageQueryer,
 		LEFT JOIN devices d ON d.id=s.device_id AND d.retired_at IS NULL
 		  AND d.key_fingerprint=s.key_fingerprint AND d.organization_id=s.organization_id AND d.site_id=s.site_id
 		WHERE d.id IS NULL OR EXISTS (
-			SELECT FROM command_targets t JOIN commands c ON c.id=t.command_id
-			WHERE t.device_id=a.device_id AND t.status IN ('pending','sent')
-			  AND c.type='message.show' AND c.issued_at <= now() AND c.expires_at > now()
-			  AND jsonb_typeof(c.payload->'text')='string'
+			SELECT FROM command_targets t JOIN commands c ON c.id=t.command_id JOIN lessons l ON l.id=c.lesson_id
+			WHERE t.device_id=a.device_id AND `+receipts.Deliverable("now()")+`
 		)`, pq.Array(devices), pq.Array(sessions))
 	if err != nil {
 		return err

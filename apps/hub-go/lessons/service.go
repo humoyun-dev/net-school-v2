@@ -62,7 +62,7 @@ func (in StartInput) request() map[string]any {
 
 // Service lessons.service.ts. Now nil bo‘lsa soat vaqti (millisekundgacha kesiladi, Date kabi).
 // RecordingEnabled: RECORDINGS_ENABLED=true (config.recordings.captureEnabled).
-// shortcut: Outbox.kick() (ishchini darhol uyg‘otish) yo‘q; outbox ishchisi Task 10 da keladi.
+// Outbox.kick() o‘rnida outbox’ga yozuv triggeri ishchini commit’dan keyin uyg‘otadi (0046_message_notify.sql).
 type Service struct {
 	DB               *sql.DB
 	Now              func() time.Time
@@ -323,15 +323,26 @@ func (s *Service) Active(ctx context.Context, a *access.Actor, corr, roomID stri
 
 // Get GET /lessons/:lessonId.
 func (s *Service) Get(ctx context.Context, a *access.Actor, corr, lessonID string) (*Lesson, error) {
-	l, err := s.find(ctx, a, corr, lessonID, "lesson.read")
+	l, err := s.readable(ctx, a, corr, lessonID, "lesson.read")
 	if err != nil {
 		return nil, err
 	}
-	if err := access.Require(ctx, s.DB, a, corr, "lesson.read", access.Target{OrganizationID: l.organizationID, SiteID: &l.siteID, RoomID: l.roomID},
-		audit.Target{TargetType: "lesson", TargetID: l.id}); err != nil {
+	return s.view(ctx, s.DB, l)
+}
+
+// Readable Nest `readable` (`lesson.read` yoki `command.read`): dars topilmasa yoki ruxsat bo‘lmasa action bilan rad etiladi.
+func (s *Service) Readable(ctx context.Context, a *access.Actor, corr, lessonID, action string) error {
+	_, err := s.readable(ctx, a, corr, lessonID, action)
+	return err
+}
+
+func (s *Service) readable(ctx context.Context, a *access.Actor, corr, lessonID, action string) (*lessonRow, error) {
+	l, err := s.find(ctx, a, corr, lessonID, action)
+	if err != nil {
 		return nil, err
 	}
-	return s.view(ctx, s.DB, l)
+	return l, access.Require(ctx, s.DB, a, corr, action, access.Target{OrganizationID: l.organizationID, SiteID: &l.siteID, RoomID: l.roomID},
+		audit.Target{TargetType: "lesson", TargetID: l.id})
 }
 
 // End POST /lessons/:lessonId/end. restart nil bo‘lsa maydon yo‘q (idempotency hash’i `{}`).

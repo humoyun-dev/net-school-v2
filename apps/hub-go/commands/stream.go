@@ -1,23 +1,17 @@
-package main
+package commands
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
 	"github.com/humoyun-dev/net-school/apps/hub-go/receipts"
-	"github.com/lib/pq"
 )
 
 func respondError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
@@ -37,101 +31,9 @@ func authenticate(w http.ResponseWriter, r *http.Request, db *sql.DB, body []byt
 	return device, false
 }
 
-func receiptHandler(db *sql.DB) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-		if err != nil {
-			var limit *http.MaxBytesError
-			if errors.As(err, &limit) {
-				respondError(w, r, 413, "validation_failed", "Request body is too large")
-			} else {
-				respondError(w, r, 400, "validation_failed", "Request is invalid")
-			}
-			return
-		}
-		media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if len(body) > 0 && (err != nil || media != "application/json" || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8"))) {
-			respondError(w, r, 401, "unauthenticated", "Authentication required")
-			return
-		}
-		if len(body) > 0 && !json.Valid(body) {
-			respondError(w, r, 400, "validation_failed", "Request is invalid")
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		r = r.WithContext(ctx)
-		device, ok := authenticate(w, r, db, body)
-		if !ok {
-			return
-		}
-		input, err := receipts.Parse(body)
-		if err != nil {
-			respondError(w, r, 400, "validation_failed", "Request is invalid")
-			return
-		}
-		err = receipts.Apply(ctx, db, device, r.PathValue("commandId"), input, time.Now())
-		var conflict *receipts.ConflictError
-		if errors.As(err, &conflict) {
-			respondError(w, r, 409, "conflict", conflict.Error())
-		} else if err != nil {
-			respondError(w, r, 500, "internal", "Internal error")
-		} else {
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}
-}
-
-type messageChannels struct {
-	mu      sync.Mutex
-	devices map[string]map[chan struct{}]string
-	gateway atomic.Pointer[messageEpoch]
-}
-
-func (c *messageChannels) subscribe(id, sessionID string, ch chan struct{}) func() {
-	c.mu.Lock()
-	if c.devices[id] == nil {
-		c.devices[id] = make(map[chan struct{}]string)
-	}
-	c.devices[id][ch] = sessionID
-	c.mu.Unlock()
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		delete(c.devices[id], ch)
-		if len(c.devices[id]) == 0 {
-			delete(c.devices, id)
-		}
-	}
-}
-
-func (c *messageChannels) listen(notifications <-chan *pq.Notification) {
-	for n := range notifications {
-		c.mu.Lock()
-		if n == nil {
-			// LISTEN qayta ulandi. Orada yo‘qolgan ishoralar uchun saqlangan navbat qayta o‘qiladi.
-			for _, subscribers := range c.devices {
-				for ch := range subscribers {
-					wake(ch)
-				}
-			}
-		} else {
-			for ch := range c.devices[n.Extra] {
-				wake(ch)
-			}
-		}
-		c.mu.Unlock()
-	}
-}
-
-func wake(ch chan struct{}) {
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
-}
-
-func (c *messageChannels) stream(db *sql.DB) http.HandlerFunc {
+// stream `GET /device/messages/ws`: imzolangan WSS orqali long-poll yetkazadigan barcha buyruqlar bittadan, ack kelguncha
+// navbat boshi qoladi. Har qurilmada bitta WSS sessiyasi (boshqa shlyuzdagi parallel ulanish 409).
+func (c *Channels) stream(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// "GET" naqshi HEAD ga ham mos keladi. Kanal faqat GET bilan ochiladi.
 		if r.Method != http.MethodGet {
@@ -222,17 +124,22 @@ func (c *messageChannels) stream(db *sql.DB) http.HandlerFunc {
 			if err != nil {
 				return
 			}
-			if ctx.Err() == nil && msg != nil && msg.CommandID != lastID && time.Now().Before(msg.ExpiresAt) {
+			// Qayta berilgan file.deliver shu ulanishda ham yoziladi; sent buyruq esa bir marta.
+			if ctx.Err() == nil && msg != nil && (msg.CommandID != lastID || msg.Redelivery()) && time.Now().Before(time.Time(msg.ExpiresAt)) {
+				frame, err := jsonord.Marshal(msg)
+				if err != nil {
+					return
+				}
 				writeCtx, endWrite := context.WithTimeout(ctx, 3*time.Second)
 				written, err := session.WriteCurrent(writeCtx, db, msg, func() error {
 					deadline, _ := writeCtx.Deadline()
-					if msg.ExpiresAt.Before(deadline) {
-						deadline = msg.ExpiresAt
+					if expires := time.Time(msg.ExpiresAt); expires.Before(deadline) {
+						deadline = expires
 					}
 					if err := conn.SetWriteDeadline(deadline); err != nil {
 						return err
 					}
-					return conn.WriteJSON(msg)
+					return conn.WriteMessage(websocket.TextMessage, frame)
 				})
 				endWrite()
 				if err != nil {

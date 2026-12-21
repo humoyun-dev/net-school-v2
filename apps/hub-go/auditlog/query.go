@@ -3,11 +3,9 @@ package auditlog
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"math"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -56,7 +54,7 @@ func parseQuery(v url.Values) (q query, valid bool) {
 	if s, present, ok := one("limit"); !ok {
 		return q, false
 	} else if present {
-		f, ok := jsNumber(s)
+		f, ok := httpx.JSNumber(s)
 		if !ok || f != math.Trunc(f) || f < 1 || f > 200 {
 			return q, false
 		}
@@ -70,32 +68,6 @@ func parseQuery(v url.Values) (q query, valid bool) {
 		return q, false
 	}
 	return q, true
-}
-
-var decimalRE = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
-
-// jsNumber JS `Number(string)`: bo‘shliq kesiladi, bo‘sh satr 0, 0x/0o/0b, Infinity.
-func jsNumber(s string) (float64, bool) {
-	s = httpx.JSTrim(s)
-	switch {
-	case s == "":
-		return 0, true
-	case s == "Infinity" || s == "+Infinity":
-		return math.Inf(1), true
-	case s == "-Infinity":
-		return math.Inf(-1), true
-	case len(s) > 2 && s[0] == '0' && strings.ContainsRune("xXoObB", rune(s[1])):
-		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[s[1]]
-		n, err := strconv.ParseUint(s[2:], base, 64)
-		if errors.Is(err, strconv.ErrRange) {
-			return math.Inf(1), true
-		}
-		return float64(n), err == nil
-	case decimalRE.MatchString(s):
-		f, err := strconv.ParseFloat(s, 64)
-		return f, err == nil || math.IsInf(f, 0)
-	}
-	return 0, false
 }
 
 type cursor struct{ at, id string }

@@ -118,6 +118,9 @@ func TestLoadSettings(t *testing.T) {
 			t.Errorf("PUBLIC_ORIGIN %q rad etildi: %v", origin, err)
 		}
 	}
+	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "HUB_WORKERS_OWNER": "go"})); err != nil || !s.WorkersGo {
+		t.Fatalf("HUB_WORKERS_OWNER=go: %+v %v", s, err)
+	}
 	secret := strings.Repeat("s", 32)
 	s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "RECORDINGS_ENABLED": "true", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret}))
 	if err != nil || !s.RecordingsEnabled || s.Media == nil || s.Media.APIKey != "k" {
@@ -130,6 +133,7 @@ func TestLoadSettings(t *testing.T) {
 	}
 	for name, m := range map[string]map[string]string{
 		"yozuv":     {"RECORDINGS_ENABLED": "yes"},
+		"ishchilar": {"PUBLIC_ORIGIN": "https://hub", "HUB_WORKERS_OWNER": "both"},
 		"media":     {"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL": "https://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret},
 		"fayl yo‘q": {"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET_FILE": "/nonexistent"},
 	} {

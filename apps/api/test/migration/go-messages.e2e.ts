@@ -26,7 +26,7 @@ async function frame(
   index: number,
   command: Awaited<ReturnType<typeof sendText>>,
   device: SignedDevice,
-  text: string,
+  text: string | null,
 ) {
   await expect.poll(() => socket.frames.length, { timeout: 4000, interval: 15 }).toBeGreaterThan(index);
   const item = socket.frames[index];
@@ -34,6 +34,7 @@ async function frame(
   expect(item.binary).toBe(false);
   const body: unknown = JSON.parse(item.text);
   expect(deviceCommandSchema.parse(body)).toEqual(body);
+  // text null: matnsiz buyruq (WSS long-poll kabi har turni tashiydi).
   expect(body).toEqual({
     commandId: command.id,
     sequence: command.sequence,
@@ -41,8 +42,8 @@ async function frame(
     issuedAt: command.issuedAt,
     expiresAt: command.expiresAt,
     targetDeviceId: device.id,
-    type: 'message.show',
-    payload: { text },
+    type: command.type,
+    payload: text === null ? {} : { text },
   });
 }
 
@@ -104,28 +105,43 @@ migration.skipIf(!binary)(
       await expect(clients.connect({ id: a.id, key: b.key })).rejects.toThrow('401');
       const live = await clients.connect(a);
       const other = await clients.connect(b);
-      expect(
-        (await issueCommand(nest, teacher, lessonId, { type: 'overlay.unlock', payload: {}, targetDeviceIds: [a.id] }))
-          .status,
-      ).toBe(202);
+      // Matnsiz buyruq ham WSS orqali keladi va ack kelguncha navbat boshida turadi.
+      const unlocked = await issueCommand(nest, teacher, lessonId, {
+        type: 'overlay.unlock',
+        payload: {},
+        targetDeviceIds: [a.id],
+      });
+      expect(unlocked.status).toBe(202);
+      const unlock = commandSchema.parse(unlocked.json);
       const first = await sendText(nest, teacher, lessonId, [a.id], 'Birinchi xabar');
-      await frame(live, 0, first, a, 'Birinchi xabar');
+      await frame(live, 0, unlock, a, null);
+      const receipt = async (id: string, status: string) =>
+        expect((await deviceRequest(go, a.key, a.id, 'POST', receiptPath(id), { status }, stamp())).status).toBe(204);
+      // ACK navbat boshini bo‘shatadi: keyingi xabar yakuniy tasdiqdan oldin keladi.
+      await receipt(unlock.id, 'acknowledged');
+      await frame(live, 1, first, a, 'Birinchi xabar');
+      await receipt(unlock.id, 'succeeded');
       await dropSocket(live.ws);
       const resumed = await clients.reconnect(a);
       await frame(resumed, 0, first, a, 'Birinchi xabar');
-      for (const status of ['acknowledged', 'succeeded']) {
-        const receipt = await deviceRequest(go, a.key, a.id, 'POST', receiptPath(first.id), { status }, stamp());
-        expect(receipt.status).toBe(204);
-      }
+      await receipt(first.id, 'acknowledged');
+      await receipt(first.id, 'succeeded');
       const second = await sendText(nest, teacher, lessonId, [a.id], 'Ikkinchi xabar');
       await frame(resumed, 1, second, a, 'Ikkinchi xabar');
       const history = eventsResponseSchema.parse(
         (await nest.request('GET', `${journal}&after=${before.cursor}`, { cookie: teacher })).json,
       );
-      expect(history.events.filter((e) => e.type === 'command.target_updated').map((e) => e.data)).toEqual([
-        ...['sent', 'acknowledged', 'succeeded'].map((status) => ({ commandId: first.id, deviceId: a.id, status })),
-        { commandId: second.id, deviceId: a.id, status: 'sent' },
-      ]);
+      expect(history.events.filter((e) => e.type === 'command.target_updated').map((e) => e.data)).toEqual(
+        [
+          [unlock.id, 'sent'],
+          [unlock.id, 'acknowledged'],
+          [first.id, 'sent'],
+          [unlock.id, 'succeeded'],
+          [first.id, 'acknowledged'],
+          [first.id, 'succeeded'],
+          [second.id, 'sent'],
+        ].map(([commandId, status]) => ({ commandId, deviceId: a.id, status })),
+      );
 
       // Ikkinchi xabar hali tasdiqlanmagan. Orqadagi xabar dars yopilgach hech qaysi ulanishga chiqmasin.
       const queued = await sendText(nest, teacher, lessonId, [a.id], 'Navbatda');
@@ -145,7 +161,7 @@ migration.skipIf(!binary)(
       await frame(other, 0, local, b, 'Faqat 102');
       await delay(5500);
       expect([live.frames.length, resumed.frames.length, other.frames.length, released.frames.length]).toEqual([
-        1, 2, 1, 0,
+        2, 2, 1, 0,
       ]);
     } finally {
       clients.close();

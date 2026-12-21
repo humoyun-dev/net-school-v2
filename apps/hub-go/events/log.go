@@ -48,7 +48,7 @@ func Append(ctx context.Context, tx *sql.Tx, e Event, at time.Time) error {
 }
 
 // Enqueue tashqi effektni (uyg‘otish, MeshCentral, media xonasini yopish) mutatsiya bilan bir tranzaksiyada navbatga qo‘yadi.
-// shortcut: Outbox.kick() (ishchini darhol uyg‘otish) yo‘q; ishchi Task 10 da keladi va qatorni intervalida oladi.
+// Nest `Outbox.kick()` kerak emas: outbox triggeri commit bo‘lgach `ns_outbox` ishorasini beradi, Go ishchisi uni tinglaydi.
 func Enqueue(ctx context.Context, tx *sql.Tx, organizationID, topic string, payload map[string]any, at time.Time) error {
 	body, err := jsonord.Marshal(payload)
 	if err != nil {

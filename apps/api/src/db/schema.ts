@@ -357,6 +357,27 @@ export const deviceCapabilities = pgTable(
   ],
 );
 
+// Go hubidagi qurilma buyruqlari WSS kanali (`/device/messages/ws`): qurilmaga ulangan yagona shlyuz sessiyasi.
+// Egasi tirikligini `gateway_id` advisory lock'i ko'rsatadi (0046_message_notify.sql dagi ketma-ketlik va triggerlar).
+export const nsMessageSessions = pgTable(
+  'ns_message_sessions',
+  {
+    deviceId: uuid('device_id').primaryKey(),
+    organizationId: uuid('organization_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    keyFingerprint: text('key_fingerprint').notNull(),
+    gatewayId: integer('gateway_id').notNull(),
+    sessionId: uuid('session_id').notNull().defaultRandom(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'ns_message_sessions_device_fk',
+      columns: [t.organizationId, t.deviceId],
+      foreignColumns: [devices.organizationId, devices.id],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const lessons = pgTable(
   'lessons',
   {

@@ -12,57 +12,20 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 	"github.com/lib/pq"
 )
 
-// Har bir sinov o'z bazasini yaratadi va haqiqiy API migratsiyalarini shu bo'sh bazaga qo'llaydi.
+// Har bir sinov o'z bazasini yaratadi va haqiqiy API migratsiyalarini (NestJS migratori kabi) qo'llaydi.
 func receiptTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ajratilgan PostgreSQL uchun TEST_DATABASE_URL kerak")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		t.Fatal("sinov PostgreSQL URL manzilini talab qiladi")
-	}
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-	name := "ns_receipts_" + rand.Text()
-	execReceiptSQL(t, admin, "CREATE DATABASE "+pq.QuoteIdentifier(name))
-	t.Cleanup(func() { execReceiptSQL(t, admin, "DROP DATABASE "+pq.QuoteIdentifier(name)) })
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	files, err := filepath.Glob("../../api/drizzle/[0-9]*.sql")
-	if err != nil || len(files) == 0 {
-		t.Fatal("API migratsiyalari topilmadi")
-	}
-	for _, file := range files {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", filepath.Base(file), err)
-		}
-	}
-	return db
+	return testdb.New(t)
 }
 
 func execReceiptSQL(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -212,14 +175,25 @@ func TestReceiptPostgres(t *testing.T) {
 			assertReceiptConflict(t, Apply(ctx, db, d, command, success, at), "Unknown command target")
 		}
 		assertReceiptConflict(t, Apply(ctx, db, dev, room, success, at), "Unknown command target")
-		for _, kind := range []string{"overlay.lock", "overlay.unlock", "file.deliver"} {
-			execReceiptSQL(t, db, "UPDATE commands SET type=$1", kind)
-			assertReceiptConflict(t, apply(success), "Unknown command target")
-		}
-		execReceiptSQL(t, db, "UPDATE commands SET type='message.show'")
 		assertEffects(t, 0)
 		if value(t, "SELECT status FROM command_targets") != "pending" {
 			t.Fatal("begona tasdiq nishonni o'zgartirdi")
+		}
+	})
+
+	// NestJS kabi har buyruq turining tasdig'i qabul qilinadi (B01 prototipi faqat message.show ni olardi).
+	t.Run("all-types", func(t *testing.T) {
+		t.Cleanup(func() { execReceiptSQL(t, db, "UPDATE commands SET type='message.show'") })
+		for _, kind := range []string{"overlay.lock", "overlay.unlock", "file.deliver"} {
+			reset(t)
+			execReceiptSQL(t, db, "UPDATE commands SET type=$1", kind)
+			if err := apply(ack); err != nil {
+				t.Fatalf("%s: %v", kind, err)
+			}
+			if err := apply(success); err != nil {
+				t.Fatalf("%s: %v", kind, err)
+			}
+			assertEffects(t, 2)
 		}
 	})
 

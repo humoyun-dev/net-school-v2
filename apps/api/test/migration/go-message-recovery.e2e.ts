@@ -32,16 +32,16 @@ migration.skipIf(!binary)(
         })
         .from(commands);
 
-    // Dastlabki TakeMessage a’zoni FOR SHARE bilan o‘qiydi. Davriy SELECT sessiyalar jadvalida AccessShareLock oladi.
+    // Dastlabki TakeMessage darsni FOR SHARE bilan o‘qiydi. Davriy SELECT sessiyalar jadvalida AccessShareLock oladi.
     const observeScan = async <T>(kind: 'initial' | 'periodic', whileLocked: () => Promise<T>) => {
       const initial = kind === 'initial';
-      const relation = initial ? 'lesson_devices' : 'ns_message_sessions';
+      const relation = initial ? 'lessons' : 'ns_message_sessions';
       const mode = initial ? 'RowShareLock' : 'AccessShareLock';
       const lockTable = async (tx: Db) => {
         await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
         await tx.execute(
           initial
-            ? sql`LOCK TABLE lesson_devices IN EXCLUSIVE MODE`
+            ? sql`LOCK TABLE lessons IN EXCLUSIVE MODE`
             : sql`LOCK TABLE ns_message_sessions IN ACCESS EXCLUSIVE MODE`,
         );
       };

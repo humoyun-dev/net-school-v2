@@ -1,4 +1,5 @@
-// Package receipts v1 matnli xabar nishonining qurilmadan kelgan tasdig'ini saqlaydi.
+// Package receipts qurilma buyruqlarini yetkazadi (long-poll va WSS) va qurilmadan kelgan tasdiqni saqlaydi
+// (apps/api/src/modules/commands/device-commands.service.ts). Barcha buyruq turlari bir xil qoidada.
 package receipts
 
 import (
@@ -100,7 +101,7 @@ func Apply(ctx context.Context, db *sql.DB, device deviceauth.Device, commandID 
 		JOIN lessons l ON l.id = c.lesson_id AND l.site_id = c.site_id AND l.organization_id = c.organization_id
 		JOIN devices d ON d.id = t.device_id AND d.organization_id = t.organization_id AND d.site_id = c.site_id
 		WHERE t.command_id = $1 AND t.device_id = $2 AND t.organization_id = $3
-		  AND c.site_id = $4 AND c.type = 'message.show' AND d.retired_at IS NULL AND d.key_fingerprint = $5
+		  AND c.site_id = $4 AND d.retired_at IS NULL AND d.key_fingerprint = $5
 		FOR SHARE OF d`,
 		commandID, device.ID, device.OrganizationID, device.SiteID, device.KeyFingerprint).Scan(&current, &roomID, &lessonID)
 	if errors.Is(err, sql.ErrNoRows) {

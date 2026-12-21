@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
+	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
@@ -28,6 +29,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
 	"github.com/lib/pq"
 )
 
@@ -42,12 +44,12 @@ func (res *healthResponse) Header() http.Header    { return res.headers }
 func (res *healthResponse) WriteHeader(status int) { res.status = status }
 
 // routes sozlamasiz (yozuv va ekran uzatish o‘chiq) yig‘adi; sinovlar shuni ishlatadi.
-func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback http.Handler) http.Handler {
+func routes(db *sql.DB, channels *commands.Channels, publicOrigin string, fallback http.Handler) http.Handler {
 	return buildRoutes(db, channels, settings{PublicOrigin: publicOrigin}, fallback)
 }
 
 // buildRoutes fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
-func buildRoutes(db *sql.DB, channels *messageChannels, cfg settings, fallback http.Handler) http.Handler {
+func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback http.Handler) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
@@ -65,16 +67,8 @@ func buildRoutes(db *sql.DB, channels *messageChannels, cfg settings, fallback h
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
 	list = append(list, policy.Routes(policy.Deps{DB: db})...)
 	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin})...)
-	if channels != nil {
-		list = append(list,
-			httpx.Route{Method: "POST", Pattern: "/api/v1/device/commands/{commandId}/receipt", Device: true, Handle: serve(receiptHandler(db))},
-			httpx.Route{Method: "GET", Pattern: "/api/v1/device/messages/ws", Device: true, Handle: serve(channels.stream(db))})
-	}
+	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
-}
-
-func serve(h http.HandlerFunc) func(*httpx.Ctx) {
-	return func(c *httpx.Ctx) { h(c.W, c.R) }
 }
 
 // nestFallback HUB_NEST_UPSTREAM berilsa ko‘chirilmagan yo‘llarni uzatuvchi ishlovchi qaytaradi; bo‘sh bo‘lsa nil (404).
@@ -119,34 +113,62 @@ func run(ctx context.Context) error {
 	if addr == "" {
 		addr = "127.0.0.1:9443"
 	}
-	var channels *messageChannels
-	if os.Getenv("HUB_MESSAGE_PROTOTYPE") == "1" {
-		// Xona tasdiqlari to‘lqin bilan keladi. Keyingi xabarda tayyor PG ulanishlarini qayta ishlatamiz.
-		const poolSize = 16
-		db.SetMaxOpenConns(poolSize)
-		db.SetMaxIdleConns(poolSize)
-		listener := pq.NewListener(dsn, time.Second, 10*time.Second, nil)
-		defer listener.Close()
-		stop := context.AfterFunc(ctx, func() { listener.Close() })
-		defer stop()
-		if err := listener.Listen("ns_message_target"); err != nil {
-			return errors.New("xabar kanali uchun PostgreSQL LISTEN ochilmadi")
-		}
-		channels = &messageChannels{devices: make(map[string]map[chan struct{}]string)}
-		closeControl, err := channels.startControl(ctx, db)
-		if err != nil {
-			return fmt.Errorf("xabar shlyuzi uchun nazorat ulanishi ochilmadi: %w", err)
-		}
-		defer closeControl()
-		stopPolling := channels.startReconciler(ctx, db)
-		defer stopPolling()
-		go channels.listen(listener.Notify)
-	}
-	fallback, err := nestFallback(os.Getenv("HUB_NEST_UPSTREAM"), os.Getenv("HUB_NEST_CA"))
+	cfg, err := loadSettings(os.Getenv)
 	if err != nil {
 		return err
 	}
-	cfg, err := loadSettings(os.Getenv)
+	// Qurilma tasdiqlari to‘lqin bilan keladi. Keyingi so‘rovda tayyor PG ulanishlarini qayta ishlatamiz.
+	const poolSize = 16
+	db.SetMaxOpenConns(poolSize)
+	db.SetMaxIdleConns(poolSize)
+	// Buyruq navbati va outbox ishoralari (0046_message_notify.sql) uchun alohida LISTEN ulanishi.
+	listener := pq.NewListener(dsn, time.Second, 10*time.Second, nil)
+	defer listener.Close()
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
+	channelNames := []string{commands.TargetChannel, workers.DevicesChannel}
+	if cfg.WorkersGo {
+		channelNames = append(channelNames, workers.OutboxChannel)
+	}
+	for _, name := range channelNames {
+		if err := listener.Listen(name); err != nil {
+			return errors.New("buyruq kanali uchun PostgreSQL LISTEN ochilmadi")
+		}
+	}
+	channels := &commands.Channels{}
+	closeControl, err := channels.StartControl(ctx, db)
+	if err != nil {
+		return fmt.Errorf("WSS shlyuzi uchun nazorat ulanishi ochilmadi: %w", err)
+	}
+	defer closeControl()
+	stopPolling := channels.StartReconciler(ctx, db)
+	defer stopPolling()
+	var outbox *workers.Outbox
+	if cfg.WorkersGo {
+		outbox = workers.NewOutbox(db)
+		workerCtx, stopWorkers := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); outbox.Run(workerCtx) }()
+		defer func() { stopWorkers(); <-done }() // qulf ulanishi yopilgach baza yopiladi
+	}
+	go func() {
+		for n := range listener.Notify {
+			switch {
+			case n == nil: // LISTEN qayta ulandi: orada yo‘qolgan ishoralar o‘rniga hamma navbat qayta o‘qiladi
+				channels.WakeAll()
+				if outbox != nil {
+					outbox.Kick()
+				}
+			case n.Channel == workers.OutboxChannel:
+				if outbox != nil {
+					outbox.Kick()
+				}
+			default:
+				channels.Wake(n.Extra)
+			}
+		}
+	}()
+	fallback, err := nestFallback(os.Getenv("HUB_NEST_UPSTREAM"), os.Getenv("HUB_NEST_CA"))
 	if err != nil {
 		return err
 	}

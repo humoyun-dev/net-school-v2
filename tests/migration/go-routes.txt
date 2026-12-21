@@ -34,3 +34,6 @@ POST /api/v1/lessons/:lessonId/show
 DELETE /api/v1/lessons/:lessonId/show
 POST /api/v1/lessons/:lessonId/show/renew
 GET /api/v1/device/show
+POST /api/v1/lessons/:lessonId/commands
+GET /api/v1/commands/:commandId
+GET /api/v1/device/commands

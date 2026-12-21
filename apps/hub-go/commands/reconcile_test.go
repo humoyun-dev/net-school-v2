@@ -1,4 +1,4 @@
-package main
+package commands
 
 import (
 	"context"
@@ -37,10 +37,16 @@ func TestReconcileIdleAndCandidates(t *testing.T) {
 	}
 	defer conn.Close()
 	poll := &countedPoll{Conn: conn}
-	channels := messageChannels{devices: make(map[string]map[chan struct{}]string)}
+	var channels Channels
 	if err := channels.reconcile(ctx, poll); err != nil || poll.queries != 0 {
 		t.Fatalf("Obunasiz shlyuz: %d so‘rov, %v", poll.queries, err)
 	}
+	// Long-poll kutuvchisini faqat ishora uyg‘otadi: davriy tekshiruv uni so‘ramaydi.
+	stopPoll := channels.subscribe("00000000-0000-0000-0000-000000000001", "", make(chan struct{}, 1))
+	if err := channels.reconcile(ctx, poll); err != nil || poll.queries != 0 {
+		t.Fatalf("Long-poll kutuvchisi: %d so‘rov, %v", poll.queries, err)
+	}
+	stopPoll()
 
 	// Shu bitta ulanishda vaqtinchalik jadvallar haqiqiy PG so‘rovini sinaydi.
 	_, err = conn.ExecContext(ctx, `
@@ -50,8 +56,9 @@ func TestReconcileIdleAndCandidates(t *testing.T) {
 			FROM generate_series(1,3000) i;
 		CREATE TEMP TABLE ns_message_sessions AS SELECT id AS device_id, id AS session_id, organization_id,
 			site_id, key_fingerprint FROM devices;
-		CREATE TEMP TABLE command_targets (command_id int, device_id uuid, status text);
-		CREATE TEMP TABLE commands (id int, type text, issued_at timestamptz, expires_at timestamptz, payload jsonb);`)
+		CREATE TEMP TABLE command_targets (command_id int, device_id uuid, status text, updated_at timestamptz);
+		CREATE TEMP TABLE commands (id int, type text, expires_at timestamptz, lesson_id int);
+		CREATE TEMP TABLE lessons (id int, status text);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,12 +84,15 @@ func TestReconcileIdleAndCandidates(t *testing.T) {
 			WHERE device_id=(SELECT id FROM devices WHERE i=2);
 		UPDATE devices SET key_fingerprint='other' WHERE i=3;
 		UPDATE devices SET retired_at=now() WHERE i=4;
-		INSERT INTO commands SELECT i, CASE WHEN i=9 THEN 'overlay.lock' ELSE 'message.show' END,
-			CASE WHEN i=10 THEN now()+interval '1 hour' ELSE now()-interval '1 hour' END,
+		INSERT INTO lessons VALUES (1,'active'),(2,'ended');
+		INSERT INTO commands SELECT i,
+			CASE WHEN i IN (6,9) THEN 'overlay.lock' WHEN i IN (11,12) THEN 'file.deliver' ELSE 'message.show' END,
 			CASE WHEN i=7 THEN now() ELSE now()+interval '2 hours' END,
-			CASE WHEN i=11 THEN '{}' ELSE '{"text":"Salom"}' END::jsonb FROM generate_series(5,11) i;
-		INSERT INTO command_targets SELECT i,id,CASE i WHEN 6 THEN 'sent' WHEN 8 THEN 'succeeded' ELSE 'pending' END
-			FROM devices WHERE i BETWEEN 5 AND 11;`)
+			CASE WHEN i IN (9,10) THEN 2 ELSE 1 END FROM generate_series(5,13) i;
+		INSERT INTO command_targets SELECT i,id,
+			CASE WHEN i=6 THEN 'sent' WHEN i=8 THEN 'succeeded' WHEN i IN (11,12,13) THEN 'acknowledged' ELSE 'pending' END,
+			CASE WHEN i IN (11,13) THEN now()-interval '61 seconds' ELSE now()-interval '59 seconds' END
+			FROM devices WHERE i BETWEEN 5 AND 13;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +115,11 @@ func TestReconcileIdleAndCandidates(t *testing.T) {
 	if err := channels.reconcile(ctx, poll); err != nil {
 		t.Fatal(err)
 	}
+	// 1–4: sessiya yoki enrollment eskirgan; 5, 6: faol darsdagi navbat (har tur); 10: yopilgan darsdagi message.show;
+	// 11: 60 soniyadan beri natijasiz file.deliver. 7 (muddati tugagan), 8 (yakunlangan), 9 (yopilgan darsdagi lock),
+	// 12 (yaqinda tasdiqlangan file.deliver) va 13 (tasdiqlangan xabar) uyg‘otmaydi.
 	for i := 1; i <= size; i++ {
-		if (len(subs[i]) != 0) != (i <= 6) {
+		if (len(subs[i]) != 0) != (i <= 6 || i == 10 || i == 11) {
 			t.Fatalf("Noto‘g‘ri uyg‘otish: obuna %d, ishoralar %d", i, len(subs[i]))
 		}
 	}

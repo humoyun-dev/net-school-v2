@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log"
@@ -27,6 +28,7 @@ func (c *Ctx) AuthenticateDevice() (deviceauth.Device, bool) {
 			Fail(c.W, c.R, "unauthenticated", "", "")
 			return deviceauth.Device{}, false
 		}
+		c.R.Body = io.NopCloser(bytes.NewReader(body)) // handler tanani (masalan, tasdiqni) qayta o‘qiydi
 	}
 	ctx, cancel := Work(c)
 	defer cancel()

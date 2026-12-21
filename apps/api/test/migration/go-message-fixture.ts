@@ -1,10 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { makeCert } from '@netschool/test-support';
-import { sql } from 'drizzle-orm';
 import { expect, test } from 'vitest';
 import { freePort, localHttps, startTestApp, type TestApp } from '../support/app.ts';
 import { createTestDb } from '../support/db.ts';
@@ -76,35 +75,33 @@ export function requireLocalGoLoad() {
 export type MediaConfig = { url: string; apiKey: string; apiSecret: string };
 
 export const migration = test.extend<{
-  messagePrototype: boolean;
   fallback: boolean;
+  // true: fon ishchilari Go'da (ikkala serverga HUB_WORKERS_OWNER=go, Nest ishchilari yoqilgan, lekin ishga tushmaydi).
+  workersGo: boolean;
   // LiveKit sozlamasi: ikkala serverga bir xil beriladi (Nest config.media, Go LIVEKIT_*). undefined — ekran uzatish o'chiq.
   media: MediaConfig | undefined;
   // RECORDINGS_ENABLED=true (ikkala serverda).
   recordings: boolean;
   hub: Hub;
 }>({
-  messagePrototype: true,
+  workersGo: false,
   media: undefined,
   recordings: false,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ messagePrototype, fallback, media, recordings }, use) => {
+  hub: async ({ fallback, workersGo, media, recordings }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
       const databaseUrl = db.databaseUrl;
       if (!databaseUrl) throw new Error('Ajratilgan PostgreSQL sinov bazasi kerak');
-      if (messagePrototype) {
-        const notify = await readFile(new URL('../../../hub-go/prototype/message-notify.sql', import.meta.url), 'utf8');
-        await db.db.execute(sql.raw(notify));
-      }
       const tls = await makeCert('localhost');
       const recordingsDir = recordings ? await mkdtemp(join(tmpdir(), 'ns-go-recordings-')) : undefined;
       const nest = await startTestApp({
         db,
         tls,
         ...(fallback ? { trustedProxies: ['127.0.0.1'] } : {}),
+        ...(workersGo ? { workers: true, workersOwner: 'go' as const } : {}),
         ...(media ? { media } : {}),
         ...(recordings
           ? {
@@ -142,7 +139,7 @@ export const migration = test.extend<{
                   HUB_ADDR: `127.0.0.1:${port}`,
                   // localHttps har so‘rovga o‘z manzilini Origin qilib qo‘yadi.
                   PUBLIC_ORIGIN: `https://localhost:${port}`,
-                  ...(messagePrototype ? { HUB_MESSAGE_PROTOTYPE: '1' } : {}),
+                  ...(workersGo ? { HUB_WORKERS_OWNER: 'go' } : {}),
                   DATABASE_URL: databaseUrl,
                   ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
                   ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
@@ -198,7 +195,8 @@ listen classroom
   },
 });
 
-export const profileMigration = migration.extend({ messagePrototype: false });
+// Avval B01 xabar marshrutlarisiz Go edi; endi marshrutlar doim yoqilgan, nom eski sinovlar uchun qoldirilgan.
+export const profileMigration = migration;
 
 export async function classroom(app: TestApp) {
   const { orgId, siteId } = await seedOrg(app.db.db);

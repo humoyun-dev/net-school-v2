@@ -83,7 +83,6 @@ migration.skipIf(!binary)(
     expect((await deviceRequest(go, b.key, a.id, 'POST', receiptPath(id), ack, stamp())).status).toBe(401);
     expect((await deviceRequest(go, a.helper, a.id, 'POST', receiptPath(id), ack, stamp(), 'helper')).status).toBe(401);
     expect((await submit(b, single.id, ok)).status).toBe(409);
-    expect((await submit(a, unrelated.id, ok)).status).toBe(409);
 
     // Oxirgi outbox yozuvi xato bersa target, receipt va xona hodisasi ham orqaga qaytishi kerak.
     await db.execute(
@@ -162,8 +161,10 @@ migration.skipIf(!binary)(
     expect(await newNotices()).toEqual(
       changes.map(() => ({ org: orgId, topic: 'notify.rooms', payload: { roomIds: [room] } })),
     );
+    // Go NestJS kabi har buyruq turining tasdig‘ini qabul qiladi (B01 prototipi overlay.unlock uchun 409 berardi).
+    expect((await submit(a, unrelated.id, ok)).status).toBe(204);
     expect((await db.select().from(commandTargets).where(eq(commandTargets.commandId, unrelated.id)))[0]?.status).toBe(
-      'sent',
+      'succeeded',
     );
   },
 );

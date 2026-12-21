@@ -1,7 +1,10 @@
 package httpx
 
 import (
+	"errors"
+	"math"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -38,3 +41,29 @@ func nodeUnescape(s string) string {
 }
 
 func isHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
+var decimalRE = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+
+// JSNumber JS `Number(string)` (`z.coerce.number()` so‘rov satrida): bo‘shliq kesiladi, bo‘sh satr 0, 0x/0o/0b, Infinity.
+func JSNumber(s string) (float64, bool) {
+	s = JSTrim(s)
+	switch {
+	case s == "":
+		return 0, true
+	case s == "Infinity" || s == "+Infinity":
+		return math.Inf(1), true
+	case s == "-Infinity":
+		return math.Inf(-1), true
+	case len(s) > 2 && s[0] == '0' && strings.ContainsRune("xXoObB", rune(s[1])):
+		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[s[1]]
+		n, err := strconv.ParseUint(s[2:], base, 64)
+		if errors.Is(err, strconv.ErrRange) {
+			return math.Inf(1), true
+		}
+		return float64(n), err == nil
+	case decimalRE.MatchString(s):
+		f, err := strconv.ParseFloat(s, 64)
+		return f, err == nil || math.IsInf(f, 0)
+	}
+	return 0, false
+}

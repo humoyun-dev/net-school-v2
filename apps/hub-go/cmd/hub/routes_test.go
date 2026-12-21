@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 )
 
 // go-routes.txt dagi har yo‘l Go’da bor va pilot v1 shartnomasidan olingan.
@@ -29,7 +31,7 @@ func TestRouteCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	mux := routes(db, &messageChannels{}, "", nil)
+	mux := routes(db, &commands.Channels{}, "", nil)
 	param := regexp.MustCompile(`:[A-Za-z]+`)
 	for _, line := range read("go-routes.txt") {
 		if !contract[line] {

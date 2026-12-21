@@ -914,10 +914,8 @@ run('Go and Nest leave the same responses and database effects through a full le
   expect(go.room).not.toBe(nest.room);
 });
 
-// C03 qabul sharti. Buyruq yo'llari hali NestJS'da (Task 8): Go darslarga o'zi javob beradi, buyruqlarni NestJS'ga uzatadi.
-const withFallback = lessonsMigration.extend({ fallback: true }).skipIf(!binary);
-
-withFallback(
+// C03 qabul sharti. Go darslarga ham, buyruqlar va qurilma kanaliga ham o'zi javob beradi (NestJS'ga uzatmasdan).
+run(
   'a command of an old lesson does not reach the next lesson and a stale Idempotency-Key conflicts',
   async ({ hub }) => {
     const { go, nest } = hub;
@@ -940,14 +938,8 @@ withFallback(
       ts = Math.max(ts + 1, Date.now());
       return deviceRequest(go, d.key, d.id, 'GET', '/api/v1/device/commands?wait=0', undefined, ts);
     };
-    // Go'ning o'z yo'llari Go'ning PUBLIC_ORIGIN'ini, NestJS'ga uzatilganlari NestJS'nikini kutadi (testda ikki port; haqiqiy hub'da bitta).
     const post = (path: string, body: unknown, k: string) =>
-      go.request('POST', path, {
-        cookie: teacher,
-        body,
-        headers: { 'idempotency-key': k },
-        origin: path.endsWith('/commands') ? nest.origin : undefined,
-      });
+      go.request('POST', path, { cookie: teacher, body, headers: { 'idempotency-key': k } });
 
     const a = await post(`/api/v1/rooms/${roomId}/lessons`, {}, key());
     expect(a.status).toBe(201);
@@ -984,8 +976,6 @@ withFallback(
     ).toBe(403);
   },
 );
-
-test.todo('Task 8: POST /lessons/:lessonId/commands and GET /device/commands answered by the Go hub itself');
 
 // Media server javob bermasa ko'rsatuv boshlanmaydi: 503 va hech narsa yozilmaydi (ikkala server ham LiveKit'ga murojaat qiladi).
 run(

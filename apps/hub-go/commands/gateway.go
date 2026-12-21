@@ -1,4 +1,4 @@
-package main
+package commands
 
 import (
 	"context"
@@ -14,8 +14,9 @@ type messageEpoch struct {
 	cancel context.CancelFunc
 }
 
-// Nazorat ulanishi almashganda eski socketlar yopiladi. Yangi raqam bilan qayta autentifikatsiya kerak.
-func (c *messageChannels) startControl(parent context.Context, db *sql.DB) (func(), error) {
+// StartControl WSS shlyuzining nazorat ulanishini ochadi (egalik advisory lock'i). Ulanish almashganda eski socketlar
+// yopiladi, yangi raqam bilan qayta autentifikatsiya kerak. Qaytgan funksiya to'xtatadi va tugashini kutadi.
+func (c *Channels) StartControl(parent context.Context, db *sql.DB) (func(), error) {
 	ctx, stop := context.WithCancel(parent)
 	open := func() (*messageEpoch, error) {
 		dial, cancel := context.WithTimeout(ctx, 3*time.Second)

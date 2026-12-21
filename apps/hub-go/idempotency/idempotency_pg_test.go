@@ -72,7 +72,24 @@ func TestRunConcurrent(t *testing.T) {
 	ready := make(chan struct{})
 	work := func(tx *sql.Tx) (any, error) {
 		calls.Add(1)
-		time.Sleep(300 * time.Millisecond) // ikkinchi so‘rov kalit qatorida kutayotgan bo‘lsin
+		// To‘siq: ikkinchi so‘rov shu tranzaksiyaning kalit qatorida haqiqatan kutmaguncha ish tugamaydi.
+		var pid int
+		if err := tx.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return nil, err
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			var blocked bool
+			if err := db.QueryRow(`SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
+				AND $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+				return nil, err
+			}
+			if blocked {
+				break
+			}
+			if time.Now().After(deadline) {
+				return nil, errors.New("ikkinchi so‘rov kalit qatorida kutmadi")
+			}
+		}
 		return body{"dars", 7}, nil
 	}
 	type result struct {
@@ -155,5 +172,41 @@ func TestRunRollbackAndExpiry(t *testing.T) {
 	}
 	if _, b := run(3); b != `{"title":"t","n":3}` {
 		t.Fatalf("yangi ish: %s", b)
+	}
+}
+
+// TTL chegarasi Nest bilan bir xil: `created_at <= now - 24h` muddati o‘tgan (Replay nil, Run qatorni almashtiradi),
+// bir millisekund yoshroq kalit esa hali takrorlanadi.
+func TestTTLBoundary(t *testing.T) {
+	db := testdb.New(t)
+	_, user := testdb.OrgUser(t, db)
+	run := func(n int) string {
+		t.Helper()
+		_, b, err := Run(t.Context(), db, user, "s", "key-boundary", "x", 200, func(*sql.Tx) (any, error) { return body{"t", n}, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	run(1)
+	var created time.Time
+	if err := db.QueryRow(`SELECT created_at FROM idempotency_keys WHERE key = 'key-boundary'`).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	real := now
+	t.Cleanup(func() { now = real })
+	now = func() time.Time { return created.Add(TTL - time.Millisecond) }
+	if stored, err := Replay(t.Context(), db, user, "s", "key-boundary", "x"); err != nil || stored == nil {
+		t.Fatalf("muddat tugashidan 1 ms oldin: %+v %v", stored, err)
+	}
+	if b := run(2); b != `{"n":1,"title":"t"}` {
+		t.Fatalf("muddat ichida takror: %s", b)
+	}
+	now = func() time.Time { return created.Add(TTL) }
+	if stored, err := Replay(t.Context(), db, user, "s", "key-boundary", "x"); err != nil || stored != nil {
+		t.Fatalf("created == now-24h: %+v %v", stored, err)
+	}
+	if b := run(3); b != `{"title":"t","n":3}` {
+		t.Fatalf("chegarada yangi ish bajarilmadi: %s", b)
 	}
 }

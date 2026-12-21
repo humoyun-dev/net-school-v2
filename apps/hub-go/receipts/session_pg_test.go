@@ -3,21 +3,11 @@ package receipts
 import (
 	"database/sql"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 )
-
-func installSessionSQL(t *testing.T, db *sql.DB) {
-	t.Helper()
-	body, err := os.ReadFile("../prototype/message-notify.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	execReceiptSQL(t, db, string(body))
-}
 
 func testGateway(t *testing.T, db *sql.DB) *MessageGateway {
 	t.Helper()
@@ -50,7 +40,6 @@ func terminateTestGateway(t *testing.T, db *sql.DB, id int) {
 
 func TestMessageOwnership(t *testing.T) {
 	db := receiptTestDB(t)
-	installSessionSQL(t, db)
 	ctx := t.Context()
 	a, b := testGateway(t, db), testGateway(t, db)
 	var d deviceauth.Device

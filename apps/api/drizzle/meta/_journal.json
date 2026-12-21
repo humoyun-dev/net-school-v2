@@ -316,6 +316,20 @@
       "when": 1797786308934,
       "tag": "0044_lesson_recording_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797845501434,
+      "tag": "0045_message_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797845505342,
+      "tag": "0046_message_notify",
+      "breakpoints": true
     }
   ]
 }

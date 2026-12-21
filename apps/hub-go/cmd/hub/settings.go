@@ -19,6 +19,8 @@ type settings struct {
 	RecordingsEnabled bool
 	// Media: LiveKit; nil bo‘lsa ekran uzatish o‘chiq.
 	Media *media.Config
+	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
+	WorkersGo bool
 }
 
 // readEnv config.ts `read`: `NAME_FILE` (Docker secret) bo‘lsa fayldan o‘qiladi va JS trim qilinadi.
@@ -45,6 +47,13 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		s.RecordingsEnabled = true
 	default:
 		return s, errors.New("RECORDINGS_ENABLED must be true or false")
+	}
+	switch getenv("HUB_WORKERS_OWNER") {
+	case "", "nest":
+	case "go":
+		s.WorkersGo = true
+	default:
+		return s, errors.New("HUB_WORKERS_OWNER must be nest or go")
 	}
 	var url, key, secret string
 	// Tartib qat’iy: bir nechta `_FILE` o‘qilmasa, doim birinchisi (URL, kalit, sir) xabar qilinadi.

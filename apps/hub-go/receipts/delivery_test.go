@@ -35,7 +35,6 @@ func TestTakeMessage(t *testing.T) {
 	exec("INSERT INTO rooms (id,organization_id,site_id,name) VALUES ($1,$2,$3,'room'),($4,$2,$3,'other')", room, device.OrganizationID, device.SiteID, other)
 	exec("INSERT INTO users (id,organization_id,username,display_name,password_hash) VALUES ($1,$2,'t','teacher','fixture')", teacher, device.OrganizationID)
 	exec("INSERT INTO devices (id,organization_id,site_id,room_id,key_fingerprint,hostname,public_key) VALUES ($1,$2,$3,$4,$5,'device','fixture')", device.ID, device.OrganizationID, device.SiteID, room, device.KeyFingerprint)
-	installSessionSQL(t, db)
 	gateway := testGateway(t, db)
 	session := testClaim(t, db, gateway, device)
 	exec("INSERT INTO lessons (id,organization_id,site_id,room_id,teacher_user_id,started_at,scheduled_end_at) VALUES ($1,$2,$3,$4,$5,$6,$7)", lesson, device.OrganizationID, device.SiteID, room, teacher, now, now.Add(time.Hour))
@@ -54,17 +53,14 @@ func TestTakeMessage(t *testing.T) {
 		return
 	}
 	expiry := now.Add(time.Minute)
-	add("overlay.lock", `{"text":"skip"}`, "pending", expiry)
 	add("message.show", `{"text":"expired"}`, "pending", now)
 	add("message.show", `{"text":"done"}`, "acknowledged", expiry)
-	add("message.show", `{"text":"a","extra":1}`, "pending", expiry)
-	add("message.show", `{"text":42}`, "pending", expiry)
-	add("message.show", `{"text":""}`, "pending", expiry)
-	add("message.show", `{"text":"`+strings.Repeat("😀", 251)+`"}`, "pending", expiry)
-	body := strings.Repeat("😀", 250)
-	first, sequence := add("message.show", `{"text":"`+body+`"}`, "pending", expiry)
+	add("overlay.unlock", `{}`, "succeeded", expiry)
+	// Long-poll kabi har tur va saqlangan payload (B01 prototipi faqat message.show ni tashirdi).
+	body := "Diqqat <&> " + strings.Repeat("😀", 250)
+	first, sequence := add("overlay.lock", `{"message":"`+body+`"}`, "pending", expiry)
 	last, _ := add("message.show", `{"text":"next"}`, "pending", expiry)
-	take := func(principal deviceauth.Device, at time.Time) *Message {
+	take := func(principal deviceauth.Device, at time.Time) *DeviceCommand {
 		t.Helper()
 		s := session
 		s.Device = principal
@@ -82,7 +78,7 @@ func TestTakeMessage(t *testing.T) {
 	exec("ALTER TABLE outbox DROP CONSTRAINT unavailable")
 
 	type result struct {
-		m   *Message
+		m   *DeviceCommand
 		err error
 	}
 	results := make(chan result, 8)
@@ -94,7 +90,7 @@ func TestTakeMessage(t *testing.T) {
 	}
 	for range cap(results) {
 		r := <-results
-		if r.err != nil || r.m == nil || r.m.CommandID != first || !r.m.ExpiresAt.Equal(expiry) {
+		if r.err != nil || r.m == nil || r.m.CommandID != first || !time.Time(r.m.ExpiresAt).Equal(expiry) {
 			t.Fatalf("parallel yetkazish: %v, %v", r.m, r.err)
 		}
 	}
@@ -110,7 +106,7 @@ func TestTakeMessage(t *testing.T) {
 	want := map[string]any{
 		"commandId": first, "targetDeviceId": device.ID, "lessonId": lesson, "sequence": sequence,
 		"issuedAt": now.Format("2006-01-02T15:04:05.000Z"), "expiresAt": expiry.Format("2006-01-02T15:04:05.000Z"),
-		"type": "message.show", "payload": map[string]any{"text": body},
+		"type": "overlay.lock", "payload": map[string]any{"message": body},
 	}
 	if !reflect.DeepEqual(wire, want) {
 		t.Fatalf("v1 javobi mos kelmadi: %v", wire)
@@ -148,15 +144,17 @@ func TestTakeMessage(t *testing.T) {
 		checkWrite(false)
 	}
 	exec("UPDATE command_targets SET status='sent' WHERE command_id=$1", first)
+	// Yopilgan darsdan faqat message.show (qayta yuklash ogohlantirishi) boradi.
 	exec("UPDATE lessons SET status='ended', ended_at=$1, end_reason='teacher'", now)
 	checkWrite(false)
 	exec("UPDATE lessons SET status='active', ended_at=NULL, end_reason=NULL")
+	// A’zolik nishon holatida: darsdan chiqqan qurilmaning nishonlari bekor qilinadi (Nest #take kabi alohida tekshirilmaydi).
 	exec("UPDATE lesson_devices SET released_at=$1", now)
-	checkWrite(false)
+	checkWrite(true)
 	exec("UPDATE lesson_devices SET released_at=NULL")
-	exec(`UPDATE commands SET payload='{"text":"changed"}' WHERE id=$1`, first)
+	exec(`UPDATE commands SET payload='{"message":"changed"}' WHERE id=$1`, first)
 	checkWrite(false)
-	exec("UPDATE commands SET payload=jsonb_build_object('text',$1::text) WHERE id=$2", body, first)
+	exec("UPDATE commands SET payload=jsonb_build_object('message',$1::text) WHERE id=$2", body, first)
 	checkWrite(true)
 
 	// Allaqachon sent bo'lsa ham doira va enrollment har safar bazadan tekshiriladi.
@@ -164,11 +162,8 @@ func TestTakeMessage(t *testing.T) {
 		table, column     string
 		changed, original any
 	}{
-		{"devices", "room_id", other, room},
 		{"devices", "retired_at", now, nil},
 		{"devices", "key_fingerprint", "new-key", device.KeyFingerprint},
-		{"lesson_devices", "released_at", now, nil},
-		{"lesson_devices", "organization_id", other, device.OrganizationID},
 	} {
 		update := "UPDATE " + tc.table + " SET " + tc.column + "=$1"
 		exec(update, tc.changed)
@@ -188,11 +183,14 @@ func TestTakeMessage(t *testing.T) {
 			session = testClaim(t, db, gateway, device)
 		}
 	}
-	exec("UPDATE lessons SET status='ended', ended_at=$1, end_reason='teacher'", now)
-	if take(device, now) != nil {
-		t.Fatal("tugagan dars xabari qayta yetkazildi")
+	// Xona yoki a’zolik o‘zgarishi nishonni bekor qiladi (devices.service); bekor qilinmagan nishon yetkaziladi.
+	exec("UPDATE devices SET room_id=$1", other)
+	exec("UPDATE lesson_devices SET released_at=$1", now)
+	if m := take(device, now); m == nil || m.CommandID != first {
+		t.Fatal("bekor qilinmagan nishon yetkazilmadi")
 	}
-	exec("UPDATE lessons SET status='active', ended_at=NULL, end_reason=NULL")
+	exec("UPDATE devices SET room_id=$1", room)
+	exec("UPDATE lesson_devices SET released_at=NULL")
 	for _, field := range []string{"device", "org", "site"} {
 		principal := device
 		switch field {
@@ -221,6 +219,12 @@ func TestTakeMessage(t *testing.T) {
 	if !sentAt.Equal(now) || !updatedAt.Equal(now) || events != 1 || outbox != 1 {
 		t.Fatal("sent qayta yozildi yoki hodisa soni noto'g'ri")
 	}
+	// Yopilgan dars: faqat message.show (qayta yuklash ogohlantirishi) navbat boshiga chiqadi.
+	exec("UPDATE lessons SET status='ended', ended_at=$1, end_reason='teacher'", now)
+	if m := take(device, now); m == nil || m.CommandID != last {
+		t.Fatal("yopilgan darsda overlay buyrug‘i o‘tkazib yuborilmadi yoki ogohlantirish kelmadi")
+	}
+	exec("UPDATE lessons SET status='active', ended_at=NULL, end_reason=NULL")
 	exec("UPDATE command_targets SET status='acknowledged' WHERE command_id=$1", first)
 	if m := take(device, now); m == nil || m.CommandID != last {
 		t.Fatal("ack dan keyin navbat siljimadi")
@@ -243,6 +247,19 @@ func TestTakeMessage(t *testing.T) {
 	}
 
 	exec("UPDATE command_targets SET status='acknowledged' WHERE command_id=$1", next)
+	// 60 soniyadan beri natijasiz tasdiqlangan file.deliver qayta beriladi va keyingi daqiqagacha jim turadi.
+	file, _ := add("file.deliver", `{"fileId":"f","name":"a.pdf"}`, "acknowledged", expiry)
+	exec("UPDATE command_targets SET updated_at=$1 WHERE command_id=$2", now.Add(-61*time.Second), file)
+	redelivered := take(device, now)
+	if redelivered == nil || redelivered.CommandID != file || !redelivered.Redelivery() {
+		t.Fatalf("file.deliver qayta berilmadi: %+v", redelivered)
+	}
+	if ok, err := session.WriteCurrent(ctx, db, redelivered, func() error { return nil }); !ok || err != nil {
+		t.Fatalf("qayta berilgan kadr yozilmadi: %v", err)
+	}
+	if m := take(device, now); m != nil {
+		t.Fatalf("qayta berilgan yetkazish jim turmadi: %s", m.CommandID)
+	}
 	blocked, _ := add("message.show", `{"text":"kutayotgan xabar"}`, "pending", expiry)
 	t.Run("qulf kutilayotganda shlyuz uzildi", func(t *testing.T) {
 		checkBlockedDelivery(t, ctx, db, session, blocked, now.Add(time.Second))

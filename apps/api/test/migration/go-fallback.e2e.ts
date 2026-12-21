@@ -11,7 +11,7 @@ import { parity } from './parity.ts';
 
 // Go old eshik: ko'chirmagan har yo'l NestJS'ga ketadi. Brauzer hub'ning bitta origin'iga ulanadi, shuning uchun
 // proksi qilingan so'rovlar NestJS'ning o'z origin'ini yuboradi (testda ikki port).
-const fronted = migration.extend({ messagePrototype: false, fallback: true });
+const fronted = migration.extend({ fallback: true });
 const run = fronted.skipIf(!binary);
 
 const asBrowser = (go: Pick<TestApp, 'request'>, nest: Pick<TestApp, 'origin'>): Pick<TestApp, 'request'> => ({

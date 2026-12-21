@@ -58,6 +58,21 @@ func Empty(t *testing.T) *sql.DB {
 	return db
 }
 
+// URL db sinov bazasining manzili (LISTEN kabi alohida ulanish uchun): TEST_DATABASE_URL, baza nomi almashtirilgan.
+func URL(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var name string
+	if err := db.QueryRowContext(t.Context(), `SELECT current_database()`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	return u.String()
+}
+
 // DrizzleDir sinov katalogidan yuqoriga chiqib apps/api/drizzle ni topadi.
 func DrizzleDir(t *testing.T) string {
 	t.Helper()

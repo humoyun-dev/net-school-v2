@@ -44,7 +44,8 @@ func auditCount(t *testing.T, db *sql.DB, action, result string) (n int) {
 func TestLoginLockoutAndThrottle(t *testing.T) {
 	db := testdb.New(t)
 	_, userID := seedAccount(t, db, "teacher1")
-	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	// LoadSession soat vaqti bilan 2 soatlik jimlikni tekshiradi: qat’iy sana sinovni shu kundan keyin yiqitardi.
+	now := time.Now().UTC().Truncate(time.Millisecond)
 	auth := &Auth{DB: db, Throttle: NewThrottle(func() time.Time { return now }), Now: func() time.Time { return now }}
 	ctx := t.Context()
 	login := func(name, password string) error {
