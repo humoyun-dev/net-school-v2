@@ -10,10 +10,10 @@ internal static class RecordingPipeChecks
     private static RecordingStart Start(int segmentSeconds = 60) => new(Guid.Parse("1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"), segmentSeconds, 2, 1920, 600, 19_000);
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    private static RecordingSpool NewSpool(out string root)
+    private static RecordingSpool NewSpool(out string root, Action? verify = null)
     {
         root = Directory.CreateTempSubdirectory("ns-svc-rec-").FullName;
-        return new RecordingSpool(Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"));
+        return new RecordingSpool(Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"), verify);
     }
 
     public static async Task RunAsync()
@@ -23,6 +23,116 @@ internal static class RecordingPipeChecks
         await Endings();
         await DirsAsync();
         await MaintenanceGate();
+        await SpoolFailures();
+        await StaleRun();
+    }
+
+    // M2: almashtirilgan (eski) sessiyaning kechikkan `recordingStarted` i na eskisini, na yangisini yoqadi; bo'lak ikkalasiga ham rad etiladi,
+    // faqat yangi sessiyaning o'z tasdig'idan keyin qabul qilinadi.
+    private static async Task StaleRun()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+        var a = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var askA = await PipeChecks.Next<RecordingStartMessage>(client);
+        var b = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var stopA = await PipeChecks.Next<RecordingStopMessage>(client);
+        var askB = await PipeChecks.Next<RecordingStartMessage>(client);
+        Check.True(stopA.Gen == askA.Gen && askB.Gen > askA.Gen, "yangi start eskisiga stop yuboradi");
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = askA.Gen });
+        await Segment(client, askA.Gen, Now, 1_000, Mp4);
+        await Segment(client, askB.Gen, Now, 1_000, Mp4);
+        await Task.Delay(200);
+        Check.True(spool.List().Count == 0 && !b.IsCompleted, "eski sessiya tasdig'i yangisini yoqmaydi: ikkala sessiyaga bo'lak rad etiladi");
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = askB.Gen });
+        await b.WaitAsync(TimeSpan.FromSeconds(5));
+        await Segment(client, askB.Gen, Now + 1, 1_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "yangi sessiya o'z tasdig'idan keyin bo'lak qabul qiladi");
+        _ = a.Exception;
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // Zanjir tekshiruvi (Win32 xatosi bilan ham) iste'molchilarni yiqitmaydi: yuklovchi sikli davom etadi va tiklanganda arxivlaydi (qayta yuklamasdan),
+    // quvur seansi saqlanadi, yozuv `spool_unavailable` bilan to'xtaydi va yangi start shu sababli rad etiladi (belgi chizilmaydi).
+    private static async Task SpoolFailures()
+    {
+        const string d = @"D:\NetSchool\yozuvlar";
+        var broken = false;
+        var paths = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => { if (broken) throw new System.ComponentModel.Win32Exception(1314); }, _ => { }, _ => { }, _ => { });
+        broken = true;
+        var translated = Check.Throws<IOException>(paths.Verify, "Verify: Win32Exception IOException ga o'raladi (iste'molchilar kutmagan istisno olmaydi)");
+        Check.True(translated.InnerException is System.ComponentModel.Win32Exception, "asl Win32 xatosi InnerException da");
+        var localBroken = false;
+        var local = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => { }, _ => { }, _ => { if (localBroken) throw new System.ComponentModel.Win32Exception(5); }, _ => { });
+        localBroken = true;
+        Check.Throws<IOException>(local.Verify, "ProgramData Verify: Win32Exception ham IOException");
+        Check.Throws<UnauthorizedAccessException>(() => RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => { }, _ => { }, _ => throw new UnauthorizedAccessException("x"), _ => { }).Verify(), "UnauthorizedAccessException o'zgarishsiz o'tadi");
+
+        // Yuklovchi: spool zanjiri ishonchsiz paytida arxivlash yiqiladi, sikl o'lmaydi, tiklangach arxivlaydi; hub'ga bir marta yuklangan.
+        broken = false;
+        var spool = NewSpool(out var root, paths.Verify);
+        var entry = spool.Add(Guid.Parse("1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"), Now - 5_000, 1_000, Mp4);
+        broken = true;
+        var uploads = new CountingUploader();
+        var uploader = new SpoolUploader(spool, uploads, RecordingLimits.SpoolMaxBytes,
+            new SpoolUploaderOptions { BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(60), Poll = TimeSpan.FromMilliseconds(30) });
+        uploader.Start();
+        await Wait(() => uploads.Count == 1 && uploader.State == SpoolUploaderState.Buffering, "arxivlash yiqildi: yuklovchi buffering, bo'lak bir marta yuklandi");
+        await Task.Delay(300);
+        Check.True(uploads.Count == 1 && File.Exists(Path.Combine(spool.SpoolDir, entry.Key)), "zanjir ishonchsiz: bo'lak qayta yuklanmadi va spool'da qoldi");
+        broken = false;
+        await Wait(() => File.Exists(Path.Combine(spool.ArchiveDir, entry.Key)) && !File.Exists(Path.Combine(spool.SpoolDir, entry.Key)), "zanjir tiklandi: sikl tirik, bo'lak arxivlandi");
+        Check.Eq(uploads.Count, 1, "jami bir marta yuklandi (qayta yuklash yo'q)");
+        await uploader.StopAsync();
+
+        // Quvur: bo'lak yozilmaganda (zanjir ishonchsiz) seans uzilmaydi, UI to'xtatiladi, Recorder'ga `spool_unavailable` xabari boradi.
+        var failures = new List<string>();
+        var ui = new PipeStudentUi { Spool = spool, RecordingFailed = failures.Add };
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+        var starting = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+        broken = true;
+        await Segment(client, ask.Gen, Now, 1_000, Mp4);
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, ask.Gen, "spool yozilmadi: UI ga stop boradi (kadr olish davom etmaydi)");
+        await Wait(() => failures.SequenceEqual(["spool_unavailable"]), "Recorder'ga spool_unavailable xabari yetdi (capability degraded)");
+        Check.True(ui.Connected, "quvur seansi saqlandi (kutilmagan istisno seansni uzmadi)");
+        // Yangi start: Verify yiqilsa `recording` yuborilmaydi (belgi chizilmaydi).
+        var rejected = await Check.ThrowsAsync<InvalidOperationException>(() => ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(2), CancellationToken.None), "zanjir ishonchsiz: yozuv boshlanmaydi");
+        Check.Eq(rejected.Message, "spool_unavailable", "sabab spool_unavailable");
+        broken = false;
+        var again = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var second = await PipeChecks.Next<RecordingStartMessage>(client); // oldingi rad etilgan start xabar yubormagan: birinchi xabar shu
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = second.Gen });
+        await again.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(second.Gen > ask.Gen, "tiklangach yozuv qayta boshlanadi");
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    private sealed class CountingUploader : IRecordingUploader
+    {
+        private int _count;
+        public int Count => Volatile.Read(ref _count);
+
+        public Task UploadAsync(SpoolEntry entry, Stream bytes, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _count);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class Probe(Action onDispose) : IDisposable
@@ -185,6 +295,11 @@ internal static class RecordingPipeChecks
         await Segment(client, ask.Gen, t0 + 1, 1_000, Mp4);
         await Task.Delay(150);
         Check.Eq(spool.List().Count, 0, "recordingStarted dan oldingi bo'lak qabul qilinmaydi");
+        // M2: begona gen tasdig'i `Running` ni qo'ymaydi (bo'lak hamon rad etiladi, start tugamaydi).
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen + 1000 });
+        await Segment(client, ask.Gen, t0 + 2, 1_000, Mp4);
+        await Task.Delay(150);
+        Check.True(spool.List().Count == 0 && !starting.IsCompleted, "begona gen tasdig'idan keyin ham bo'lak qabul qilinmaydi (Running faqat mos gen uchun)");
         await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
         await starting.WaitAsync(TimeSpan.FromSeconds(5));
 

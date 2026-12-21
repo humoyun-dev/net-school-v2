@@ -97,15 +97,18 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     public void Verify() => verify?.Invoke();
 
     // Qolib ketgan `upload-tmp\*.part` (yozish paytida jarayon o'ldi): `olderThan` dan eskisi o'chiriladi.
+    // Ro'yxatni o'qib bo'lmasa istisno chaqiruvchiga (log) boradi; bitta fayl o'chmasa qolganlari baribir tozalanadi.
     public void CleanTemp(TimeSpan olderThan)
     {
-        try
-        {
-            foreach (var part in Directory.EnumerateFiles(tmpDir, "*.part"))
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(part) >= olderThan)
-                    try { File.Delete(part); } catch (IOException) { }
-        }
-        catch (DirectoryNotFoundException) { }
+        IEnumerable<string> parts;
+        try { parts = Directory.EnumerateFiles(tmpDir, "*.part").ToList(); }
+        catch (DirectoryNotFoundException) { return; }
+        foreach (var part in parts)
+            try
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(part) >= olderThan) File.Delete(part);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public IReadOnlyList<SpoolEntry> List()

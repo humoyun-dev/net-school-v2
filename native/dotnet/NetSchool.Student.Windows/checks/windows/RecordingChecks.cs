@@ -90,7 +90,9 @@ internal static class RecordingChecks
                 await service.NextAsync<HelloMessage>("UI hello yubordi");
                 await Pipeline(service, events, () => grabber!, () => indicator!, s => script = s);
                 await Gdi();
+                await Topmost(() => new RecordingIndicator(Strings.Uzbek));
                 LegacyCleanup();
+                DisposeOnce();
                 RealEncoder();
             }
             catch (Exception)
@@ -288,6 +290,45 @@ internal static class RecordingChecks
             CheckKit.Equal(await Task.Run(() => grabber.Grab((_, _) => { })), GrabResult.Frame, "bir xil oq ekran haqiqiy kadr (faqat qora tashlanadi)");
         }
         finally { ScreenCapture.InputDesktopIsDefault = saved; wall.Close(); }
+    }
+
+    // Kodlovchini tozalash ikki marta chaqirilsa ham bir marta bajariladi (bo'lak yopilganda va to'xtatishda).
+    private static void DisposeOnce()
+    {
+        var calls = 0;
+        var once = new NetSchool.Student.Windows.DisposeOnce(() => calls++);
+        once.Dispose();
+        once.Dispose();
+        CheckKit.Equal(calls, 1, "tozalash ikki marta chaqirilsa ham bir marta bajariladi");
+    }
+
+    // Belgining eng ustki holati: har kadrda kutmasdan qayta qo'yish yuboriladi; bayroq yo'qolsa kutiladi va tiklanmasa yoki UI ip javob bermasa ko'rinmaydi.
+    // `IsTopmost` uslub bitini tekshiradi, boshqa oyna bilan z-tartib bo'yicha to'silishini emas (fizik qator).
+    private static async Task Topmost(Func<RecordingIndicator> factory)
+    {
+        using var indicator = factory();
+        CheckKit.Require(await indicator.ShowAsync(CancellationToken.None), "sinov belgisi chizildi");
+        var shown = (IRecordingIndicator)indicator;
+        var before = indicator.Reasserts;
+        for (var i = 0; i < 5; i++) CheckKit.Require(await Task.Run(shown.IsShownNow), $"eng ustki belgi ko'rinadi (kadr {i + 1})");
+        await CheckKit.Until(() => indicator.Reasserts >= before + 5, "har kadrda qayta qo'yish kutilmasdan yuboriladi (5 kadr: 5 ta, bayroq yo'qolmagan)");
+
+        // Bayroq yo'qolgan va tiklanmaydi (boshqa dastur qayta tushirib turadi): topmost_lost.
+        indicator.TopmostProbe = _ => false;
+        CheckKit.Require(!await Task.Run(shown.IsShownNow) && indicator.LastReason == "topmost_lost", $"bayroq tiklanmasa ko'rinmaydi (sabab {indicator.LastReason})");
+
+        // UI ip band (javob bermaydi): kutish muddatida qayta qo'yish bajarilmaydi: topmost_timeout.
+        indicator.TopmostWait = TimeSpan.FromMilliseconds(80);
+        var check = Task.Run(shown.IsShownNow);
+        Thread.Sleep(400); // UI ipini ataylab band qilamiz
+        CheckKit.Require(!await check && indicator.LastReason == "topmost_timeout", $"UI ip javob bermasa ko'rinmaydi (sabab {indicator.LastReason})");
+
+        // Tiklanadigan holat: bayroq yo'q, qayta qo'yishdan keyin paydo bo'ladi.
+        var probes = 0;
+        indicator.TopmostWait = TimeSpan.FromMilliseconds(500);
+        indicator.TopmostProbe = _ => ++probes > 1;
+        CheckKit.Require(await Task.Run(shown.IsShownNow), "bayroq yo'qolib, qayta qo'yishdan keyin tiklansa ko'rinadi");
+        shown.Close();
     }
 
     // Eski Companion papkalari faqat o'quvchi sessiyasidagi UI da, o'quvchining o'z profilida tozalanadi (xizmat ularga tegmaydi).

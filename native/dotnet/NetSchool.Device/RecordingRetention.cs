@@ -97,7 +97,7 @@ public static partial class RecordingRetention
 // Ishga tushganda va keyin har soatda: yozuv papkasi hamon ishonchli ekani qayta tekshiriladi (`spool.Verify`), qolib ketgan `.part` fayllar
 // tozalanadi va xizmatning O'Z arxivi (alohida 2 GiB / 7 kun hisobi) tozalanadi. O'quvchi yoza oladigan eski Companion papkalariga tegilmaydi:
 // ularni o'quvchi sessiyasidagi UI tozalaydi. Agent (profil) holatiga bog'liq emas. Xatolar faqat qisqa kod bilan `log` ga yoziladi.
-public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null) : IDisposable
+public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null, Action<bool>? trust = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _gate = new();
@@ -118,18 +118,38 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
         }
         try
         {
+            // Zanjir ishonchsiz bo'lib qolsa spool ajratiladi (`trust(false)`: yozuv boshlanmaydi, yangi bo'lak qabul qilinmaydi) va hech narsa
+            // tozalanmaydi; ishonch tiklansa qayta ulanadi.
             try
             {
                 spool.Verify();
+                trust?.Invoke(true);
+            }
+            catch (Exception e)
+            {
+                trust?.Invoke(false);
+                log?.Invoke($"recording: maintenance failed ({e.GetType().Name})");
+                return true;
+            }
+            // Qolgan ikki ish bir-biriga bog'liq emas: biri yiqilsa (masalan, upload-tmp o'qilmaydi) ikkinchisi baribir bajariladi.
+            try
+            {
                 // Birinchi o'tishda (xizmat endi ishga tushdi, yozuvchi yo'q) hamma qolgan `.part` o'chiriladi.
                 spool.CleanTemp(_ran ? StaleTemp : TimeSpan.Zero);
-                _ran = true;
+            }
+            catch (Exception e)
+            {
+                log?.Invoke($"recording: temp cleanup failed ({e.GetType().Name})");
+            }
+            _ran = true;
+            try
+            {
                 RecordingRetention.Prune([spool.ArchiveDir], now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     RecordingLimits.ArchiveMaxAge, RecordingLimits.ArchiveMaxBytes);
             }
             catch (Exception e)
             {
-                log?.Invoke($"recording: maintenance failed ({e.GetType().Name})");
+                log?.Invoke($"recording: archive prune failed ({e.GetType().Name})");
             }
             return true;
         }

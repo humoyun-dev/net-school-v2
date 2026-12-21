@@ -76,6 +76,10 @@ internal sealed class PipeStudentUi : IStudentUi
         lock (_gate)
         {
             if (_out == null) throw new InvalidOperationException("ui_unavailable");
+            // Spool yo'q yoki zanjiri ishonchsiz: yozuv boshlanmaydi (belgi chizilmaydi, kadr olinmaydi), `degraded: capture_failed:spool_unavailable`,
+            // Recorder 30 s dan keyin qayta uradi.
+            try { CurrentSpool?.Verify(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("spool_unavailable"); }
             if (CurrentSpool == null) throw new InvalidOperationException("spool_unavailable");
             lock (_recGate)
             {
@@ -180,9 +184,17 @@ internal sealed class PipeStudentUi : IStudentUi
             await Task.Run(() => spool.Add(run.Lesson, segment.StartedAt, segment.DurationMs, bytes));
             run.Last = segment.StartedAt;
         }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is InvalidDataException)
         {
             RecordingLog?.Invoke($"recording: segment rejected ({e.GetType().Name})");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Spool'ga yozib bo'lmadi (zanjir ishonchsiz, disk): kadr olishni davom ettirib har bo'lakni tashlamaymiz. UI to'xtatiladi, Recorder `degraded`
+            // holatga o'tadi va 30 s da (start'da qayta tekshiruv bilan) qayta uriniladi. Quvur seansi saqlanadi.
+            RecordingLog?.Invoke($"recording: spool unavailable ({e.GetType().Name})");
+            lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+            RecordingEnded(run, "spool_unavailable");
         }
     }
 

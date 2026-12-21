@@ -100,6 +100,34 @@ internal sealed partial class RecordingIndicator : Form, IRecordingIndicator
     // Oxirgi marta nega ko'rinmagan (log uchun qisqa kod; yo'l yoki matn emas).
     public string LastReason { get; private set; } = "";
 
+    // Sinov uchun: eng ustki bayroqni o'qish, kutish muddati va UI ipida bajarilgan qayta qo'yishlar soni.
+    internal Func<nint, bool> TopmostProbe = IsTopmost;
+    internal TimeSpan TopmostWait = TimeSpan.FromMilliseconds(250);
+    private int reasserts;
+    internal int Reasserts => Volatile.Read(ref reasserts);
+
+    // HWND_TOPMOST | SWP_NOACTIVATE ni UI ipida bajaradi (oyna egasi). `done` berilsa bajarilgach belgilanadi. false: yuborib bo'lmadi (oyna yo'q).
+    private bool Reassert(ManualResetEventSlim? done)
+    {
+        try
+        {
+            BeginInvoke(() =>
+            {
+                try
+                {
+                    SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                    Interlocked.Increment(ref reasserts);
+                }
+                finally { done?.Set(); }
+            });
+            return true;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
     private string lostBy = "";
 
     private void MarkLost(string by)
@@ -121,26 +149,17 @@ internal sealed partial class RecordingIndicator : Form, IRecordingIndicator
         if (h == 0) return No("no_handle");
         if (!RenderConfirm.IsWindowVisible(h)) return No("not_visible");
         if (RenderConfirm.IsIconic(h)) return No("minimized");
-        // Boshqa eng ustki oyna ustiga chiqib ketishi mumkin: har kadrda eng ustki bayroq tekshiriladi. Yo'qolgan bo'lsa UI ipiga (oyna egasi) qayta
-        // qo'yish (HWND_TOPMOST, SWP_NOACTIVATE) yuboriladi va qisqa kutiladi: boshqa ipdan SetWindowPos chaqirish UI ipi bilan sinxron xabar almashadi,
-        // PostMessage esa yo'q. Tiklab bo'lmasa ko'rinmaydi deb hisoblanadi.
-        if (!IsTopmost(h))
+        // Boshqa eng ustki oyna ustiga chiqib ketishi mumkin. Har kadrda eng ustki holat KUTMASDAN qayta yuboriladi (UI ipiga PostMessage:
+        // boshqa ipdan to'g'ridan-to'g'ri SetWindowPos UI ipi bilan sinxron xabar almashadi va Wine'da oqimni osib qo'ydi). Eng ustki bayroq
+        // yo'qolgan bo'lsa qayta qo'yish yuboriladi va qisqa kutiladi; tiklanmasa yoki UI ip javob bermasa ko'rinmaydi deb hisoblanadi.
+        // `IsTopmost` uslub bitini (WS_EX_TOPMOST) tekshiradi, boshqa oyna bilan z-tartib bo'yicha to'silishini emas: u fizik qatorda tekshiriladi.
+        Reassert(null);
+        if (!TopmostProbe(h))
         {
             using var done = new ManualResetEventSlim();
-            try
-            {
-                BeginInvoke(() =>
-                {
-                    try { SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate); }
-                    finally { done.Set(); }
-                });
-            }
-            catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
-            {
-                return No("disposed");
-            }
-            if (!done.Wait(TimeSpan.FromMilliseconds(250))) return No("topmost_timeout");
-            if (!IsTopmost(h)) return No("topmost_lost");
+            if (!Reassert(done)) return No("disposed");
+            if (!done.Wait(TopmostWait)) return No("topmost_timeout");
+            if (!TopmostProbe(h)) return No("topmost_lost");
         }
         Rectangle area;
         lock (boundsGate) area = bounds;

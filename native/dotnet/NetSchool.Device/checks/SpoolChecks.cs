@@ -193,6 +193,29 @@ internal static class SpoolChecks
         new RecordingMaintenance(guarded, () => Now, guardLogs.Add).RunOnce();
         Check.True(File.Exists(staleArchive) && guardLogs.Single() == "recording: maintenance failed (UnauthorizedAccessException)", "ishonchsiz zanjir: tozalash o'tishi hech narsani o'chirmaydi, sabab jurnalda");
 
+        // Tekshiruv natijasi `trust` orqali xabar qilinadi (spool ajratiladi / qayta ulanadi).
+        var states = new List<bool>();
+        var healthy = true;
+        var watched = new RecordingSpool(Path.Combine(root, "w-spool"), Path.Combine(root, "w-archive"), Path.Combine(root, "w-tmp"),
+            () => { if (!healthy) throw new IOException("zanjir"); });
+        var watcher = new RecordingMaintenance(watched, () => Now, trust: states.Add);
+        watcher.RunOnce();
+        healthy = false;
+        watcher.RunOnce();
+        healthy = true;
+        watcher.RunOnce();
+        Check.True(states.SequenceEqual([true, false, true]), "tekshiruv yiqilsa tozalagich spool'ni ajratadi (trust=false), tiklansa qayta ulaydi");
+
+        // upload-tmp o'qilmasa (qolib ketgan .part tozalanmaydi) 7 kunlik arxiv tozalash baribir bajariladi: ikki ish alohida.
+        // (nomi 300 belgi: ro'yxat o'qish PathTooLongException (IOException) beradi.)
+        var broken = new RecordingSpool(Path.Combine(root, "t-spool"), Path.Combine(root, "t-archive"), Path.Combine(root, new string('t', 300)));
+        Directory.CreateDirectory(broken.ArchiveDir);
+        var brokenOld = Seg(broken.ArchiveDir, Now - 9 * 86_400_000L, 10);
+        var brokenLogs = new List<string>();
+        new RecordingMaintenance(broken, () => Now, brokenLogs.Add).RunOnce();
+        Check.True(!File.Exists(brokenOld) && brokenLogs.Count(l => l.StartsWith("recording: temp cleanup failed", StringComparison.Ordinal)) == 1,
+            "upload-tmp o'qilmasa sabab jurnalga yoziladi va eski arxiv fayli baribir o'chadi (tozalash ishlari bir-biriga bog'liq emas)");
+
         // upload-tmp: qolib ketgan `.part` birinchi o'tishda tozalanadi, yozilayotgani (yangi) keyingi o'tishlarda saqlanadi; hajmga kiradi.
         var tmp = Path.Combine(root, "upload-tmp");
         Directory.CreateDirectory(tmp);

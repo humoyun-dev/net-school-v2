@@ -11,6 +11,8 @@ internal sealed class FakeStore : ISpoolStore
     private int _n;
 
     public bool Archives { get; set; }
+    // Berilsa arxivlash/o'chirish shu istisnoni beradi (zanjir ishonchsiz, kutilmagan Win32 xatosi).
+    public Func<Exception?> ReleaseFault { get; set; } = () => null;
     public Func<string, Exception?> ReadFault { get; set; } = _ => null;
     public List<string> Removed { get { lock (_gate) return [.. _removed]; } }
     public List<string> Archived { get { lock (_gate) return [.. _archived]; } }
@@ -39,6 +41,7 @@ internal sealed class FakeStore : ISpoolStore
 
     public void Archive(string key)
     {
+        if (ReleaseFault() is { } fault) throw fault;
         lock (_gate)
         {
             if (!Archives) { if (_items.Remove(key)) _removed.Add(key); return; }
@@ -79,6 +82,25 @@ internal static class UploaderChecks
         await Failures();
         await Stopping();
         await Hub();
+        await Release();
+    }
+
+    // Arxivlash yiqilsa (ishonchsiz zanjir, kutilmagan Win32 xatosi): sikl o'lmaydi, qabul qilingan bo'lak QAYTA YUKLANMAYDI (trafik), faqat bo'shatiladi.
+    private static async Task Release()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.Put(2_000);
+        var faults = new Queue<Exception>([new IOException("zanjir ishonchsiz"), new UnauthorizedAccessException("zanjir ishonchsiz"), new System.ComponentModel.Win32Exception(5)]);
+        store.ReleaseFault = () => faults.TryDequeue(out var fault) ? fault : null;
+        var up = new FakeUploader();
+        var logs = new List<string>();
+        var uploader = new SpoolUploader(store, up, Cap, Fast with { Log = logs.Add });
+        uploader.Start();
+        await Checks.Eventually(() => store.Count == 0, "arxivlash bir necha marta yiqilgach ham spool bo'shadi (sikl o'lmadi)");
+        Check.Eq(up.Sent.Count, 2, "qabul qilingan bo'laklar arxivlash xatosidan keyin qayta yuklanmadi (har biri bir marta)");
+        Check.True(store.Archived.Count == 2 && logs.Any(l => l.Contains("Win32Exception", StringComparison.Ordinal)), "kutilmagan Win32 xatosi jurnalga tushdi, sikl davom etdi");
+        await uploader.StopAsync();
     }
 
     private static void Permanence()

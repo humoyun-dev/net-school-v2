@@ -60,9 +60,18 @@ internal static class RecordingDirs
 
     private static RecordingPaths Layout(string root, bool onD, Action<string> check)
     {
+        // Win32 xatolari (DataDir.Trust/Open/Create: ruxsat va yo'q-dan boshqa kodlar, parallel yaratishda ALREADY_EXISTS) `IOException` ga o'raladi:
+        // iste'molchilar (yuklovchi sikli, quvur seansi) faqat IOException/UnauthorizedAccessException ni kutadi va kutilmagan istisno ularni yiqitmasin.
         void Verify()
         {
-            foreach (var dir in new[] { root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp") }) check(dir);
+            try
+            {
+                foreach (var dir in new[] { root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp") }) check(dir);
+            }
+            catch (System.ComponentModel.Win32Exception e)
+            {
+                throw new IOException($"yozuv papkasi tekshiruvi: Win32 {e.NativeErrorCode}", e);
+            }
         }
         return new(root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"), onD, Verify);
     }

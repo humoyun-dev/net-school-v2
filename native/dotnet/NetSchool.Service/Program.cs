@@ -115,7 +115,8 @@ internal static class StudentHost
             {
                 var paths = RecordingDirs.ResolveForService(message => log.LogWarning("{Message}", message));
                 var spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp, paths.Verify);
-                var maintenance = new RecordingMaintenance(spool, log: message => log.LogWarning("{Message}", message));
+                // Tekshiruv yiqilsa spool ajratiladi (yozuv boshlanmaydi), tiklansa qayta ulanadi.
+                var maintenance = new RecordingMaintenance(spool, log: message => log.LogWarning("{Message}", message), trust: ok => spools.Current = ok ? spool : null);
                 spools.Current = spool;
                 maintenance.Start();
                 return new Cleanup(() =>

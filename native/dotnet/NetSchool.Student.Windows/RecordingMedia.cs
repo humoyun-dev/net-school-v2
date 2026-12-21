@@ -48,20 +48,32 @@ internal sealed class GdiFrameGrabber(RecordingProfile profile) : IFrameGrabber
 }
 
 // B02 `H264Encoder` (Media Foundation, apparat yoki dasturiy) profil bo'yicha: 1280x720/15 yoki 1920x1080/30. MTA ishchi oqimida ishlatiladi.
-[SupportedOSPlatform("windows")]
-internal sealed class H264VideoEncoder(RecordingProfile profile) : IVideoEncoder
+// Bir marta bajariladigan tozalash (bo'lak yopilganda ham, to'xtatishda ham chaqirilishi mumkin).
+internal sealed class DisposeOnce(Action dispose)
 {
-    private readonly H264Encoder _encoder = new(profile.Width, profile.Height, profile.NominalFps);
+    private int _done;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _done, 1) == 0) dispose();
+    }
+}
+
+[SupportedOSPlatform("windows")]
+internal sealed class H264VideoEncoder : IVideoEncoder
+{
+    private readonly H264Encoder _encoder;
+    private readonly DisposeOnce _once;
+
+    public H264VideoEncoder(RecordingProfile profile)
+    {
+        _encoder = new H264Encoder(profile.Width, profile.Height, profile.NominalFps);
+        _once = new DisposeOnce(_encoder.Dispose);
+    }
 
     public void Encode(ReadOnlySpan<byte> bgra, int stride, Action<byte[]> emit) => _encoder.Encode(bgra, stride, emit);
 
     public void Drain(Action<byte[]> emit) => _encoder.Drain(emit);
 
-    // Bir marta: bo'lak yopilganda ham, to'xtatishda ham chaqirilishi mumkin.
-    public void Dispose()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) _encoder.Dispose();
-    }
-
-    private int _disposed;
+    public void Dispose() => _once.Dispose();
 }
