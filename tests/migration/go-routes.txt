@@ -1,0 +1,3 @@
+GET /api/v1/healthz
+GET /api/v1/me
+POST /api/v1/device/commands/:commandId/receipt

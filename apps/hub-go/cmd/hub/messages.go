@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -16,13 +15,13 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/receipts"
 	"github.com/lib/pq"
 )
 
 func respondError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
-	body := fmt.Appendf(nil, `{"error":{"code":%q,"message":%q,"correlationId":%q}}`, code, message, w.Header().Get(correlationHeader))
-	sendJSON(w, r, status, body)
+	httpx.FailStatus(w, r, status, code, message, "")
 }
 
 func authenticate(w http.ResponseWriter, r *http.Request, db *sql.DB, body []byte) (deviceauth.Device, bool) {
@@ -40,11 +39,6 @@ func authenticate(w http.ResponseWriter, r *http.Request, db *sql.DB, body []byt
 
 func receiptHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(correlationHeader, correlationID(r.Header))
-		if r.Method != http.MethodPost {
-			respondError(w, r, 404, "not_found", "Not found")
-			return
-		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		if err != nil {
 			var limit *http.MaxBytesError
@@ -139,7 +133,7 @@ func wake(ch chan struct{}) {
 
 func (c *messageChannels) stream(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(correlationHeader, correlationID(r.Header))
+		// "GET" naqshi HEAD ga ham mos keladi. Kanal faqat GET bilan ochiladi.
 		if r.Method != http.MethodGet {
 			respondError(w, r, 404, "not_found", "Not found")
 			return
@@ -199,7 +193,7 @@ func (c *messageChannels) stream(db *sql.DB) http.HandlerFunc {
 		err = session.WhileOwner(handshake, db, func() error {
 			attempted = true
 			var upgradeErr error
-			conn, upgradeErr = upgrader.Upgrade(w, r, http.Header{correlationHeader: {w.Header().Get(correlationHeader)}})
+			conn, upgradeErr = upgrader.Upgrade(w, r, http.Header{httpx.CorrelationHeader: {w.Header().Get(httpx.CorrelationHeader)}})
 			return upgradeErr
 		})
 		end()

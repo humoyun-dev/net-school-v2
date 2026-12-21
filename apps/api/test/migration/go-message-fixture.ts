@@ -102,6 +102,8 @@ export const migration = test.extend<{ messagePrototype: boolean; hub: Hub }>({
                 stdio: ['ignore', 'ignore', 'inherit'],
                 env: {
                   HUB_ADDR: `127.0.0.1:${port}`,
+                  // localHttps har so‘rovga o‘z manzilini Origin qilib qo‘yadi.
+                  PUBLIC_ORIGIN: `https://localhost:${port}`,
                   ...(messagePrototype ? { HUB_MESSAGE_PROTOTYPE: '1' } : {}),
                   DATABASE_URL: databaseUrl,
                   ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),

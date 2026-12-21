@@ -1,0 +1,55 @@
+package httpx
+
+import (
+	"errors"
+	"io"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestDecodeBody(t *testing.T) {
+	type input struct {
+		Name string `json:"name"`
+	}
+	for _, tc := range []struct {
+		body, media string
+		chunked     bool
+		want        error
+		name        string
+	}{
+		{`{"name":"a"}`, "application/json", false, nil, "a"},
+		{"\ufeff \n{\"name\":\"b\"}", "application/json; charset=UTF-8", false, nil, "b"},
+		{"", "application/json", false, nil, ""},
+		{`{"name":"a"}`, "text/plain", false, ErrInvalid, ""},
+		{"{", "application/json", false, ErrInvalid, ""},
+		{`"text"`, "application/json", false, ErrInvalid, ""},
+		{" \n", "application/json", false, ErrInvalid, ""},
+		{`{"name":1}`, "application/json", false, ErrInvalid, ""},
+		{`{"name":"` + strings.Repeat("x", BodyLimit) + `"}`, "application/json", false, ErrTooLarge, ""},
+		{`{"name":"` + strings.Repeat("x", BodyLimit) + `"}`, "application/json", true, ErrTooLarge, ""},
+	} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", tc.media)
+		if tc.chunked {
+			r.ContentLength = -1
+		} else {
+			r.Header.Set("Content-Length", strconv.Itoa(len(tc.body)))
+		}
+		var got input
+		if err := DecodeBody(r, BodyLimit, &got); !errors.Is(err, tc.want) || got.Name != tc.name {
+			t.Fatalf("%.20q: %v, %+v", tc.body, err, got)
+		}
+		// Qurilma imzosi uchun o‘qilgan baytlar qayta o‘qiladi.
+		if again, _ := io.ReadAll(r.Body); tc.want == nil && string(again) != tc.body {
+			t.Fatalf("%.20q: tana qayta o‘qilmadi: %q", tc.body, again)
+		}
+	}
+	// Tanasiz so‘rovda Nest req.body undefined bo‘ladi, `Content-Length: 0` da esa `{}`.
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Content-Type", "application/json")
+	if err := DecodeBody(r, BodyLimit, &struct{}{}); err != ErrInvalid {
+		t.Fatalf("tanasiz so‘rov: %v", err)
+	}
+}

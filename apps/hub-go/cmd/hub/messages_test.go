@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/lib/pq"
 )
 
@@ -65,8 +66,8 @@ func TestMessageRouteBoundaries(t *testing.T) {
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Content-Type", tc.media)
 		w := httptest.NewRecorder()
-		routes(nil, channels).ServeHTTP(w, r)
-		if w.Code != tc.status || (tc.enabled && w.Header().Get(correlationHeader) == "") {
+		routes(nil, channels, "").ServeHTTP(w, r)
+		if w.Code != tc.status || (tc.enabled && w.Header().Get(httpx.CorrelationHeader) == "") {
 			t.Errorf("%s %s: HTTP %d", tc.method, tc.path, w.Code)
 		}
 	}

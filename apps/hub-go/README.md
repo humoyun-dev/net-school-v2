@@ -21,7 +21,9 @@ Javobdagi `x-correlation-id` so‘rovdagi yagona, 8–64 belgili lotin harflari,
 
 `HEAD` uchun holat kodi, JSON turi, `Content-Length` va kuchsiz `ETag` ayni holatdagi `GET` bilan bir xil. Javob tanasi bo‘sh. Baza sog‘lom bo‘lsa, mos `If-None-Match` bilan `304` qaytadi. Baza uzilsa, shu so‘rov ham `503` oladi.
 
-Nest sinov hubi bilan taqqoslanganda tanasiz `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` va `TRACE` uchun `404` qaytdi. Javobdagi `error.code` qiymati `not_found`, `error.message` qiymati `Not found`, `error.correlationId` esa javob sarlavhasidagi identifikatorga teng. Sog‘liq marshruti Nest’ning kiruvchi JSON tanasini tekshirish va hajmini cheklash middleware’ini qo‘llamaydi. Ulanish sarlavhalarini har bir HTTP server o‘zi boshqaradi.
+Nest sinov hubi bilan taqqoslanganda tanasiz `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` va `TRACE` uchun `404` qaytdi. Javobdagi `error.code` qiymati `not_found`, `error.message` qiymati `Not found`, `error.correlationId` esa javob sarlavhasidagi identifikatorga teng. Ulanish sarlavhalarini har bir HTTP server o‘zi boshqaradi.
+
+Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xil: correlation ID, `application/json` tanani 64 KiB gacha o‘qish va tekshirish, marshrut, Origin, sessiya va parol almashtirish talabi. Shuning uchun katta tana `413`, buzilgan JSON esa `400` oladi. Bu javoblar `404`, `403` va `401` dan oldin keladi. O‘zgartiruvchi so‘rovdagi `Origin` `PUBLIC_ORIGIN` ga teng bo‘lishi kerak. Bu o‘zgaruvchi berilmasa, bunday so‘rovlar `403 scope_denied` oladi. Qurilma yo‘llari Origin va cookie tekshirmaydi. Go ko‘chirgan yo‘llar [`tests/migration/go-routes.txt`](../../tests/migration/go-routes.txt) da yoziladi. NestJS bilan baytma-bayt solishtirish `apps/api/test/migration/go-pipeline.e2e.ts` da.
 
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 
