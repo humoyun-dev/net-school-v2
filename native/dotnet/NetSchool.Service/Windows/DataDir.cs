@@ -55,6 +55,29 @@ internal static partial class DataDir
         return aside;
     }
 
+    // Hajm ildizi (`D:\`) ostidagi to'liq yo'l: birinchi daraja (`D:\NetSchool`) yo'q bo'lsa Private bilan yaratiladi, bor bo'lsa ishonchli bo'lishi shart;
+    // keyingi darajalar `EnsureProtected` bilan (ota ishonchliligi tekshiriladi). Ishonchsiz daraja (masalan, eski Companion o'quvchi sifatida
+    // yaratgan `D:\NetSchool\yozuvlar`) UnauthorizedAccessException beradi: bu daraja o'zgartirilmaydi va chetga olinmaydi, chunki ichida eski
+    // yozuvlar bor. Chaqiruvchi ProgramData'ga o'tadi.
+    public static void EnsureTree(string path)
+    {
+        path = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(path) ?? throw new ArgumentException("ildiz yo'q", nameof(path));
+        var levels = new Stack<string>();
+        for (var dir = path; dir.Length > root.Length; dir = Path.GetDirectoryName(dir)!) levels.Push(dir);
+        var first = true;
+        foreach (var level in levels)
+        {
+            if (!first) { EnsureProtected(level); continue; }
+            first = false;
+            switch (Trust(level))
+            {
+                case null: Create(level, PrivateDir); break;
+                case false: throw new UnauthorizedAccessException($"{level} ishonchsiz: egasi Administrators/SYSTEM emas yoki DACL meros oladi");
+            }
+        }
+    }
+
     // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
     private static void Seal(string path)
     {

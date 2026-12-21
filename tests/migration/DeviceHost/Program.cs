@@ -8,10 +8,13 @@ using NetSchool.Device;
 // Ekransiz sinov agenti. stdout'da har qator bitta JSON.
 //   request --profile <dir> --method <M> --path <p> [--body <json>]    bitta imzolangan so'rov
 //   run --profile <dir> --state <dir> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
-//       [--thumbnails 1]
+//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N] [--legacy-users <dir> --legacy-root <dir>]]
 //       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail",...}. stdin (qator): `rendered <commandId>`,
 //       `help raise`, `help withdraw`, `quit`. `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
 //       `{"type":"thumbnail","event":"connect"|"open"|"close","code":N}` qatorlari soket hayotini ko'rsatadi (kadr baytlari hech qachon).
+//       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
+//       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
+//       `{"type":"recording","event":"start"|"segment"|"stop"}` qatorlari yozuvchi hayotini ko'rsatadi (bo'lak baytlari hech qachon).
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
@@ -86,7 +89,28 @@ static async Task<int> RunAsync(string[] rest)
     // Sinov xosti Windows qurilmasi deb hisobot beradi (haqiqiy hub shunday kutadi); qolgan faktlar sinovga bog'liq emas.
     var facts = new PlatformFacts(PlatformKind.Windows, "x64");
     var thumbnails = options.ContainsKey("--thumbnails") ? new ThumbnailUploader(Logged(ThumbnailSockets.ForHub(hub), ui.Write), new SyntheticFrames()) : null;
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails }, new AgentOptions
+    Recorder? recorder = null;
+    SpoolUploader? uploads = null;
+    RecordingMaintenance? maintenance = null;
+    if (options.TryGetValue("--recording-dir", out var recordingDir))
+    {
+        var spool = new RecordingSpool(Path.Combine(recordingDir, "spool"), Path.Combine(recordingDir, "archive"), Path.Combine(recordingDir, "upload-tmp"));
+        if (options.ContainsKey("--recording")) recorder = new Recorder(new SyntheticRecordingSink(spool, ui.Write, Number("--recording-segment-ms", 1500)));
+        uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions
+        {
+            BackoffMin = TimeSpan.FromMilliseconds(200),
+            BackoffMax = TimeSpan.FromSeconds(1),
+            Poll = TimeSpan.FromMilliseconds(300),
+            Log = message => Console.Error.WriteLine(message),
+        });
+        maintenance = new RecordingMaintenance(spool,
+            () => options.TryGetValue("--legacy-users", out var users) ? RecordingRetention.FindLegacy(users, options.GetValueOrDefault("--legacy-root", "")) : new LegacyDirs([], []),
+            log: message => Console.Error.WriteLine(message));
+        // Ishga tushganda bir marta (sinov muddati o'tgan fayl o'chishini kutadi); keyin soatiga.
+        maintenance.RunOnce();
+        maintenance.Start();
+    }
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }, new AgentOptions
     {
         Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
         PollWaitSeconds = Number("--poll-wait", 25),
@@ -119,6 +143,7 @@ static async Task<int> RunAsync(string[] rest)
     await quit.Task;
     await agent.StopAsync();
     thumbnails?.Dispose();
+    maintenance?.Dispose();
     return 0;
 
     static async Task Guarded(Func<Task> action)
@@ -225,4 +250,59 @@ internal sealed class LoggedSocket : IThumbnailSocket
     public Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) => _inner.SendAsync(frame, ct);
 
     public ValueTask DisposeAsync() => _inner.DisposeAsync();
+}
+
+// Ekransiz xostda ekran yo'q: yozuvchi `segment-ms` da bir marta sintetik MP4 bo'lagini spool'ga yozadi (baytlarda aniq belgi `NSMARK-REC`,
+// e2e uni DB, audit va outbox'dan qidiradi). Bo'lak vaqti hubning ruxsat oynasi ichida: boshlanishi sink ishga tushgandan keyin,
+// tugashi hozirgidan oldin.
+internal sealed class SyntheticRecordingSink(RecordingSpool spool, Action<JsonObject> write, int segmentMs) : IRecordingSink
+{
+    private readonly Lock _gate = new();
+    private Timer? _timer;
+    private Guid _lesson;
+    private long _begin;
+    private int _n;
+
+    public Task StartAsync(RecordingStart start, CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            _lesson = start.LessonId;
+            _begin = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _timer = new Timer(_ => Flush(), null, segmentMs, segmentMs);
+        }
+        write(new JsonObject { ["type"] = "recording", ["event"] = "start", ["lessonId"] = start.LessonId.ToString(), ["leaseMs"] = start.LeaseMs });
+        return Task.CompletedTask;
+    }
+
+    public void OnFailed(Action<string> callback) { }
+
+    public Task StopAsync()
+    {
+        lock (_gate)
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
+        Flush();
+        write(new JsonObject { ["type"] = "recording", ["event"] = "stop" });
+        return Task.CompletedTask;
+    }
+
+    private void Flush()
+    {
+        lock (_gate)
+        {
+            if (_timer == null && _begin == 0) return;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var duration = now - _begin - 20;
+            if (duration < 1) return;
+            byte[] bytes = [0, 0, 0, 24, .. "ftypisom"u8, 0, 0, 2, 0, .. "isomiso2"u8, .. Encoding.ASCII.GetBytes($"NSMARK-REC-{++_n}")];
+            try { spool.Add(_lesson, _begin, duration, bytes); }
+            catch (Exception e) when (e is InvalidDataException or IOException) { return; }
+            write(new JsonObject { ["type"] = "recording", ["event"] = "segment", ["n"] = _n, ["size"] = bytes.Length });
+            _begin = now;
+            if (_timer == null) _begin = 0;
+        }
+    }
 }

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -54,6 +56,12 @@ public sealed record AgentDeps(
     // Berilmasa miniatura yuborilmaydi (holat `off`).
     public IThumbnailStream? Thumbnails { get; init; }
     public IClock? Clock { get; init; }
+    // Berilmasa ekran yozilmaydi (heartbeat `?recording=...` so'ramaydi, capability'da kalit yo'q).
+    public Recorder? Recorder { get; init; }
+    // Spool'ni hubga bo'shatadi (agent umri davomida, darsdan mustaqil).
+    public SpoolUploader? RecordingUpload { get; init; }
+    // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
+    public Func<long>? HubTime { get; init; }
 }
 
 // Qurilma sikllari (Companion `agent.ts`): heartbeat (hub holatining yagona egasi), buyruq long-poll, capability yangilash
@@ -77,6 +85,9 @@ public sealed class Agent
     private string _thumbnailCapability = "available";
     // Dars almashsa avval `Stop` (hub soketni eski doiraga bog'lagan).
     private Guid? _directiveLesson;
+    // Ekran yozuvi (Companion `agent.ts`): ruxsat tugashidan oldin to'xtatish taymeri va uzilishlar hisobi (poll/capability xatosi).
+    private CancellationTokenSource? _recordingTimer;
+    private int _disconnects;
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
     public Agent(AgentDeps deps, AgentOptions? options = null)
@@ -101,6 +112,7 @@ public sealed class Agent
         if (_stop != null) return;
         var stop = _stop = new CancellationTokenSource();
         deps.Overlay.Restore();
+        deps.RecordingUpload?.Start();
         Emit(s => s);
         _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token)];
     }
@@ -114,6 +126,8 @@ public sealed class Agent
         await Task.WhenAll(_loops);
         // Sikllar tugadi: endi hech narsa oqimni qayta ishga tushirmaydi.
         deps.Thumbnails?.Stop();
+        await StopRecordingAsync();
+        if (deps.RecordingUpload is { } upload) await upload.StopAsync();
         await deps.Commands.DrainAsync();
         // Sekin UI to'xtatishni cheksiz ushlab turmasin.
         Task pump;
@@ -158,7 +172,11 @@ public sealed class Agent
         {
             try
             {
-                var hb = await deps.Hub.SendJsonAsync(HttpMethod.Post, "/api/v1/device/heartbeat", new JsonObject(),
+                // Poll/capability xatosi heartbeat javobi kutilayotganda bo'lsa, eskirgan ruxsat yozuvni qayta boshlamasin.
+                var requested = Stopwatch.GetTimestamp();
+                var disconnects = Volatile.Read(ref _disconnects);
+                var path = deps.Recorder != null ? "/api/v1/device/heartbeat?recording=visible-lesson" : "/api/v1/device/heartbeat";
+                var hb = await deps.Hub.SendJsonAsync(HttpMethod.Post, path, new JsonObject(),
                     DeviceJson.Default.HeartbeatResponse, HubCall.Default, ct)
                     ?? throw new HubException(HubErrorKind.Http, 200, "invalid_response", null, "hub answered with an empty body");
                 unauthorized = 0;
@@ -167,6 +185,8 @@ public sealed class Agent
                 slow.Reset();
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
+                if (ct.IsCancellationRequested) return;
+                if (deps.Recorder is { } recorder) await ApplyRecordingAsync(recorder, hb.Lesson, requested, disconnects);
                 var help = hb.Lesson?.HelpRequest;
                 Emit(s =>
                 {
@@ -188,6 +208,7 @@ public sealed class Agent
             catch (Exception e)
             {
                 if (ct.IsCancellationRequested) return;
+                await StopRecordingAsync();
                 var hub = Classify(e, ref unauthorized);
                 Emit(s => s with { Hub = hub });
                 failures++;
@@ -244,6 +265,8 @@ public sealed class Agent
             catch (Exception)
             {
                 if (ct.IsCancellationRequested) return;
+                Interlocked.Increment(ref _disconnects);
+                await StopRecordingAsync();
                 await Sleep(backoff.Next(), ct);
             }
         }
@@ -258,7 +281,7 @@ public sealed class Agent
         {
             try
             {
-                var report = Capabilities.Build(await deps.Facts(ct));
+                var report = Capabilities.Build(RecordingFacts(await deps.Facts(ct)));
                 bool capabilityChanged;
                 lock (_gate)
                 {
@@ -281,6 +304,8 @@ public sealed class Agent
             catch (Exception)
             {
                 if (ct.IsCancellationRequested) return;
+                Interlocked.Increment(ref _disconnects);
+                await StopRecordingAsync();
                 await Sleep(TimeSpan.FromTicks(Math.Min(backoff.Next().Ticks, _opts.CapabilityCheck.Ticks)), ct);
             }
         }
@@ -304,6 +329,80 @@ public sealed class Agent
     }
 
     private string ThumbnailStatus() => _thumbnailCapability != "available" ? _thumbnailCapability : _directive != null ? "on" : "off";
+
+    // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi (qurilma soati noto'g'ri bo'lsa ham RequestSigner tuzatgan vaqt).
+    private long HubNow => deps.HubTime?.Invoke() ?? _clock.WallMs;
+
+    // Faqat `recordingLease` va dars birga kelganda yozuv boshlanadi. To'xtash vaqti `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms`:
+    // treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi.
+    private async Task ApplyRecordingAsync(Recorder recorder, HeartbeatLesson? lesson, long requested, int disconnects)
+    {
+        var lease = lesson?.RecordingLease;
+        var remaining = 0L;
+        if (lease != null && DateTimeOffset.TryParse(lease.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires))
+            remaining = Math.Min(expires.ToUnixTimeMilliseconds() - HubNow, lease.LeaseMs - (long)Stopwatch.GetElapsedTime(requested).TotalMilliseconds);
+        var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
+        if (lesson is { Id: var lessonId } && lease != null && stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
+        {
+            ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn));
+            var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining);
+            _ = Task.Run(async () =>
+            {
+                try { await recorder.StartAsync(start); }
+                catch (Exception) { }
+            });
+        }
+        else await StopRecordingAsync();
+    }
+
+    private void ArmRecordingStop(TimeSpan after)
+    {
+        var next = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_gate)
+        {
+            previous = _recordingTimer;
+            _recordingTimer = next;
+        }
+        previous?.Cancel();
+        _ = Task.Delay(after, next.Token).ContinueWith(t =>
+        {
+            if (!t.IsCanceled) _ = StopRecordingAsync();
+        }, TaskScheduler.Default);
+    }
+
+    // Sink'ning o'z chegarasi 500 ms; osilgan sink heartbeat'ni ham ushlab turmasin.
+    private async Task StopRecordingAsync()
+    {
+        CancellationTokenSource? timer;
+        lock (_gate)
+        {
+            timer = _recordingTimer;
+            _recordingTimer = null;
+        }
+        timer?.Cancel();
+        if (deps.Recorder is { } recorder) await Task.WhenAny(recorder.StopAsync(), Task.Delay(TimeSpan.FromSeconds(1)));
+    }
+
+    // Ekran olish uzilgan bo'lsa shuni ko'rsatamiz; aks holda spool bo'shatilayotgan/yig'ilayotgan bo'lsa shu (dars tugagan bo'lsa ham),
+    // bo'sh bo'lsa olish holati.
+    private string RecordingStatus()
+    {
+        var capture = deps.Recorder?.State ?? RecorderState.Off;
+        if (capture == RecorderState.Unsupported) return "unsupported";
+        return (deps.RecordingUpload?.State ?? SpoolUploaderState.Idle) switch
+        {
+            SpoolUploaderState.Uploading => "uploading",
+            SpoolUploaderState.Buffering => "buffering",
+            _ => capture == RecorderState.On ? "on" : "off",
+        };
+    }
+
+    // Yozuvchisi bor agentda `classroom.recording` hisobotda bo'ladi (panel yozuv to'xtaganini ko'rsatadi); yo'q bo'lsa kalit yo'q.
+    private PlatformFacts RecordingFacts(PlatformFacts facts) =>
+        deps.Recorder is not { } recorder ? facts
+        : recorder.State == RecorderState.Unsupported ? facts with { Recording = RecordingFact.CaptureFailed, RecordingFailure = recorder.Failure }
+        : facts with { Recording = RecordingFact.Available };
 
     private async Task OverlayLoopAsync(CancellationToken ct)
     {
@@ -334,6 +433,7 @@ public sealed class Agent
                 Overlay = deps.Overlay.View,
                 OverlayRemainingMs = deps.Overlay.RemainingMs,
                 Enforcement = Level(),
+                Recording = RecordingStatus(),
             };
             if (_status == _lastEmitted) return;
             _lastEmitted = _status;

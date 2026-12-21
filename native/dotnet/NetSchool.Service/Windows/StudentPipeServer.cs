@@ -13,7 +13,7 @@ using NetSchool.Device.Ipc;
 namespace NetSchool.Service;
 
 // Agentning `IStudentUi` si quvur orqali: bitta ulanishga xizmat qiladi (`RunAsync`). UI ning birinchi xabari `hello`,
-// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail` va `thumbnailNone` yuboradi;
+// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail`, `thumbnailNone` va yozuv javoblarini (`recordingStarted`, `recordingSegment`, `recordingFailed`, `recordingStopped`) yuboradi;
 // boshqa tur, bayt tashimaydigan turdagi bayt yoki buzilgan kadr InvalidDataException bilan ulanishni uzadi.
 // `captureThumbnail` so'rovi va `thumbnail`/`thumbnailNone` javobi ham shu yerda (UI faqat so'ralganda kadr oladi).
 // Chiqish navbati yozuvchi oqimda: `Publish` bloklamaydi, holatlar birlashtiriladi, osilib qolgan UI 5 s dan keyin uziladi.
@@ -41,6 +41,126 @@ internal sealed class PipeStudentUi : IStudentUi
     private EnrollmentIssue? _enrollment;
 
     public Func<HelpAction, Task>? Help { get; set; }
+
+    // Ekran yozuvi: UI bo'laklarni quvurdan beradi, xizmat spool'ga yozadi (UI diskka yozmaydi, fayl yo'li bermaydi).
+    private readonly Lock _recGate = new();
+    private RecordingRun? _rec;
+    private long _recGen;
+    public RecordingSpool? Spool { get; set; }
+    // Yozuv boshlangandan keyin UI olishni to'xtatdi yoki uzildi (belgi yo'qoldi, quvur uzildi): `Recorder` shundan holatni o'zgartiradi.
+    public Action<string>? RecordingFailed { get; set; }
+    // Xato sabablari uchun (bayt va yo'lsiz qisqa kod); xizmat jurnaliga boradi.
+    public Action<string>? RecordingLog { get; set; }
+
+    private sealed class RecordingRun(long gen, Guid lesson, int segmentSeconds, long startedWall)
+    {
+        public long Gen { get; } = gen;
+        public Guid Lesson { get; } = lesson;
+        public int SegmentSeconds { get; } = segmentSeconds;
+        public long StartedWall { get; } = startedWall;
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Running { get; set; }
+        public long Last { get; set; }
+    }
+
+    // UI belgini chizib ko'rsatgach (`recordingStarted`) tugaydi; UI yo'q, muddat yoki UI xatosi bo'lsa sabab kodi bilan InvalidOperationException.
+    public async Task StartRecordingAsync(RecordingStart start, TimeSpan timeout, CancellationToken ct)
+    {
+        RecordingRun run;
+        lock (_gate)
+        {
+            if (_out == null) throw new InvalidOperationException("ui_unavailable");
+            lock (_recGate)
+            {
+                if (_rec is { } old) _out.Writer.TryWrite(new RecordingStopMessage { Gen = old.Gen });
+                run = _rec = new RecordingRun(++_recGen, start.LessonId, start.SegmentSeconds, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            }
+            _out.Writer.TryWrite(new RecordingStartMessage
+            {
+                Gen = run.Gen, SegmentSeconds = start.SegmentSeconds, Fps = start.Fps, MaxWidth = start.MaxWidth, BitrateKbps = start.BitrateKbps, LeaseMs = start.LeaseMs,
+            });
+        }
+        try
+        {
+            await run.Started.Task.WaitAsync(timeout, ct);
+            lock (_recGate) run.Running = true;
+        }
+        catch (TimeoutException)
+        {
+            await AbortRecordingAsync(run);
+            throw new InvalidOperationException("start_timeout");
+        }
+        catch (OperationCanceledException)
+        {
+            await AbortRecordingAsync(run);
+            throw;
+        }
+        catch (Exception)
+        {
+            lock (_recGate) if (ReferenceEquals(_rec, run)) _rec = null;
+            throw;
+        }
+    }
+
+    // `recordingStop` yuboradi va UI oxirgi bo'lakni berib yopilishini `timeout` gacha kutadi (kechikkan bo'lak shu vaqtgacha qabul qilinadi).
+    public async Task StopRecordingAsync(TimeSpan timeout)
+    {
+        RecordingRun? run;
+        lock (_recGate) run = _rec;
+        if (run == null) return;
+        await AbortRecordingAsync(run, timeout);
+    }
+
+    private async Task AbortRecordingAsync(RecordingRun run, TimeSpan? wait = null)
+    {
+        lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+        if (wait is { } timeout)
+            try { await run.Stopped.Task.WaitAsync(timeout); }
+            catch (TimeoutException) { }
+        lock (_recGate) if (ReferenceEquals(_rec, run)) _rec = null;
+        run.Started.TrySetCanceled();
+    }
+
+    // UI yozuvni to'xtatdi yoki ulanish uzildi: boshlangan bo'lsa `Recorder` xabardor qilinadi.
+    private void RecordingEnded(RecordingRun run, string reason)
+    {
+        bool wasRunning;
+        lock (_recGate)
+        {
+            wasRunning = run.Running;
+            run.Running = false;
+            if (ReferenceEquals(_rec, run)) _rec = null;
+        }
+        run.Stopped.TrySetResult();
+        if (!run.Started.Task.IsCompleted) run.Started.TrySetException(new InvalidOperationException(reason));
+        else if (wasRunning) RecordingFailed?.Invoke(reason);
+    }
+
+    // Bo'lak faqat shu yozuv sessiyasi uchun, xizmat bergan darsga yoziladi: UI dars identifikatorini, fayl nomini yoki yo'lini bermaydi.
+    private async Task AcceptSegmentAsync(RecordingSegmentMessage segment, byte[] bytes)
+    {
+        RecordingRun? run;
+        lock (_recGate) run = _rec;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (run == null || run.Gen != segment.Gen || Spool is not { } spool) return;
+        // Vaqt mantiqan to'g'ri bo'lsin: sessiya boshlanishidan oldin emas, kelajakda emas, bo'lak davomiyligi yo'riqnoma doirasida.
+        if (segment.StartedAt < run.StartedWall - 1_000 || segment.StartedAt > now + 5_000 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000 ||
+            segment.StartedAt <= run.Last)
+        {
+            RecordingLog?.Invoke("recording: segment rejected (time)");
+            return;
+        }
+        try
+        {
+            await Task.Run(() => spool.Add(run.Lesson, segment.StartedAt, segment.DurationMs, bytes));
+            run.Last = segment.StartedAt;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            RecordingLog?.Invoke($"recording: segment rejected ({e.GetType().Name})");
+        }
+    }
 
     // UI dan ekran kadrini so'raydi (JPEG) yoki null: UI ulanmagan, `thumbnailNone`, bo'sh kadr, muddat yoki uzilish. Har so'rov o'z `id`
     // si bilan: kechikkan eski javob keyingi so'rovga o'tmaydi. `ct` bekor qilinsa OperationCanceledException.
@@ -121,6 +241,20 @@ internal sealed class PipeStudentUi : IStudentUi
                     case ThumbnailNoneMessage n:
                         if (_captures.TryGetValue(n.Id, out var none)) none.TrySetResult(null);
                         break;
+                    case RecordingStartedMessage started:
+                        lock (_recGate) if (_rec is { } current && current.Gen == started.Gen) current.Started.TrySetResult();
+                        break;
+                    case RecordingSegmentMessage segment:
+                        await AcceptSegmentAsync(segment, bytes);
+                        break;
+                    case RecordingFailedMessage failed:
+                        RecordingRun? target;
+                        lock (_recGate) target = _rec is { } r && r.Gen == failed.Gen ? r : null;
+                        if (target != null) RecordingEnded(target, Recorder.FailureCode(failed.Reason));
+                        break;
+                    case RecordingStoppedMessage stopped:
+                        lock (_recGate) if (_rec is { } done && done.Gen == stopped.Gen) done.Stopped.TrySetResult();
+                        break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
                 }
@@ -140,6 +274,10 @@ internal sealed class PipeStudentUi : IStudentUi
             await writer;
             foreach (var pending in _pending.Values) pending.TrySetResult(false);
             foreach (var capture in _captures.Values) capture.TrySetResult(null);
+            // UI uzildi: ekran olish ham to'xtagan (UI jarayoni yo'q).
+            RecordingRun? lost;
+            lock (_recGate) lost = _rec;
+            if (lost != null) RecordingEnded(lost, "ui_disconnected");
         }
     }
 

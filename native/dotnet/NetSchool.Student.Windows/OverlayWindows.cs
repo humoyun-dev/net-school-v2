@@ -10,7 +10,7 @@ namespace NetSchool.Student.Windows;
 // (WM_CLOSE, Alt+F4, tizim menyusi, kichraytirish). Klaviatura bilan qattiq bloklash SYSTEM tomonida (Task 12), bu yerda yo'q.
 // Hammasi UI oqimida. Overlay `status.overlayRemainingMs` ni UI ning o'z monoton soatida sanaydi: quvur uzilsa ham ijaradan
 // uzoq turmaydi (spec §10). Holat xizmatniki: har yangi status ijarani yangilaydi, qulf bo'lmasa yoki ijara 0 bo'lsa oynalar yopiladi.
-internal sealed class OverlayWindows : IDisposable
+internal sealed partial class OverlayWindows : IDisposable
 {
     // Eng ustki holatni tekshirish va ijara muddatini kuzatish oralig'i.
     internal static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(250);
@@ -139,7 +139,7 @@ internal sealed class OverlayWindows : IDisposable
 }
 
 // Bitta displeyni qoplaydigan oyna. `Release` dan boshqa yo'l bilan yopilmaydi.
-internal sealed class OverlayWindow : Form
+internal sealed partial class OverlayWindow : Form
 {
     private const int WsExToolWindow = 0x80, WsExTopmost = 0x8, GwlExStyle = -20;
     private const int WmSysCommand = 0x0112, ScSize = 0xF000, ScMove = 0xF010, ScMinimize = 0xF020, ScMaximize = 0xF030, ScClose = 0xF060;
@@ -268,18 +268,18 @@ internal sealed class OverlayWindow : Form
         base.WndProc(ref m);
     }
 
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern nint GetWindowLongPtrW(nint window, int index);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindowLongPtrW(nint window, int index);
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint window);
+    private static partial bool IsWindowVisible(nint window);
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(nint window, int command);
+    private static partial bool ShowWindow(nint window, int command);
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    private static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

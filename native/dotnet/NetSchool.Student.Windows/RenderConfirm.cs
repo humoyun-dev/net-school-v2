@@ -6,7 +6,7 @@ namespace NetSchool.Student.Windows;
 // compositor ikki marta `DwmFlush` bilan yangilanadi, so'ng oyna haqiqatan ko'rinib turgani (yopilmagan, kichraytirilmagan,
 // ekranga sig'adi) tekshiriladi. Muddat (10 s yoki TTL), oyna yopilishi yoki bekor qilish `false` beradi.
 // UI oqimidan chaqiriladi; kutish oynani bloklamaydi.
-internal static class RenderConfirm
+internal static partial class RenderConfirm
 {
     internal static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(10);
 
@@ -68,16 +68,16 @@ internal static class RenderConfirm
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("dwmapi.dll", ExactSpelling = true)]
-    private static extern int DwmFlush();
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmFlush();
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint window);
+    internal static partial bool IsWindowVisible(nint window);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsIconic(nint window);
+    internal static partial bool IsIconic(nint window);
 }

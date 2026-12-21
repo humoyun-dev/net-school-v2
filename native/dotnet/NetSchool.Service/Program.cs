@@ -102,10 +102,20 @@ internal static class StudentHost
         var companion = Path.Combine(programData, "NetSchool", "companion");
         var state = Path.Combine(programData, "NetSchool", "service");
         var uiExe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "NetSchool.Student.exe"));
+        // Yozuv papkalari va saqlash muddati agent (profil) holatiga bog'liq emas: profil buzilgan bo'lsa ham eski arxivlar tozalanadi.
+        RecordingSpool? spool = null;
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
-            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log);
+            var paths = RecordingDirs.ResolveForService(message => log.LogWarning("{Message}", message));
+            spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp);
+            var users = Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") is { Length: > 0 } drive ? drive + Path.DirectorySeparatorChar : @"C:\", "Users");
+            return new RecordingMaintenanceHost(new RecordingMaintenance(spool, () => RecordingRetention.FindLegacy(users, RecordingDirs.DRoot), log: message => log.LogWarning("{Message}", message)));
+        });
+        builder.Services.AddHostedService(sp =>
+        {
+            var log = sp.GetRequiredService<ILogger<StudentService>>();
+            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, spool!, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log);
         });
         using var host = builder.Build();
         // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
@@ -133,7 +143,7 @@ internal static class StudentHost
         }
     }
 
-    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, ILogger log, Action<EnrollmentIssue?> report)
+    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, RecordingSpool spool, ILogger log, Action<EnrollmentIssue?> report)
     {
         DeviceProfile? profile;
         try
@@ -171,7 +181,30 @@ internal static class StudentHost
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
-        var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource((PipeStudentUi)ui));
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails }), new Owned(hub, thumbnails));
+        var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource((PipeStudentUi)ui), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
+        // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
+        // (faqat hubning `recordingLease` ruxsati bilan). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
+        var pipe = (PipeStudentUi)ui;
+        pipe.Spool = spool;
+        pipe.RecordingLog = message => log.LogWarning("{Message}", message);
+        var recorder = new Recorder(new UiRecordingSink(pipe), clock);
+        var uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails));
+    }
+}
+
+// Saqlash muddati tozalagichi xizmat bilan birga ishga tushadi va to'xtaydi.
+internal sealed class RecordingMaintenanceHost(RecordingMaintenance maintenance) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        maintenance.Start();
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        maintenance.Dispose();
+        return Task.CompletedTask;
     }
 }

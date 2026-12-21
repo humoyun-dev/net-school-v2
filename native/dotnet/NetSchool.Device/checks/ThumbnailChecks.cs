@@ -26,6 +26,8 @@ internal sealed class FakeThumbSocket : IThumbnailSocket
     // Berilsa SendAsync shu belgi o'rnatilguncha kutadi (hub sekin qabul qilmoqda).
     public TaskCompletionSource? SendGate { get; set; }
     public bool Disposed { get; private set; }
+    // Berilsa DisposeAsync shu belgi o'rnatilguncha tugamaydi (sekin yopilayotgan soket).
+    public TaskCompletionSource? DisposeGate { get; set; }
     public List<byte[]> Sent { get { lock (_sent) return [.. _sent]; } }
     public Task<int?> Closed => _closed.Task;
 
@@ -39,10 +41,10 @@ internal sealed class FakeThumbSocket : IThumbnailSocket
 
     public void Close(int? code) => _closed.TrySetResult(code);
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
+        if (DisposeGate is { } gate) await gate.Task;
         Disposed = true;
-        return ValueTask.CompletedTask;
     }
 }
 
@@ -62,6 +64,7 @@ internal sealed class ThumbRig : IFrameSource
         ConnectTimeout = TimeSpan.FromSeconds(2),
         SendTimeout = TimeSpan.FromMilliseconds(500),
         Rng = new FixedRandom(0.999),
+        MinReconnect = TimeSpan.FromMilliseconds(5),
     };
 
     public static readonly ThumbnailDirective Directive = new(50, 480);
@@ -118,6 +121,53 @@ internal static class ThumbnailChecks
         await Reconnect();
         await Persistence();
         await Wire();
+        await Carries();
+    }
+
+    // Task 6 ko'rib chiqishidan: qabul qilib-uzib yuboradigan hub, 4409 dan keyingi Start poygasi, xato sababi logi.
+    private static async Task Carries()
+    {
+        Check.Eq(new ThumbnailOptions().MinReconnect, TimeSpan.FromMilliseconds(250), "qayta ulanish pastki chegarasi standart 250 ms");
+
+        // Qabul qilib darhol uzadigan hub: to'liq jitter 0 ga yaqin bo'lsa ham ulanishlar orasida pol bor.
+        var rig = new ThumbRig(ThumbRig.Fast with { Rng = new FixedRandom(0), MinReconnect = TimeSpan.FromMilliseconds(80), BackoffMin = TimeSpan.FromMilliseconds(10) })
+        {
+            Make = () =>
+            {
+                var socket = new FakeThumbSocket();
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1);
+                    socket.Close(null);
+                });
+                return socket;
+            },
+        };
+        rig.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => rig.Connects >= 5, "qabul qilib-uzadigan hub: qayta ulanishlar davom etadi");
+        rig.Uploader.Stop();
+        var gaps = rig.ConnectAt.Zip(rig.ConnectAt.Skip(1), ThumbRig.Ms).ToList();
+        Check.True(gaps.All(g => g >= 70), $"jitter 0 bo'lsa ham ulanishlar orasida kamida ~80 ms ({string.Join(',', gaps.Select(g => (int)g))})");
+
+        // Hub 4409 bilan yopdi, soket sekin yopilmoqda: shu paytda kelgan Start yangi oqimni ochadi (Done soketni yopishdan oldin qo'yiladi).
+        var slow = new TaskCompletionSource();
+        var races = new ThumbRig { Make = () => new FakeThumbSocket { DisposeGate = slow } };
+        races.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => races.Sockets.Count == 1 && races.Sent(0).Count >= 1, "poyga: oqim ochiq");
+        races.Sockets[0].Close(ThumbnailLimits.CloseLeftScope);
+        await Checks.Eventually(() => !races.Uploader.Streaming, "poyga: hub yopdi, soket hali yopilmagan");
+        races.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => races.Connects == 2, "4409 dan keyingi Start sekin yopilayotgan soketni kutmasdan yangi oqim ochadi");
+        slow.SetResult();
+        races.Uploader.Stop();
+
+        // Ulanish xatosi sababi (payloadsiz qisqa kod) logga boradi, takrori emas.
+        var log = new List<string>();
+        var failing = new ThumbRig(ThumbRig.Fast with { Log = log.Add }) { Make = () => new FakeThumbSocket { FailConnect = true } };
+        failing.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => failing.Connects >= 4, "ulanib bo'lmaydi: qayta urinishlar");
+        failing.Uploader.Stop();
+        Check.True(log.Count == 1 && log[0].StartsWith("thumbnails: ", StringComparison.Ordinal) && log[0].Contains("IOException", StringComparison.Ordinal) && !log[0].Contains("ulanib", StringComparison.Ordinal), $"sabab bir marta, istisno turi bilan, matnsiz: {string.Join('|', log)}");
     }
 
     // Raqamlar `packages/domain/src/thumbnails.ts` dan: hub qoidasi o'zgarsa bu sinov yiqiladi.

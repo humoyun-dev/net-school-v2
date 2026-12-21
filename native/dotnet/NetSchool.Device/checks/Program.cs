@@ -7,9 +7,15 @@ if (args is ["--thumbnails"])
     await ThumbnailChecks.RunAsync();
     return 0;
 }
+// `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
+if (args is ["--recording"])
+{
+    await RecordingChecks.RunAsync();
+    return 0;
+}
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording");
     return 64;
 }
 SignerChecks.Run();
@@ -22,6 +28,7 @@ OverlayChecks.Run();
 await CommandChecks.RunAsync();
 await AgentChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
+await RecordingChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

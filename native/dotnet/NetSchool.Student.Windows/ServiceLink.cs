@@ -51,6 +51,12 @@ internal sealed class ServiceLink : IAsyncDisposable
 
     internal bool Connected => current != null;
 
+    // Ekran yozuvi (xizmat `recording`/`recordingStop` yuboradi); UI oqimida chaqiriladi. Quvur uzilsa `Abort`: yozuv va ko'rsatkich to'xtaydi.
+    internal IRecordingHost? Recording { get; set; }
+
+    // Joriy ulanishga yozadi (yozuv: `recordingStarted`, `recordingSegment` baytlari bilan, `recordingFailed`, `recordingStopped`). false: yetmadi.
+    internal Task<bool> SendCurrentAsync(PipeMessage message, byte[]? bytes) => SendAsync(current, message, bytes ?? ReadOnlyMemory<byte>.Empty);
+
     internal void Start() => loop = Task.Run(RunAsync);
 
     // Yordam so'rovi/qaytarib olish. `false`: xizmatga yetmadi (ulanish yo'q yoki yozib bo'lmadi). Holat o'zgarishi
@@ -90,6 +96,8 @@ internal sealed class ServiceLink : IAsyncDisposable
                 if (ReferenceEquals(current, stream)) current = null;
                 if (stream != null) await stream.DisposeAsync();
                 if (up) Post(() => surface.LinkChanged(false));
+                // Xizmat bilan aloqa uzildi: yozuv ruxsati endi yangilanmaydi, yozuv va ko'rsatkich darhol to'xtaydi.
+                Post(() => Recording?.Abort());
             }
             try { await Task.Delay(delay, stop.Token); }
             catch (OperationCanceledException) { return; }
@@ -124,6 +132,12 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case CaptureThumbnailMessage request:
                     _ = CaptureAsync(stream, request);
+                    break;
+                case RecordingStartMessage start:
+                    Post(() => Recording?.Start(start));
+                    break;
+                case RecordingStopMessage stop:
+                    Post(() => Recording?.Stop(stop.Gen));
                     break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:

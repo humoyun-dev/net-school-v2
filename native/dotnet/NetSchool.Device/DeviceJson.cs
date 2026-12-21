@@ -22,6 +22,8 @@ public sealed record HeartbeatLesson
     public required HelpRequestInfo? HelpRequest { get; init; }
     // Faqat faol darsda; null yoki yo'q: miniatura so'ralmaydi.
     public ThumbnailDirective? Thumbnails { get; init; }
+    // Faqat ruxsatli faol darsda va yozuvchi `?recording=visible-lesson` so'ragan bo'lsa. Yo'q: yozuv boshlanmaydi.
+    public RecordingLease? RecordingLease { get; init; }
 }
 
 public sealed record LessonOverlay
@@ -39,6 +41,12 @@ public sealed record HelpRequestInfo
 }
 
 // Har element alohida tekshiriladi (DeviceCommand.TryParse): noma'lum turdagi bitta buyruq butun javobni buzmasin.
+// `POST /device/recordings` javobi (qolgan maydonlar tushiriladi).
+public sealed record DeclareRecordingReply
+{
+    public required Guid Id { get; init; }
+}
+
 public sealed record CommandsResponse
 {
     public required List<JsonElement> Commands { get; init; }
@@ -77,6 +85,7 @@ public sealed record OverlayFile
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(CommandsResponse))]
+[JsonSerializable(typeof(DeclareRecordingReply))]
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]

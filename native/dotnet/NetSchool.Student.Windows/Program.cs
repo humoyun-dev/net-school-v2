@@ -39,6 +39,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly HotkeyWindow hotkey;
     private readonly ServiceLink link;
     private readonly OverlayWindows overlay;
+    private readonly RecordingCapture recording;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -46,11 +47,20 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private Guid? lesson;
 
     // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
-    internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null)
+    // `recordingPorts`: sinov soxta kadr oluvchi va kodlovchi beradi (ko'rsatkich haqiqiy).
+    internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null,
+        Func<ServiceLink, RecordingPorts>? recordingPorts = null)
     {
         this.strings = strings;
         _ = ui.Handle;
         link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0", capture ?? ScreenCapture.Jpeg);
+        recording = new RecordingCapture(recordingPorts?.Invoke(link) ?? new RecordingPorts(
+            () => new RecordingIndicator(strings),
+            profile => new GdiFrameGrabber(profile),
+            profile => new H264VideoEncoder(profile),
+            link.SendCurrentAsync,
+            () => SystemInformation.PrimaryMonitorSize.Width));
+        link.Recording = recording;
         status = new StatusWindow(strings, link.SendHelpAsync);
         overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);
@@ -109,6 +119,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     {
         if (disposing)
         {
+            recording.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
             hotkey.Dispose();
             overlay.Dispose();
@@ -120,7 +131,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 }
 
 // Ko'rinmas yuqori darajali oyna: WM_HOTKEY unga keladi.
-internal sealed class HotkeyWindow : NativeWindow, IDisposable
+internal sealed partial class HotkeyWindow : NativeWindow, IDisposable
 {
     private const int Id = 1, WmHotkey = 0x0312;
     private const uint Alt = 0x1, Ctrl = 0x2, NoRepeat = 0x4000, VkY = 0x59;
@@ -150,12 +161,12 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    private static partial bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnregisterHotKey(nint window, int id);
+    private static partial bool UnregisterHotKey(nint window, int id);
 }

@@ -1,0 +1,203 @@
+using System.Text.RegularExpressions;
+
+namespace NetSchool.Device;
+
+// Ekran yozuvi qoidalari (ADR 0030, spec §13): hub chegarasi va saqlash muddatlari. Baytlar faqat spool fayllarida.
+public static class RecordingLimits
+{
+    // Hub `RECORDINGS_MAX_SEGMENT_BYTES`: kattaroq bo'lak hech qachon qabul qilinmaydi.
+    public const int MaxSegmentBytes = 32 * 1024 * 1024;
+    // UI shu hajmga yetmasdan bo'lakni yopadi (`segmentSeconds` hali tugamagan bo'lsa ham): hub rad etadigan bo'lak chiqmasin.
+    public const int RotateBytes = 24 * 1024 * 1024;
+    public const long SpoolMaxBytes = 1L << 30;
+    public static readonly TimeSpan ArchiveMaxAge = TimeSpan.FromDays(7);
+    public const long ArchiveMaxBytes = 2L << 30;
+    // Ruxsat oxiridan oldin treklarni yopish va oxirgi bo'lakni berish uchun qoldiriladigan vaqt.
+    public static readonly TimeSpan StopMargin = TimeSpan.FromMilliseconds(500);
+    // Ekran olish uzilgach (Win+L, UAC) shu darsning o'zida qayta urinish oralig'i.
+    public static readonly TimeSpan Retry = TimeSpan.FromSeconds(30);
+    // `recording{...}` ga UI javobi (belgi chizilishi) uchun muddat.
+    public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(15);
+    // To'xtatishda UI oxirgi bo'lakni berib `recordingStopped` yuborishini kutish (belgi shu vaqtgacha turadi). Osilgan UI to'xtatishni undan ortiq ushlamaydi.
+    public static readonly TimeSpan StopWait = TimeSpan.FromSeconds(2);
+}
+
+// `lesson.recordingLease`: faqat ruxsatli faol darsda, har heartbeat'da yangilanadi (ko'pi bilan 20 s).
+public sealed record RecordingLease
+{
+    public required int SegmentSeconds { get; init; }
+    public required int Fps { get; init; }
+    public required int MaxWidth { get; init; }
+    public required int BitrateKbps { get; init; }
+    public required string ExpiresAt { get; init; }
+    public required int LeaseMs { get; init; }
+}
+
+// Sink'ga beriladigan sozlama. `LeaseMs`: ruxsatning qolgan muddati; UI uni o'z monoton soatida sanaydi va xizmat yolg'iz
+// qolsa (quvur uzilsa) ham o'zi to'xtaydi (overlay ijarasi kabi).
+public sealed record RecordingStart(Guid LessonId, int SegmentSeconds, int Fps, int MaxWidth, int BitrateKbps, int LeaseMs);
+
+// Ekran olish chegarasi. `StartAsync` belgi chizilib tasdiqlangandan keyin tugaydi (undan oldin kadr olinmaydi) yoki sabab kodi
+// bilan istisno beradi; `ct` bekor qilinsa (to'xtatildi) OperationCanceledException. `OnFailed` bir marta ulanadi: start muvaffaqiyatli
+// bo'lgach olish uzilsa chaqiriladi. Sink bo'laklarni o'zi spool'ga yozadi. `StartAsync`/`StopAsync` chaqiruvlarini sink ketma-ketlashtiradi.
+public interface IRecordingSink
+{
+    Task StartAsync(RecordingStart start, CancellationToken ct);
+    void OnFailed(Action<string> callback);
+    Task StopAsync();
+}
+
+public enum RecorderState { Off, On, Unsupported }
+
+// Ekran olishni boshqaradi (Companion `ScreenRecorder`): navbat ham, spool'ga tegish ham yo'q. `StopAsync` hech narsani o'chirmaydi.
+public sealed partial class Recorder
+{
+    private readonly IRecordingSink _sink;
+    private readonly IClock _clock;
+    private readonly TimeSpan _retry;
+    private readonly Lock _gate = new();
+    private bool _running, _unsupported, _retrying;
+    private Guid? _lesson;
+    // StopAsync/StartAsync har yangi sessiyada oshadi: eski sessiyaning kechikkan natijalari e'tiborsiz qoladi.
+    private long _gen;
+    private long _retryAt;
+    private string? _failure;
+    private CancellationTokenSource? _starting;
+
+    public Recorder(IRecordingSink sink, IClock? clock = null, TimeSpan? retry = null)
+    {
+        _sink = sink;
+        _clock = clock ?? new DeviceClock();
+        _retry = retry ?? RecordingLimits.Retry;
+        sink.OnFailed(reason => _ = FailedAsync(reason));
+    }
+
+    public RecorderState State
+    {
+        get
+        {
+            lock (_gate) return _unsupported || _retrying ? RecorderState.Unsupported : _running ? RecorderState.On : RecorderState.Off;
+        }
+    }
+
+    // `Unsupported` bo'lsa oxirgi xato kodi, aks holda null.
+    public string? Failure
+    {
+        get
+        {
+            lock (_gate) return _unsupported || _retrying ? _failure : null;
+        }
+    }
+
+    // Har heartbeat'da chaqiriladi: ishlab turgan yozuvda hech narsa qilmaydi; `Unsupported` bo'lsa `retry` o'tgach shu darsda qayta urinadi.
+    // shortcut: yo'riqnoma (fps, kenglik) o'zgarsa qayta ishga tushirilmaydi, keyingi darsda yangilanadi.
+    public async Task StartAsync(RecordingStart start)
+    {
+        Task? stopping = null;
+        lock (_gate)
+        {
+            if (_running && start.LessonId != _lesson) stopping = StopLocked();
+            else if (_unsupported && (start.LessonId != _lesson || _clock.MonotonicMs >= _retryAt))
+            {
+                _retrying = start.LessonId == _lesson;
+                _unsupported = false;
+            }
+        }
+        if (stopping != null)
+        {
+            long g;
+            lock (_gate) g = _gen;
+            await stopping;
+            // Kutish paytida tashqi Stop keldi: yozuv boshlanmaydi.
+            lock (_gate)
+                if (_gen != g) return;
+        }
+        long gen;
+        CancellationTokenSource starting;
+        lock (_gate)
+        {
+            if (_running || _unsupported) return;
+            _running = true;
+            _lesson = start.LessonId;
+            gen = ++_gen;
+            starting = _starting = new CancellationTokenSource();
+        }
+        try
+        {
+            await _sink.StartAsync(start, starting.Token);
+        }
+        catch (Exception e)
+        {
+            var cancelled = starting.IsCancellationRequested;
+            lock (_gate)
+            {
+                if (gen != _gen || cancelled) return; // kutish paytida to'xtatildi
+                _failure = FailureCode(e is OperationCanceledException ? "cancelled" : e.Message);
+                _running = false;
+                _retrying = false;
+                _unsupported = true;
+                _retryAt = _clock.MonotonicMs + (long)_retry.TotalMilliseconds;
+            }
+            // Yarim ochilgan sink oqib qolmasin.
+            await Quietly(_sink.StopAsync());
+            return;
+        }
+        finally
+        {
+            lock (_gate) if (ReferenceEquals(_starting, starting)) _starting = null;
+            starting.Dispose();
+        }
+        bool stale;
+        lock (_gate)
+        {
+            if (gen == _gen) _retrying = false;
+            // Start kutilayotganda Stop kelgan: sink ishga tushib bo'ldi, lekin yozuv kerak emas (maxfiylik).
+            stale = gen != _gen && !_running;
+        }
+        if (stale) await Quietly(_sink.StopAsync());
+    }
+
+    public Task StopAsync()
+    {
+        lock (_gate) return StopLocked();
+    }
+
+    private Task StopLocked()
+    {
+        _unsupported = false;
+        _retrying = false;
+        // Allaqachon to'xtagan bo'lsa ham gen oshadi: kutayotgan Start buni sezib to'xtaydi.
+        _gen++;
+        _starting?.Cancel();
+        if (!_running) return Task.CompletedTask;
+        _running = false;
+        return Quietly(_sink.StopAsync());
+    }
+
+    // Ekran olish yozuv paytida uzildi: yolg'on "yozilmoqda" demaymiz, `retry` dan keyin qayta urinadi.
+    private async Task FailedAsync(string reason)
+    {
+        lock (_gate)
+        {
+            if (!_running) return;
+            _failure = FailureCode(reason);
+            _running = false;
+            _unsupported = true;
+            _retryAt = _clock.MonotonicMs + (long)_retry.TotalMilliseconds;
+            _gen++;
+        }
+        await Quietly(_sink.StopAsync());
+    }
+
+    private static async Task Quietly(Task task)
+    {
+        try { await task; }
+        catch (Exception) { }
+    }
+
+    // Ekran olish xatosi sababi hubga capability `reason` ida boradi: faqat qisqa xavfsiz kod (matn, yo'l yoki bayt emas).
+    public static string FailureCode(string? value) => value != null && Code().IsMatch(value) ? value : "error";
+
+    [GeneratedRegex("^[A-Za-z0-9_]{1,40}$")]
+    private static partial Regex Code();
+}

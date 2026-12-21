@@ -29,6 +29,7 @@ internal static class PipeChecks
         await EnrollmentSession();
         await LeaseAging();
         await ThumbnailSession();
+        await RecordingPipeChecks.RunAsync();
     }
 
     // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
@@ -68,6 +69,18 @@ internal static class PipeChecks
         Check.Eq(await Echo(new HelpMessage { Action = HelpAction.Withdraw }), new HelpMessage { Action = HelpAction.Withdraw }, "help round trip");
         Check.Eq(await Echo(new CaptureThumbnailMessage { Id = 7, MaxWidth = 480 }), new CaptureThumbnailMessage { Id = 7, MaxWidth = 480 }, "captureThumbnail round trip");
         Check.Eq(await Echo(new ThumbnailNoneMessage { Id = 7 }), new ThumbnailNoneMessage { Id = 7 }, "thumbnailNone round trip");
+        var start = new RecordingStartMessage { Gen = 3, SegmentSeconds = 60, Fps = 2, MaxWidth = 1920, BitrateKbps = 600, LeaseMs = 19_000 };
+        Check.Eq(await Echo(start), start, "recording round trip");
+        Check.Eq(await Echo(new RecordingStopMessage { Gen = 3 }), new RecordingStopMessage { Gen = 3 }, "recordingStop round trip");
+        Check.Eq(await Echo(new RecordingStartedMessage { Gen = 3 }), new RecordingStartedMessage { Gen = 3 }, "recordingStarted round trip");
+        Check.Eq(await Echo(new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }), new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }, "recordingFailed round trip");
+        Check.Eq(await Echo(new RecordingStoppedMessage { Gen = 3 }), new RecordingStoppedMessage { Gen = 3 }, "recordingStopped round trip");
+        byte[] mp4 = [0, 0, 0, 24, .. "ftypisom"u8, 1, 2, 3];
+        var segmentFrame = new MemoryStream();
+        await PipeFrame.WriteAsync(segmentFrame, new RecordingSegmentMessage { Gen = 3, StartedAt = 1_800_000_000_000, DurationMs = 59_000 }, mp4);
+        segmentFrame.Position = 0;
+        var (segment, segmentBytes) = await PipeFrame.ReadAsync(segmentFrame);
+        Check.True(segment is RecordingSegmentMessage { Gen: 3, StartedAt: 1_800_000_000_000, DurationMs: 59_000, Bytes: 15 } && segmentBytes.SequenceEqual(mp4) && segmentFrame.Position == segmentFrame.Length, "recordingSegment round trip: MP4 baytlari sarlavhadan keyin");
         var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
         var framed = new MemoryStream();
         await PipeFrame.WriteAsync(framed, new ThumbnailMessage { Id = 9 }, jpeg);
@@ -119,7 +132,17 @@ internal static class PipeChecks
             "262145 baytli thumbnail yozilmaydi");
         await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"thumbnailNone","id":1,"bytes":4}""", [1, 2, 3, 4])), "thumbnailNone bayt tashimaydi");
         await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"captureThumbnail","id":1,"maxWidth":320,"bytes":4}""", [1, 2, 3, 4])), "captureThumbnail bayt tashimaydi");
-        // Bayt tashiydigan tur (7, 11-vazifalar) qoidasi: sinov o'z chegarasini beradi.
+        // Yozuv bo'lagi: aynan 32 MiB qabul qilinadi, +1 bufer ajratilishidan oldin rad etiladi; boshqa yozuv turlari bayt tashimaydi.
+        var maxSegment = new byte[RecordingLimits.MaxSegmentBytes];
+        var (_, segmentAtLimit) = await Read(Raw($$"""{"type":"recordingSegment","gen":1,"startedAt":1,"durationMs":1,"bytes":{{RecordingLimits.MaxSegmentBytes}}}""", maxSegment));
+        Check.Eq(segmentAtLimit.Length, RecordingLimits.MaxSegmentBytes, "aynan 32 MiB yozuv bo'lagi qabul qilinadi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw($$"""{"type":"recordingSegment","gen":1,"startedAt":1,"durationMs":1,"bytes":{{RecordingLimits.MaxSegmentBytes + 1}}}""")),
+            "32 MiB+1 yozuv bo'lagi e'loni bufer ajratilishidan oldin rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(new MemoryStream(), new RecordingSegmentMessage { Gen = 1, StartedAt = 1, DurationMs = 1 }, new byte[RecordingLimits.MaxSegmentBytes + 1]),
+            "32 MiB+1 yozuv bo'lagi yozilmaydi");
+        foreach (var json in new[] { """{"type":"recordingStarted","gen":1,"bytes":4}""", """{"type":"recordingStopped","gen":1,"bytes":4}""", """{"type":"recordingFailed","gen":1,"reason":"x","bytes":4}""", """{"type":"recording","gen":1,"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600,"leaseMs":1,"bytes":4}""" })
+            await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw(json, [1, 2, 3, 4])), $"bayt tashimaydigan yozuv turi bayt bilan rad etiladi: {json[9..json.IndexOf('"', 9)]}");
+        // Bayt tashiydigan tur (11-vazifa: fayl) qoidasi: sinov o'z chegarasini beradi.
         Task<(PipeMessage, byte[])> Carrying(byte[] raw) => PipeFrame.ReadAsync(new MemoryStream(raw), _ => PipeFrame.MaxPayloadBytes, CancellationToken.None);
         await Check.ThrowsAsync<EndOfStreamException>(() => Carrying(Raw("""{"type":"hello","bytes":5,"version":"1"}""", [1, 2])),
             "e'lon qilinganidan qisqa baytlar EndOfStreamException");
@@ -155,6 +178,13 @@ internal static class PipeChecks
             ("""{"type":"captureThumbnail","bytes":0,"id":1}""", "`captureThumbnail` maxWidth siz rad etiladi"),
             ("""{"type":"captureThumbnail","bytes":0,"id":1,"maxWidth":"320"}""", "matnli maxWidth rad etiladi"),
             ("""{"type":"captureThumbnail","bytes":0,"id":1,"maxWidth":320.5}""", "kasr maxWidth rad etiladi"),
+            ("""{"type":"recordingSegment","bytes":0,"gen":1,"startedAt":1,"durationMs":1,"path":"C:\\Windows\\win.ini"}""", "`recordingSegment` sarlavhasidagi `path` maydoni rad etiladi"),
+            ("""{"type":"recordingSegment","bytes":0,"gen":1,"startedAt":1,"durationMs":1,"lessonId":"1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"}""", "UI dars identifikatorini bera olmaydi (ortiqcha maydon)"),
+            ("""{"type":"recordingSegment","bytes":0,"gen":1,"startedAt":1}""", "`recordingSegment` durationMs siz rad etiladi"),
+            ("""{"type":"recordingStarted","bytes":0,"gen":"1"}""", "raqam o'rnidagi matn gen rad etiladi"),
+            ("""{"type":"recordingFailed","bytes":0,"gen":1}""", "`recordingFailed` reason siz rad etiladi"),
+            ("""{"type":"recordingFailed","bytes":0,"gen":1,"reason":null}""", "reason null bo'lmaydi"),
+            ("""{"type":"recording","bytes":0,"gen":1,"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600}""", "`recording` leaseMs siz rad etiladi"),
             ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
         };
         foreach (var (json, why) in bad)
@@ -167,10 +197,11 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 10 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 16 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
-        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage", "UI faqat hello, rendered, help, thumbnail va thumbnailNone yuboradi");
+        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage",
+            "UI faqat hello, rendered, help, thumbnail, thumbnailNone va yozuv javoblarini (started, segment, failed, stopped) yuboradi");
     }
 
     private static void Security()
@@ -207,7 +238,7 @@ internal static class PipeChecks
     }
 
     // Bir-biriga ulangan quvur juftligi (Linux'da UDS, Windows'da nomli quvur).
-    private static async Task<(NamedPipeServerStream Server, NamedPipeClientStream Client)> Pair()
+    internal static async Task<(NamedPipeServerStream Server, NamedPipeClientStream Client)> Pair()
     {
         var name = "ns-check-" + Guid.NewGuid().ToString("N")[..12];
         var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
@@ -216,9 +247,9 @@ internal static class PipeChecks
         return (server, client);
     }
 
-    private static Task Send(Stream s, PipeMessage m) => PipeFrame.WriteAsync(s, m, ReadOnlyMemory<byte>.Empty);
+    internal static Task Send(Stream s, PipeMessage m) => PipeFrame.WriteAsync(s, m, ReadOnlyMemory<byte>.Empty);
 
-    private static async Task<T> Next<T>(Stream s) where T : PipeMessage
+    internal static async Task<T> Next<T>(Stream s) where T : PipeMessage
     {
         var (header, _) = await PipeFrame.ReadAsync(s).WaitAsync(TimeSpan.FromSeconds(5));
         return header as T ?? throw new InvalidOperationException($"YIQILDI: {typeof(T).Name} kutilgan, {header.GetType().Name} keldi");
@@ -375,7 +406,7 @@ internal static class PipeChecks
     }
 
     // `hello` o'qilib, chiqish navbati ochilguncha (xizmat shundan keyingina so'rov yubora oladi).
-    private static async Task Connected(PipeStudentUi ui)
+    internal static async Task Connected(PipeStudentUi ui)
     {
         for (var i = 0; i < 500 && !ui.Connected; i++) await Task.Delay(10);
         Check.True(ui.Connected, "UI hello yubordi: quvur ulangan");
@@ -450,7 +481,7 @@ internal static class PipeChecks
         await server2.DisposeAsync();
     }
 
-    private static async Task Violation(PipeStudentUi ui, Func<Stream, Task> act, string why)
+    internal static async Task Violation(PipeStudentUi ui, Func<Stream, Task> act, string why)
     {
         var (server, client) = await Pair();
         await using var _ = server;

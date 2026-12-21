@@ -1,0 +1,233 @@
+using NetSchool.Device;
+using NetSchool.Device.Ipc;
+using NetSchool.Service;
+
+// Xizmat tomonidagi yozuv sessiyasi: UI belgini tasdiqlamaguncha start tugamaydi, bo'lak faqat shu sessiyaga va xizmat bergan darsga
+// yoziladi, UI uzilsa/xato bersa Recorder xabardor, to'xtatish oxirgi bo'lakni kutadi. Bo'laklar faqat spool fayllarida.
+internal static class RecordingPipeChecks
+{
+    private static readonly byte[] Mp4 = [0, 0, 0, 24, .. "ftypisom"u8, 0, 0, 2, 0, .. "isomiso2"u8, .. "payload"u8];
+    private static RecordingStart Start(int segmentSeconds = 60) => new(Guid.Parse("1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"), segmentSeconds, 2, 1920, 600, 19_000);
+    private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private static RecordingSpool NewSpool(out string root)
+    {
+        root = Directory.CreateTempSubdirectory("ns-svc-rec-").FullName;
+        return new RecordingSpool(Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"));
+    }
+
+    public static async Task RunAsync()
+    {
+        await Lifecycle();
+        await Rejections();
+        await Endings();
+        await DirsAsync();
+    }
+
+    private static async Task Lifecycle()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var logs = new List<string>();
+        ui.RecordingLog = logs.Add;
+        await Check.ThrowsAsync<InvalidOperationException>(() => ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(5), CancellationToken.None), "UI ulanmagan: yozuv boshlanmaydi (ui_unavailable)");
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+
+        var starting = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        Check.True(ask is { SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: 19_000 }, "UI ga yo'riqnoma va ruxsat muddati boradi (dars identifikatori yo'q)");
+        await Task.Delay(100);
+        Check.True(!starting.IsCompleted, "belgi chizilishi tasdiqlanmaguncha start tugamaydi");
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen + 1000 });
+        await Task.Delay(100);
+        Check.True(!starting.IsCompleted, "begona gen tasdig'i start'ni tugatmaydi");
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(true, "UI belgi chizilganini tasdiqlagach start tugadi");
+
+        var t0 = Now;
+        await Segment(client, ask.Gen, t0, 1_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "yaroqli bo'lak spool'ga yozildi");
+        var entry = spool.List()[0];
+        Check.True(entry.LessonId == Start().LessonId && entry.StartedAt == t0 && entry.DurationMs == 1_000 && entry.Key.EndsWith(".mp4", StringComparison.Ordinal), "bo'lak xizmat bergan darsga va UI aytgan vaqtga yozildi");
+        Check.True(File.ReadAllBytes(Path.Combine(spool.SpoolDir, entry.Key)).SequenceEqual(Mp4), "baytlar o'zgarishsiz spool faylida");
+
+        // To'xtatish: xizmat stop yuboradi, UI oxirgi bo'lakni beradi va to'xtaganini aytadi; oxirgi bo'lak qabul qilinadi.
+        var stopping = ui.StopRecordingAsync(TimeSpan.FromSeconds(5));
+        var stop = await PipeChecks.Next<RecordingStopMessage>(client);
+        Check.Eq(stop.Gen, ask.Gen, "recordingStop shu gen bilan");
+        await Segment(client, ask.Gen, t0 + 1_000, 500, Mp4);
+        await PipeChecks.Send(client, new RecordingStoppedMessage { Gen = ask.Gen });
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+        await Wait(() => spool.List().Count == 2, "to'xtatish paytida kelgan oxirgi bo'lak ham qabul qilindi");
+        await Segment(client, ask.Gen, t0 + 2_000, 500, Mp4);
+        await Task.Delay(150);
+        Check.Eq(spool.List().Count, 2, "to'xtagan sessiyaga bo'lak qabul qilinmaydi");
+        Check.Eq(logs.Count, 0, "oddiy yozuvda jurnal yo'q (bayt va yo'l yozilmaydi)");
+
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // Boshqa oqimda bajariladigan o'zgarishni kutish.
+    private static async Task Wait(Func<bool> probe, string name, int ms = 5_000)
+    {
+        var deadline = Environment.TickCount64 + ms;
+        while (!probe())
+        {
+            if (Environment.TickCount64 > deadline) throw new InvalidOperationException($"YIQILDI: {name} (vaqtida bajarilmadi)");
+            await Task.Delay(10);
+        }
+        Console.WriteLine($"OK {name}");
+    }
+
+    private static Task Segment(Stream client, long gen, long startedAt, long durationMs, byte[] bytes) =>
+        PipeFrame.WriteAsync(client, new RecordingSegmentMessage { Gen = gen, StartedAt = startedAt, DurationMs = durationMs }, bytes);
+
+    // Xizmat bo'lakni qabul qilmaydigan hamma holat: sessiya yo'q, begona gen, vaqt, video emas, takror/orqaga vaqt.
+    private static async Task Rejections()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var logs = new List<string>();
+        ui.RecordingLog = logs.Add;
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+
+        var t0 = Now;
+        await Segment(client, 1, t0, 1_000, Mp4);
+        await Task.Delay(100);
+        Check.Eq(spool.List().Count, 0, "yozuv sessiyasi yo'q: bo'lak qabul qilinmaydi (so'ralmagan)");
+
+        var starting = ui.StartRecordingAsync(Start(30), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Segment(client, ask.Gen + 1, t0, 1_000, Mp4);
+        await Segment(client, ask.Gen, t0 - 60_000, 1_000, Mp4);
+        await Segment(client, ask.Gen, t0 + 120_000, 1_000, Mp4);
+        await Segment(client, ask.Gen, t0, 36_000, Mp4);
+        await Segment(client, ask.Gen, t0, 1_000, "MZ this is not a recording at all"u8.ToArray());
+        await Task.Delay(300);
+        Check.Eq(spool.List().Count, 0, "begona gen, sessiyadan oldingi/kelajakdagi vaqt, juda uzun davomiylik va video bo'lmagan baytlar rad etildi");
+        Check.True(logs.Count >= 4 && logs.All(l => l.StartsWith("recording: segment rejected (", StringComparison.Ordinal) && !l.Contains("MZ", StringComparison.Ordinal)), $"rad sabablari jurnalda, baytsiz ({logs.Count})");
+
+        await Segment(client, ask.Gen, t0 + 10, 1_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "yaroqli bo'lak qabul qilindi");
+        await Segment(client, ask.Gen, t0 + 10, 1_000, Mp4);
+        await Segment(client, ask.Gen, t0 + 5, 1_000, Mp4);
+        await Task.Delay(200);
+        Check.Eq(spool.List().Count, 1, "takror yoki orqaga qaytgan boshlanish vaqti rad etildi");
+
+        // UI xizmat bermaydigan tur yuborsa (recording) ulanish uziladi.
+        await PipeChecks.Violation(new PipeStudentUi(), s => PipeChecks.Send(s, new HelloMessage { Version = "x" }).ContinueWith(_ => PipeFrame.WriteAsync(s, new RecordingStartMessage { Gen = 1, SegmentSeconds = 1, Fps = 1, MaxWidth = 320, BitrateKbps = 50, LeaseMs = 1 }, ReadOnlyMemory<byte>.Empty)).Unwrap(),
+            "UI `recording` (xizmat turi) yubora olmaydi: ulanish uziladi");
+
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // Uzilishlar: UI xato berdi, UI uzildi, start vaqtida xato/muddat/bekor qilish, stop javobsiz.
+    private static async Task Endings()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var failures = new List<string>();
+        ui.RecordingFailed = failures.Add;
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+
+        // UI boshlay olmadi: sabab start'ning istisnosi (xavfsiz kod).
+        var failing = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingFailedMessage { Gen = ask.Gen, Reason = "gdi_failed" });
+        var error = await Check.ThrowsAsync<InvalidOperationException>(() => failing, "UI belgi chiza olmadi: start sabab bilan tugaydi");
+        Check.True(error.Message == "gdi_failed" && failures.Count == 0, "sabab kodi saqlandi, Recorder'ga 'uzildi' xabari ketmadi (start xatosi)");
+
+        // Muddat: UI javob bermasa start_timeout va xizmat stop yuboradi.
+        var late = ui.StartRecordingAsync(Start(), TimeSpan.FromMilliseconds(200), CancellationToken.None);
+        var lateAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        var timeout = await Check.ThrowsAsync<InvalidOperationException>(() => late, "UI javob bermadi: start muddati");
+        Check.Eq(timeout.Message, "start_timeout", "sabab start_timeout");
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, lateAsk.Gen, "muddatdan keyin xizmat UI ga stop yuboradi (belgi qolmasin)");
+
+        // Bekor qilish (Recorder.Stop): stop yuboriladi.
+        using var cancel = new CancellationTokenSource();
+        var cancelled = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), cancel.Token);
+        var cancelAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        await cancel.CancelAsync();
+        await Check.ThrowsAsync<OperationCanceledException>(() => cancelled, "bekor qilingan start OperationCanceledException");
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, cancelAsk.Gen, "bekor qilishda UI ga stop boradi");
+
+        // Yozish paytida UI xato berdi: Recorder xabardor (unsupported, qayta urinadi).
+        var running = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var runAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = runAsk.Gen });
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        await PipeChecks.Send(client, new RecordingFailedMessage { Gen = runAsk.Gen, Reason = "C:\\Users\\a\\secret frame.mp4" });
+        await Wait(() => failures.Count == 1, "yozish paytidagi xato Recorder'ga yetdi");
+        Check.Eq(failures[0], "error", "xato matni yo'l bo'lsa kod 'error' ga almashtiriladi");
+
+        // Stop javobsiz: StopMargin dan keyin ham tugaydi (osilgan UI to'xtatishni ushlab turmaydi).
+        var again = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var againAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = againAsk.Gen });
+        await again.WaitAsync(TimeSpan.FromSeconds(5));
+        var t = Environment.TickCount64;
+        await ui.StopRecordingAsync(TimeSpan.FromMilliseconds(300));
+        Check.True(Environment.TickCount64 - t is >= 250 and < 2_000, "UI to'xtatishga javob bermasa 300 ms dan keyin tugaydi");
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, againAsk.Gen, "stop yuborilgan edi");
+
+        // UI uzildi (jarayon o'ldi): yozuv Recorder'ga uzilgan deb xabar qilinadi.
+        var last = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var lastAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = lastAsk.Gen });
+        await last.WaitAsync(TimeSpan.FromSeconds(5));
+        failures.Clear();
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(failures.SequenceEqual(["ui_disconnected"]), "UI uzildi: yozuv ui_disconnected bilan to'xtadi");
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // D: / ProgramData tanlovi (portlar bilan): doimiy NTFS bo'lmasa yoki zanjir ishonchsiz bo'lsa ProgramData va sabab jurnalda.
+    private static Task DirsAsync()
+    {
+        const string d = @"D:\NetSchool\yozuvlar";
+        var calls = new List<string>();
+        var logs = new List<string>();
+        var onD = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, calls.Add, _ => throw new InvalidOperationException("ProgramData tegilmasligi kerak"), logs.Add);
+        Check.True(onD is { OnDDrive: true } && onD.Spool == Path.Combine(d, "service", "spool") && onD.Archive == Path.Combine(d, "service", "archive") && onD.UploadTmp == Path.Combine(d, "service", "upload-tmp"),
+            "D: doimiy NTFS: D:\\NetSchool\\yozuvlar\\service\\{spool,archive,upload-tmp}");
+        Check.True(calls.Count == 4 && calls[0] == Path.Combine(d, "service") && logs.Count == 0, "papkalar ota-bola tartibida tayyorlandi");
+
+        var local = new List<string>();
+        var notFixed = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => throw new InvalidOperationException("D: tegilmasligi kerak"), local.Add, logs.Add);
+        var pd = Path.Combine(@"C:\ProgramData", "NetSchool", "service");
+        Check.True(notFixed is { OnDDrive: false } && notFixed.Spool == Path.Combine(pd, "recordings", "spool") && local[0] == pd && local.Count == 5 && logs.Count == 0,
+            "D: doimiy NTFS emas: ProgramData\\NetSchool\\service\\recordings\\..., sabab jurnalga yozilmaydi (xato emas)");
+
+        local.Clear();
+        var untrusted = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new UnauthorizedAccessException("ishonchsiz"), local.Add, logs.Add);
+        Check.True(!untrusted.OnDDrive && untrusted.Root == Path.Combine(pd, "recordings") && logs.Count == 1 && logs[0] == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException)",
+            "D: zanjiri ishonchsiz yoki yaratilmadi: ProgramData va sabab (istisno turi, yo'lsiz) jurnalda");
+
+        var ioFail = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new IOException("disk"), _ => { }, logs.Add);
+        Check.True(!ioFail.OnDDrive && logs.Count == 2, "D: yozib bo'lmasa (IOException) ham ProgramData");
+        Check.Throws<InvalidOperationException>(() => RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new InvalidOperationException("kutilmagan"), _ => { }, logs.Add), "kutilmagan xato yutilmaydi");
+        return Task.CompletedTask;
+    }
+}

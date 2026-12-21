@@ -54,6 +54,10 @@ public sealed record ThumbnailOptions
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
     // Hub qabul qilmagan kadr oqimni osib qo'ymasin: shuncha vaqtda yozilmasa ulanish qayta quriladi.
     public TimeSpan SendTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    // Qabul qilib darhol uzadigan hubga to'liq jitter 0 ga yaqin kechikish berib, qizib ketgan sikl bo'lmasin: ulanishlar orasidagi pol.
+    public TimeSpan MinReconnect { get; init; } = TimeSpan.FromMilliseconds(250);
+    // Ulanish/yozish xatosining qisqa sababi (payloadsiz): faqat o'zgarganda chaqiriladi. Xizmat jurnaliga yoziladi.
+    public Action<string>? Log { get; init; }
     public Random Rng { get; init; } = Random.Shared;
 }
 
@@ -130,19 +134,22 @@ public sealed class ThumbnailUploader(ThumbnailSocketFactory connect, IFrameSour
                     backoff.Reset();
                     code = await StreamAsync(socket, ct);
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
                     // Ulanib bo'lmadi, kadr yozib bo'lmadi yoki to'xtatildi: to'xtatilgan bo'lsa quyida chiqiladi, aks holda backoff bilan qayta uriniladi.
+                    if (!ct.IsCancellationRequested) Note(e is HubException h ? $"{h.Kind} {h.Status}" : e.GetType().Name);
                 }
-                finally
-                {
-                    run.Open = false;
-                    if (socket != null)
-                        try { await socket.DisposeAsync(); }
-                        catch (Exception) { }
-                }
-                if (ct.IsCancellationRequested || code is ThumbnailLimits.CloseLeftScope or ThumbnailLimits.CloseReplaced) return;
-                try { await Task.Delay(backoff.Next(), ct); }
+                // Chiqish qarori soketni yopishdan oldin: sekin yopilayotgan soket paytida kelgan Start yangi oqimni ochishi kerak.
+                var exit = ct.IsCancellationRequested || code is ThumbnailLimits.CloseLeftScope or ThumbnailLimits.CloseReplaced;
+                run.Open = false;
+                if (exit)
+                    lock (_gate) run.Done = true;
+                if (socket != null)
+                    try { await socket.DisposeAsync(); }
+                    catch (Exception) { }
+                if (exit) return;
+                // To'liq jitter 0 ga yaqin bo'lishi mumkin: pol qabul qilib-uzadigan hubga tez-tez urilishdan saqlaydi.
+                try { await Task.Delay(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.MinReconnect.Ticks)), ct); }
                 catch (OperationCanceledException) { }
             }
         }
@@ -150,6 +157,20 @@ public sealed class ThumbnailUploader(ThumbnailSocketFactory connect, IFrameSour
         {
             lock (_gate) run.Done = true;
         }
+    }
+
+    private string? _lastLog;
+
+    private void Note(string reason)
+    {
+        var line = $"thumbnails: connection failed ({reason})";
+        lock (_gate)
+        {
+            if (line == _lastLog) return;
+            _lastLog = line;
+        }
+        try { _opts.Log?.Invoke(line); }
+        catch (Exception) { }
     }
 
     // Ochiq soketda kadr yuboradi. Hub yopsa yopish kodi, yozib bo'lmasa null (ulanish qayta quriladi).

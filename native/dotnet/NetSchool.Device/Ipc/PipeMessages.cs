@@ -18,6 +18,12 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(CaptureThumbnailMessage), "captureThumbnail")]
 [JsonDerivedType(typeof(ThumbnailMessage), "thumbnail")]
 [JsonDerivedType(typeof(ThumbnailNoneMessage), "thumbnailNone")]
+[JsonDerivedType(typeof(RecordingStartMessage), "recording")]
+[JsonDerivedType(typeof(RecordingStopMessage), "recordingStop")]
+[JsonDerivedType(typeof(RecordingStartedMessage), "recordingStarted")]
+[JsonDerivedType(typeof(RecordingSegmentMessage), "recordingSegment")]
+[JsonDerivedType(typeof(RecordingFailedMessage), "recordingFailed")]
+[JsonDerivedType(typeof(RecordingStoppedMessage), "recordingStopped")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -101,15 +107,70 @@ public sealed record ThumbnailNoneMessage : PipeMessage
     public required long Id { get; init; }
 }
 
+// Xizmat -> UI: ekran yozuvini boshla. UI avval yuqori burchakda "yozilmoqda" belgisini chizadi va chizilganini tasdiqlaydi
+// (`recordingStarted`), shundan keyingina kadr oladi. `Gen` xizmat bergan yozuv sessiyasi raqami: javoblar shu bilan juftlanadi.
+// `LeaseMs` - ruxsatning qolgan muddati: UI uni o'z monoton soatida sanaydi va quvur uzilsa ham muddat tugagach o'zi to'xtaydi.
+// Fayl yo'li va dars identifikatori yo'q: bo'lak qaysi darsga tegishliligini xizmatning o'zi biladi.
+public sealed record RecordingStartMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+    public required int SegmentSeconds { get; init; }
+    public required int Fps { get; init; }
+    public required int MaxWidth { get; init; }
+    public required int BitrateKbps { get; init; }
+    public required int LeaseMs { get; init; }
+}
+
+// Xizmat -> UI: yozuvni to'xtat. UI kadr olishni darhol to'xtatadi, oxirgi (qisqa) bo'lakni `recordingSegment` bilan beradi,
+// belgini yopadi va `recordingStopped` yuboradi.
+public sealed record RecordingStopMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+}
+
+// UI -> xizmat: belgi chizildi va ko'rinib turibdi, kadr olish boshlanadi.
+public sealed record RecordingStartedMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+}
+
+// UI -> xizmat: tugallangan MP4 bo'lagi (baytlar sarlavhadan keyin, 1..32 MiB). `StartedAt` - bo'lak boshlangan devor soati (epoch ms).
+// Baytlar xizmat spool'iga yoziladi: UI diskka hech narsa yozmaydi.
+public sealed record RecordingSegmentMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+    public required long StartedAt { get; init; }
+    public required long DurationMs { get; init; }
+}
+
+// UI -> xizmat: yozuv boshlanmadi yoki uzildi (belgi yo'qoldi, ekran olinmadi, xotira). `Reason` - qisqa kod (xizmat uni filtrlaydi).
+public sealed record RecordingFailedMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+    public required string Reason { get; init; }
+}
+
+// UI -> xizmat: yozuv to'xtadi, oxirgi bo'lak (bo'lsa) allaqachon yuborilgan, belgi yopildi.
+public sealed record RecordingStoppedMessage : PipeMessage
+{
+    public required long Gen { get; init; }
+}
+
 public static class PipeMessages
 {
     // UI yuborishi mumkin bo'lgan turlar. Xizmat boshqa turni UI dan olsa, ulanishni uzadi.
     public static bool FromUi(PipeMessage message) =>
-        message is HelloMessage or RenderedMessage or HelpMessage or ThumbnailMessage or ThumbnailNoneMessage;
+        message is HelloMessage or RenderedMessage or HelpMessage or ThumbnailMessage or ThumbnailNoneMessage
+            or RecordingStartedMessage or RecordingSegmentMessage or RecordingFailedMessage or RecordingStoppedMessage;
 
-    // Tur tashiy oladigan eng ko'p xom bayt (yozuv bo'lagi, fayl: 7, 11-vazifalar qo'shadi). Hozir faqat miniatura kadri
-    // tashiydi; boshqa turlarda `bytes>0` bufer ajratilishidan oldin rad etiladi.
-    public static int MaxBytes(PipeMessage message) => message is ThumbnailMessage ? ThumbnailLimits.MaxBytes : 0;
+    // Tur tashiy oladigan eng ko'p xom bayt (fayl: 11-vazifa qo'shadi). Miniatura kadri va yozuv bo'lagi tashiydi; boshqa turlarda
+    // `bytes>0` bufer ajratilishidan oldin rad etiladi.
+    public static int MaxBytes(PipeMessage message) => message switch
+    {
+        ThumbnailMessage => ThumbnailLimits.MaxBytes,
+        RecordingSegmentMessage => RecordingLimits.MaxSegmentBytes,
+        _ => 0,
+    };
 }
 
 // Raqamli qiymat ("action": 0) va noma'lum nom rad etiladi.

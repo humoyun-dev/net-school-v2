@@ -26,6 +26,8 @@ internal sealed class HubSim
     public bool InstantEmpty { get; set; }
     public Func<TestReply> Heartbeat { get; set; } = () => TestReply.Json(200, NoLesson);
     public ConcurrentQueue<string> Commands { get; } = new();
+    // Heartbeat so'rovlarining yo'li (so'rov satri bilan): `?recording=visible-lesson` tekshiriladi.
+    public ConcurrentQueue<string> HeartbeatPaths { get; } = new();
 
     public List<string> Log { get { lock (_gate) return [.. _log]; } }
     public List<string> Capabilities { get { lock (_gate) return [.. _capabilities]; } }
@@ -45,7 +47,9 @@ internal sealed class HubSim
         var path = r.Path.Split('?')[0];
         switch (r.Method, path)
         {
-            case ("POST", "/api/v1/device/heartbeat"): return Heartbeat();
+            case ("POST", "/api/v1/device/heartbeat"):
+                HeartbeatPaths.Enqueue(r.Path);
+                return Heartbeat();
             case ("GET", "/api/v1/device/commands"):
                 var batch = new List<string>(Redeliver);
                 while (Commands.TryDequeue(out var text)) batch.Add(text);
@@ -102,7 +106,7 @@ internal sealed class AgentRig : IAsyncDisposable
     public Agent Agent { get; private set; } = null!;
 
     // `pinned`: qurilma ishonadigan CA; berilmasa hub sertifikatini bergan CA.
-    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null)
+    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null, Recorder? recorder = null, SpoolUploader? upload = null, ICommandSource? source = null)
     {
         var sim = new HubSim();
         var ca = TestCa.Create("Agent CA");
@@ -110,16 +114,16 @@ internal sealed class AgentRig : IAsyncDisposable
         var client = new HubClient(hub.Origin, (pinned ?? ca).Pem,
             new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var rig = new AgentRig { Sim = sim, Hub = hub, Client = client, Clock = clock ?? new FakeClock(), Dir = dir ?? Directory.CreateTempSubdirectory("ns-agent-").FullName, KeepDir = keepDir };
-        rig.Build(options ?? Fast, onOverlay, thumbnails);
+        rig.Build(options ?? Fast, onOverlay, thumbnails, recorder, upload, source);
         return rig;
     }
 
-    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails)
+    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails, Recorder? recorder, SpoolUploader? upload, ICommandSource? source)
     {
         Overlay = new OverlayLease(Clock, Path.Combine(Dir, "overlay.json"), onOverlay ?? (_ => { }));
         var processor = new CommandProcessor(Client, new OutcomeStore(Path.Combine(Dir, "outcomes.json")), Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails }, options);
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, options);
     }
 
     public bool Has(Func<AgentStatus, bool> predicate) => Ui.Statuses.Any(predicate);
