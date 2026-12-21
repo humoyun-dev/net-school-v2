@@ -20,6 +20,7 @@ import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from '../sup
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 import { binary, migration } from './go-message-fixture.ts';
+import { sockets } from './go-message-sockets.ts';
 import { parity } from './parity.ts';
 
 const run = migration.skipIf(!binary);
@@ -784,7 +785,6 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
   async ({ hub }) => {
     const db = hub.nest.db.db;
     const { orgId } = await seedOrg(db);
-    const second = await hub.startGateway();
     const listener = new pg.Client({ connectionString: hub.nest.db.databaseUrl });
     await listener.connect();
     const seen: string[] = [];
@@ -792,15 +792,16 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
       if (channel === 'ns_notify_devices') seen.push(payload ?? '');
     });
     await listener.query('LISTEN ns_notify_devices');
-    const holders = async () =>
+    // Qulf egalari (backend pid) shu bazada: pg_locks klaster bo‘yicha umumiy.
+    const holderPids = async () =>
       (
-        (await db.execute(sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+        (await db.execute(sql`select pid from pg_locks where locktype = 'advisory' and granted and objsubid = 1
           and database = (select oid from pg_database where datname = current_database())
           and objid::bigint = (hashtext('netschool.worker.outbox')::bigint & 4294967295)
           and classid::bigint = ((hashtext('netschool.worker.outbox')::bigint >> 32) & 4294967295)`)) as unknown as {
-          rows: { n: number }[];
+          rows: { pid: number }[];
         }
-      ).rows[0]?.n;
+      ).rows.map((r) => r.pid);
     const deliver = async (count: number) => {
       const ids: string[] = Array.from({ length: count }, () => randomUUID());
       const rows = await db
@@ -829,7 +830,10 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
       return ids;
     };
     try {
-      await expect.poll(holders, { timeout: 5000 }).toBe(1);
+      // Birinchi Go qulfni oladi, ikkinchisi keyin ishga tushadi va zaxirada turadi.
+      await expect.poll(async () => (await holderPids()).length, { timeout: 5000 }).toBe(1);
+      const [firstHolder] = await holderPids();
+      const second = await hub.startGateway();
       const parked = await db
         .insert(outbox)
         .values(
@@ -843,8 +847,18 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
         )
         .returning({ id: outbox.id });
       const first = await deliver(60);
+      expect(await holderPids()).toEqual([firstHolder]);
       await hub.go.kill();
-      await expect.poll(holders, { timeout: 5000 }).toBe(1);
+      // Ega o‘ldirildi: qulfni boshqa backend (ikkinchi Go) oladi.
+      await expect
+        .poll(
+          async () => {
+            const pids = await holderPids();
+            return pids.length === 1 && pids[0] !== firstHolder;
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
       const after = await deliver(20);
       // Har qator bitta ishora: ikkinchi yetkazish yo‘q.
       await delay(500);
@@ -896,4 +910,130 @@ run('an expired command is never delivered', async ({ hub }) => {
     expect(res.json).toEqual({ commands: [] });
   }
   expect((await db.select().from(lessons).where(eq(lessons.id, lesson)))[0]?.status).toBe('active');
+});
+
+// Xona chegarasi: buyruq berilgandan keyin boshqa xonaga ko‘chirilgan kompyuter (Nest PUT /devices/:id/room) Go long-poll’i
+// va WSS orqali hech narsa olmaydi. Poyga sinovlari: Issue a’zolikni FOR SHARE o‘qiydi, shuning uchun ko‘chirish qaysi
+// tartibda kelmasin, ko‘chgan qurilmada ochiq nishon qolmaydi («Boshqa xonaga yuborilgan buyruqlar 0 ta»).
+async function moveFixture(hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'ca'> }) {
+  const db = hub.nest.db.db;
+  const c = await classroom(hub.nest);
+  const moved = await pc(db, c.orgId, c.siteId, c.r1);
+  const stays = await pc(db, c.orgId, c.siteId, c.r1);
+  const lesson = await start(hub.nest, c.cookies.teacher, c.r1);
+  let ts = Date.now();
+  const stamp = () => {
+    ts = Math.max(ts + 1, Date.now());
+    return ts;
+  };
+  const issue = () =>
+    hub.go.request('POST', `/api/v1/lessons/${lesson}/commands`, {
+      cookie: c.cookies.teacher,
+      body: { type: 'message.show', payload: { text: 'Faqat 101' } },
+      headers: { 'idempotency-key': key() },
+    });
+  const move = () =>
+    hub.nest.request('PUT', `/api/v1/devices/${moved.id}/room`, { cookie: c.cookies.admin, body: { roomId: c.r2 } });
+  const targetsOf = async (deviceId: string) =>
+    (await db.select().from(commandTargets).where(eq(commandTargets.deviceId, deviceId))).map((t) => t.status);
+  // Ko‘chgan qurilma: long-poll bo‘sh, WSS kadr bermaydi.
+  const nothingDelivered = async () => {
+    const pulled = await deviceRequest(
+      hub.go,
+      moved.key,
+      moved.id,
+      'GET',
+      '/api/v1/device/commands',
+      undefined,
+      stamp(),
+    );
+    expect(pulled.json).toEqual({ commands: [] });
+    const clients = sockets(hub.go, stamp);
+    try {
+      const socket = await clients.connect(moved);
+      await delay(1000);
+      expect(socket.frames).toEqual([]);
+    } finally {
+      clients.close();
+    }
+  };
+  // Sinov bazasidagi to‘siq: berilgan triggerda `key` advisory qulfida kutadi, test ushlab turadi.
+  const gate = async (
+    table: 'command_targets' | 'lesson_devices',
+    when: 'BEFORE INSERT' | 'AFTER UPDATE',
+    lockKey: number,
+  ) => {
+    await db.execute(
+      sql.raw(`CREATE FUNCTION gate_${lockKey}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(${lockKey}, 1); RETURN NULL; END $$`),
+    );
+    await db.execute(
+      sql.raw(
+        `CREATE TRIGGER gate_${lockKey} ${when} ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION gate_${lockKey}()`,
+      ),
+    );
+    const holder = new pg.Client({ connectionString: hub.nest.db.databaseUrl });
+    await holder.connect();
+    await holder.query(`BEGIN; SELECT pg_advisory_xact_lock(${lockKey}, 1)`);
+    const waiting = async () =>
+      (
+        (await db.execute(
+          sql.raw(`select count(*)::int as n from pg_locks where locktype = 'advisory' and classid = ${lockKey}
+            and objid = 1 and not granted`),
+        )) as unknown as { rows: { n: number }[] }
+      ).rows[0]?.n;
+    return {
+      reached: () => expect.poll(waiting, { timeout: 5000, interval: 20 }).toBe(1),
+      release: async () => {
+        await holder.query('COMMIT');
+        await holder.end();
+        await db.execute(sql.raw(`DROP TRIGGER gate_${lockKey} ON ${table}`));
+      },
+    };
+  };
+  return { c, moved, stays, issue, move, targetsOf, nothingDelivered, gate, db };
+}
+
+run('a device moved to another room after an issue receives nothing through Go', async ({ hub }) => {
+  const f = await moveFixture(hub);
+  const issued = await f.issue();
+  expect(issued.status).toBe(202);
+  expect((await f.move()).status).toBe(200);
+  expect(await f.targetsOf(f.moved.id)).toEqual(['cancelled']);
+  expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
+  await f.nothingDelivered();
+});
+
+run('a move racing an issue that already read the lesson members cancels the new target', async ({ hub }) => {
+  const f = await moveFixture(hub);
+  // Issue a’zolarni o‘qib, nishonlarni yozishdan oldin to‘xtaydi; ko‘chirish shu orada keladi.
+  const g = await f.gate('command_targets', 'BEFORE INSERT', 7431902);
+  const issuing = f.issue();
+  await g.reached();
+  const moving = f.move();
+  // FOR SHARE: ko‘chirish UPDATE lesson_devices da Issue’ni kutadi (aks holda bekor qilinadigan nishon topmay commit bo‘lardi).
+  await delay(300);
+  await g.release();
+  const [issued, moved] = await Promise.all([issuing, moving]);
+  expect([issued.status, moved.status]).toEqual([202, 200]);
+  expect(await f.targetsOf(f.moved.id)).toEqual(['cancelled']);
+  expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
+  await f.nothingDelivered();
+});
+
+run('an issue racing an uncommitted move does not target the departing device', async ({ hub }) => {
+  const f = await moveFixture(hub);
+  // Ko‘chirish a’zolikni yopib, commit’dan oldin to‘xtaydi; Issue shu orada a’zolarni o‘qiydi.
+  const g = await f.gate('lesson_devices', 'AFTER UPDATE', 7431903);
+  const moving = f.move();
+  await g.reached();
+  const issuing = f.issue();
+  await delay(300);
+  await g.release();
+  const [moved, issued] = await Promise.all([moving, issuing]);
+  expect([moved.status, issued.status]).toEqual([200, 202]);
+  // Issue chiqqan qatorni qayta tekshiradi: ko‘chgan qurilma uchun nishon umuman yozilmaydi.
+  expect(await f.targetsOf(f.moved.id)).toEqual([]);
+  expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
+  await f.nothingDelivered();
 });

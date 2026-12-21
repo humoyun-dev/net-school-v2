@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -9,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
 
 // Holat, uzunlik va ETag qiymatlari startTestApp HTTPS javoblaridan olingan.
@@ -150,5 +153,27 @@ func TestLoadSettingsFileErrorIsDeterministic(t *testing.T) {
 		if _, err := loadSettings(func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), "/nonexistent/url") {
 			t.Fatalf("xato: %v", err)
 		}
+	}
+}
+
+// Baza yetib bo‘lmasa yoki 0045/0046 qo‘llanmagan bo‘lsa hub LISTEN’da osilmay, aniq xato bilan chiqadi.
+func TestRunStartupDatabaseChecks(t *testing.T) {
+	empty := testdb.URL(t, testdb.Empty(t))
+	for _, tc := range []struct{ name, dsn, want string }{
+		{"unreachable", "postgres://u:p@127.0.0.1:1/x?sslmode=disable&connect_timeout=2", "PostgreSQL’ga ulanib bo‘lmadi"},
+		{"no migrations", empty, "0045/0046"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range map[string]string{"TLS_CERT_FILE": "unused.pem", "TLS_KEY_FILE": "unused.key", "DATABASE_URL": tc.dsn,
+				"PUBLIC_ORIGIN": "https://hub", "HUB_ADDR": "127.0.0.1:0", "HUB_MIGRATE": "", "HUB_NEST_UPSTREAM": ""} {
+				t.Setenv(k, v)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			err := run(ctx)
+			if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("xato: %v (kontekst %v)", err, ctx.Err())
+			}
+		})
 	}
 }

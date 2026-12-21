@@ -121,8 +121,15 @@ func run(ctx context.Context) error {
 	const poolSize = 16
 	db.SetMaxOpenConns(poolSize)
 	db.SetMaxIdleConns(poolSize)
+	if err := checkDatabase(ctx, db); err != nil {
+		return err
+	}
 	// Buyruq navbati va outbox ishoralari (0046_message_notify.sql) uchun alohida LISTEN ulanishi.
-	listener := pq.NewListener(dsn, time.Second, 10*time.Second, nil)
+	listener := pq.NewListener(dsn, time.Second, 10*time.Second, func(event pq.ListenerEventType, err error) {
+		if event == pq.ListenerEventConnectionAttemptFailed || event == pq.ListenerEventDisconnected {
+			log.Printf("PostgreSQL LISTEN ulanishi: %v", err)
+		}
+	})
 	defer listener.Close()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
@@ -130,10 +137,8 @@ func run(ctx context.Context) error {
 	if cfg.WorkersGo {
 		channelNames = append(channelNames, workers.OutboxChannel)
 	}
-	for _, name := range channelNames {
-		if err := listener.Listen(name); err != nil {
-			return errors.New("buyruq kanali uchun PostgreSQL LISTEN ochilmadi")
-		}
+	if err := listen(listener, 10*time.Second, channelNames...); err != nil {
+		return err
 	}
 	channels := &commands.Channels{}
 	closeControl, err := channels.StartControl(ctx, db)
@@ -190,6 +195,43 @@ func run(ctx context.Context) error {
 		drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return server.Shutdown(drain)
+	}
+}
+
+// checkDatabase LISTEN’dan oldin: pq.Listener baza yetib bo‘lmasa jim va cheksiz kutadi. Ulanish 10 soniyada tekshiriladi,
+// WSS sessiyalari jadvali va shlyuz ketma-ketligi (0045/0046 migratsiyalari) bo‘lmasa hub aniq xabar bilan chiqadi.
+func checkDatabase(ctx context.Context, db *sql.DB) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var ready bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('ns_message_sessions') IS NOT NULL
+		AND to_regclass('ns_message_gateway_seq') IS NOT NULL`).Scan(&ready); err != nil {
+		return fmt.Errorf("PostgreSQL’ga ulanib bo‘lmadi (DATABASE_URL): %w", err)
+	}
+	if !ready {
+		return errors.New("ns_message_sessions yoki ns_message_gateway_seq yo‘q: apps/api/drizzle 0045/0046 migratsiyalarini qo‘llang (NestJS ishga tushishi yoki HUB_MIGRATE=1)")
+	}
+	return nil
+}
+
+// listen kanallarni ochadi; Listen ulanish tiklanguncha kutgani uchun muddat bilan cheklanadi.
+func listen(l *pq.Listener, timeout time.Duration, channels ...string) error {
+	done := make(chan error, 1)
+	go func() {
+		for _, name := range channels {
+			if err := l.Listen(name); err != nil {
+				done <- fmt.Errorf("PostgreSQL LISTEN %s ochilmadi: %w", name, err)
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		l.Close()
+		return fmt.Errorf("PostgreSQL LISTEN %s ichida ochilmadi", timeout)
 	}
 }
 

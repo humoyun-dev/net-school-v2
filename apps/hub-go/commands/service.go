@@ -142,7 +142,7 @@ func (s *Service) Issue(ctx context.Context, a *access.Actor, corr, lessonID, ke
 	}
 	if in.TargetDeviceIDs != nil {
 		// Faqat shu darsdagi qurilmalar; tekshiruv tranzaksiyadan oldin, chunki rad etish auditi alohida yoziladi.
-		members, err := members(ctx, s.DB, l.id)
+		members, err := members(ctx, s.DB, l.id, false)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -165,7 +165,12 @@ func (s *Service) issue(ctx context.Context, tx *sql.Tx, a *access.Actor, corr s
 	if status != "active" {
 		return nil, &httpx.APIError{Code: "conflict", Message: "Lesson has ended"}
 	}
-	members, err := members(ctx, tx, l.id)
+	// A’zolik qatorlari FOR SHARE: qurilmani xonadan ko‘chirish (#leaveLesson: UPDATE lesson_devices, so‘ng shu tranzaksiyada
+	// nishonlarni bekor qilish) shu buyruq commit bo‘lguncha kutadi va uning nishonlarini ham bekor qiladi; ko‘chirish oldinroq
+	// bo‘lsa, qator qayta tekshiriladi va chiqqan qurilma nishon bo‘lmaydi. Nest’da bu poyga ochiq (javob baytlari bir xil).
+	// shortcut: bekor qilish NestJS devices.service.ts da; Task 11 qurilmani ko‘chirish/retire’ni ko‘chirganda shu sweep
+	// (a’zolikni yopish + ochiq nishonlarni bekor qilish bitta tranzaksiyada) birga ko‘chishi shart.
+	members, err := members(ctx, tx, l.id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -305,8 +310,12 @@ func view(ctx context.Context, q queryer, id string) (*Command, error) {
 	return &c, rows.Err()
 }
 
-func members(ctx context.Context, q queryer, lessonID string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT device_id FROM lesson_devices WHERE lesson_id = $1 AND released_at IS NULL`, lessonID)
+func members(ctx context.Context, q queryer, lessonID string, forShare bool) ([]string, error) {
+	query := `SELECT device_id FROM lesson_devices WHERE lesson_id = $1 AND released_at IS NULL`
+	if forShare {
+		query += ` FOR SHARE`
+	}
+	rows, err := q.QueryContext(ctx, query, lessonID)
 	if err != nil {
 		return nil, err
 	}

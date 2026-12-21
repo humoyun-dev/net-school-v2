@@ -11,7 +11,8 @@ import (
 )
 
 // lockQuery sessiya darajasidagi qulf. hashtext int4 qaytaradi, shuning uchun bigint kalitning yuqori 32 biti 0 yoki
-// 0xFFFFFFFF: migratorning 0x4e534d4947520001 kaliti bilan to‘qnashmaydi. Ikki int’li kalitlar (xona, shlyuz) alohida maydon.
+// 0xFFFFFFFF: migratorning 0x4e534d4947520001 kaliti bilan to‘qnashmaydi; ishchi nomlari Nest yozuvlar kaliti (7310002) bilan ham
+// to‘qnashmasligi sinovda tekshiriladi. Ikki int’li kalitlar (xona, shlyuz) alohida maydon.
 const lockQuery = `SELECT pg_try_advisory_lock(hashtext('netschool.worker.' || $1))`
 
 // Run name ishchisining tick’ini every oralig‘ida, faqat qulfni ushlagan jarayonda bajaradi; ctx tugaguncha qaytmaydi.

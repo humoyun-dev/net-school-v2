@@ -25,6 +25,8 @@ const (
 	maxBackoff     = 60 * time.Second
 	// Claim lease: shu muddatda natija yozilmasa (jarayon o‘lgan) qator qayta olinadi.
 	claimLease = 30 * time.Second
+	// handlerTimeout bitta handler lease ichida tugashi shart (Nest REVOKE_TIMEOUT_MS): osilgan chaqiruv xato bo‘lib qayta uriniladi.
+	handlerTimeout = 10 * time.Second
 )
 
 // PostgreSQL ishora kanallari. Outbox qatori yozilganda trigger OutboxChannel’ga ishora beradi (0046_message_notify.sql);
@@ -179,7 +181,9 @@ func (o *Outbox) claim(ctx context.Context, now, claimedUntil time.Time) ([]outb
 // run Muvaffaqiyat har doim yoziladi (handler’lar idempotent). Xato esa faqat shu tick’ning claim’i hali amalda bo‘lsa:
 // lease tugab qatorni boshqa tick olgan bo‘lsa, kechikkan xato uning lease’ini qisqartirmaydi.
 func (o *Outbox) run(ctx context.Context, r outboxRow, now, claimedUntil time.Time) (bool, error) {
-	err := o.handle(ctx, r)
+	handlerCtx, cancel := context.WithTimeout(ctx, handlerTimeout)
+	err := o.handle(handlerCtx, r)
+	cancel()
 	if err == nil {
 		_, err = o.DB.ExecContext(ctx, `UPDATE outbox SET processed_at = $2 WHERE id = $1 AND processed_at IS NULL`, r.id, now)
 		return err == nil, err
