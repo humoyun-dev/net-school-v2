@@ -1,8 +1,9 @@
-import { execFile } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { DeviceKey } from '../support/device.ts';
 
 // `build-device-host.sh` yig'gan ekransiz .NET agent (MIGRATION_DEVICE_HOST). Berilmasa e2e o'tkazib yuboriladi.
@@ -55,4 +56,57 @@ export async function hostRequest(profile: string, method: string, path: string,
     execFile(deviceHost, args, { timeout: 30_000 }, (error, out) => (error ? reject(error) : resolve(out)));
   });
   return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+}
+
+// `run` rejimi: stdout'dagi JSON qatorlar (`status`, `message`, `notice`) yig'iladi, stdin'ga qator yoziladi.
+// biome-ignore lint/suspicious/noExplicitAny: xost qatorlari sinov ichida erkin o'qiladi
+export type HostLine = any;
+
+export interface HostRun {
+  lines: HostLine[];
+  child: ChildProcess;
+  send(line: string): void;
+  // Birinchi mos qatorni kutadi (allaqachon kelganlari ham hisobga olinadi).
+  waitFor(predicate: (line: HostLine) => boolean, what: string, ms?: number): Promise<HostLine>;
+  // `quit` yuboradi va chiqish kodini kutadi.
+  quit(): Promise<number | null>;
+  kill(): void;
+}
+
+export function runHost(profile: string, state: string, extra: string[] = []): HostRun {
+  if (!deviceHost) throw new Error('MIGRATION_DEVICE_HOST sinov agentiga ishora qilishi kerak');
+  const child = spawn(deviceHost, ['run', '--profile', profile, '--state', state, ...extra], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const lines: HostLine[] = [];
+  createInterface({ input: child.stdout }).on('line', (text) => {
+    try {
+      lines.push(JSON.parse(text));
+    } catch {
+      lines.push({ type: 'garbage', text });
+    }
+  });
+  child.stdin.on('error', () => {});
+  const exited = new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code)));
+  return {
+    lines,
+    child,
+    send: (line) => void child.stdin.write(`${line}\n`),
+    async waitFor(predicate, what, ms = 20_000) {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const found = lines.find(predicate);
+        if (found) return found;
+        if (child.exitCode !== null) throw new Error(`xost tugadi: ${what} kutilgan edi`);
+        if (Date.now() > deadline)
+          throw new Error(`vaqtida kelmadi: ${what}; qatorlar: ${JSON.stringify(lines.slice(-5))}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    },
+    async quit() {
+      child.stdin.write('quit\n');
+      return exited;
+    },
+    kill: () => void child.kill('SIGKILL'),
+  };
 }

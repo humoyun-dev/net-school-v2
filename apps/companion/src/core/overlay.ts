@@ -35,7 +35,7 @@ const IDLE: State = {
 };
 
 // Server qiymati: butun son qatori yoki null (hali holat yo'q). Boshqa narsa — noma'lum, e'tiborsiz qoldiriladi.
-function parseSequence(value: string | null): bigint | null {
+export function parseSequence(value: string | null): bigint | null {
   if (value === null) return NO_SEQUENCE;
   return /^\d{1,30}$/.test(value) ? BigInt(value) : null;
 }

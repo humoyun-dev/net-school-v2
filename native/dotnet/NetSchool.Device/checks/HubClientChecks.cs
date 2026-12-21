@@ -277,7 +277,13 @@ internal sealed class TestHub : IAsyncDisposable
     private readonly Task _loop;
     private readonly List<Task> _connections = [];
 
+    private int _accepted;
+
     public Uri Origin { get; }
+    // Birinchi shuncha ulanish handshake'dan oldin uziladi (hub qayta ishga tushayotgandek).
+    public int DropFirst { get; set; }
+    // Qabul qilingan TCP ulanishlar soni (TLS rad etilgan urinishlar ham).
+    public int Accepted => Volatile.Read(ref _accepted);
     public System.Collections.Concurrent.ConcurrentQueue<TestRequest> Seen { get; } = new();
     public IReadOnlyCollection<TestRequest> Requests => Seen;
 
@@ -306,6 +312,7 @@ internal sealed class TestHub : IAsyncDisposable
     private async Task ServeAsync(TcpClient tcp)
     {
         using var _ = tcp;
+        if (Interlocked.Increment(ref _accepted) <= DropFirst) return;
         try
         {
             await using var tls = new SslStream(tcp.GetStream());

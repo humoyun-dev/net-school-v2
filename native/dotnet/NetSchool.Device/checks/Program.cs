@@ -9,6 +9,11 @@ if (args is not ["--portable"])
 SignerChecks.Run();
 ProfileChecks.Run();
 await HubClientChecks.RunAsync();
+BackoffChecks.Run();
+CapabilityChecks.Run();
+OverlayChecks.Run();
+await CommandChecks.RunAsync();
+await AgentChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

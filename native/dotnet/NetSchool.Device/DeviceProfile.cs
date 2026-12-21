@@ -38,11 +38,10 @@ public sealed partial record DeviceProfile(
                 if (!values.ContainsKey(field)) throw new ProfileException($"device.json: {field} yo'q.");
 
             var origin = Origin(values["hubOrigin"]);
-            if (!Id(values["deviceId"]) || !Id(values["siteId"])) throw new ProfileException("device.json: id UUID emas.");
+            if (!IsUuid(values["deviceId"]) || !IsUuid(values["siteId"])) throw new ProfileException("device.json: id UUID emas.");
             var publicKey = values["publicKey"];
             if (!PublicKeyShape().IsMatch(publicKey)) throw new ProfileException("device.json: publicKey base64url emas.");
-            if (!EnrolledShape().IsMatch(values["enrolledAt"]) ||
-                !DateTimeOffset.TryParse(values["enrolledAt"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var enrolledAt))
+            if (!IsIsoDateTime(values["enrolledAt"], out var enrolledAt))
                 throw new ProfileException("device.json: enrolledAt ISO vaqt emas.");
 
             var key = DeviceKey.FromPem(File.ReadAllText(Path.Combine(dir, "device.key")));
@@ -71,9 +70,16 @@ public sealed partial record DeviceProfile(
         return uri;
     }
 
-    // z.uuid(): RFC 9562 versiya 1-8 va variant, hamda nil/max.
-    private static bool Id(string id) =>
+    // z.uuid(): RFC 9562 versiya 1-8 va variant, hamda nil/max. Hub buyruqlari ham shu qoida bilan o'qiladi.
+    internal static bool IsUuid(string id) =>
         id is "00000000-0000-0000-0000-000000000000" or "ffffffff-ffff-ffff-ffff-ffffffffffff" || UuidShape().IsMatch(id);
+
+    // z.iso.datetime({ offset: true }): vaqt mintaqasi majburiy, .NET'ning bo'sh joy va mintaqasiz shakllari rad etiladi.
+    internal static bool IsIsoDateTime(string text, out DateTimeOffset value)
+    {
+        value = default;
+        return IsoShape().IsMatch(text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+    }
 
     [GeneratedRegex(@"\A[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UuidShape();
@@ -83,5 +89,5 @@ public sealed partial record DeviceProfile(
 
     // z.iso.datetime({ offset: true }): vaqt mintaqasi majburiy.
     [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\z")]
-    private static partial Regex EnrolledShape();
+    private static partial Regex IsoShape();
 }
