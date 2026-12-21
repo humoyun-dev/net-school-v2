@@ -195,9 +195,10 @@ func (s *service) since(ctx context.Context, room string, after float64) (*respo
 	return s.finish(ctx, room, after, evs)
 }
 
+// page ORDER BY jadval ustuni bilan (`events.seq`): chiqish ustuni `seq::text` bilan bir nomli, `ORDER BY seq` esa matn bo‘yicha tartiblardi (10 < 7).
 func (s *service) page(ctx context.Context, room string, after float64) ([]Event, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT seq::text, type, at, lesson_id, data::text FROM events WHERE room_id = $1 AND seq > $2::bigint
-		ORDER BY seq LIMIT $3`, room, strconv.FormatFloat(after, 'f', -1, 64), pageSize)
+		ORDER BY events.seq LIMIT $3`, room, strconv.FormatFloat(after, 'f', -1, 64), pageSize)
 	if err != nil {
 		return nil, err
 	}
