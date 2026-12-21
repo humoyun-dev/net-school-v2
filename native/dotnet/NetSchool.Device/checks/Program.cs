@@ -11,6 +11,7 @@ ProfileChecks.Run();
 await HubClientChecks.RunAsync();
 BackoffChecks.Run();
 CapabilityChecks.Run();
+I18nChecks.Run();
 OverlayChecks.Run();
 await CommandChecks.RunAsync();
 await AgentChecks.RunAsync();

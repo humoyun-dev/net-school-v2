@@ -1,6 +1,41 @@
-# B02 · Windows talaba ko‘ruvchisi
+# D02 · Windows talaba oynasi
 
-Talaba **O‘qituvchi namoyishini ochish** tugmasini bosganda alohida WinForms oynasi joriy namoyishga ulanadi. Oyna odatiy foydalanuvchi huquqlarida ishlaydi. **Namoyishni yopish**, Esc va oynaning × tugmasi sessiyani tugatadi. Qulf, foydalanuvchi almashishidagi konsol uzilishi, RDP uzilishi yoki logoff haqida Win32 xabari kelganda oyna yopiladi. Bildirishnomaga obuna bo‘lish ishlamasa, tomosha boshlanmaydi. Qayta ochish uchun talabaning yangi tanlovi kerak.
+`NetSchool.Student.exe` o‘quvchi sessiyasida `NetSchoolStudent` xizmati tomonidan `--pipe <nom>` bilan ishga tushiriladi. Jarayonda asosiy oyna yo‘q. U hubga ulanmaydi: hub bilan faqat xizmat gaplashadi, UI esa xizmat bergan quvurga ulanib, faqat chizadi (`NetSchool.Device/Ipc` kadrlari). Nom shakli `^netschool-student-<sessiya>-<32 hex>\z` bilan tekshiriladi, ulangach server PID i SCM’dagi `NetSchoolStudent` PID i bilan solishtiriladi (`StudentPipeClient`, xizmat loyihasidagi fayl havola orqali ulangan), so‘ng `hello` yuboriladi. Xizmat 15 s ichida ulanmagan UI ni o‘ldiradi, shuning uchun ulanish darhol boshlanadi. Uzilsa yoki xizmat protokolni buzsa, UI qayta ulanadi (0,25 s dan 3 s gacha).
+
+| Fayl | Vazifasi |
+| --- | --- |
+| `Program.cs` | `--pipe` tekshiruvi, `Local\NetSchool.Student` mutexi (bitta nusxa), `StudentApp`, `Ctrl+Alt+Y` (`RegisterHotKey`) |
+| `ServiceLink.cs` | Quvur mijozi: `status`, `message`, `notice` ni UI oqimiga uzatadi, `rendered` va `help` yuboradi |
+| `StatusWindow.cs` | Holat oynasi: 5 ta hub holati, ro‘yxatdan o‘tmagan, dars, overlay darajasi, miniatura, yozuv, yordam |
+| `MessageWindow.cs`, `RenderConfirm.cs` | Har xabar alohida eng ustki oynada. Tasdiq: matnli yorliqning birinchi `Paint` i, ikki `DwmFlush`, oyna ko‘rinib turgani va kichraytirilmagani, so‘ng `rendered{ok:true}`. 10 s, TTL, yopilish yoki kichrayish `ok:false` |
+| `NoticeWindow.cs` | Fayl keldi / diskda joy yo‘q bildirishnomasi: fokus olmaydi, 8 s. Fayl nomidan boshqaruv va yo‘nalish belgilari olib tashlanadi |
+| `Strings.cs` | `uz`/`ru`/`en`; `Strings.For(CurrentUICulture)` faqat `ru` va `en` ni tanlaydi, qolgani `uz`. Kalitlar `i18n.ts` bilan bir xil + 4 ta qo‘shimcha (yozuv holati, band hotkey) |
+
+**Holat xizmatniki.** Oyna oxirgi `status` kadrini ko‘rsatadi. Yordam tugmasi holatni o‘zi o‘zgartirmaydi: `help{raise|withdraw}` yuboradi va tugma xizmat holati kelguncha o‘chiq turadi. Xizmat `help` kadrini tashlasa (oldingi so‘rov hubda tugamagan), 15 s dan keyin «Yordam so‘rovini yuborib bo‘lmadi» chiqadi va tugma qayta bosiladi. Holat kelmagan bo‘lsa «Kompyuter ro‘yxatdan o‘tmagan» ko‘rsatiladi (xizmat profil topilmaganda holat yubormaydi), xizmatga ulanish yo‘q paytda «Ulanmoqda…». `Ctrl+Alt+Y` band bo‘lsa, holat oynasi darhol ochiladi va sabab uning pastki qatorida yoziladi. Oyna yopilganda yashiriladi.
+
+Xabar va bildirishnomalar fokusni olmaydi (o‘quvchi yozayotganda tasodifiy Enter xabarni yopib yubormasin). Hubdan kelgan matn faqat `Label.Text` ga beriladi, `UseMnemonic=false`.
+
+## Sinov
+
+```sh
+# Portable: i18n kalitlari va matnlari companion-vectors.json bilan
+dotnet run -c Release --project native/dotnet/NetSchool.Device/checks/DeviceCheck.csproj -- --portable
+# Wine (win-x64, README’dagi nswine o‘rami): fake quvur serveri sinov ichida
+dotnet publish native/dotnet/NetSchool.Student.Windows/checks/windows/WindowCheck.csproj -c Release -o native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine
+nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --message
+nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --status
+nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --references
+```
+
+`--message` xabar tasdig‘ini (matn piksellari, TTL, yopilgan va kichraytirilgan oyna), 64 namunada p50/p95 ni, bildirishnomani va uzilishdan keyingi qayta ulanishni tekshiradi. `--status` hub holatlarini, `Ctrl+Alt+Y` ni, yordam tugmasi va tashlangan `withdraw` ni tekshiradi. `--references` `NetSchool.Student.dll` havolalarida `System.Net.Http` va `System.Net.WebSockets` yo‘qligini tasdiqlaydi. Argumentsiz `WindowCheck` va `--repaint` B02 ko‘ruvchi oynasini tekshiradi. «uzilish» va «jimlik» sabablari asosiy oyna bilan birga ketdi, ular Task 9 da ko‘ruvchi sessiyasi xizmatga o‘tganda qaytadi.
+
+**Fizik Windows (oxirgi qo‘shma sessiya):** o‘qituvchi tugmani bosgandan hubda `succeeded` paydo bo‘lguncha va kamerada matn ko‘ringuncha 30 ta PC da vaqt o‘lchanadi. `Ctrl+Alt+Y` standart o‘quvchida ishlaydi. ru/uz tizim tilida to‘g‘ri matn chiqadi. Xabar tasdig‘i (`DwmFlush`) real DWM da, RDP da va kompozitsiya o‘chiq mashinada tekshiriladi.
+
+---
+
+# B02 · Windows talaba ko‘ruvchisi (Task 9 gacha ishlatilmaydi)
+
+D02 dan beri tugma yo‘q va bu oyna hozircha hech qayerdan ochilmaydi (Task 9 uni xizmat orqali qayta ulaydi). Ko‘ruvchi `WatchWindow` alohida WinForms oynasi sifatida joriy namoyishga ulanadi. Oyna odatiy foydalanuvchi huquqlarida ishlaydi. **Namoyishni yopish**, Esc va oynaning × tugmasi sessiyani tugatadi. Qulf, foydalanuvchi almashishidagi konsol uzilishi, RDP uzilishi yoki logoff haqida Win32 xabari kelganda oyna yopiladi. Bildirishnomaga obuna bo‘lish ishlamasa, tomosha boshlanmaydi. Qayta ochish uchun talabaning yangi tanlovi kerak.
 
 `StudentWatchSession.RunAsync` fonga beriladi. Uning tugashi yoki xatosi ko‘ruvchini yopadi. Dekoder yuqoridan pastga zich joylangan BGRA massivini topshiradi. Har sessiya faqat oxirgi yaroqli kadrga havolani saqlaydi. Yangi kadr kelganda dekoder UI oqimiga chizish kerakligini bildiradi. Oyna band bo‘lsa, bitta bildirishnoma kutadi. UI bo‘shagach eng yangi kadrni chizadi. Chizish vaqtida massiv xotirada mahkamlanadi va asl nisbatida joylanadi. Kadrlar uchun disk yoki UI xabarlari navbati ishlatilmaydi.
 

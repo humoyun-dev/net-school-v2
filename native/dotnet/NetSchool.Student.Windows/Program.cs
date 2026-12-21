@@ -1,80 +1,129 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using NetSchool.Device;
+using NetSchool.Device.Ipc;
+using NetSchool.Service;
+
 namespace NetSchool.Student.Windows;
 
+// O'quvchi sessiyasidagi oyna (D02). Asosiy oynasi yo'q: holat oynasi Ctrl+Alt+Y bilan ochiladi, xabarlar va bildirishnomalar
+// xizmat yuborganda chiqadi. Jarayon hubga ulanmaydi; xizmatga `--pipe <nom>` quvuri orqali ulanadi (nomni xizmat beradi).
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static int Main(string[] args)
     {
+        // Noto'g'ri yoki yo'q quvur nomi: ulanadigan joy yo'q. Xizmat UI ni o'zi, to'g'ri nom bilan ochadi.
+        if (args is not ["--pipe", var pipe] || !StudentPipeClient.IsValidName(pipe)) return 2;
+        // Sessiyada bitta nusxa. Xizmat quvurni bitta UI PID'iga bog'laydi, shuning uchun bu faqat qo'lda ikkinchi ishga tushirishdan saqlaydi.
+        using var single = new Mutex(true, @"Local\NetSchool.Student", out var first);
+        if (!first) return 3;
+        // O'quvchiga "Unhandled exception" muloqot oynasi chiqmaydi: jarayon tushadi, xizmat uni qayta ochadi.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => Environment.Exit(1);
         ApplicationConfiguration.Initialize();
-        Application.Run(new StudentForm(StudentWatchSession.RunAsync));
+        Application.Run(new StudentApp(ServiceLink.Production(pipe), Strings.For(CultureInfo.CurrentUICulture)));
+        return 0;
     }
 }
 
-internal sealed class StudentForm : Form
+internal sealed class StudentApp : ApplicationContext, IStudentSurface
 {
-    private readonly Button open = new() { Text = "O‘qituvchi namoyishini ochish", AutoSize = true };
-    private readonly Label status = new() { AutoSize = true };
-    private WatchWindow? active;
-    private bool exiting;
+    private readonly Strings strings;
+    private readonly Control ui = new();
+    private readonly StatusWindow status;
+    private readonly HotkeyWindow hotkey;
+    private readonly ServiceLink link;
 
-    internal StudentForm(Func<Action<int, int, byte[]>, CancellationToken, Task> runSession)
+    internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true)
     {
-        Text = "NetSchool · Talaba";
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        var layout = new FlowLayoutPanel
+        this.strings = strings;
+        _ = ui.Handle;
+        link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0");
+        status = new StatusWindow(strings, link.SendHelpAsync);
+        hotkey = new HotkeyWindow(ShowStatus);
+        // Ctrl+Alt+Y band bo'lsa o'quvchida holat oynasiga yo'l qolmaydi: oyna darhol ochiladi va sabab uning notice qatorida.
+        if (registerHotkey && !hotkey.Register())
         {
-            AutoSize = true, FlowDirection = FlowDirection.TopDown, Padding = new Padding(16), WrapContents = false
-        };
-        layout.Controls.Add(open);
-        layout.Controls.Add(status);
-        Controls.Add(layout);
-        AcceptButton = open;
-        open.Click += async (_, _) => await OpenShowAsync(runSession);
+            status.SetNotice(strings["hotkeyTaken"]);
+            ShowStatus();
+        }
+        link.Start();
     }
 
-    private async Task OpenShowAsync(Func<Action<int, int, byte[]>, CancellationToken, Task> runSession)
+    internal StatusWindow Status => status;
+
+    internal ServiceLink Link => link;
+
+    internal nint HotkeyHandle => hotkey.Handle;
+
+    internal bool HotkeyRegistered => hotkey.Registered;
+
+    internal void ShowStatus() => status.Reveal();
+
+    public void LinkChanged(bool up) => status.SetLinked(up);
+
+    public void StatusChanged(AgentStatus next) => status.Apply(next);
+
+    public Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct) =>
+        MessageWindow.PresentAsync(strings, text, ttl, ct);
+
+    public void Notice(NoticeMessage notice)
     {
-        if (active != null) return;
-        await using var frames = new WatchFrames();
-        using var viewer = new WatchWindow(frames);
-        active = viewer;
-        open.Enabled = false;
-        try
-        {
-            status.Text = "Namoyish oynasi ochiq.";
-            viewer.Show(this);
-            var worker = Task.Run(async () =>
-            {
-                try
-                {
-                    frames.Token.ThrowIfCancellationRequested();
-                    await runSession(frames.Present, frames.Token).ConfigureAwait(false);
-                    frames.Stop("Namoyish tugadi.");
-                }
-                catch (OperationCanceledException) when (frames.Token.IsCancellationRequested) { }
-                catch (Exception) { frames.Stop("Namoyish mavjud emas yoki ulanish uzildi."); }
-            });
-            status.Text = await frames.Ended;
-            if (!viewer.IsDisposed) viewer.Close();
-            await worker;
-        }
-        finally
-        {
-            active = null;
-            open.Enabled = true;
-            if (exiting) Close();
-        }
+        try { NoticeWindow.Show(strings, notice); }
+        catch (Exception) { }
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    protected override void Dispose(bool disposing)
     {
-        if (active != null)
+        if (disposing)
         {
-            exiting = true;
-            e.Cancel = true;
-            if (!active.IsDisposed) active.Close();
+            link.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            hotkey.Dispose();
+            status.Quit();
+            ui.Dispose();
         }
-        base.OnFormClosing(e);
+        base.Dispose(disposing);
     }
+}
+
+// Ko'rinmas yuqori darajali oyna: WM_HOTKEY unga keladi.
+internal sealed class HotkeyWindow : NativeWindow, IDisposable
+{
+    private const int Id = 1, WmHotkey = 0x0312;
+    private const uint Alt = 0x1, Ctrl = 0x2, NoRepeat = 0x4000, VkY = 0x59;
+    private readonly Action pressed;
+
+    internal HotkeyWindow(Action pressed)
+    {
+        this.pressed = pressed;
+        CreateHandle(new CreateParams());
+    }
+
+    internal bool Registered { get; private set; }
+
+    internal bool Register() => Registered = RegisterHotKey(Handle, Id, Ctrl | Alt | NoRepeat, VkY);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmHotkey && m.WParam == Id) pressed();
+        else base.WndProc(ref m);
+    }
+
+    public void Dispose()
+    {
+        if (Handle == 0) return;
+        if (Registered) UnregisterHotKey(Handle, Id);
+        DestroyHandle();
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(nint window, int id);
 }

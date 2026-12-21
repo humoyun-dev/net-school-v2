@@ -12,6 +12,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Xizmat tomonidagi quvur mijozi (`Compile Include`) `LibraryImport` va `stackalloc` ishlatadi. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- UI himoyalangan DACL bilan ishlaydi: foydalanuvchi muhitidagi DOTNET_STARTUP_HOOKS unga kod yuklamasin. -->
     <StartupHookSupport>false</StartupHookSupport>
     <DefaultItemExcludes>$(DefaultItemExcludes);checks/**</DefaultItemExcludes>
@@ -19,6 +22,10 @@
   <ItemGroup>
     <InternalsVisibleTo Include="WindowCheck" />
     <ProjectReference Include="../NetSchool.Media.Windows/NetSchool.Media.Windows.csproj" />
+    <!-- Quvur protokoli va holat turlari. UI hubga ulanmaydi: `System.Net.Http` va `WebSockets` havolada yo'qligini WindowCheck (references rejimi) tekshiradi. -->
+    <ProjectReference Include="../NetSchool.Device/NetSchool.Device.csproj" />
+    <!-- Quvur mijozi (server PID tekshiruvi bilan) xizmat loyihasida yozilgan: bitta manba, ikki jarayon. -->
+    <Compile Include="../NetSchool.Service/Windows/StudentPipeClient.cs" Link="Service/StudentPipeClient.cs" />
   </ItemGroup>
   <Target Name="PublishWatchHelpers" AfterTargets="Publish">
     <Error Condition="'$(RuntimeIdentifier)' != 'win-x64'" Text="Talaba oynasi paketi win-x64 uchun yig‘iladi." />

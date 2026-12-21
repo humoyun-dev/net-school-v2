@@ -9,33 +9,38 @@ internal static class WindowCheck
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        if (args is ["--repaint"]) return RepaintCheck();
-        if (args.Length != 0) return 2;
-        var started = new TaskCompletionSource<(Action<int, int, byte[]> Present, CancellationToken Token)>();
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var form = new StudentForm((present, token) =>
+        return args switch
         {
-            started.SetResult((present, token));
-            return release.Task;
-        });
+            [] => WatchCheck(),
+            ["--repaint"] => RepaintCheck(),
+            ["--message"] => MessageChecks.Run(),
+            ["--status"] => StatusChecks.Run(),
+            ["--references"] => ReferenceChecks.Run(typeof(StudentApp).Assembly.Location),
+            ["--references", var path] => ReferenceChecks.Run(path),
+            _ => 2,
+        };
+    }
+
+    // B02 ko'ruvchi oynasi: kadr, yopilish sabablari (tugma, Esc, qulf, RDP, konsol). Asosiy oyna yo'q (D02), shuning uchun
+    // oynani yashirin egasi ochadi; "uzilish" va "jimlik" tashqi sessiya boshqaruviga tegishli va Task 9 da qaytadi.
+    private static int WatchCheck()
+    {
+        using var form = new Form { ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000) };
         int result = 1;
         form.Shown += async (_, _) =>
         {
             try
             {
-                var open = (Button)form.AcceptButton!;
-                foreach (var why in new[] { "yopish", "Escape", "qulf", "RDP", "konsol", "uzilish", "jimlik" })
+                foreach (var why in new[] { "yopish", "Escape", "qulf", "RDP", "konsol" })
                 {
-                    started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    open.PerformClick();
-                    var (present, token) = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                    var viewer = form.OwnedForms.OfType<WatchWindow>().Single();
+                    await using var frames = new WatchFrames();
+                    using var viewer = new WatchWindow(frames);
+                    viewer.Show(form);
                     viewer.ClientSize = new Size(720, 600);
                     var surface = viewer.Controls.OfType<VideoSurface>().Single();
                     var (width, height) = why == "Escape" ? (1920, 1080) : (1280, 720);
                     var pixels = TwoColorFrame(width, height);
-                    await Task.Run(() => present(width, height, pixels));
+                    await Task.Run(() => frames.Present(width, height, pixels));
                     using (var drawn = new Bitmap(surface.Width, surface.Height))
                     {
                         surface.DrawToBitmap(drawn, surface.ClientRectangle);
@@ -47,27 +52,21 @@ internal static class WindowCheck
                             throw new Exception("Sintetik BGRA kadr yoki tomonlar nisbati noto‘g‘ri.");
                     }
 
-                    if (why == "uzilish") release.SetException(new IOException("Sinov uzilishi"));
-                    else if (why == "yopish") viewer.CancelButton!.PerformClick();
+                    if (why == "yopish") viewer.CancelButton!.PerformClick();
                     else if (why == "Escape")
                     {
                         var key = Message.Create(viewer.Handle, 0x0100, (nint)Keys.Escape, 0);
                         viewer.PreProcessMessage(ref key);
                     }
-                    else if (why != "jimlik")
-                        SendMessageW(viewer.Handle, 0x02B1, why switch { "qulf" => 7, "RDP" => 4, _ => 2 }, 0);
-                    await Until(() => token.IsCancellationRequested && viewer.IsDisposed, why == "jimlik" ? 25 : 5);
-                    if (!release.Task.IsCompleted && open.Enabled)
-                        throw new Exception("Eski sessiya tugamasdan yangi sessiya ochildi.");
-                    present(width, height, pixels);
-                    release.TrySetResult();
-                    await Until(() => open.Enabled);
+                    else SendMessageW(viewer.Handle, 0x02B1, why switch { "qulf" => 7, "RDP" => 4, _ => 2 }, 0);
+                    await Until(() => frames.Token.IsCancellationRequested && viewer.IsDisposed);
+                    frames.Present(width, height, pixels);
                 }
                 result = 0;
-                Console.WriteLine("WinForms kadr, yopish, sessiya almashishi va uzilishdan o‘tdi.");
+                Console.WriteLine("WinForms kadr, yopish va sessiya xabarlari o‘tdi.");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
-            finally { release.TrySetResult(); form.Close(); }
+            finally { form.Close(); }
         };
         Application.Run(form);
         return result;

@@ -88,6 +88,8 @@ export function generate(): string {
       safeName: NAMES.map((input) => ({ input, output: safeName(input) })),
       // Task 4 uchun: har tilning kalitlari va ularning tartibi.
       i18nKeys: Object.fromEntries(Object.entries(strings).map(([locale, table]) => [locale, Object.keys(table)])),
+      // Task 4: matnlar ham (uch tilda), .NET `Strings` bilan so‘zma-so‘z solishtiriladi.
+      i18nText: strings,
     },
     null,
     2,

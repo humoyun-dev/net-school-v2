@@ -1,0 +1,173 @@
+using NetSchool.Device;
+using NetSchool.Device.Ipc;
+
+namespace NetSchool.Student.Windows;
+
+// UI tomonining ko'rinadigan yuzasi: ServiceLink uni faqat UI oqimida chaqiradi.
+internal interface IStudentSurface
+{
+    void LinkChanged(bool up);
+    void StatusChanged(AgentStatus status);
+    // Chizilgani tasdiqlangach `true`; muddat, yopilish yoki bekor qilishda `false`.
+    Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct);
+    void Notice(NoticeMessage notice);
+}
+
+// O'quvchi oynasining xizmat bilan yagona aloqasi (per-session quvur). UI hubga ulanmaydi: hamma narsa xizmatdan keladi.
+// Ulanish uzilsa yoki xizmat protokolni buzsa, ulanish yopiladi va qayta uriniladi (quvur nusxasi bitta, nom o'zgarmaydi).
+// Birinchi yozuv `hello`: xizmat UI 15 s ichida ulanmasa uni o'ldiradi, shuning uchun ulanish tez bo'lishi kerak.
+internal sealed class ServiceLink : IAsyncDisposable
+{
+    internal delegate Task<Stream> Connector(CancellationToken ct);
+
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan MaxRetry = TimeSpan.FromSeconds(3);
+
+    private readonly Connector connect;
+    private readonly Control ui;
+    private readonly IStudentSurface surface;
+    private readonly string version;
+    private readonly CancellationTokenSource stop = new();
+    private readonly SemaphoreSlim writer = new(1, 1);
+    private volatile Stream? current;
+    private Task loop = Task.CompletedTask;
+
+    internal ServiceLink(Connector connect, Control ui, IStudentSurface surface, string version)
+    {
+        (this.connect, this.ui, this.surface, this.version) = (connect, ui, surface, version);
+    }
+
+    // Quvur xizmat bergan nom bo'yicha, server SCM'dagi `NetSchoolStudent` jarayoni ekani tekshirilib ulanadi.
+    internal static Connector Production(string pipeName) => ct => Task.Run<Stream>(() =>
+        NetSchool.Service.StudentPipeClient.Connect(pipeName, NetSchool.Service.Scm.ProcessId(NetSchool.Service.StudentPipeClient.ServiceName), TimeSpan.FromSeconds(2)), ct);
+
+    internal bool Connected => current != null;
+
+    internal void Start() => loop = Task.Run(RunAsync);
+
+    // Yordam so'rovi/qaytarib olish. `false`: xizmatga yetmadi (ulanish yo'q yoki yozib bo'lmadi). Holat o'zgarishi
+    // xizmat qaytargan `status` dan bilinadi: xizmat so'rovni tashlab yuborishi mumkin (oldingisi tugamagan bo'lsa).
+    internal Task<bool> SendHelpAsync(HelpAction action) => SendAsync(current, new HelpMessage { Action = action });
+
+    private async Task RunAsync()
+    {
+        var delay = FirstRetry;
+        while (!stop.IsCancellationRequested)
+        {
+            Stream? stream = null;
+            var up = false;
+            using var connection = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            try
+            {
+                stream = await connect(stop.Token);
+                await WriteAsync(stream, new HelloMessage { Version = version });
+                current = stream;
+                up = true;
+                Post(() => surface.LinkChanged(true));
+                delay = FirstRetry;
+                await ReadAsync(stream, connection.Token);
+            }
+            catch (Exception) when (!stop.IsCancellationRequested)
+            {
+                // Ulanib bo'lmadi, uzildi yoki xizmat protokolni buzdi: qayta uriniladi.
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            finally
+            {
+                await connection.CancelAsync();
+                if (ReferenceEquals(current, stream)) current = null;
+                if (stream != null) await stream.DisposeAsync();
+                if (up) Post(() => surface.LinkChanged(false));
+            }
+            try { await Task.Delay(delay, stop.Token); }
+            catch (OperationCanceledException) { return; }
+            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxRetry.Ticks));
+        }
+    }
+
+    private async Task ReadAsync(Stream stream, CancellationToken connection)
+    {
+        while (true)
+        {
+            var (message, _) = await PipeFrame.ReadAsync(stream, connection);
+            switch (message)
+            {
+                case StatusMessage s:
+                    Post(() => surface.StatusChanged(s.Status));
+                    break;
+                case ShowMessage show:
+                    Post(() => _ = PresentAsync(stream, show, connection));
+                    break;
+                case NoticeMessage notice:
+                    Post(() => surface.Notice(notice));
+                    break;
+                // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
+                default:
+                    throw new InvalidDataException($"xizmat {message.GetType().Name} yubora olmaydi");
+            }
+        }
+    }
+
+    private async Task PresentAsync(Stream stream, ShowMessage show, CancellationToken connection)
+    {
+        var ok = false;
+        try
+        {
+            ok = await surface.ShowMessageAsync(show.CommandId, show.Text, TimeSpan.FromMilliseconds(Math.Max(show.TtlMs, 0)), connection);
+        }
+        catch (Exception) { }
+        await SendAsync(stream, new RenderedMessage { CommandId = show.CommandId, Ok = ok });
+    }
+
+    // Bir oqimga bir vaqtda bitta yozuvchi. Yozib bo'lmasa yoki 5 s o'tsa ulanish yopiladi (o'qish ham tugaydi).
+    private async Task<bool> SendAsync(Stream? stream, PipeMessage message)
+    {
+        if (stream == null || !ReferenceEquals(stream, current)) return false;
+        try
+        {
+            await WriteAsync(stream, message);
+            return true;
+        }
+        catch (Exception)
+        {
+            try { await stream.DisposeAsync(); }
+            catch (Exception) { }
+            return false;
+        }
+    }
+
+    private async Task WriteAsync(Stream stream, PipeMessage message)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        timeout.CancelAfter(WriteTimeout);
+        await writer.WaitAsync(timeout.Token);
+        try { await PipeFrame.WriteAsync(stream, message, ReadOnlyMemory<byte>.Empty, timeout.Token); }
+        finally { writer.Release(); }
+    }
+
+    // UI oqimiga topshiriladi; yopilayotgan oynada jim tashlanadi.
+    private void Post(Action action)
+    {
+        try
+        {
+            if (!ui.IsDisposed) ui.BeginInvoke(action);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { }
+    }
+
+    private int disposed;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        // ConfigureAwait(false): UI oqimi `GetResult()` bilan kutib turganda davomi shu oqimga qaytib, o'zini bloklamasin.
+        await stop.CancelAsync().ConfigureAwait(false);
+        try { await loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (Exception) { }
+        stop.Dispose();
+    }
+}
