@@ -1,6 +1,6 @@
 # Mustaqil Go hub
 
-Standart rejimda hub HTTPS orqali `/api/v1/healthz` marshrutiga xizmat qiladi. Har bir `GET` va `HEAD` so‘rovida PostgreSQL bazasida `SELECT 1` bajariladi. Baza javob bersa HTTP 200, ulanish yoki so‘rov xatosida HTTP 503 qaytadi. `mesh` va `central` doim `disabled`. `MESHCENTRAL_URL` yoki `CENTRAL_URL` berilsa, prototip ishga tushmaydi.
+Standart rejimda hub HTTPS orqali `/api/v1/healthz` va `/api/v1/me` marshrutlariga xizmat qiladi. `/me` NestJS yaratgan `__Host-ns_sid` sessiyasini o‘qiydi, uni NestJS kabi yangilaydi yoki o‘chiradi va javobni `Cache-Control: no-store` bilan qaytaradi. Har bir `GET` va `HEAD` so‘rovida PostgreSQL bazasida `SELECT 1` bajariladi. Baza javob bersa HTTP 200, ulanish yoki so‘rov xatosida HTTP 503 qaytadi. `mesh` va `central` doim `disabled`. `MESHCENTRAL_URL` yoki `CENTRAL_URL` berilsa, prototip ishga tushmaydi.
 
 Go 1.26 bilan `apps/hub-go` katalogidan ishga tushiring. Quyidagi yo‘llarni mahalliy test bazasi, sertifikat va kalitga moslang. Sertifikatning SAN maydonida `127.0.0.1` IP manzili bo‘lishi kerak.
 

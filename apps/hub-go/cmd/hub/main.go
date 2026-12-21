@@ -83,6 +83,7 @@ func sendJSON(w http.ResponseWriter, r *http.Request, status int, body []byte) {
 func routes(db *sql.DB, channels *messageChannels) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/me", profileHandler(db))
 	mux.HandleFunc("/api/v1/healthz", func(w http.ResponseWriter, r *http.Request) {
 		id := correlationID(r.Header)
 		w.Header().Set(correlationHeader, id)

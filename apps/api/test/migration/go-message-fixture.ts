@@ -73,17 +73,18 @@ export function requireLocalGoLoad() {
   }
 }
 
-export const migration = test.extend<{ hub: Hub }>({
-  // Vitest fixture bog‘liqliklarini birinchi argumentdan o‘qiydi.
-  // biome-ignore lint/correctness/noEmptyPattern: Vitest API
-  hub: async ({}, use) => {
+export const migration = test.extend<{ messagePrototype: boolean; hub: Hub }>({
+  messagePrototype: true,
+  hub: async ({ messagePrototype }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
       const databaseUrl = db.databaseUrl;
       if (!databaseUrl) throw new Error('Ajratilgan PostgreSQL sinov bazasi kerak');
-      const notify = await readFile(new URL('../../../hub-go/prototype/message-notify.sql', import.meta.url), 'utf8');
-      await db.db.execute(sql.raw(notify));
+      if (messagePrototype) {
+        const notify = await readFile(new URL('../../../hub-go/prototype/message-notify.sql', import.meta.url), 'utf8');
+        await db.db.execute(sql.raw(notify));
+      }
       const tls = await makeCert('localhost');
       const nest = await startTestApp({ db, tls });
       try {
@@ -101,7 +102,7 @@ export const migration = test.extend<{ hub: Hub }>({
                 stdio: ['ignore', 'ignore', 'inherit'],
                 env: {
                   HUB_ADDR: `127.0.0.1:${port}`,
-                  HUB_MESSAGE_PROTOTYPE: '1',
+                  ...(messagePrototype ? { HUB_MESSAGE_PROTOTYPE: '1' } : {}),
                   DATABASE_URL: databaseUrl,
                   ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
                   ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
@@ -150,6 +151,8 @@ listen classroom
     }
   },
 });
+
+export const profileMigration = migration.extend({ messagePrototype: false });
 
 export async function classroom(app: TestApp) {
   const { orgId, siteId } = await seedOrg(app.db.db);

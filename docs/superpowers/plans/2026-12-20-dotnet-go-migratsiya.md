@@ -119,6 +119,10 @@ Wine 10 va Xvfb da WPF oynasiga to‘rtta sun’iy qurilma javobi berildi. Oynad
 
 Wine 10 da 0.1.8 ustidan 0.1.9 o‘rnatildi. Eski MSI ni yangisi ustidan o‘rnatish 1603 kodi bilan rad etildi. 0.1.9 olib tashlangach, aynan avvalgi MSI 414 ta faylni va yorliqni tikladi. Yakuniy olib tashlashda foydalanuvchining boshqa fayli va registr qiymati saqlandi. Wine dasturlar ro‘yxati yozuvini HKLM64 ga joyladi. Tiklash paytida faol bo‘lmagan mahsulot registratsiyasini alohida o‘qish tekshiruvlaridan biri Rosetta’da uzildi. Windows’dagi HKCU qaydi va imzolangan oflayn o‘rnatish ochiq qoladi.
 
+## A04. Joriy foydalanuvchi profili
+
+Go hubi `GET /api/v1/me` ni NestJS sessiyasi orqali beradi. Ikkala server bir xil profil, rollar va xona a’zoliklarini qaytaradi. ETag, `304`, HEAD, `401`, korrelyatsiya ID va `Cache-Control: no-store` javoblari ham mos keldi. Rol yoki xona o‘zgarsa, ETag almashadi. Sessiyani yangilash 60 soniyalik chegarada, 2 soatlik harakatsizlikda, 12 soatlik muddatda va o‘chirilgan hisobda NestJS bilan bir xil ishlaydi. NestJS `/me` javobiga ham `no-store` qo‘shildi, profil brauzer keshida qolmaydi. [Moslik sinovi](../../../apps/api/test/migration/go-profile.e2e.ts) · [.NET mijozi](../../../apps/api/test/migration/go-profile-client.e2e.ts)
+
 ## A01 va A03. Inventar va amaldagi tezlik
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import { loginRequestSchema, passwordChangeRequestSchema } from '@netschool/contracts';
 import type { Request, Response } from 'express';
 import { requestContext } from '../../common/request-context.ts';
@@ -51,6 +51,7 @@ export class AuthController {
 
   @AllowDuringPasswordChange()
   @Get('me')
+  @Header('Cache-Control', 'no-store')
   me(@Req() req: Request) {
     const user = authenticatedUser(req);
     const { actor } = requestContext(req);
