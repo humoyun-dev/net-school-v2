@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
+	"github.com/humoyun-dev/net-school/apps/hub-go/session"
 )
 
 const testPassword = "Sinov-parol-2026!"
@@ -55,7 +57,7 @@ func TestLoginLockoutAndThrottle(t *testing.T) {
 	if err != nil || user.ID != userID || len(token) != 43 {
 		t.Fatalf("login: %v %v %q", err, user, token)
 	}
-	if session, err := LoadSession(ctx, db, token); err != nil || session == nil || session.User.ID != userID {
+	if session, err := session.LoadSession(ctx, db, token); err != nil || session == nil || session.User.ID != userID {
 		t.Fatalf("sessiya o‘qilmadi: %v %v", session, err)
 	}
 
@@ -65,7 +67,7 @@ func TestLoginLockoutAndThrottle(t *testing.T) {
 	var rejected atomic.Int32
 	for range 20 {
 		wg.Go(func() {
-			if errors.Is(login("teacher1", "nope-nope-nope"), ErrUnauthenticated) {
+			if errors.Is(login("teacher1", "nope-nope-nope"), httpx.Unauthenticated) {
 				rejected.Add(1)
 			}
 		})
@@ -74,11 +76,11 @@ func TestLoginLockoutAndThrottle(t *testing.T) {
 	if rejected.Load() != 20 || auditCount(t, db, "auth.lockout", "succeeded") != 1 {
 		t.Fatalf("rad etildi %d, qulf yozuvlari %d", rejected.Load(), auditCount(t, db, "auth.lockout", "succeeded"))
 	}
-	if !errors.Is(login("teacher1", testPassword), ErrUnauthenticated) {
+	if !errors.Is(login("teacher1", testPassword), httpx.Unauthenticated) {
 		t.Fatal("qulflangan hisob kirmasligi kerak")
 	}
 	now = now.Add(15*time.Minute - time.Millisecond)
-	if !errors.Is(login("teacher1", testPassword), ErrUnauthenticated) {
+	if !errors.Is(login("teacher1", testPassword), httpx.Unauthenticated) {
 		t.Fatal("qulf hali tugamagan")
 	}
 	now = now.Add(time.Millisecond)
@@ -95,11 +97,11 @@ func TestLoginLockoutAndThrottle(t *testing.T) {
 	// IP bo‘yicha 30 urinish; oyna 60 soniyada yangilanadi. (Yuqoridagi urinishlar shu IP’ni to‘ldirgan.)
 	now = now.Add(time.Minute)
 	for i := range 30 {
-		if err := login("ghost", "x-x-x-x-x-x"); !errors.Is(err, ErrUnauthenticated) {
+		if err := login("ghost", "x-x-x-x-x-x"); !errors.Is(err, httpx.Unauthenticated) {
 			t.Fatalf("%d: %v", i, err)
 		}
 	}
-	if err := login("teacher1", testPassword); !errors.Is(err, ErrRateLimited) {
+	if err := login("teacher1", testPassword); !errors.Is(err, httpx.RateLimited) {
 		t.Fatalf("31-urinish: %v", err)
 	}
 	now = now.Add(time.Minute)
@@ -117,7 +119,7 @@ func TestLoginDisabledUnknownAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"teacher1", "ghost", "İteacher1"} {
-		if _, _, err := auth.Login(ctx, name, testPassword, "10.0.0.2", "corr-x"); !errors.Is(err, ErrUnauthenticated) {
+		if _, _, err := auth.Login(ctx, name, testPassword, "10.0.0.2", "corr-x"); !errors.Is(err, httpx.Unauthenticated) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -152,19 +154,19 @@ func TestChangePassword(t *testing.T) {
 			t.Fatal(err)
 		}
 		tokens[i] = token
-		s, _ := LoadSession(ctx, db, token)
+		s, _ := session.LoadSession(ctx, db, token)
 		sessions[i] = s.ID
 	}
-	if err := auth.ChangePassword(ctx, userID, sessions[0], "wrong-password-123", "Yangi-uzun-parol-1", "corr-pw"); !errors.Is(err, ErrUnauthenticated) {
+	if err := auth.ChangePassword(ctx, userID, sessions[0], "wrong-password-123", "Yangi-uzun-parol-1", "corr-pw"); !errors.Is(err, httpx.Unauthenticated) {
 		t.Fatalf("noto‘g‘ri joriy parol: %v", err)
 	}
 	if err := auth.ChangePassword(ctx, userID, sessions[0], testPassword, "Yangi-uzun-parol-1", "corr-pw"); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := LoadSession(ctx, db, tokens[0]); s == nil {
+	if s, _ := session.LoadSession(ctx, db, tokens[0]); s == nil {
 		t.Fatal("joriy sessiya qolishi kerak")
 	}
-	if s, _ := LoadSession(ctx, db, tokens[1]); s != nil {
+	if s, _ := session.LoadSession(ctx, db, tokens[1]); s != nil {
 		t.Fatal("boshqa sessiya o‘chirilishi kerak")
 	}
 	if _, _, err := auth.Login(ctx, "teacher1", "Yangi-uzun-parol-1", "10.0.0.3", "corr-pw"); err != nil {
@@ -177,7 +179,7 @@ func TestChangePassword(t *testing.T) {
 		// tashkilot ID noto‘g‘ri bo‘lsa FK audit yozuvini rad etadi, sessiya o‘chmaydi
 		t.Fatal("noto‘g‘ri tashkilot bilan chiqish o‘tmasligi kerak")
 	}
-	if s, _ := LoadSession(context.Background(), db, tokens[0]); s == nil {
+	if s, _ := session.LoadSession(context.Background(), db, tokens[0]); s == nil {
 		t.Fatal("audit yozilmasa sessiya o‘chmasligi kerak")
 	}
 }

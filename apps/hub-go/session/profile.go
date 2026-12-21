@@ -1,5 +1,5 @@
-// Package identity Nest yaratgan sessiya orqali v1 foydalanuvchi profilini o‘qiydi.
-package identity
+// Package session Nest yaratgan sessiyani o‘qiydi: foydalanuvchi profili, rollar, xonalar (AuthGuard + actor.loader).
+package session
 
 import (
 	"context"

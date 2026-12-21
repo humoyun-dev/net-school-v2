@@ -9,13 +9,14 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/lib/pq"
 )
 
-// ConflictError 409 conflict: Nest ApiError('conflict', message, reason).
-type ConflictError struct{ Message, Reason string }
-
-func (e *ConflictError) Error() string { return "identity: conflict " + e.Reason }
+// conflict Nest ApiError('conflict', message, reason).
+func conflict(message, reason string) error {
+	return &httpx.APIError{Code: "conflict", Message: message, Reason: reason}
+}
 
 // RoleView users.ts present() dagi roles elementi.
 type RoleView struct {
@@ -219,7 +220,7 @@ func (s *Users) Create(ctx context.Context, a *access.Actor, corr string, in Cre
 		return s.ok(ctx, tx, a, corr, "user.create", row.ID, sitesOf(sites), map[string]any{"roles": details})
 	})
 	if isUniqueViolation(err) {
-		return nil, &ConflictError{"Username or role already exists", "username_taken"}
+		return nil, conflict("Username or role already exists", "username_taken")
 	}
 	return out, err
 }
@@ -249,7 +250,7 @@ func (s *Users) AddRole(ctx context.Context, a *access.Actor, corr, userID strin
 		return s.ok(ctx, tx, a, corr, "role.assign", user.ID, []*string{in.SiteID}, map[string]any{"role": in.Role, "siteId": in.SiteID})
 	})
 	if isUniqueViolation(err) {
-		return nil, &ConflictError{"Role already assigned", "role_exists"}
+		return nil, conflict("Role already assigned", "role_exists")
 	}
 	if err != nil {
 		return nil, err
@@ -287,7 +288,7 @@ func (s *Users) RemoveRole(ctx context.Context, a *access.Actor, corr, userID, a
 			if n, err := orgAdminCount(ctx, tx, orgID); err != nil {
 				return err
 			} else if n <= 1 {
-				return &ConflictError{"Cannot remove the last organization admin", "last_org_admin"}
+				return conflict("Cannot remove the last organization admin", "last_org_admin")
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM role_assignments WHERE id = $1", id); err != nil {
@@ -307,7 +308,7 @@ func (s *Users) ResetPassword(ctx context.Context, a *access.Actor, corr, userID
 		return "", err
 	}
 	if user.ID == a.UserID {
-		return "", &ConflictError{"Change your own password instead", "self_action"}
+		return "", conflict("Change your own password instead", "self_action")
 	}
 	password := OneTimePassword()
 	hash, err := HashPassword(password)
@@ -335,7 +336,7 @@ func (s *Users) SetDisabled(ctx context.Context, a *access.Actor, corr, userID s
 		return nil, err
 	}
 	if disabled && user.ID == a.UserID {
-		return nil, &ConflictError{"Cannot disable yourself", "self_action"}
+		return nil, conflict("Cannot disable yourself", "self_action")
 	}
 	isOrgAdmin := slices.ContainsFunc(roles, func(r RoleView) bool { return r.Role == access.RoleSchoolAdmin && r.SiteID == nil })
 	var out *User
@@ -345,7 +346,7 @@ func (s *Users) SetDisabled(ctx context.Context, a *access.Actor, corr, userID s
 			if n, err := orgAdminCount(ctx, tx, user.OrganizationID); err != nil {
 				return err
 			} else if n <= 1 {
-				return &ConflictError{"Cannot disable the last organization admin", "last_org_admin"}
+				return conflict("Cannot disable the last organization admin", "last_org_admin")
 			}
 		}
 		var at any

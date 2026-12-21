@@ -37,7 +37,6 @@ func (res *healthResponse) WriteHeader(status int) { res.status = status }
 // fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
 func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback http.Handler) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
-	auth := &identity.Auth{DB: db, Throttle: identity.NewThrottle(time.Now)}
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
 			ctx, cancel := context.WithTimeout(c.R.Context(), 3*time.Second)
@@ -46,12 +45,8 @@ func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback
 			check(&res, c.R.WithContext(ctx))
 			httpx.SendJSON(c.W, c.R, res.status, json.RawMessage(bytes.TrimSuffix(res.Bytes(), []byte("\n"))))
 		}},
-		{Method: "GET", Pattern: "/api/v1/me", AllowDuringPasswordChange: true, Handle: profileHandler},
-		{Method: "POST", Pattern: "/api/v1/auth/login", Public: true, Handle: loginHandler(auth)},
-		{Method: "POST", Pattern: "/api/v1/auth/logout", AllowDuringPasswordChange: true, Handle: logoutHandler(auth)},
-		{Method: "POST", Pattern: "/api/v1/auth/password", AllowDuringPasswordChange: true, Handle: passwordHandler(auth)},
 	}
-	list = append(list, usersRoutes(&identity.Users{DB: db})...)
+	list = append(list, identity.Routes(identity.Deps{DB: db})...)
 	if channels != nil {
 		list = append(list,
 			httpx.Route{Method: "POST", Pattern: "/api/v1/device/commands/{commandId}/receipt", Device: true, Handle: serve(receiptHandler(db))},

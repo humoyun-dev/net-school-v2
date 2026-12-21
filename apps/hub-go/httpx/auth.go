@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
-	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/session"
 )
 
 // Nest birinchi nomdosh cookie qiymatini oladi, qo‘shtirnoq va foiz kodlarini ochmaydi.
@@ -28,7 +28,7 @@ func sessionToken(headers http.Header) string {
 func authenticate(c *Ctx, allowDuringPasswordChange bool) bool {
 	ctx, cancel := context.WithTimeout(c.R.Context(), 5*time.Second)
 	defer cancel()
-	s, err := identity.LoadSession(ctx, c.DB, sessionToken(c.R.Header))
+	s, err := session.LoadSession(ctx, c.DB, sessionToken(c.R.Header))
 	switch {
 	case err != nil:
 		log.Printf("[%s] sessiya o‘qilmadi: %v", c.CorrelationID, err)

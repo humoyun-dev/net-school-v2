@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
-	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/session"
 )
 
 // Route bitta v1 yo‘li. Pattern Go ServeMux sintaksisida: "/api/v1/commands/{commandId}".
@@ -24,7 +24,7 @@ type Ctx struct {
 	R                        *http.Request
 	DB                       *sql.DB
 	Actor                    *access.Actor
-	Session                  *identity.Session
+	Session                  *session.Session
 	SessionID, CorrelationID string
 }
 

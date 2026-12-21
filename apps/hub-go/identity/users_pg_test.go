@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
 
@@ -36,7 +37,7 @@ func TestMutualDisableKeepsOneAdmin(t *testing.T) {
 		wg.Go(func() { _, errs[i] = svc.SetDisabled(t.Context(), pair[0], "corr-race", pair[1].UserID, true) })
 	}
 	wg.Wait()
-	var conflict *ConflictError
+	var conflict *httpx.APIError
 	if (errs[0] == nil) == (errs[1] == nil) || !errors.As(errors.Join(errs...), &conflict) || conflict.Reason != "last_org_admin" {
 		t.Fatalf("bittasi muvaffaqiyatli, bittasi last_org_admin bo‘lishi kerak: %v", errs)
 	}
@@ -76,7 +77,7 @@ func TestCreateUserAudit(t *testing.T) {
 	if !slices.Equal(sites, sortedPair(site1, site2)) {
 		t.Fatalf("audit saytlari %v", sites)
 	}
-	var conflict *ConflictError
+	var conflict *httpx.APIError
 	if _, err := svc.Create(ctx, admin, "corr-dup", in); !errors.As(err, &conflict) || conflict.Reason != "username_taken" {
 		t.Fatalf("takroriy nom: %v", err)
 	}

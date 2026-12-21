@@ -37,6 +37,7 @@ func Write(ctx context.Context, tx Execer, e Entry, correlationID string) error 
 	if err != nil {
 		return err
 	}
+	// NULLIF: bo‘sh target_type/target_id ataylab NULL yoziladi (Nest bo‘sh satrni `''` qilib saqlaydi, faqat `?siteId=` kabi nodir rad etishda farq qiladi).
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO audit_events (organization_id, site_id, actor_user_id, action, target_type, target_id, result, correlation_id, details)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, $8, $9::jsonb)`,

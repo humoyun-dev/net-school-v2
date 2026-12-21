@@ -8,18 +8,13 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/session"
 )
 
 const (
 	lockThreshold = 10
 	lockDuration  = 15 * time.Minute
-)
-
-var (
-	// ErrUnauthenticated 401 unauthenticated (noto‘g‘ri parol, qulf, o‘chirilgan hisob).
-	ErrUnauthenticated = errors.New("identity: unauthenticated")
-	// ErrRateLimited 429 rate_limited (IP bo‘yicha login cheklovi).
-	ErrRateLimited = errors.New("identity: rate_limited")
 )
 
 // Auth auth.service.ts: login, logout va parol almashtirish. Now nil bo‘lsa soat vaqti.
@@ -36,8 +31,8 @@ type credentialRow struct {
 	LockedUntil, DisabledAt                                 sql.NullTime
 }
 
-func (u *credentialRow) summary() UserSummary {
-	return UserSummary{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, MustChangePassword: u.MustChangePassword}
+func (u *credentialRow) summary() session.UserSummary {
+	return session.UserSummary{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, MustChangePassword: u.MustChangePassword}
 }
 
 // now JS Date kabi millisekundgacha: lockedUntil va sessiya vaqtlari bilan Nest’dagi kabi solishtiriladi.
@@ -59,10 +54,10 @@ func scanCredential(row *sql.Row) (*credentialRow, error) {
 	return &u, err
 }
 
-// Login Nest AuthService.login: token, foydalanuvchi qisqacha ko‘rinishi yoki ErrRateLimited / ErrUnauthenticated.
-func (a *Auth) Login(ctx context.Context, username, password, ip, correlationID string) (string, *UserSummary, error) {
+// Login Nest AuthService.login: token, foydalanuvchi qisqacha ko‘rinishi yoki httpx.RateLimited / httpx.Unauthenticated (APIError).
+func (a *Auth) Login(ctx context.Context, username, password, ip, correlationID string) (string, *session.UserSummary, error) {
 	if !a.Throttle.Hit(ip) {
-		return "", nil, ErrRateLimited
+		return "", nil, httpx.RateLimited
 	}
 	// JS toLowerCase U+0130 ni "i̇" (ikki belgi) qiladi, Go esa "i": ASCII foydalanuvchi nomiga tasodifan moslashmasin.
 	lowered := strings.ToLower(strings.ReplaceAll(username, "İ", "i̇"))
@@ -128,7 +123,7 @@ func (a *Auth) ChangePassword(ctx context.Context, userID, sessionID, current, n
 		return err
 	}
 	if user == nil {
-		return ErrUnauthenticated
+		return httpx.Unauthenticated
 	}
 	now := a.now()
 	if err := a.verify(ctx, "auth.password_changed", user, current, now, correlationID); err != nil {
@@ -174,7 +169,7 @@ func (a *Auth) inTx(ctx context.Context, fn func(*sql.Tx) (bool, error)) (bool, 
 	return ok, tx.Commit()
 }
 
-// verify qulf va parolni tekshiradi; xato bo‘lsa hisoblaydi, audit qiladi va ErrUnauthenticated qaytaradi.
+// verify qulf va parolni tekshiradi; xato bo‘lsa hisoblaydi, audit qiladi va httpx.Unauthenticated qaytaradi.
 func (a *Auth) verify(ctx context.Context, check string, user *credentialRow, password string, now time.Time, correlationID string) error {
 	if user.LockedUntil.Valid && user.LockedUntil.Time.Truncate(time.Millisecond).After(now) {
 		BurnPassword(password)
@@ -200,7 +195,7 @@ func (a *Auth) verify(ctx context.Context, check string, user *credentialRow, pa
 	if err != nil {
 		return err
 	}
-	return ErrUnauthenticated
+	return httpx.Unauthenticated
 }
 
 // countFailure atomik hisoblagich: qulf aniq 10-xatoda bir marta qo‘yiladi; eskirgan qulf yangi hisob boshlaydi.
@@ -236,7 +231,7 @@ func (a *Auth) reject(ctx context.Context, q audit.Execer, check string, user *c
 	if err := a.failed(ctx, q, check, user, reason, correlationID); err != nil {
 		return err
 	}
-	return ErrUnauthenticated
+	return httpx.Unauthenticated
 }
 
 func (a *Auth) succeeded(ctx context.Context, tx audit.Execer, check string, user *credentialRow, correlationID string) error {
