@@ -24,14 +24,17 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
 	"github.com/humoyun-dev/net-school/apps/hub-go/eventsapi"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
+	"github.com/humoyun-dev/net-school/apps/hub-go/helprequests"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/lessonfiles"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
 	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
 	"github.com/lib/pq"
@@ -93,12 +96,32 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, enrollments.Routes(enrollments.Deps{DB: db, TrustedProxies: cfg.TrustedProxies})...)
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
-	list = append(list, policy.Routes(policy.Deps{DB: db})...)
+	list = append(list, policy.Routes(policy.Deps{DB: db, FilesDir: cfg.FilesDir, Extensions: cfg.Extensions})...)
+	list = append(list, helprequests.Routes(helprequests.Deps{DB: db})...)
+	list = append(list, lessonfiles.Routes(lessonfiles.Deps{DB: db, Store: cfg.filesStore(), Commands: &commands.Service{DB: db}})...)
+	list = append(list, recordings.Routes(recordings.Deps{DB: db, Store: cfg.recordingsStore()})...)
 	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin, Signal: svc.signal})...)
 	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms})...)
 	list = append(list, thumbnails.Routes(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin, Hub: svc.thumbs})...)
 	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
+}
+
+// filesStore dars fayllari ombori; FILES_DIR bo‘sh bo‘lsa nil (fayl yo‘llari `capability_unavailable`, tozalash o‘tkazib yuboriladi).
+func (s settings) filesStore() *lessonfiles.Store {
+	if s.FilesDir == "" {
+		return nil
+	}
+	return &lessonfiles.Store{Dir: s.FilesDir, MaxBytes: s.FilesMaxBytes, QuotaBytes: s.FilesQuotaBytes, RetentionDays: s.FilesRetentionDays}
+}
+
+// recordingsStore yozuvlar arxivi (config.ts `recordings` har doim bor); yo‘l o‘rnatilmagan sinov sozlamasida (bo‘sh papka) nil.
+func (s settings) recordingsStore() *recordings.Store {
+	if s.RecordingsDir == "" {
+		return nil
+	}
+	return &recordings.Store{Dir: s.RecordingsDir, RetentionDays: s.RecordingsRetentionDays, QuotaBytes: s.RecordingsQuotaBytes,
+		MaxSegmentBytes: s.RecordingsMaxSegment, CaptureEnabled: s.RecordingsEnabled}
 }
 
 // newMaintenance maintenance ishchisi: dars va ko‘rsatuv servislari HTTP yo‘llari bilan bir xil sozlamada.
@@ -107,10 +130,8 @@ func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.
 		DB:         db,
 		Lessons:    &lessons.Service{DB: db, RecordingEnabled: cfg.RecordingsEnabled},
 		Media:      &media.Service{DB: db, Config: cfg.Media, Rooms: rooms, PublicOrigin: cfg.PublicOrigin},
-		Recordings: &workers.RecordingsStore{Dir: cfg.RecordingsDir, RetentionDays: cfg.RecordingsRetentionDays, QuotaBytes: cfg.RecordingsQuotaBytes},
-	}
-	if cfg.FilesDir != "" {
-		m.Files = &workers.FilesStore{Dir: cfg.FilesDir, RetentionDays: cfg.FilesRetentionDays}
+		Recordings: cfg.recordingsStore(),
+		Files:      cfg.filesStore(),
 	}
 	return m
 }

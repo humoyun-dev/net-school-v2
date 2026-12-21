@@ -54,23 +54,33 @@ func ParseLessonDocument(b httpx.Body) (LessonDocument, bool) {
 	if !ok || !slices.Contains([]string{"off", "allowlist", "blocklist"}, mode) {
 		return d, false
 	}
-	var items []json.RawMessage
-	if raw := web["patterns"]; len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil || len(items) > maxPolicyPatterns {
+	patterns, ok := parsePatterns(web["patterns"])
+	if !ok {
 		return d, false
+	}
+	return LessonDocument{SchemaVersion: 1, Web: LessonWeb{Mode: mode, Patterns: patterns}}, true
+}
+
+// parsePatterns `patternListSchema`: 500 tagacha satr (har biri normallashadi), takrorsiz (birinchi uchragan tartib).
+// Uzunlik normallashdan oldin tekshiriladi (`.max(500)` `.transform` dan oldin).
+func parsePatterns(raw json.RawMessage) ([]string, bool) {
+	var items []json.RawMessage
+	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil || len(items) > maxPolicyPatterns {
+		return nil, false
 	}
 	patterns := make([]string, 0, len(items))
 	for _, raw := range items {
 		var s string
 		if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
-			return d, false
+			return nil, false
 		}
 		normalized, ok := NormalizePattern(s)
 		if !ok {
-			return d, false
+			return nil, false
 		}
-		if !slices.Contains(patterns, normalized) { // `[...new Set(list)]`: birinchi uchragan tartib
+		if !slices.Contains(patterns, normalized) { // `[...new Set(list)]`
 			patterns = append(patterns, normalized)
 		}
 	}
-	return LessonDocument{SchemaVersion: 1, Web: LessonWeb{Mode: mode, Patterns: patterns}}, true
+	return patterns, true
 }

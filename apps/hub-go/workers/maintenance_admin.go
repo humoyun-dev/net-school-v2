@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
 )
 
 // Qiymatlar software/rollout.service.ts va campus-actions.service.ts bilan bir xil.
@@ -62,42 +63,10 @@ func (m *Maintenance) expireAccountTargets(ctx context.Context, now time.Time) (
 	return count, err
 }
 
-// expireSuspensions suspension.service.ts `expireDue`: tugagan (bekor qilinmagan) istisnolar uchun audit bir marta:
-// shartli update egallaydi.
+// expireSuspensions suspension.service.ts `expireDue`: tugagan (bekor qilinmagan) istisnolar uchun audit bir marta (policy paketida).
 func (m *Maintenance) expireSuspensions(ctx context.Context, now time.Time) error {
 	corr := correlation()
-	return m.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `UPDATE app_block_suspensions SET expiry_audited_at = $1
-			WHERE ends_at <= $1 AND cancelled_at IS NULL AND expiry_audited_at IS NULL RETURNING id, organization_id, site_id, ends_at`, now)
-		if err != nil {
-			return err
-		}
-		type row struct {
-			id, org, site string
-			endsAt        time.Time
-		}
-		var expired []row
-		for rows.Next() {
-			var r row
-			if err := rows.Scan(&r.id, &r.org, &r.site, &r.endsAt); err != nil {
-				rows.Close()
-				return err
-			}
-			expired = append(expired, r)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for _, r := range expired {
-			org, site := r.org, r.site
-			if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &org, SiteID: &site, Action: "policy.app_block_expired",
-				TargetType: "app_block_suspension", TargetID: r.id, Result: "succeeded", Details: map[string]any{"endsAt": iso(r.endsAt)}}, corr); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return m.tx(ctx, func(tx *sql.Tx) error { return policy.ExpireSuspensions(ctx, tx, now, corr) })
 }
 
 // expireCampusActions campus-actions.service.ts `expireDue`: muddatida yetkazilmagan amal — expired; yetkazilgan, lekin

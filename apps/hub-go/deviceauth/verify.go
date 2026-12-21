@@ -63,22 +63,28 @@ func lookupError(err error) error {
 // Verify tananing HTTP dan o‘qilgan asl baytlarini kutadi. NestJS bilan bir xil
 // hisoblagich faqat imzo tasdiqlangandan so‘ng atomik yangilanadi.
 func Verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
-	return verify(ctx, db, r, body, now, false)
+	return verify(ctx, db, r, body, now, false, false)
+}
+
+// VerifyUpload Nest `DeviceUploadGuard`: ikkilik yuklash (`PUT .../content`) bo‘sh tana ustida imzolanadi, tana oqimi esa o‘qilmaydi;
+// shuning uchun Content-Length imzolangan baytlar soniga tenglanmaydi (u handler’da e’londagi o‘lcham bilan tekshiriladi).
+func VerifyUpload(ctx context.Context, db *sql.DB, r *http.Request, now time.Time) (Device, error) {
+	return verify(ctx, db, r, nil, now, false, true)
 }
 
 // VerifyHelper Nest `HelperAuthGuard`: faqat `X-Ns-Signer: helper`, qurilmaning helper kaliti va o‘z hisoblagichi
 // (`helper_last_signed_ts`). Companion imzosi bu yerda o‘tmaydi va aksincha.
 func VerifyHelper(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
-	return verify(ctx, db, r, body, now, true)
+	return verify(ctx, db, r, body, now, true, false)
 }
 
-func verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time, helper bool) (Device, error) {
+func verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time, helper, stream bool) (Device, error) {
 	signer := "companion"
 	if helper {
 		signer = "helper"
 	}
 	if singleHeader(r.Header, "X-Ns-Signer", "companion") != signer || r.RequestURI == "" ||
-		(r.ContentLength > 0 && r.ContentLength != int64(len(body))) {
+		(!stream && r.ContentLength > 0 && r.ContentLength != int64(len(body))) {
 		return Device{}, ErrUnauthenticated
 	}
 	id := singleHeader(r.Header, "X-Ns-Device-Id", "")

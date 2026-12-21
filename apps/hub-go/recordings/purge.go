@@ -1,4 +1,4 @@
-package workers
+package recordings
 
 import (
 	"context"
@@ -13,120 +13,22 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/archive"
 	"github.com/lib/pq"
 )
 
 const (
-	// pendingTTL: baytlari kelmagan e‘lon va uzilgan yuklashning vaqtinchalik fayli shuncha vaqtdan keyin o‘chadi.
-	pendingTTL  = time.Hour
-	archivePage = 500
-	// archiveLock Nest recordings.service.ts `lockArchive`: yuklash va tozalash bir-birini kutadi (Nest hali yuklashni qabul qiladi).
-	archiveLock = 7310002
-	// archiveSentinel hajm (volume) ulanganini isbotlaydigan belgi fayli: FILES_DIR va RECORDINGS_DIR ichida.
-	archiveSentinel = ".netschool-archive"
+	day = 24 * time.Hour
+	// pendingTTL e’lon qilingan, lekin baytlari kelmagan segment va uzilgan yuklashning vaqtinchalik fayli shuncha vaqtdan keyin o‘chadi.
+	pendingTTL = time.Hour
 )
 
-// archiveTrusted fayl yo‘qligi (ENOENT) "o‘chgan" degani ekanini hal qiladi. Hub arxiv hajmisiz ishga tushsa papka bo‘sh va
-// mavjud bo‘ladi (Dockerfile yaratadi): ENOENT ni "o‘chgan" deb o‘qish qatorlarni o‘chiradi, haqiqiy fayllar esa hajmda
-// yetim bo‘lib qoladi. Shuning uchun belgi fayli bor bo‘lsa ishoniladi. Belgi yo‘q bo‘lsa: bazada saqlanishi kerak qatorlar
-// yo‘q (yangi o‘rnatish) yoki papkada arxiv fayllari bor (haqiqiy hajm) bo‘lsa belgi yoziladi va ishoniladi; qatorlar bor, papka
-// bo‘sh bo‘lsa ishonilmaydi va ogohlantirish yoziladi. Belgini egasi qo‘lda ham yozishi mumkin (README).
-// rowsQuery: arxivda fayli bo‘lishi kerak qatorlar bormi (EXISTS ichidagi so‘rov).
-func archiveTrusted(ctx context.Context, db *sql.DB, name, dir, rowsQuery string) (bool, error) {
-	sentinel := filepath.Join(dir, archiveSentinel)
-	if _, err := os.Lstat(sentinel); err == nil {
-		return true, nil
-	}
-	var rows bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (`+rowsQuery+`)`).Scan(&rows); err != nil {
-		return false, err
-	}
-	if rows && !hasArchiveFiles(dir) {
-		log.Printf("%s: %s papkasida belgi fayli (%s) ham, arxiv fayllari ham yo‘q, lekin bazada qatorlar bor: hajm ulanmagan bo‘lishi mumkin, "+
-			"yo‘q fayllar uchun qatorlar o‘chirilmaydi (ulangan hajmga `touch %s/%s` qiling)", name, dir, archiveSentinel, dir, archiveSentinel)
-		return false, nil
-	}
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
-		_ = os.WriteFile(sentinel, nil, 0o600) // yozib bo‘lmasa keyingi o‘tishda qayta uriniladi
-	}
-	return true, nil
-}
-
-// hasArchiveFiles papkada kamida bitta arxiv fayli (UUID yoki `.upload-<UUID>`) bormi.
-func hasArchiveFiles(dir string) bool {
-	d, err := os.Open(dir)
-	if err != nil {
-		return false
-	}
-	defer d.Close()
-	for {
-		entries, err := d.ReadDir(archivePage)
-		for _, e := range entries {
-			name := strings.TrimPrefix(e.Name(), ".upload-")
-			if e.Type().IsRegular() && httpx.IsUUID(name) {
-				return true
-			}
-		}
-		if err != nil {
-			return false
-		}
-	}
-}
-
-// FilesStore dars fayllari (FILES_DIR, FILES_RETENTION_DAYS).
-type FilesStore struct {
-	Dir           string
-	RetentionDays int
-}
-
-// purge lesson-files.service.ts `purge`: muddati o‘tgan fayllar va baytlari kelmagan e‘lonlar. store nil bo‘lsa (FILES_DIR yo‘q) 0.
-func (s *FilesStore) purge(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
-	if s == nil {
-		return 0, nil
-	}
-	// Hajm ulanmagan bo‘lsa qatorlar o‘chirilmaydi: fayllar hajmda yetim bo‘lib qolardi (arxiv belgisi).
-	trusted, err := archiveTrusted(ctx, db, "lesson files", s.Dir, `SELECT 1 FROM lesson_files WHERE status = 'ready'`)
-	if err != nil || !trusted {
-		return 0, err
-	}
-	rows, err := db.QueryContext(ctx, `DELETE FROM lesson_files WHERE created_at < $1 OR (status = 'pending' AND created_at < $2) RETURNING id`,
-		now.Add(-time.Duration(s.RetentionDays)*day), now.Add(-pendingTTL))
-	if err != nil {
-		return 0, err
-	}
-	var removed []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		removed = append(removed, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	// Xato qolgan fayllarni to‘xtatmaydi (qatorlar allaqachon o‘chgan): hammasi urinib ko‘riladi, xatolar birlashtiriladi.
-	var failures []error
-	for _, id := range removed {
-		if err := os.Remove(filepath.Join(s.Dir, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			failures = append(failures, err)
-		}
-	}
-	return len(removed), errors.Join(failures...)
-}
-
-// RecordingsStore ekran yozuvi arxivi (RECORDINGS_DIR, RECORDINGS_RETENTION_DAYS, RECORDINGS_QUOTA_BYTES).
-type RecordingsStore struct {
-	Dir           string
-	RetentionDays int
-	QuotaBytes    int64
-}
+// iso `Date.toISOString()` (log).
+func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // purge recordings.service.ts `purge`: avval o‘chirish niyati commit qilinadi (arxiv qulfi ostida). Fayl yo‘qolgani
 // tasdiqlanmaguncha qator va hajm qoladi. store nil bo‘lsa 0.
-func (s *RecordingsStore) purge(ctx context.Context, db *sql.DB, now time.Time, scanArchive bool) (int, error) {
+func (s *Store) Purge(ctx context.Context, db *sql.DB, now time.Time, scanArchive bool) (int, error) {
 	if s == nil {
 		return 0, nil
 	}
@@ -136,7 +38,7 @@ func (s *RecordingsStore) purge(ctx context.Context, db *sql.DB, now time.Time, 
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, archiveLock); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, archive.Lock); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM lesson_recording_grants WHERE expires_at < $1`, now.Add(-retention)); err != nil {
@@ -146,13 +48,13 @@ func (s *RecordingsStore) purge(ctx context.Context, db *sql.DB, now time.Time, 
 		WHERE started_at < $1 OR (status = 'pending' AND created_at < $2)`, now.Add(-retention), now.Add(-pendingTTL)); err != nil {
 		return 0, err
 	}
-	if err := s.queueOverQuota(ctx, tx); err != nil {
+	if _, err := queueOverQuota(ctx, tx, s.QuotaBytes); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	trusted, err := archiveTrusted(ctx, db, "recordings", s.Dir, `SELECT 1 FROM lesson_recordings WHERE status IN ('ready', 'deleting')`)
+	trusted, err := archive.Trusted(ctx, db, "recordings", s.Dir, archive.RecordingsRows)
 	if err != nil {
 		return 0, err
 	}
@@ -170,28 +72,32 @@ func (s *RecordingsStore) purge(ctx context.Context, db *sql.DB, now time.Time, 
 	return removed + orphans, nil
 }
 
-// queueOverQuota yangisidan boshlab sig‘adigan bo‘laklar qoladi. ID ro‘yxati bazadan chiqmaydi.
-func (s *RecordingsStore) queueOverQuota(ctx context.Context, tx *sql.Tx) error {
+// queueOverQuota recordings.service.ts `#queueOverQuota`: hajm limitdan oshsa yangisidan boshlab sig‘adigan bo‘laklar qoladi, qolgani
+// `deleting` (ID ro‘yxati bazadan chiqmaydi). Faqat `deleting` hajmi oshirsa ham true (o‘chirish navbati bor).
+func queueOverQuota(ctx context.Context, tx *sql.Tx, limit int64) (bool, error) {
 	var ready, total int64
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size) FILTER (WHERE status = 'ready'), 0), coalesce(sum(size), 0)
 		FROM lesson_recordings WHERE status IN ('ready', 'deleting')`).Scan(&ready, &total); err != nil {
-		return err
+		return false, err
 	}
-	if total <= s.QuotaBytes || ready <= s.QuotaBytes {
-		return nil
+	if total <= limit {
+		return false, nil
+	}
+	if ready <= limit {
+		return true, nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE lesson_recordings SET status = 'deleting' WHERE id IN (
 		SELECT id FROM (SELECT id, sum(size) OVER (ORDER BY created_at DESC, id DESC) AS bytes FROM lesson_recordings WHERE status = 'ready') ranked
-		WHERE bytes > $1)`, s.QuotaBytes)
-	return err
+		WHERE bytes > $1)`, limit)
+	return true, err
 }
 
 // drain `deleting` qatorlarini sahifalab o‘chiradi. Katalog ulanmagan bo‘lsa ENOENT faylning o‘chganini isbotlamaydi:
 // qator qoladi va keyingi tick qayta urinadi.
-func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB, trusted bool) (int, error) {
+func (s *Store) drain(ctx context.Context, db *sql.DB, trusted bool) (int, error) {
 	after, removed := "", 0
 	for {
-		rows, err := db.QueryContext(ctx, `SELECT id FROM lesson_recordings WHERE status = 'deleting' AND ($1 = '' OR id > $1::uuid) ORDER BY id LIMIT $2`, after, archivePage)
+		rows, err := db.QueryContext(ctx, `SELECT id FROM lesson_recordings WHERE status = 'deleting' AND ($1 = '' OR id > $1::uuid) ORDER BY id LIMIT $2`, after, archive.Page)
 		if err != nil {
 			return removed, err
 		}
@@ -217,14 +123,14 @@ func (s *RecordingsStore) drain(ctx context.Context, db *sql.DB, trusted bool) (
 				removed++
 			}
 		}
-		if len(queued) < archivePage {
+		if len(queued) < archive.Page {
 			return removed, nil
 		}
 		after = queued[len(queued)-1]
 	}
 }
 
-func (s *RecordingsStore) removeOne(ctx context.Context, db *sql.DB, id string, trusted bool) (bool, error) {
+func (s *Store) removeOne(ctx context.Context, db *sql.DB, id string, trusted bool) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -261,7 +167,7 @@ func (s *RecordingsStore) removeOne(ctx context.Context, db *sql.DB, id string, 
 }
 
 // reconcile eski versiya qatorsiz qoldirgan UUID fayllari va uzilgan yuklashning vaqtinchalik fayllari.
-func (s *RecordingsStore) reconcile(ctx context.Context, db *sql.DB, now time.Time, retention time.Duration) (int, error) {
+func (s *Store) reconcile(ctx context.Context, db *sql.DB, now time.Time, retention time.Duration) (int, error) {
 	dir, err := os.Open(s.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -272,7 +178,7 @@ func (s *RecordingsStore) reconcile(ctx context.Context, db *sql.DB, now time.Ti
 	defer dir.Close()
 	removed := 0
 	for {
-		entries, readErr := dir.ReadDir(archivePage)
+		entries, readErr := dir.ReadDir(archive.Page)
 		var batch []string
 		for _, e := range entries {
 			name := e.Name()
@@ -300,7 +206,7 @@ func nonEOF(err error) error {
 	return err
 }
 
-func (s *RecordingsStore) removeOrphans(ctx context.Context, db *sql.DB, batch []string, now time.Time, retention time.Duration) (int, error) {
+func (s *Store) removeOrphans(ctx context.Context, db *sql.DB, batch []string, now time.Time, retention time.Duration) (int, error) {
 	var ids []string
 	for _, name := range batch {
 		if httpx.IsUUID(name) {

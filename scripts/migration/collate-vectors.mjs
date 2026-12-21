@@ -1,0 +1,47 @@
+// Go `internal/collate` sinovi uchun vektorlar: Node `localeCompare` natijasi. Yangilash: node scripts/migration/collate-vectors.mjs && pnpm exec biome format --write apps/hub-go/internal/collate/testdata/vectors.json
+import { writeFileSync } from 'node:fs';
+
+const names = [
+  'pc-01',
+  'PC-02',
+  'pc-1',
+  'pc-10',
+  'pc-2',
+  'PC-01',
+  'Pc-01',
+  'lab_a',
+  'lab-a',
+  'lab a',
+  'labA',
+  'laba',
+  'Zeta',
+  'alpha',
+  'Alpha',
+  'ALPHA',
+  'a.b',
+  'a-b',
+  'ab',
+  'a_b',
+  'a1',
+  'a-1',
+  'A-1',
+  '1a',
+  'a',
+  '',
+  'x y',
+  'x_y',
+  'x.y',
+  'xy',
+  '0',
+  '00',
+  '9',
+  'z',
+  'Z',
+  '3f2a9c1e-0b7d-4a55-8c1e-aa00bb11cc22',
+  '3F2A9C1E-0B7D-4A55-8C1E-AA00BB11CC22',
+];
+const pairs = names.flatMap((a) => names.map((b) => [a, b, Math.sign(a.localeCompare(b))]));
+writeFileSync(
+  new URL('../../apps/hub-go/internal/collate/testdata/vectors.json', import.meta.url),
+  `${JSON.stringify(pairs)}\n`,
+);

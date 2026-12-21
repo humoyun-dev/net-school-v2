@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
+	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
 )
 
 // settings NestJS config.ts dan Go ko‘chirgan yo‘llar kerak qiladigan qismi.
@@ -24,9 +26,14 @@ type settings struct {
 	// Fayllar va yozuvlar arxivi (maintenance tozalashi): config.ts `files` va `recordings`. FilesDir bo‘sh — dars fayllari o‘chiq.
 	FilesDir                string
 	FilesRetentionDays      int
+	FilesMaxBytes           int64
+	FilesQuotaBytes         int64
 	RecordingsDir           string
 	RecordingsRetentionDays int
 	RecordingsQuotaBytes    int64
+	RecordingsMaxSegment    int64
+	// Extensions do‘kondagi NetSchool extension ID’lari (Helper forcelist’i uchun): NETSCHOOL_EXTENSION_ID_CHROME/EDGE; null — chiqarilmagan.
+	Extensions policy.Extensions
 	// TrustedProxies: TRUSTED_PROXY_ADDRESSES (config.ts): shu soket manzillaridan kelgan X-Forwarded-For ishoniladi
 	// (login va claim cheklovi mijoz manzili bo‘yicha); bo‘sh — hech biri.
 	TrustedProxies map[string]bool
@@ -37,6 +44,9 @@ type settings struct {
 	// 0 — standart: NestJS ishchilari bilan 1 s, HUB_WORKERS_OWNER=go bilan 30 s (ishora asosiy yo‘l, so‘rovchi faqat zaxira).
 	EventsPoll time.Duration
 }
+
+// extensionID config.ts: do‘kondagi extension ID’si 32 ta a–p harfi.
+var extensionID = regexp.MustCompile(`^[a-p]{32}$`)
 
 func (s settings) eventsPoll() time.Duration {
 	switch {
@@ -91,12 +101,31 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		{"FILES_RETENTION_DAYS", 30, 3650, func(n int64) { s.FilesRetentionDays = int(n) }},
 		{"RECORDINGS_RETENTION_DAYS", 7, 3650, func(n int64) { s.RecordingsRetentionDays = int(n) }},
 		{"RECORDINGS_QUOTA_BYTES", 1 << 40, 1<<53 - 1, func(n int64) { s.RecordingsQuotaBytes = n }},
+		{"FILES_MAX_BYTES", 100 << 20, 1<<31 - 1, func(n int64) { s.FilesMaxBytes = n }},
+		{"FILES_QUOTA_BYTES", 20 << 30, 1<<53 - 1, func(n int64) { s.FilesQuotaBytes = n }},
+		{"RECORDINGS_MAX_SEGMENT_BYTES", 32 << 20, 1<<31 - 1, func(n int64) { s.RecordingsMaxSegment = n }},
 	} {
 		n, err := positiveInt(getenv(field.name), field.fallback, field.max)
 		if err != nil {
 			return s, errors.New(field.name + " must be a positive integer")
 		}
 		field.dst(n)
+	}
+	for _, field := range []struct {
+		name string
+		dst  **string
+	}{{"NETSCHOOL_EXTENSION_ID_CHROME", &s.Extensions.Chrome}, {"NETSCHOOL_EXTENSION_ID_EDGE", &s.Extensions.Edge}} {
+		id, err := readEnv(getenv, field.name)
+		if err != nil {
+			return s, err
+		}
+		if id == "" {
+			continue
+		}
+		if !extensionID.MatchString(id) {
+			return s, errors.New(field.name + " must be a 32-letter extension id")
+		}
+		*field.dst = &id
 	}
 	if s.TrustedProxies, err = httpx.ParseTrustedProxies(getenv("TRUSTED_PROXY_ADDRESSES")); err != nil {
 		return s, err

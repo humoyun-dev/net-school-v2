@@ -272,3 +272,24 @@ func TestVerifyHelperPostgres(t *testing.T) {
 		t.Fatalf("hisoblagichlar: %d %d %v", companionTS, helperTS, err)
 	}
 }
+
+// DeviceUploadGuard: imzo bo‘sh tana ustida, tana oqimi o‘qilmaydi, shuning uchun Content-Length bilan kelgan so‘rov ham SQL gacha
+// boradi (Verify esa uzunlik o‘qilgan baytlarga teng bo‘lmasa 401 beradi).
+func TestVerifyUploadSkipsTheBodyLengthCheck(t *testing.T) {
+	db, err := sql.Open("postgres", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	now := time.UnixMilli(testMS)
+	r := request()
+	if r.ContentLength == 0 {
+		t.Fatal("sinov so‘rovi tanali bo‘lishi kerak")
+	}
+	if _, err := Verify(t.Context(), db, r, nil, now); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("Verify: %v", err)
+	}
+	if _, err := VerifyUpload(t.Context(), db, r, now); err == nil || errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("VerifyUpload SQL gacha borishi kerak: %v", err)
+	}
+}

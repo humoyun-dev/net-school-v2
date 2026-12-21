@@ -27,8 +27,13 @@ func ClearOpenOfDevice(ctx context.Context, tx *sql.Tx, lessonID, deviceID, reas
 }
 
 func clearOpen(ctx context.Context, tx *sql.Tx, lessonID string, deviceID *string, reason string, clearedBy *string, at time.Time) ([]Cleared, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, organization_id, site_id, room_id, lesson_id, device_id FROM help_requests
-		WHERE lesson_id = $1 AND ($2::uuid IS NULL OR device_id = $2) AND cleared_at IS NULL ORDER BY id FOR UPDATE`, lessonID, deviceID)
+	return release(ctx, tx, `lesson_id = $1 AND ($2::uuid IS NULL OR device_id = $2) AND cleared_at IS NULL`, []any{lessonID, deviceID}, reason, clearedBy, at)
+}
+
+// release help-requests.service.ts `#release`: qatorlar id tartibida qulflanadi va yopiladi. READ COMMITTED: kutishdan keyin
+// allaqachon yopilgan qator tushmaydi (where qulfdan keyin qayta tekshiriladi). where `$1..` parametrlarini args dan oladi.
+func release(ctx context.Context, tx *sql.Tx, where string, args []any, reason string, clearedBy *string, at time.Time) ([]Cleared, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, organization_id, site_id, room_id, lesson_id, device_id FROM help_requests WHERE `+where+` ORDER BY id FOR UPDATE`, args...)
 	if err != nil {
 		return nil, err
 	}
