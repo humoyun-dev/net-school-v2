@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeBundle, rawPublicKey } from '../apps/companion/scripts/bundle.mjs';
+import { makeBundle, rawPublicKey } from './release/bundle.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const keyPath = join(homedir(), '.netschool', 'update-signing.key');

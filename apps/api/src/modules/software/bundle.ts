@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 
-// Imzoli yangilanish paketini yuklashda tekshirish (format: apps/companion/scripts/bundle.mjs). Hal qiluvchi tekshiruv
+// Imzoli yangilanish paketini yuklashda tekshirish (format: scripts/release/bundle.mjs). Hal qiluvchi tekshiruv
 // kompyuterda (helper ichidagi kalit bilan); bu yerda noto'g'ri fayl darhol rad etiladi.
 export const BUNDLE_MAGIC = Buffer.from('NSUPDATE1\n');
 const MAX_HEADER = 4096;

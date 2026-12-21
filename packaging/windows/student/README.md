@@ -53,6 +53,12 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
 python3 packaging/windows/teacher/check-bundle.py --role student "$out/lab/current" "$out/lab/bootstrap"
 ```
 
+## Imzolangan reliz (E02)
+
+Talaba juftligi ham o‘qituvchinikidek `scripts/release-dotnet.mjs --role student` bilan tayyorlanadi, imzolanadi va tekshiriladi. Qadamlar va imzolash muhiti [o‘qituvchi README](../teacher/README.md#skript-bilan-e02) da. `prepare` shu katalogdagi `publish-student.sh` ni ishlatadi. `--source-rev <rev>` shu revning `git archive` daraxtidan yig‘adi (qaytaruvchi reliz). `--update-pubkey` Ed25519 ochiq kalitini (base64, 32 bayt) publish konteyneriga `NETSCHOOL_UPDATE_PUBLIC_KEY` sifatida beradi. Uni xizmatga kiritish D18 ning ishi.
+
+`verify` oxirida `scripts/migration/package-scan.sh` ishlaydi. D18 dan oldin talaba MSI da `NetSchool.Watch.exe` bor, shuning uchun skan 1 qaytaradi. Lab mashqi uchun `verify --scan-allow NetSchool.Watch.exe` ishlatiladi. `--release` bu bayroqni rad etadi. Imzolangan MSI dan `.nsu` (`bundle`): `NETSCHOOL_UPDATE_LAB_KEY` (vaqtinchalik kalit) yoki `--release` bilan `~/.netschool/update-signing.key`. Zip ichidagi a’zo nomi `NetSchool-Student.msi`. D18 qabul qiluvchisi bilan mosligi shu yerda tekshirilmagan.
+
 ## Mahalliy tekshiruv
 
 Wine sinovi alohida, tarmoqsiz x64 konteynerda ishlaydi. U imzosiz Setup rad etilishini tekshiradi. So‘ng MSI tranzaksiyalarida ikki versiya orasidagi fayllarni, sun’iy Companion profilini va SCM qaydini solishtiradi.
