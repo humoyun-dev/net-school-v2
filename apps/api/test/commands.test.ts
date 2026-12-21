@@ -1,6 +1,7 @@
-import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, commands, events, lessonDevices, outbox } from '../src/db/schema.ts';
+import { and, eq, sql } from 'drizzle-orm';
+import pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import { auditEvents, commands, commandTargets, events, lessonDevices, outbox } from '../src/db/schema.ts';
 import { applyOverlay } from '../src/modules/commands/commands.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
@@ -216,5 +217,93 @@ describe('commands', () => {
     const retry = await issueCommand(app, teacher, lesson.id, body, key);
     expect(retry.status).toBe(202);
     expect(retry.json.id).toBe(first.json.id);
+  });
+});
+
+// Buyruq berish va qurilmani boshqa xonaga ko'chirish (#leaveLesson) bir vaqtda: Issue a'zolik qatorlarini device_id tartibida
+// FOR NO KEY UPDATE bilan qulflaydi, shuning uchun qaysi tartibda kelmasin, ko'chgan qurilmada ochiq nishon qolmaydi (Go bilan bir xil).
+// Faqat haqiqiy PostgreSQL'da: PGlite bitta ulanishda tranzaksiyalarni ketma-ket bajaradi.
+describe.skipIf(!process.env.TEST_DATABASE_URL)('issue racing a device move', () => {
+  const setup = async () => {
+    await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
+    const admin = await loginAs(app, 'admin1');
+    const moved = await device();
+    const stays = await device();
+    const lesson = await lessonIn();
+    const issue = () => issueCommand(app, teacher, lesson.id, { type: 'message.show', payload: { text: 'Faqat 101' } });
+    const move = () =>
+      app.request('PUT', `/api/v1/devices/${moved}/room`, { cookie: admin, body: { roomId: otherRoomId } });
+    const targetsOf = async (deviceId: string) =>
+      (await app.db.db.select().from(commandTargets).where(eq(commandTargets.deviceId, deviceId))).map((t) => t.status);
+    // Trigger to'sig'i: berilgan joyda `key` advisory qulfida kutadi, sinov ushlab turadi.
+    const gate = async (table: string, when: string, key: number) => {
+      await app.db.db.execute(
+        sql.raw(`CREATE FUNCTION gate_${key}() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN PERFORM pg_advisory_xact_lock(${key}, 1); RETURN NULL; END $$`),
+      );
+      await app.db.db.execute(
+        sql.raw(`CREATE TRIGGER gate_${key} ${when} ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION gate_${key}()`),
+      );
+      const holder = new pg.Client({ connectionString: app.db.databaseUrl });
+      await holder.connect();
+      await holder.query(`BEGIN; SELECT pg_advisory_xact_lock(${key}, 1)`);
+      let released = false;
+      const release = async () => {
+        if (released) return;
+        released = true;
+        await holder.query('COMMIT');
+        await holder.end();
+        await app.db.db.execute(sql.raw(`DROP TRIGGER gate_${key} ON ${table}; DROP FUNCTION gate_${key}()`));
+      };
+      // Sinov yiqilsa ham to'siq ochiladi: keyingi beforeEach (db.reset) qulfda qolib ketmasin.
+      onTestFinished(release);
+      return { release };
+    };
+    // Qator yoki advisory qulfida kutayotgan backend'lar soni n ga yetguncha.
+    const lockWaiters = (n: number) =>
+      expect
+        .poll(
+          async () =>
+            (
+              (await app.db.db.execute(
+                sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+              )) as unknown as { rows: { n: number }[] }
+            ).rows[0]?.n,
+          { timeout: 5000, interval: 20 },
+        )
+        .toBe(n);
+    return { moved, stays, issue, move, targetsOf, gate, lockWaiters };
+  };
+
+  test('a move after the issue read the members waits for it and cancels the new target', {
+    timeout: 20_000,
+  }, async () => {
+    const f = await setup();
+    const g = await f.gate('command_targets', 'BEFORE INSERT', 7431911);
+    const issuing = f.issue();
+    await f.lockWaiters(1);
+    const moving = f.move();
+    // Ko'chirish UPDATE lesson_devices da Issue'ning qator qulfini kutadi.
+    await f.lockWaiters(2);
+    await g.release();
+    const [issued, moved] = await Promise.all([issuing, moving]);
+    expect([issued.status, moved.status]).toEqual([202, 200]);
+    expect(await f.targetsOf(f.moved)).toEqual(['cancelled']);
+    expect(await f.targetsOf(f.stays)).toEqual(['pending']);
+  });
+
+  test('an issue during an uncommitted move does not target the departing device', { timeout: 20_000 }, async () => {
+    const f = await setup();
+    const g = await f.gate('lesson_devices', 'AFTER UPDATE', 7431912);
+    const moving = f.move();
+    await f.lockWaiters(1);
+    const issuing = f.issue();
+    // Issue ko'chirish qulflagan a'zolik qatorida kutadi, qayta tekshirishda chiqqan qurilmani tashlaydi.
+    await f.lockWaiters(2);
+    await g.release();
+    const [moved, issued] = await Promise.all([moving, issuing]);
+    expect([moved.status, issued.status]).toEqual([200, 202]);
+    expect(await f.targetsOf(f.moved)).toEqual([]);
+    expect(await f.targetsOf(f.stays)).toEqual(['pending']);
   });
 });

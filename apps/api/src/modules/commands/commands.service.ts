@@ -75,7 +75,10 @@ export class CommandsService {
         .where(eq(lessons.id, lesson.id))
         .for('share');
       if (live?.status !== 'active') throw new ApiError('conflict', 'Lesson has ended');
-      const members = await this.#members(tx, lesson.id);
+      // A'zolik qatorlari device_id tartibida FOR NO KEY UPDATE: qurilmani ko'chirish/retire (#leaveLesson) shu buyruq commit
+      // bo'lguncha kutadi va uning nishonlarini ham bekor qiladi; ko'chirish oldin kelsa qator qayta tekshiriladi va chiqqan
+      // qurilma nishon bo'lmaydi. Tartib Go hub bilan bir xil: aralash Nest/Go buyruqlari bir-birini deadlock qilmaydi.
+      const members = await this.#members(tx, lesson.id, true);
       const targetIds = (input.targetDeviceIds ?? members).filter((id) => members.includes(id));
       const now = this.now();
       const gates = await this.#gate(tx, input.type, targetIds, now);
@@ -233,11 +236,12 @@ export class CommandsService {
     };
   }
 
-  async #members(db: Db, lessonId: string): Promise<string[]> {
-    const rows = await db
+  async #members(db: Db, lessonId: string, lock = false): Promise<string[]> {
+    const query = db
       .select({ deviceId: lessonDevices.deviceId })
       .from(lessonDevices)
       .where(and(eq(lessonDevices.lessonId, lessonId), isNull(lessonDevices.releasedAt)));
+    const rows = lock ? await query.orderBy(asc(lessonDevices.deviceId)).for('no key update') : await query;
     return rows.map((r) => r.deviceId);
   }
 
@@ -258,16 +262,18 @@ export class CommandsService {
 
 // Istalgan overlay holati (heartbeat lease shu qiymatni qaytaradi, spec §10). Faqat yangiroq seq yozadi:
 // parallel lock/unlock tranzaksiyalari tartibsiz commit bo'lsa ham eski buyruq yangisini bosib ketmaydi.
+// Qatorlar device_id tartibida qulflanadi (UPDATE o'zi tartib kafolatlamaydi): parallel overlay buyruqlari deadlock bo'lmaydi.
 export async function applyOverlay(tx: Db, lessonId: string, deviceIds: string[], locked: boolean, seq: number) {
   if (deviceIds.length === 0) return;
+  const rows = and(eq(lessonDevices.lessonId, lessonId), inArray(lessonDevices.deviceId, deviceIds));
+  await tx
+    .select({ deviceId: lessonDevices.deviceId })
+    .from(lessonDevices)
+    .where(rows)
+    .orderBy(asc(lessonDevices.deviceId))
+    .for('no key update');
   await tx
     .update(lessonDevices)
     .set({ overlayLocked: locked, overlaySeq: seq })
-    .where(
-      and(
-        eq(lessonDevices.lessonId, lessonId),
-        inArray(lessonDevices.deviceId, deviceIds),
-        or(isNull(lessonDevices.overlaySeq), lt(lessonDevices.overlaySeq, seq)),
-      ),
-    );
+    .where(and(rows, or(isNull(lessonDevices.overlaySeq), lt(lessonDevices.overlaySeq, seq))));
 }
