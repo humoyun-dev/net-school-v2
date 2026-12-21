@@ -8,7 +8,7 @@ using NetSchool.Device;
 // Ekransiz sinov agenti. stdout'da har qator bitta JSON.
 //   request --profile <dir> --method <M> --path <p> [--body <json>]    bitta imzolangan so'rov
 //   run --profile <dir> --state <dir> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
-//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N] [--legacy-users <dir> --legacy-root <dir>]]
+//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N]]
 //       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail",...}. stdin (qator): `rendered <commandId>`,
 //       `help raise`, `help withdraw`, `quit`. `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
 //       `{"type":"thumbnail","event":"connect"|"open"|"close","code":N}` qatorlari soket hayotini ko'rsatadi (kadr baytlari hech qachon).
@@ -103,9 +103,7 @@ static async Task<int> RunAsync(string[] rest)
             Poll = TimeSpan.FromMilliseconds(300),
             Log = message => Console.Error.WriteLine(message),
         });
-        maintenance = new RecordingMaintenance(spool,
-            () => options.TryGetValue("--legacy-users", out var users) ? RecordingRetention.FindLegacy(users, options.GetValueOrDefault("--legacy-root", "")) : new LegacyDirs([], []),
-            log: message => Console.Error.WriteLine(message));
+        maintenance = new RecordingMaintenance(spool, log: message => Console.Error.WriteLine(message));
         // Ishga tushganda bir marta (sinov muddati o'tgan fayl o'chishini kutadi); keyin soatiga.
         maintenance.RunOnce();
         maintenance.Start();

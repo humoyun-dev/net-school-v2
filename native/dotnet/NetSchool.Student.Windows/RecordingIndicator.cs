@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace NetSchool.Student.Windows;
 
 // Yozuv ko'rsatkichi ("Ekraningiz yozib olinmoqda"): yuqori o'ng burchakda 300x46, eng ustki, fokus olmaydi va sichqonchani o'tkazadi
@@ -8,6 +10,9 @@ internal interface IRecordingIndicator
     // Oyna ochiladi, birinchi chizish tasdiqlanadi (`RenderConfirm`). Tasdiq bo'lmasa (muddat, yopilish, bekor qilish) `false`.
     Task<bool> ShowAsync(CancellationToken ct);
 
+    // Oxirgi `IsShownNow == false` sababi (qisqa kod, log uchun).
+    string LastReason { get; }
+
     // Hozir ko'rinib turibdimi (har kadrdan oldin tekshiriladi, UI ipidan tashqari ham xavfsiz).
     bool IsShownNow();
 
@@ -15,7 +20,7 @@ internal interface IRecordingIndicator
     void Close();
 }
 
-internal sealed class RecordingIndicator : Form, IRecordingIndicator
+internal sealed partial class RecordingIndicator : Form, IRecordingIndicator
 {
     private const int WmNchittest = 0x0084, Httransparent = -1;
     private const int WsExToolwindow = 0x80, WsExNoactivate = 0x0800_0000;
@@ -47,9 +52,9 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
         text.Paint += (_, _) => Painted?.Invoke();
         HandleCreated += (_, _) => { handle = Handle; SetBounds(); };
         Move += (_, _) => SetBounds();
-        VisibleChanged += (_, _) => { if (!Visible && IsHandleCreated) lost = true; };
-        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) lost = true; };
-        FormClosed += (_, _) => lost = true;
+        VisibleChanged += (_, _) => { if (!Visible && IsHandleCreated) MarkLost("hidden"); };
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) MarkLost("minimized"); };
+        FormClosed += (_, _) => MarkLost("closed");
     }
 
     // Birinchi (va har) chizishda: sinov kadr olishdan oldin chizilganini tartib bo'yicha tekshiradi.
@@ -92,18 +97,59 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
         }
     }
 
+    // Oxirgi marta nega ko'rinmagan (log uchun qisqa kod; yo'l yoki matn emas).
+    public string LastReason { get; private set; } = "";
+
+    private string lostBy = "";
+
+    private void MarkLost(string by)
+    {
+        if (!lost) lostBy = by;
+        lost = true;
+    }
+
+    private bool No(string why)
+    {
+        LastReason = why;
+        return false;
+    }
+
     public bool IsShownNow()
     {
         var h = handle;
-        if (lost || h == 0 || !RenderConfirm.IsWindowVisible(h) || RenderConfirm.IsIconic(h)) return false;
+        if (lost) return No("lost_" + lostBy);
+        if (h == 0) return No("no_handle");
+        if (!RenderConfirm.IsWindowVisible(h)) return No("not_visible");
+        if (RenderConfirm.IsIconic(h)) return No("minimized");
+        // Boshqa eng ustki oyna ustiga chiqib ketishi mumkin: har kadrda eng ustki bayroq tekshiriladi. Yo'qolgan bo'lsa UI ipiga (oyna egasi) qayta
+        // qo'yish (HWND_TOPMOST, SWP_NOACTIVATE) yuboriladi va qisqa kutiladi: boshqa ipdan SetWindowPos chaqirish UI ipi bilan sinxron xabar almashadi,
+        // PostMessage esa yo'q. Tiklab bo'lmasa ko'rinmaydi deb hisoblanadi.
+        if (!IsTopmost(h))
+        {
+            using var done = new ManualResetEventSlim();
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    try { SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate); }
+                    finally { done.Set(); }
+                });
+            }
+            catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
+            {
+                return No("disposed");
+            }
+            if (!done.Wait(TimeSpan.FromMilliseconds(250))) return No("topmost_timeout");
+            if (!IsTopmost(h)) return No("topmost_lost");
+        }
         Rectangle area;
         lock (boundsGate) area = bounds;
-        return Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area));
+        return Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area)) || No("off_screen");
     }
 
     void IRecordingIndicator.Close()
     {
-        lost = true;
+        MarkLost("api");
         if (IsDisposed) return;
         if (InvokeRequired)
         {
@@ -112,4 +158,17 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
         }
         else Close();
     }
+
+    internal static bool IsTopmost(nint window) => (GetWindowLongPtrW(window, GwlExStyle) & WsExTopmost) != 0;
+
+    private const int GwlExStyle = -20, WsExTopmost = 0x8, HwndTopmost = -1, SwpNomove = 0x2, SwpNosize = 0x1, SwpNoactivate = 0x10;
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindowLongPtrW(nint window, int index);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

@@ -57,5 +57,11 @@ internal sealed class H264VideoEncoder(RecordingProfile profile) : IVideoEncoder
 
     public void Drain(Action<byte[]> emit) => _encoder.Drain(emit);
 
-    public void Dispose() => _encoder.Dispose();
+    // Bir marta: bo'lak yopilganda ham, to'xtatishda ham chaqirilishi mumkin.
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0) _encoder.Dispose();
+    }
+
+    private int _disposed;
 }

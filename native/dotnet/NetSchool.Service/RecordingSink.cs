@@ -4,6 +4,25 @@ namespace NetSchool.Service;
 
 // Agentning `IRecordingSink` i o'quvchi sessiyasidagi UI orqali: UI belgini chizadi, ekranni oladi va MP4 bo'laklarini quvurga beradi,
 // xizmat ularni spool'ga yozadi. Belgi chizilib tasdiqlanmaguncha `StartAsync` tugamaydi (undan oldin kadr olinmaydi).
+// Spool papkalari xizmat ishga tushgach (eski stek ketgandan keyin) tayyorlanadi, agent esa undan oldin ham yaratilishi mumkin: yuklovchi va
+// UI quvuri shu o'ramdan joriy spool'ni oladi. Spool yo'q bo'lsa ro'yxat bo'sh, yozuv boshlanmaydi (`spool_unavailable`).
+internal sealed class SpoolHolder : ISpoolStore
+{
+    private volatile RecordingSpool? _current;
+
+    public RecordingSpool? Current
+    {
+        get => _current;
+        set => _current = value;
+    }
+
+    public IReadOnlyList<SpoolEntry> List() => _current?.List() ?? [];
+    public Stream OpenRead(string key) => (_current ?? throw new FileNotFoundException(key)).OpenRead(key);
+    public void Remove(string key) => _current?.Remove(key);
+    public void Archive(string key) => _current?.Archive(key);
+    public long TotalBytes() => _current?.TotalBytes() ?? 0;
+}
+
 internal sealed class UiRecordingSink(PipeStudentUi ui) : IRecordingSink
 {
     public Task StartAsync(RecordingStart start, CancellationToken ct) => ui.StartRecordingAsync(start, RecordingLimits.StartTimeout, ct);

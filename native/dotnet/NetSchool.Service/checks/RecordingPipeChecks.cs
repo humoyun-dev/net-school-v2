@@ -181,6 +181,10 @@ internal static class RecordingPipeChecks
 
         var starting = ui.StartRecordingAsync(Start(30), TimeSpan.FromSeconds(10), CancellationToken.None);
         var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        // Belgi tasdiqlanmaguncha (recordingStarted dan oldin) bo'lak qabul qilinmaydi.
+        await Segment(client, ask.Gen, t0 + 1, 1_000, Mp4);
+        await Task.Delay(150);
+        Check.Eq(spool.List().Count, 0, "recordingStarted dan oldingi bo'lak qabul qilinmaydi");
         await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
         await starting.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -236,6 +240,27 @@ internal static class RecordingPipeChecks
         Check.Eq(timeout.Message, "start_timeout", "sabab start_timeout");
         Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, lateAsk.Gen, "muddatdan keyin xizmat UI ga stop yuboradi (belgi qolmasin)");
 
+        // Boshlanmagan (UI hali belgi chizmagan) sessiyani to'xtatish StopWait ni kutmaydi va start'ni bekor qiladi.
+        var pending = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var pendingAsk = await PipeChecks.Next<RecordingStartMessage>(client);
+        var stopStarted = Environment.TickCount64;
+        await ui.StopRecordingAsync(TimeSpan.FromSeconds(5));
+        Check.True(Environment.TickCount64 - stopStarted < 1_000, "boshlanmagan yozuvni to'xtatish UI javobini kutmaydi");
+        await Check.ThrowsAsync<OperationCanceledException>(() => pending, "kutilayotgan start to'xtatilganda bekor qilinadi");
+        Check.Eq((await PipeChecks.Next<RecordingStopMessage>(client)).Gen, pendingAsk.Gen, "UI ga stop baribir boradi");
+
+        // Spool hali tayyor emas (papkalar tayyorlanmagan): yozuv boshlanmaydi, UI ga hech narsa ketmaydi.
+        var noSpool = new PipeStudentUi { SpoolSource = () => null };
+        var (srv, cli) = await PipeChecks.Pair();
+        var noSpoolRun = noSpool.RunAsync(srv, CancellationToken.None);
+        await PipeChecks.Send(cli, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(noSpool);
+        var unavailable = await Check.ThrowsAsync<InvalidOperationException>(() => noSpool.StartRecordingAsync(Start(), TimeSpan.FromSeconds(1), CancellationToken.None), "spool yo'q: yozuv boshlanmaydi");
+        Check.Eq(unavailable.Message, "spool_unavailable", "sabab spool_unavailable");
+        await cli.DisposeAsync();
+        await noSpoolRun.WaitAsync(TimeSpan.FromSeconds(5));
+        await srv.DisposeAsync();
+
         // Bekor qilish (Recorder.Stop): stop yuboriladi.
         using var cancel = new CancellationTokenSource();
         var cancelled = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), cancel.Token);
@@ -282,25 +307,54 @@ internal static class RecordingPipeChecks
         const string d = @"D:\NetSchool\yozuvlar";
         var calls = new List<string>();
         var logs = new List<string>();
-        var onD = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, calls.Add, _ => throw new InvalidOperationException("ProgramData tegilmasligi kerak"), logs.Add);
+        var onD = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, calls.Add, _ => throw new InvalidOperationException("ProgramData tegilmasligi kerak"), _ => { }, logs.Add);
         Check.True(onD is { OnDDrive: true } && onD.Spool == Path.Combine(d, "service", "spool") && onD.Archive == Path.Combine(d, "service", "archive") && onD.UploadTmp == Path.Combine(d, "service", "upload-tmp"),
             "D: doimiy NTFS: D:\\NetSchool\\yozuvlar\\service\\{spool,archive,upload-tmp}");
         Check.True(calls.Count == 4 && calls[0] == Path.Combine(d, "service") && logs.Count == 0, "papkalar ota-bola tartibida tayyorlandi");
 
         var local = new List<string>();
-        var notFixed = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => throw new InvalidOperationException("D: tegilmasligi kerak"), local.Add, logs.Add);
+        var notFixed = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => throw new InvalidOperationException("D: tegilmasligi kerak"), local.Add, _ => { }, logs.Add);
         var pd = Path.Combine(@"C:\ProgramData", "NetSchool", "service");
         Check.True(notFixed is { OnDDrive: false } && notFixed.Spool == Path.Combine(pd, "recordings", "spool") && local[0] == pd && local.Count == 5 && logs.Count == 0,
             "D: doimiy NTFS emas: ProgramData\\NetSchool\\service\\recordings\\..., sabab jurnalga yozilmaydi (xato emas)");
 
         local.Clear();
-        var untrusted = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new UnauthorizedAccessException("ishonchsiz"), local.Add, logs.Add);
+        var untrusted = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new UnauthorizedAccessException("ishonchsiz"), local.Add, _ => { }, logs.Add);
         Check.True(!untrusted.OnDDrive && untrusted.Root == Path.Combine(pd, "recordings") && logs.Count == 1 && logs[0] == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException)",
             "D: zanjiri ishonchsiz yoki yaratilmadi: ProgramData va sabab (istisno turi, yo'lsiz) jurnalda");
 
-        var ioFail = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new IOException("disk"), _ => { }, logs.Add);
+        var ioFail = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new IOException("disk"), _ => { }, _ => { }, logs.Add);
         Check.True(!ioFail.OnDDrive && logs.Count == 2, "D: yozib bo'lmasa (IOException) ham ProgramData");
-        Check.Throws<InvalidOperationException>(() => RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new InvalidOperationException("kutilmagan"), _ => { }, logs.Add), "kutilmagan xato yutilmaydi");
+        Check.Throws<InvalidOperationException>(() => RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new InvalidOperationException("kutilmagan"), _ => { }, _ => { }, logs.Add), "kutilmagan xato yutilmaydi");
+
+        // Zanjir har yozish/arxivlash/tozalashdan oldin qayta tekshiriladi: D: da `ensureD` qayta chaqiriladi (ishonchsiz bo'lsa istisno), ProgramData'da `verifyLocal`.
+        var recheck = new List<string>();
+        var trusted = true;
+        var live = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, dir => { if (!trusted) throw new UnauthorizedAccessException("x"); recheck.Add(dir); }, _ => { }, _ => { }, logs.Add);
+        recheck.Clear();
+        live.Verify();
+        Check.True(recheck.Count == 4 && recheck[0] == live.Root, "D: zanjiri har tekshiruvda to'liq qayta tekshiriladi (service, spool, archive, upload-tmp)");
+        trusted = false;
+        Check.Throws<UnauthorizedAccessException>(live.Verify, "D: keyinroq ishonchsiz bo'lib qolsa Verify istisno beradi (yozish to'xtaydi)");
+        var localChecks = new List<string>();
+        var local2 = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => false, _ => { }, _ => { }, localChecks.Add, logs.Add);
+        local2.Verify();
+        Check.Eq(localChecks.Count, 4, "ProgramData zanjiri ham Verify da tekshiriladi (yaratmasdan)");
+
+        // Hajm ildizi DACL'i: ishonchsiz SID'ga ildizning o'ziga o'chirish/DACL/ega huquqi berilgan bo'lsa D: tanlanmaydi.
+        const string students = "S-1-5-21-1-2-3-513", everyone = "S-1-1-0", system = "S-1-5-18", admins = "S-1-5-32-544";
+        RootAce Ace(string sid, bool allow = true, bool root = true, bool del = false, bool dac = false, bool own = false) => new(sid, allow, root, del, dac, own);
+        Check.True(!RecordingDirs.RootAllowsStudents([Ace(system, del: true, dac: true, own: true), Ace(admins, del: true, dac: true, own: true), Ace(students)]),
+            "SYSTEM/Administrators to'liq, o'quvchiga faqat o'qish/yaratish: ildiz ishonchli");
+        Check.True(!RecordingDirs.RootAllowsStudents([Ace(everyone, root: false, del: true, dac: true, own: true)]), "faqat bolalarga meros bo'ladigan (InheritOnly) to'liq huquq ildizga tegmaydi");
+        Check.True(!RecordingDirs.RootAllowsStudents([Ace(everyone, allow: false, del: true)]), "Deny yozuvi hisobga olinmaydi");
+        foreach (var (name, ace) in new (string, RootAce)[] { ("DELETE_CHILD", Ace(students, del: true)), ("WRITE_DAC", Ace(everyone, dac: true)), ("WRITE_OWNER", Ace(everyone, own: true)),
+                     ("Everyone: Full control", Ace(everyone, del: true, dac: true, own: true)) })
+            Check.True(RecordingDirs.RootAllowsStudents([Ace(admins), ace]), $"ildiz o'quvchiga {name} beradi: D: tanlanmaydi");
+        var rejected = new List<string>();
+        var viaRoot = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true,
+            _ => { if (RecordingDirs.RootAllowsStudents([Ace(everyone, del: true)])) throw new UnauthorizedAccessException("ildiz"); }, _ => { }, _ => { }, rejected.Add);
+        Check.True(!viaRoot.OnDDrive && rejected.Single() == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException)", "ishonchsiz ildiz: ProgramData va sabab jurnalda");
         return Task.CompletedTask;
     }
 }

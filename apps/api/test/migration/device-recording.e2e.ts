@@ -14,7 +14,7 @@ import { classroom } from './go-message-fixture.ts';
 
 // §13 (D02, Task 7): .NET agent ekran yozuvi hubning `recordingLease` ruxsati bilan: ruxsatli darsda DeviceHost sintetik MP4 bo'laklari
 // (`NSMARK-REC-<n>`) `lesson_recordings` da `ready`; ruxsatsiz darsda ruxsat ham, bo'lak ham yo'q; hubda yozuv o'chiq bo'lsa 409 va spool saqlanadi;
-// sakkiz kunlik arxiv fayli (profilda va D: ildizidagi eski Companion papkalarida ham) o'chadi. Bo'lak baytlari DB, audit va outbox'da yo'q.
+// sakkiz kunlik arxiv fayli o'chadi; eski Companion papkalari (profil va D:) tegilmaydi. Bo'lak baytlari DB, audit va outbox'da yo'q.
 // Go varianti yo'q: `/device/recordings` hali tests/migration/go-routes.txt da emas (C bosqichi).
 const FAST = ['--heartbeat-ms', '1000', '--poll-wait', '2', '--capability-ms', '1000'];
 const DAY = 86_400_000;
@@ -208,7 +208,7 @@ test.skipIf(!deviceHost)(
 );
 
 test.skipIf(!deviceHost)(
-  '.NET agent deletes archives older than eight days at startup, including the old Companion folders, even though the lesson recorder is off',
+  '.NET agent deletes its own archive older than eight days at startup and never touches the old Companion folders',
   async () => {
     const t = await setup(true);
     let host: ReturnType<typeof runHost> | undefined;
@@ -216,41 +216,33 @@ test.skipIf(!deviceHost)(
       const now = Date.now();
       const lesson = randomUUID();
       const own = join(t.rec, 'archive');
+      // Eski Companion papkalari o'quvchi yoza oladigan joy: SYSTEM xizmati ularga tegmaydi (junction/havola orqali ixtiyoriy fayl o'chishi mumkin edi).
+      // Eski fayllar va yuborilmagan bo'lak xost tozalashidan keyin ham butun qolishi kerak.
       const users = await mkdtemp(join(tmpdir(), 'ns-users-'));
       const dRoot = await mkdtemp(join(tmpdir(), 'ns-droot-'));
       const profileArchive = join(users, 'ali', 'AppData', 'Roaming', 'netschool-companion', 'recordings-archive');
+      const profileSpool = join(users, 'ali', 'AppData', 'Roaming', 'netschool-companion', 'recordings-spool');
       const dArchive = join(dRoot, 'ali-0123456789ab', 'recordings-archive');
-      for (const dir of [own, profileArchive, dArchive]) await mkdir(dir, { recursive: true });
+      for (const dir of [own, profileArchive, profileSpool, dArchive]) await mkdir(dir, { recursive: true });
       const files = {
         oldOwn: join(own, segmentName(now - 8 * DAY, lesson)),
         youngOwn: join(own, segmentName(now - 2 * DAY, lesson)),
         oldProfile: join(profileArchive, segmentName(now - 9 * DAY, lesson, 'webm')),
-        youngProfile: join(profileArchive, segmentName(now - 1 * DAY, lesson, 'webm')),
+        unsentProfile: join(profileSpool, segmentName(now - 60_000, lesson, 'webm')),
         oldD: join(dArchive, segmentName(now - 10 * DAY, lesson, 'webm')),
-        youngD: join(dArchive, segmentName(now - 3_600_000, lesson, 'webm')),
         foreign: join(own, 'notes.txt'),
       };
       for (const path of Object.values(files)) await writeFile(path, MP4);
-      host = runHost(t.profile, t.state, [
-        ...FAST,
-        '--recording-dir',
-        t.rec,
-        '--legacy-users',
-        users,
-        '--legacy-root',
-        dRoot,
-      ]);
+      host = runHost(t.profile, t.state, [...FAST, '--recording-dir', t.rec]);
       await host.waitFor(
         (l) => l.type === 'status' && l.hub === 'online',
         'online (tozalash ishga tushganda bajarilgan)',
       );
-      expect([files.oldOwn, files.oldProfile, files.oldD].map((p) => existsSync(p))).toEqual([false, false, false]);
-      expect([files.youngOwn, files.youngProfile, files.youngD, files.foreign].map((p) => existsSync(p))).toEqual([
-        true,
-        true,
-        true,
-        true,
-      ]);
+      expect(existsSync(files.oldOwn)).toBe(false);
+      expect(
+        [files.youngOwn, files.foreign, files.oldProfile, files.unsentProfile, files.oldD].map((p) => existsSync(p)),
+      ).toEqual([true, true, true, true, true]);
+      expect(await t.nest.db.db.select().from(lessonRecordings)).toHaveLength(0);
       expect(await host.quit()).toBe(0);
     } finally {
       host?.kill();

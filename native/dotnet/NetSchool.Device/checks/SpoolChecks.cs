@@ -21,8 +21,7 @@ internal static class SpoolChecks
     {
         SpoolStore();
         Retention();
-        Adoption();
-        Legacy();
+        Maintenance();
         await Task.CompletedTask;
     }
 
@@ -143,64 +142,71 @@ internal static class SpoolChecks
         Directory.Delete(root, true);
     }
 
-    private static void Adoption()
+    // SYSTEM xizmati o'quvchi yoza oladigan eski Companion papkalariga hech qachon tegmaydi (junction/object-manager havolasi orqali ixtiyoriy fayl
+    // o'chishi mumkin edi): tozalash faqat o'z arxivi. Eski daraxt (eski bo'laklar, canary'ga havola) tozalash o'tishidan keyin ham butun.
+    private static void Maintenance()
     {
+        Check.True(typeof(RecordingRetention).GetMethod("Adopt") == null && typeof(RecordingRetention).GetMethod("FindLegacy") == null,
+            "xizmat kodida eski papkalarni topish va qabul qilish yo'q (SYSTEM o'quvchi papkasiga tegmaydi)");
         var spool = NewSpool(out var root);
-        var legacy = Directory.CreateDirectory(Path.Combine(root, "legacy", "recordings-spool")).FullName;
-        File.WriteAllBytes(Path.Combine(legacy, $"1700000000000_1700000000_60000_{Checks.Lesson}.webm"), WebM);
-        File.WriteAllBytes(Path.Combine(legacy, $"1700000060000_1700000060_60000_{Checks.Lesson}.webm"), [.. WebM, .. new byte[100]]);
-        File.WriteAllBytes(Path.Combine(legacy, $"1700000120000_1700000120_60000_{Checks.Lesson}.webm"), "MZ not a recording"u8);
-        File.WriteAllBytes(Path.Combine(legacy, "evil.exe"), WebM);
-        File.WriteAllBytes(Path.Combine(legacy, "1700000180000_1_1_none.webm"), WebM);
-        var outside = Path.Combine(root, "secret.webm");
-        File.WriteAllBytes(outside, WebM);
-        File.CreateSymbolicLink(Path.Combine(legacy, $"1700000240000_1700000240_60000_{Checks.Lesson}.webm"), outside);
-        var big = Path.Combine(legacy, $"1700000300000_1700000300_60000_{Checks.Lesson}.webm");
-        using (var f = new FileStream(big, FileMode.Create)) { f.Write(WebM); f.SetLength(RecordingLimits.MaxSegmentBytes + 1); }
+        var canary = Directory.CreateDirectory(Path.Combine(root, "canary")).FullName;
+        var canaryFile = Path.Combine(canary, $"{Now - 20 * 86_400_000L}_1_1_{Checks.Lesson}.mp4");
+        File.WriteAllBytes(canaryFile, new byte[100]);
+        var legacy = Directory.CreateDirectory(Path.Combine(root, "Users", "ali", "AppData", "Roaming", "netschool-companion")).FullName;
+        var legacyArchive = Directory.CreateDirectory(Path.Combine(legacy, "recordings-archive")).FullName;
+        var legacySpool = Directory.CreateDirectory(Path.Combine(legacy, "recordings-spool")).FullName;
+        var oldArchive = Seg(legacyArchive, Now - 9 * 86_400_000L, 10, "webm");
+        var unsent = Path.Combine(legacySpool, $"{Now - 1_000}_{(Now - 1_000) / 1000}_1000_{Checks.Lesson}.webm");
+        File.WriteAllBytes(unsent, WebM);
+        var junction = Directory.CreateSymbolicLink(Path.Combine(root, "D-yozuvlar-ali-0123456789ab"), canary).FullName;
+        var logs = new List<string>();
 
-        var adopted = RecordingRetention.Adopt([legacy, Path.Combine(root, "yo'q")], spool);
-        var names = spool.List().Select(e => e.Key).ToList();
-        Check.Eq(adopted, 3, "eski spool'dan 3 ta yaroqli bo'lak qabul qilindi (darssiz ham, yuborilmaydi: lessonId null)");
-        Check.True(names.Count == 3 && names.All(n => n.EndsWith(".webm", StringComparison.Ordinal)), "qabul qilingan bo'laklar .webm bilan spool'da");
-        Check.True(Directory.GetFiles(legacy).Length == 4 && File.Exists(outside) && File.Exists(Path.Combine(legacy, "evil.exe")), "yaroqsiz, havola va katta fayl joyida qoldi, boshqa narsa o'chmadi");
-        Check.True(!File.Exists(Path.Combine(legacy, $"1700000000000_1700000000_60000_{Checks.Lesson}.webm")), "qabul qilingan manba o'chirildi");
-        Check.Eq(RecordingRetention.Adopt([legacy], spool), 0, "qayta qabul qilish: yangi bo'lak yo'q");
-        Directory.Delete(root, true);
-    }
+        // O'z arxivi: eskisi o'chadi; o'quvchi yosh fayl ekib o'z arxivimizdagi hisobni buzolmaydi (o'quvchi papkalari hisobga olinmaydi).
+        Seg(legacyArchive, Now - 1_000, 10, "webm");
+        Directory.CreateDirectory(spool.ArchiveDir);
+        var ownOld = Seg(spool.ArchiveDir, Now - 8 * 86_400_000L, 10);
+        var ownYoung = Seg(spool.ArchiveDir, Now - 3_600_000L, 10);
+        var maintenance = new RecordingMaintenance(spool, () => Now, logs.Add);
+        Check.True(maintenance.RunOnce(), "tozalash o'tishi bajarildi");
+        Check.True(!File.Exists(ownOld) && File.Exists(ownYoung), "o'z arxivida 7 kundan eskisi o'chdi, yoshi qoldi");
+        Check.True(File.Exists(oldArchive) && File.Exists(unsent) && File.Exists(canaryFile) && Directory.Exists(junction) && logs.Count == 0,
+            "eski papkalardagi eski fayl, yuborilmagan bo'lak va havola ortidagi canary xizmat tozalashidan keyin ham butun");
 
-    private static void Legacy()
-    {
-        var root = Temp("legacy");
-        var users = Directory.CreateDirectory(Path.Combine(root, "Users")).FullName;
-        var d = Directory.CreateDirectory(Path.Combine(root, "yozuvlar")).FullName;
-        // Foydalanuvchi profillari: AppData\Roaming\netschool-companion\recordings-*.
-        foreach (var user in new[] { "ali", "vali" })
-        {
-            var data = Directory.CreateDirectory(Path.Combine(users, user, "AppData", "Roaming", "netschool-companion")).FullName;
-            Directory.CreateDirectory(Path.Combine(data, "recordings-spool"));
-            Directory.CreateDirectory(Path.Combine(data, "recordings-archive"));
-        }
-        Directory.CreateDirectory(Path.Combine(users, "bez-companion", "AppData", "Roaming"));
-        // Faqat yangi bo'lmagan: xizmatning o'z papkasi, memo, tasodifiy nom.
-        var own = Directory.CreateDirectory(Path.Combine(d, "ali-0123456789ab")).FullName;
-        Directory.CreateDirectory(Path.Combine(own, "recordings-spool"));
-        Directory.CreateDirectory(Path.Combine(own, "recordings-archive"));
-        Directory.CreateDirectory(Path.Combine(d, "service", "spool"));
-        Directory.CreateDirectory(Path.Combine(d, "xyz-nothex"));
-        Directory.CreateDirectory(Path.Combine(d, "ali-0123456789AB"));
-        var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere", "recordings-spool")).FullName;
-        File.WriteAllText(Path.Combine(users, "ali", "AppData", "Roaming", "netschool-companion", "recordings-dir.txt"), Path.Combine(root, "elsewhere"));
-        var link = Directory.CreateSymbolicLink(Path.Combine(d, "vali-ffffffffffff"), Path.Combine(root, "elsewhere")).FullName;
+        // O'z arxivi 2 GiB hisobi alohida: o'quvchi papkasidagi katta yosh fayllar bizning arxivni o'chirtirmaydi.
+        var big = Path.Combine(legacyArchive, $"{Now - 500}_1_1_{Checks.Lesson}.webm");
+        using (var f = new FileStream(big, FileMode.Create)) f.SetLength(3L << 30);
+        Check.True(maintenance.RunOnce() && File.Exists(ownYoung) && File.Exists(big), "o'quvchi papkasidagi 3 GiB fayl bizning arxiv byudjetiga kirmaydi");
 
-        var found = RecordingRetention.FindLegacy(users, d);
-        var spools = found.Spools.Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).Order().ToList();
-        Check.True(spools.SequenceEqual(["Users/ali/AppData/Roaming/netschool-companion/recordings-spool", "Users/vali/AppData/Roaming/netschool-companion/recordings-spool", "yozuvlar/ali-0123456789ab/recordings-spool"]),
-            "eski spool'lar: har profil va D: ildizining `<nom>-<12 hex>` bolalari");
-        Check.Eq(found.Archives.Count, 3, "eski arxivlar xuddi shunday");
-        Check.True(!found.Spools.Contains(elsewhere) && !found.Spools.Concat(found.Archives).Any(p => p.StartsWith(link, StringComparison.Ordinal)), "memo (o'quvchi yozadigan fayl) va havola yo'l ko'rsata olmaydi");
-        Check.True(!found.Spools.Concat(found.Archives).Any(p => p.Contains("service", StringComparison.Ordinal)), "xizmatning o'z papkasi eski ro'yxatga kirmaydi");
-        var missing = RecordingRetention.FindLegacy(Path.Combine(root, "yo'q"), Path.Combine(root, "yo'q2"));
-        Check.True(missing.Spools.Count == 0 && missing.Archives.Count == 0, "profillar ildizi yoki D: yo'q: bo'sh ro'yxat, xato yo'q");
+        // Papka zanjiri ishonchsiz bo'lib qolsa: yozish, arxivlash va tozalash to'xtaydi (D: ildizi keyinroq o'quvchiga ochilgan holat).
+        var trusted = true;
+        var guarded = new RecordingSpool(Path.Combine(root, "g-spool"), Path.Combine(root, "g-archive"), Path.Combine(root, "g-tmp"),
+            () => { if (!trusted) throw new UnauthorizedAccessException("ishonchsiz"); });
+        var entry = guarded.Add(Checks.Lesson, Now, 1_000, Mp4);
+        trusted = false;
+        Check.Throws<UnauthorizedAccessException>(() => guarded.Add(Checks.Lesson, Now + 5_000, 1_000, Mp4), "ishonchsiz zanjir: yozish rad etiladi");
+        Check.Throws<UnauthorizedAccessException>(() => guarded.Archive(entry.Key), "ishonchsiz zanjir: arxivlash rad etiladi");
+        Check.True(File.Exists(Path.Combine(guarded.SpoolDir, entry.Key)) && !Directory.Exists(guarded.ArchiveDir), "ishonchsiz zanjir: hech narsa ko'chmadi");
+        var guardLogs = new List<string>();
+        var guardedOld = Path.Combine(root, "g-archive");
+        Directory.CreateDirectory(guardedOld);
+        var staleArchive = Seg(guardedOld, Now - 9 * 86_400_000L, 10);
+        new RecordingMaintenance(guarded, () => Now, guardLogs.Add).RunOnce();
+        Check.True(File.Exists(staleArchive) && guardLogs.Single() == "recording: maintenance failed (UnauthorizedAccessException)", "ishonchsiz zanjir: tozalash o'tishi hech narsani o'chirmaydi, sabab jurnalda");
+
+        // upload-tmp: qolib ketgan `.part` birinchi o'tishda tozalanadi, yozilayotgani (yangi) keyingi o'tishlarda saqlanadi; hajmga kiradi.
+        var tmp = Path.Combine(root, "upload-tmp");
+        Directory.CreateDirectory(tmp);
+        var orphan = Path.Combine(tmp, "dead.part");
+        File.WriteAllBytes(orphan, new byte[500]);
+        Check.True(spool.TotalBytes() >= 500, ".part fayllar spool hajmiga kiradi");
+        new RecordingMaintenance(spool, () => Now).RunOnce();
+        Check.True(!File.Exists(orphan), "ishga tushgandagi birinchi o'tishda qolib ketgan .part o'chirildi");
+        var live = new RecordingMaintenance(spool, () => Now);
+        live.RunOnce();
+        var writing = Path.Combine(tmp, "live.part");
+        File.WriteAllBytes(writing, new byte[10]);
+        live.RunOnce();
+        Check.True(File.Exists(writing), "keyingi o'tishlarda yangi .part (yozilayotgan) saqlanadi");
         Directory.Delete(root, true);
     }
 }

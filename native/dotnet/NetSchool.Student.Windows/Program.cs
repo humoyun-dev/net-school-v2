@@ -40,6 +40,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly ServiceLink link;
     private readonly OverlayWindows overlay;
     private readonly RecordingCapture recording;
+    private readonly System.Threading.Timer legacyCleanup;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -49,7 +50,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
     // `recordingPorts`: sinov soxta kadr oluvchi va kodlovchi beradi (ko'rsatkich haqiqiy).
     internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null,
-        Func<ServiceLink, RecordingPorts>? recordingPorts = null)
+        Func<ServiceLink, RecordingPorts>? recordingPorts = null, string? legacyRoaming = null, Action<string>? recordingLog = null)
     {
         this.strings = strings;
         _ = ui.Handle;
@@ -59,7 +60,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             profile => new GdiFrameGrabber(profile),
             profile => new H264VideoEncoder(profile),
             link.SendCurrentAsync,
-            () => SystemInformation.PrimaryMonitorSize.Width));
+            () => SystemInformation.PrimaryMonitorSize.Width), recordingLog);
         link.Recording = recording;
         status = new StatusWindow(strings, link.SendHelpAsync);
         overlay = new OverlayWindows(ui, strings);
@@ -72,6 +73,9 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             ShowStatus();
             reopened = Stopwatch.GetTimestamp();
         }
+        // Eski Companion yozuv papkalari: shu foydalanuvchining o'z profilida, o'z huquqi bilan (xizmat ularga tegmaydi).
+        var roaming = legacyRoaming ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        legacyCleanup = new System.Threading.Timer(_ => LegacyRecordingCleanup.Run(roaming, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), null, TimeSpan.Zero, LegacyRecordingCleanup.Every);
         link.Start();
     }
 
@@ -119,6 +123,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     {
         if (disposing)
         {
+            legacyCleanup.Dispose();
             recording.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
             hotkey.Dispose();

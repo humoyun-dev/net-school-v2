@@ -3,25 +3,45 @@ using System.Runtime.Versioning;
 namespace NetSchool.Service;
 
 // Yozuv papkalari: `spool` (hubga yuboriladigan), `archive` (hub qabul qilgan bo'laklarning 7 kunlik nusxasi), `upload-tmp` (yarim yozilgan `.part`).
-internal sealed record RecordingPaths(string Root, string Spool, string Archive, string UploadTmp, bool OnDDrive);
+// `Verify`: zanjir hamon ishonchli ekanini qayta tekshiradi (har yozish, arxivlash va tozalashdan oldin; ishonchsiz bo'lsa istisno).
+internal sealed record RecordingPaths(string Root, string Spool, string Archive, string UploadTmp, bool OnDDrive, Action Verify);
 
-// Papkalar tanlovi (ADR 0030, egasi qarori 2026-12-20: laboratoriya kompyuterlarida C: to'lgan). D: doimiy lokal NTFS disk bo'lsa
+// Hajm ildizi DACL'idagi bitta ruxsat yozuvi (faqat tekshiruv uchun).
+internal sealed record RootAce(string Sid, bool Allow, bool AppliesToRoot, bool DeleteChild, bool WriteDac, bool WriteOwner);
+
+// Papkalar tanlovi (ADR 0030, egasi qarori 2026-12-20: laboratoriya kompyuterlarida C: to'lgan). D: doimiy lokal NTFS bo'lsa
 // `D:\NetSchool\yozuvlar\service\{spool,archive,upload-tmp}`, aks holda `%ProgramData%\NetSchool\service\recordings\...`. Hamma papka
 // SYSTEM va Administrators'niki (DACL himoyalangan, meros olinmaydi): o'quvchi yozuvni ko'ra yoki o'chira olmaydi.
-// D: zanjiridagi biror daraja ishonchsiz bo'lsa (eski Companion `D:\NetSchool\yozuvlar` ni o'quvchi sifatida yaratgan) yoki yaratib bo'lmasa,
-// sababi (qisqa kod) jurnalga yoziladi va ProgramData ishlatiladi. Ishonchsiz ildizni egasi o'zgartirmaydi: ichidagi eski yozuvlar
-// yo'qolmasin (Task 18 o'rnatuvchisi ildizni qayta egallaydi).
+// D: tanlanmaydi (ProgramData ishlatiladi, sabab jurnalda), agar: ildiz (`D:\`) DACL'i administrator/SYSTEM bo'lmagan SID'ga ildizning o'ziga
+// o'chirish (DELETE_CHILD), WRITE_DAC yoki WRITE_OWNER bersa (o'quvchi `D:\NetSchool` ni qayta nomlab, o'rniga junction qo'ya oladi va SYSTEM yo'l
+// orqali boshqa joyga yozadi); yoki zanjirdagi biror daraja ishonchsiz (eski Companion `D:\NetSchool\yozuvlar` ni o'quvchi sifatida yaratgan:
+// ichida eski yozuvlar bor, shuning uchun qayta egallanmaydi); yoki yaratib bo'lmasa. Eski Companion papkalariga SYSTEM hech qachon tegmaydi.
+// TODO(Task 18): o'rnatuvchi `D:\NetSchool` daraxtini qayta egallaydi va eski yozuvlarni (D: dagi `<nom>-<12 hex>`) tozalaydi.
 internal static class RecordingDirs
 {
     public const string DRoot = @"D:\NetSchool\yozuvlar";
 
-    // `fixedNtfs`: ildiz diski doimiy lokal NTFS ekanligi; `ensureD`: D: ostidagi papkani (butun zanjir bilan) himoyalangan qilib tayyorlaydi;
-    // `ensureLocal`: ProgramData ostidagi papkani tayyorlaydi (ota allaqachon tayyor, tartib bilan beriladi). Ikkalasi xatoda istisno.
-    public static RecordingPaths Resolve(string programData, string dRoot, Func<string, bool> fixedNtfs, Action<string> ensureD, Action<string> ensureLocal, Action<string> log)
+    private static readonly HashSet<string> Trusted =
+    [
+        "S-1-5-18", // SYSTEM
+        "S-1-5-32-544", // Administrators
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", // TrustedInstaller
+    ];
+
+    // Ildizning o'ziga ta'sir qiladigan, ishonchsiz SID'ga DELETE_CHILD/WRITE_DAC/WRITE_OWNER beruvchi ruxsat bormi. Meros bo'ladigan-faqat-bolalarga
+    // (`InheritOnly`) yozuvlar ildizga tegmaydi. Deny yozuvlari hisobga olinmaydi (konservativ: shubhada ProgramData).
+    public static bool RootAllowsStudents(IEnumerable<RootAce> aces) =>
+        aces.Any(a => a.Allow && a.AppliesToRoot && !Trusted.Contains(a.Sid) && (a.DeleteChild || a.WriteDac || a.WriteOwner));
+
+    // `fixedNtfs`: ildiz diski doimiy lokal NTFS ekanligi; `ensureD`: D: ostidagi papkani (butun zanjir va ildiz tekshiruvi bilan) tayyorlaydi yoki
+    // ishonchsiz bo'lsa istisno beradi (har chaqiruvda qayta tekshiradi); `ensureLocal`: ProgramData ostidagi papkani tayyorlaydi (ota allaqachon
+    // tayyor, tartib bilan beriladi); `verifyLocal`: ishonchlimi (yaratmaydi va chetga olmaydi, yozish paytida chaqiriladi).
+    public static RecordingPaths Resolve(string programData, string dRoot, Func<string, bool> fixedNtfs, Action<string> ensureD, Action<string> ensureLocal,
+        Action<string> verifyLocal, Action<string> log)
     {
         if (fixedNtfs(dRoot))
         {
-            var d = Layout(Path.Combine(dRoot, "service"), onD: true);
+            var d = Layout(Path.Combine(dRoot, "service"), onD: true, ensureD);
             try
             {
                 foreach (var dir in new[] { d.Root, d.Spool, d.Archive, d.UploadTmp }) ensureD(dir);
@@ -33,13 +53,19 @@ internal static class RecordingDirs
             }
         }
         var service = Path.Combine(programData, "NetSchool", "service");
-        var local = Layout(Path.Combine(service, "recordings"), onD: false);
+        var local = Layout(Path.Combine(service, "recordings"), onD: false, verifyLocal);
         foreach (var dir in new[] { service, local.Root, local.Spool, local.Archive, local.UploadTmp }) ensureLocal(dir);
         return local;
     }
 
-    private static RecordingPaths Layout(string root, bool onD) =>
-        new(root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"), onD);
+    private static RecordingPaths Layout(string root, bool onD, Action<string> check)
+    {
+        void Verify()
+        {
+            foreach (var dir in new[] { root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp") }) check(dir);
+        }
+        return new(root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"), onD, Verify);
+    }
 
     // Ishlab chiqarish: D: doimiy NTFS bo'lsa (tarmoq/USB/CD emas), himoya `DataDir` bilan.
     [SupportedOSPlatform("windows")]
@@ -50,10 +76,19 @@ internal static class RecordingDirs
             try { return new DriveInfo(Path.GetPathRoot(root)!) is { IsReady: true, DriveType: DriveType.Fixed, DriveFormat: "NTFS" }; }
             catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return false; }
         },
-        dir => DataDir.EnsureTree(dir),
+        dir =>
+        {
+            if (RootAllowsStudents(DataDir.RootAces(Path.GetPathRoot(dir)!)))
+                throw new UnauthorizedAccessException("hajm ildizi o'quvchiga o'chirish, DACL yoki egani o'zgartirish huquqini beradi");
+            DataDir.EnsureTree(dir);
+        },
         dir =>
         {
             if (DataDir.EnsureProtected(dir) is { } aside) log($"recording: untrusted folder moved aside ({Path.GetFileName(aside)})");
+        },
+        dir =>
+        {
+            if (!DataDir.IsTrusted(dir)) throw new UnauthorizedAccessException("yozuv papkasi ishonchsiz");
         },
         log);
 }

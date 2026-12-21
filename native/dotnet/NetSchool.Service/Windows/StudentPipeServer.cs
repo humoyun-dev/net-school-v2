@@ -47,6 +47,9 @@ internal sealed class PipeStudentUi : IStudentUi
     private RecordingRun? _rec;
     private long _recGen;
     public RecordingSpool? Spool { get; set; }
+    // Spool keyinroq tayyor bo'lishi mumkin (papkalar xizmat ishga tushgach tayyorlanadi): har safar joriy qiymat o'qiladi.
+    public Func<RecordingSpool?>? SpoolSource { get; set; }
+    private RecordingSpool? CurrentSpool => SpoolSource?.Invoke() ?? Spool;
     // Yozuv boshlangandan keyin UI olishni to'xtatdi yoki uzildi (belgi yo'qoldi, quvur uzildi): `Recorder` shundan holatni o'zgartiradi.
     public Action<string>? RecordingFailed { get; set; }
     // Xato sabablari uchun (bayt va yo'lsiz qisqa kod); xizmat jurnaliga boradi.
@@ -61,6 +64,8 @@ internal sealed class PipeStudentUi : IStudentUi
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Running { get; set; }
+        // `recordingStop` bu sessiya uchun allaqachon yuborilgan (ikki marta yuborilmaydi).
+        public bool StopSent { get; set; }
         public long Last { get; set; }
     }
 
@@ -71,6 +76,7 @@ internal sealed class PipeStudentUi : IStudentUi
         lock (_gate)
         {
             if (_out == null) throw new InvalidOperationException("ui_unavailable");
+            if (CurrentSpool == null) throw new InvalidOperationException("spool_unavailable");
             lock (_recGate)
             {
                 if (_rec is { } old) _out.Writer.TryWrite(new RecordingStopMessage { Gen = old.Gen });
@@ -83,8 +89,8 @@ internal sealed class PipeStudentUi : IStudentUi
         }
         try
         {
+            // `Running` UI tasdig'i kelgan zahoti `recordingStarted` ishlovchisida qo'yiladi (bo'lak undan oldin qabul qilinmaydi).
             await run.Started.Task.WaitAsync(timeout, ct);
-            lock (_recGate) run.Running = true;
         }
         catch (TimeoutException)
         {
@@ -122,8 +128,17 @@ internal sealed class PipeStudentUi : IStudentUi
 
     private async Task AbortRecordingAsync(RecordingRun run, TimeSpan? wait = null)
     {
-        lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
-        if (wait is { } timeout)
+        lock (_gate)
+            lock (_recGate)
+                if (!run.StopSent)
+                {
+                    run.StopSent = true;
+                    _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+                }
+        // Hali boshlanmagan (UI belgi chizmagan) sessiyani kutish yo'q: start darhol bekor qilinadi, `recordingStop` UI ga baribir ketadi.
+        bool started;
+        lock (_recGate) started = run.Running;
+        if (wait is { } timeout && started)
             try { await run.Stopped.Task.WaitAsync(timeout); }
             catch (TimeoutException) { }
         lock (_recGate) if (ReferenceEquals(_rec, run)) _rec = null;
@@ -151,7 +166,8 @@ internal sealed class PipeStudentUi : IStudentUi
         RecordingRun? run;
         lock (_recGate) run = _rec;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (run == null || run.Gen != segment.Gen || Spool is not { } spool) return;
+        // UI `recordingStarted` yuborguncha (belgi tasdiqlanmaguncha) bo'lak qabul qilinmaydi; to'xtatilayotgan (`Stopping`) sessiyaga esa oxirgi bo'lak.
+        if (run == null || run.Gen != segment.Gen || !run.Running || CurrentSpool is not { } spool) return;
         // Vaqt mantiqan to'g'ri bo'lsin: sessiya boshlanishidan oldin emas, kelajakda emas, bo'lak davomiyligi yo'riqnoma doirasida.
         if (segment.StartedAt < run.StartedWall - 1_000 || segment.StartedAt > now + 5_000 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000 ||
             segment.StartedAt <= run.Last)
@@ -250,7 +266,12 @@ internal sealed class PipeStudentUi : IStudentUi
                         if (_captures.TryGetValue(n.Id, out var none)) none.TrySetResult(null);
                         break;
                     case RecordingStartedMessage started:
-                        lock (_recGate) if (_rec is { } current && current.Gen == started.Gen) current.Started.TrySetResult();
+                        lock (_recGate)
+                            if (_rec is { } current && current.Gen == started.Gen)
+                            {
+                                current.Running = true;
+                                current.Started.TrySetResult();
+                            }
                         break;
                     case RecordingSegmentMessage segment:
                         await AcceptSegmentAsync(segment, bytes);

@@ -82,6 +82,21 @@ internal static partial class DataDir
         if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
     }
 
+    // Hajm ildizi DACL'idagi ruxsat yozuvlari (`RecordingDirs.RootAllowsStudents` uchun): faqat Allow, ildizning o'ziga ta'sir qiladiganlari belgilanadi.
+    public static IReadOnlyList<RootAce> RootAces(string root)
+    {
+        const System.Security.AccessControl.FileSystemRights deleteChild = System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles;
+        var security = new DirectoryInfo(root).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access);
+        var list = new List<RootAce>();
+        foreach (System.Security.AccessControl.FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            list.Add(new RootAce(rule.IdentityReference.Value, rule.AccessControlType == System.Security.AccessControl.AccessControlType.Allow,
+                (rule.PropagationFlags & System.Security.AccessControl.PropagationFlags.InheritOnly) == 0,
+                (rule.FileSystemRights & deleteChild) != 0,
+                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.ChangePermissions) != 0,
+                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.TakeOwnership) != 0));
+        return list;
+    }
+
     // Katalog ishonchlimi: reparse point emas, egasi Administrators yoki SYSTEM, DACL himoyalangan (meros olinmaydi).
     public static bool IsTrusted(string path) => Trust(path) == true;
 

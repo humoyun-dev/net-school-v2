@@ -1,21 +1,14 @@
 using System.Runtime.ExceptionServices;
-using System.Text.RegularExpressions;
 
 namespace NetSchool.Device;
 
-// Eski Companion (Electron) yozuv papkalari: spool (yuborilmagan WebM) va 7 kunlik arxiv.
-public sealed record LegacyDirs(IReadOnlyList<string> Spools, IReadOnlyList<string> Archives);
-
 // Yozuv saqlash muddati (ADR 0030 qo'shimchasi, A05): boshlanganiga 7 kundan oshgan bo'laklar o'chiriladi, so'ng jami 2 GiB dan oshsa eng eskilari.
-// Electron olib tashlangach ham o'quvchi yozuvlari 7 kundan ortiq qolmaydi. O'quvchi yoza oladigan papkalar kirish deb hisoblanadi:
-// havolalar (symlink/junction) kuzatilmaydi, faqat bizning nomdagi oddiy fayllar tegiladi.
-// shortcut: .NET da dastak orqali o'chirish yo'q: tekshiruv va o'chirish orasida papka havolaga almashtirilsa, faqat bizning nomdagi
-// (`<son>_<son>_<son>_<id>.mp4|webm`) fayl o'chishi mumkin. Ota papka (D:\NetSchool\yozuvlar) ishonchli bo'lgach (Task 18) yopiladi.
+// XAVFSIZLIK: SYSTEM xizmati bu funksiyani faqat o'zi egalik qiladigan (SYSTEM/BA, himoyalangan DACL, `RecordingDirs` tekshirgan) arxiv
+// papkasiga chaqiradi. O'quvchi yoza oladigan papkaga (eski Companion papkalari) SYSTEM hech qachon tegmaydi: yo'l tekshiruvi faqat oxirgi
+// komponentni qamraydi, qolgan yo'ldagi junction/object-manager havolasi SYSTEM'ni boshqa faylga yo'naltira oladi. Eski papkalarni o'quvchi
+// sessiyasidagi UI o'quvchi huquqi bilan tozalaydi (`LegacyRecordingCleanup`); bu yerda esa havolalar baribir kuzatilmaydi.
 public static partial class RecordingRetention
 {
-    [GeneratedRegex("^[A-Za-z0-9_-]{1,40}-[0-9a-f]{12}$")]
-    private static partial Regex PerUserFolder();
-
     private static bool IsLink(FileSystemInfo info) => (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget != null;
 
     private static DirectoryInfo? RealDirectory(string path)
@@ -99,67 +92,21 @@ public static partial class RecordingRetention
         var m = RecordingSpool.SegmentName().Match(name);
         return m.Success && long.TryParse(m.Groups[1].Value, out startedAt);
     }
-
-    // Eski Companion spool'idagi yuborilmagan bo'laklarni xizmat spool'iga ko'chiradi (keyin oddiy yuklovchi hubga beradi).
-    // Faqat bizning nomdagi, havola bo'lmagan, 1..32 MiB, video sarlavhali oddiy fayllar; qolgani joyida qoladi (retention muddati o'tgach o'chadi).
-    // Qaytadi: ko'chirilganlar soni.
-    public static int Adopt(IEnumerable<string> legacySpools, RecordingSpool spool)
-    {
-        var adopted = 0;
-        foreach (var input in legacySpools)
-        {
-            if (string.IsNullOrEmpty(input) || RealDirectory(Path.GetFullPath(input)) is not { } dir) continue;
-            IEnumerable<FileInfo> candidates;
-            try { candidates = dir.EnumerateFiles("*.webm").ToList(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var file in candidates)
-            {
-                try
-                {
-                    if (!SpoolName(file.Name, out _) || IsLink(file) || file.Length is 0 or > RecordingLimits.MaxSegmentBytes) continue;
-                    if (spool.Adopt(file)) adopted++;
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
-        }
-        return adopted;
-    }
-
-    // Eski Companion papkalari: har profilning `AppData\Roaming\netschool-companion\recordings-*` va D: ildizining `<nom>-<12 hex>` bolalari.
-    // `recordings-dir.txt` o'qilmaydi: uni o'quvchi yozadi va SYSTEM ni boshqa papkaga yo'naltira olardi; D: ildizi to'g'ridan-to'g'ri
-    // ko'rib chiqiladi (nom shakli Electron `recording-dir.ts` bilan bir xil). Yo'q ildiz xato emas.
-    public static LegacyDirs FindLegacy(string profilesRoot, string recordingRoot)
-    {
-        var spools = new List<string>();
-        var archives = new List<string>();
-        void Add(DirectoryInfo owner)
-        {
-            if (RealDirectory(Path.Combine(owner.FullName, "recordings-spool")) is { } spool) spools.Add(spool.FullName);
-            if (RealDirectory(Path.Combine(owner.FullName, "recordings-archive")) is { } archive) archives.Add(archive.FullName);
-        }
-        try
-        {
-            if (RealDirectory(profilesRoot) is { } users)
-                foreach (var user in users.EnumerateDirectories().Where(d => !IsLink(d)))
-                    if (RealDirectory(Path.Combine(user.FullName, "AppData", "Roaming", "netschool-companion")) is { } data) Add(data);
-            if (RealDirectory(recordingRoot) is { } root)
-                foreach (var folder in root.EnumerateDirectories().Where(d => !IsLink(d) && PerUserFolder().IsMatch(d.Name))) Add(folder);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return new LegacyDirs(spools, archives);
-    }
 }
 
-// Ishga tushganda va keyin har soatda: eski spool'ni qabul qilish, so'ng barcha arxivlarni tozalash. Agent (profil) holatiga bog'liq emas:
-// profil buzilgan bo'lsa ham ishlaydi. Xatolar faqat qisqa sabab kodi bilan `log` ga yoziladi (nom, yo'l yoki bayt emas).
-public sealed class RecordingMaintenance(RecordingSpool spool, Func<LegacyDirs> legacy, Func<long>? now = null, Action<string>? log = null) : IDisposable
+// Ishga tushganda va keyin har soatda: yozuv papkasi hamon ishonchli ekani qayta tekshiriladi (`spool.Verify`), qolib ketgan `.part` fayllar
+// tozalanadi va xizmatning O'Z arxivi (alohida 2 GiB / 7 kun hisobi) tozalanadi. O'quvchi yoza oladigan eski Companion papkalariga tegilmaydi:
+// ularni o'quvchi sessiyasidagi UI tozalaydi. Agent (profil) holatiga bog'liq emas. Xatolar faqat qisqa kod bilan `log` ga yoziladi.
+public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _gate = new();
-    private bool _running;
+    private bool _running, _ran;
     private Task _loop = Task.CompletedTask;
 
     public static readonly TimeSpan Every = TimeSpan.FromHours(1);
+    // Yozish davom etayotgan `.part` ni o'chirib qo'ymaslik uchun: ishga tushgandagi birinchi o'tishdan keyin shuncha eskisi.
+    public static readonly TimeSpan StaleTemp = TimeSpan.FromMinutes(10);
 
     // Bitta tozalash; ichma-ich chaqiruv bo'lmaydi (sekin disk keyingisini to'plamaydi). Qaytadi: false - allaqachon ishlayapti.
     public bool RunOnce()
@@ -171,25 +118,18 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<LegacyDirs> 
         }
         try
         {
-            LegacyDirs dirs;
             try
             {
-                dirs = legacy();
-                RecordingRetention.Adopt(dirs.Spools, spool);
-            }
-            catch (Exception e)
-            {
-                log?.Invoke($"recording: legacy spool adopt failed ({e.GetType().Name})");
-                dirs = new LegacyDirs([], []);
-            }
-            try
-            {
-                RecordingRetention.Prune([spool.ArchiveDir, .. dirs.Archives, .. dirs.Spools], now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                spool.Verify();
+                // Birinchi o'tishda (xizmat endi ishga tushdi, yozuvchi yo'q) hamma qolgan `.part` o'chiriladi.
+                spool.CleanTemp(_ran ? StaleTemp : TimeSpan.Zero);
+                _ran = true;
+                RecordingRetention.Prune([spool.ArchiveDir], now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     RecordingLimits.ArchiveMaxAge, RecordingLimits.ArchiveMaxBytes);
             }
             catch (Exception e)
             {
-                log?.Invoke($"recording: archive prune failed ({e.GetType().Name})");
+                log?.Invoke($"recording: maintenance failed ({e.GetType().Name})");
             }
             return true;
         }
