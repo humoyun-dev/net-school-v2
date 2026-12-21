@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -82,4 +83,31 @@ func failBody(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		Fail(w, r, "internal", "", "")
 	}
+}
+
+// Within kalitlar to‘plami keys ning qismi ekanini tekshiradi: ixtiyoriy kalitli `z.strictObject` uchun (ortiqcha kalit rad etiladi).
+func (b Body) Within(keys ...string) bool {
+	if b == nil {
+		return false
+	}
+	for k := range b {
+		if !slices.Contains(keys, k) {
+			return false
+		}
+	}
+	return true
+}
+
+// ReadOptionalBody Nest `body ?? {}`: JSON tana kelmagan (yoki bo‘sh) so‘rov bo‘sh obyekt hisoblanadi.
+// Tana o‘qib bo‘lingan JSON obyekt bo‘lmasa (massiv, `null`) false.
+func ReadOptionalBody(c *Ctx) (Body, bool) {
+	text, parsed, err := readJSON(c.R, BodyLimit)
+	if err != nil {
+		return nil, false
+	}
+	if !parsed || len(text) == 0 {
+		return Body{}, true
+	}
+	var b Body
+	return b, json.Unmarshal(text, &b) == nil && b != nil
 }

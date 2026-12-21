@@ -1,0 +1,92 @@
+// Package remotesessions masofaviy sessiyalar (apps/api/src/modules/remote-sessions). Hozircha faqat dars tugashida yopish.
+package remotesessions
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"time"
+
+	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/events"
+)
+
+// CloseByLesson closing.ts `closeRemoteSessions` ({ lessonId } ko‘lami): chaqiruvchining tranzaksiyasida darsning
+// yopilmagan sessiyalarini yopadi, lease’larni o‘chiradi, har xonali sessiya uchun voqea, `remote.revoke` outbox qatori
+// va audit yozadi. Lock tartibi: sessiya qatorlari, so‘ng xona lock’i; chaqiruvchi o‘z xona voqeasini shundan keyin yozadi.
+// shortcut: gateway soketlarini darhol uzish (Outbox.sessionsClosed) va boshqa ko‘lamlar (qurilma, muddat, hammasi)
+// Task 15 (remotesessions + gateway) da keladi.
+func CloseByLesson(ctx context.Context, tx *sql.Tx, lessonID, reason string, at time.Time, closedBy *string, corr string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, organization_id, site_id, room_id, lesson_id, device_id, mode FROM remote_sessions
+		WHERE lesson_id = $1 AND status <> 'closed' ORDER BY id FOR UPDATE`, lessonID)
+	if err != nil {
+		return err
+	}
+	type session struct {
+		id, org, site, device, mode string
+		room, lesson                *string
+	}
+	var open []session
+	for rows.Next() {
+		var s session
+		if err := rows.Scan(&s.id, &s.org, &s.site, &s.room, &s.lesson, &s.device, &s.mode); err != nil {
+			rows.Close()
+			return err
+		}
+		open = append(open, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(open) == 0 {
+		return err
+	}
+	for _, s := range open {
+		if _, err := tx.ExecContext(ctx, `UPDATE remote_sessions SET status = 'closed', closed_at = $2, close_reason = $3, closed_by = $4 WHERE id = $1`, s.id, at, reason, closedBy); err != nil {
+			return err
+		}
+		// Yopilgan sessiya lease ushlamaydi: qurilma darhol boshqa controller uchun bo‘sh.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM control_leases WHERE session_id = $1`, s.id); err != nil {
+			return err
+		}
+	}
+	// Xonasiz sessiyada xona lock’i, voqea va uyg‘otish yo‘q.
+	var roomIDs []string
+	for _, s := range open {
+		if s.room != nil {
+			roomIDs = append(roomIDs, *s.room)
+		}
+	}
+	if err := events.LockRooms(ctx, tx, roomIDs...); err != nil {
+		return err
+	}
+	byOrg := map[string][]string{}
+	var orgs []string
+	for _, s := range open {
+		if s.room != nil {
+			if err := events.Append(ctx, tx, events.Event{OrganizationID: s.org, SiteID: s.site, RoomID: *s.room, LessonID: s.lesson,
+				Type: "remote_session.closed", Data: map[string]any{"sessionId": s.id, "deviceId": s.device, "mode": s.mode, "reason": reason}}, at); err != nil {
+				return err
+			}
+		}
+		if err := events.Enqueue(ctx, tx, s.org, "remote.revoke", map[string]any{"sessionId": s.id}, at); err != nil {
+			return err
+		}
+		org, site := s.org, s.site
+		if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &org, SiteID: &site, ActorUserID: closedBy, Action: "remote_session.close",
+			TargetType: "remote_session", TargetID: s.id, Result: "succeeded", Details: map[string]any{"reason": reason}}, corr); err != nil {
+			return err
+		}
+		if s.room != nil {
+			if _, ok := byOrg[s.org]; !ok {
+				orgs = append(orgs, s.org)
+			}
+			byOrg[s.org] = append(byOrg[s.org], *s.room)
+		}
+	}
+	for _, org := range orgs {
+		ids := slices.Compact(slices.Sorted(slices.Values(byOrg[org])))
+		if err := events.Enqueue(ctx, tx, org, "notify.rooms", map[string]any{"roomIds": ids}, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}

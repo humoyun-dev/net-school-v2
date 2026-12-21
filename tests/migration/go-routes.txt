@@ -21,3 +21,16 @@ PUT /api/v1/rooms/:roomId/teachers/:userId
 DELETE /api/v1/rooms/:roomId/teachers/:userId
 GET /api/v1/rooms/:roomId/devices
 GET /api/v1/audit-events
+POST /api/v1/rooms/:roomId/lessons
+GET /api/v1/rooms/:roomId/lessons/active
+GET /api/v1/lessons/:lessonId
+POST /api/v1/lessons/:lessonId/end
+GET /api/v1/lessons/:lessonId/policy
+PUT /api/v1/lessons/:lessonId/policy
+GET /api/v1/rooms/:roomId/restart
+POST /api/v1/lessons/:lessonId/restart
+DELETE /api/v1/lessons/:lessonId/restart
+POST /api/v1/lessons/:lessonId/show
+DELETE /api/v1/lessons/:lessonId/show
+POST /api/v1/lessons/:lessonId/show/renew
+GET /api/v1/device/show

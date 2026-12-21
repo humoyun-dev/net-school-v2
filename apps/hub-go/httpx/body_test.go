@@ -53,3 +53,29 @@ func TestDecodeBody(t *testing.T) {
 		t.Fatalf("tanasiz so‘rov: %v", err)
 	}
 }
+
+// Nest `body ?? {}`: tana kelmasa yoki JSON bo‘lmasa bo‘sh obyekt; massiv va yaroqsiz JSON rad etiladi.
+func TestReadOptionalBody(t *testing.T) {
+	for _, tc := range []struct {
+		body, media string
+		keys        int // -1: rad etilgan
+	}{
+		{`{"restart":true}`, "application/json", 1},
+		{"", "application/json", 0},
+		{`{"restart":true}`, "text/plain", 0},
+		{`{}`, "application/json", 0},
+		{`[]`, "application/json", -1},
+		{`{`, "application/json", -1},
+	} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", tc.media)
+		r.Header.Set("Content-Length", strconv.Itoa(len(tc.body)))
+		b, ok := ReadOptionalBody(&Ctx{R: r})
+		if ok != (tc.keys >= 0) || ok && len(b) != tc.keys {
+			t.Errorf("%q %s: ok=%v %v", tc.body, tc.media, ok, b)
+		}
+	}
+	if b := (Body{"a": nil}); !b.Within("a", "b") || b.Within("b") || Body(nil).Within("a") {
+		t.Error("Within")
+	}
+}

@@ -13,7 +13,8 @@
       "!**/test/fixtures/*.html",
       "!pnpm-lock.yaml",
       "!apps/api/drizzle",
-      "!tests/migration/authorize-vectors.json"
+      "!tests/migration/authorize-vectors.json",
+      "!tests/migration/lesson-vectors.json"
     ]
   },
   "formatter": {

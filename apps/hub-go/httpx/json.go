@@ -20,6 +20,13 @@ func (t Time) MarshalJSON() ([]byte, error) {
 	return []byte(time.Time(t).UTC().Format(`"2006-01-02T15:04:05.000Z"`)), nil
 }
 
+// UnmarshalJSON MarshalJSON formatini qaytarib o‘qiydi (sinovlar va ichki mijozlar uchun).
+func (t *Time) UnmarshalJSON(b []byte) error {
+	v, err := time.Parse(`"2006-01-02T15:04:05.000Z"`, string(b))
+	*t = Time(v)
+	return err
+}
+
 // SendJSON Express `res.json` kabi javob beradi: kuchsiz ETag, GET/HEAD uchun 304, HEAD’da tanasiz.
 func SendJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	var buf bytes.Buffer

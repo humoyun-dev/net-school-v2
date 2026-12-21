@@ -55,6 +55,17 @@ Xona qurilmalari ro‘yxatida Companion aloqasi 30 soniya oynasi bilan hisoblana
 
 `GET /audit-events` so‘rovi Express 5 kabi (Node `querystring`) o‘qiladi: `limit[]=2` oddiy noma’lum kalit, takrorlangan kalit esa massiv bo‘lib rad etiladi; `limit` JS `Number()` qoidasi bilan (`1e1`, `0x10`, bo‘shliq). Tartib Nest’dagidek: tekshiruv (400), ruxsat (403), keyin cursor (400). Cursor `[at::text, id]` ning base64url ko‘rinishi, shuning uchun mikrosekund yo‘qolmaydi.
 
+## Darslar, dars siyosati va ekran namoyishi
+
+`POST /rooms/:roomId/lessons`, `GET /rooms/:roomId/lessons/active`, `GET /lessons/:lessonId`, `POST /lessons/:lessonId/end` va qayta ishga tushirish yo‘llari (`GET /rooms/:roomId/restart`, `POST|DELETE /lessons/:lessonId/restart`) `lessons` paketida. `GET|PUT /lessons/:lessonId/policy` `policy` paketida (hozircha faqat dars qatlami; `If-Match` bilan, kanonik JSON SHA-256 hash, pattern’lar `NormalizePattern` orqali normallashadi). `POST|DELETE /lessons/:lessonId/show`, `POST /lessons/:lessonId/show/renew` va `GET /device/show` `media` paketida. `GET /media` va `GET /device/show/status` hali NestJS’da (old eshik uzatadi).
+
+- Dars tugashi bitta tranzaksiyada: dars yopiladi, qurilmalar bo‘shaydi, ochiq buyruq nishonlari bekor bo‘ladi, yordam so‘rovlari (`helprequests`) va masofaviy sessiyalar (`remotesessions`) yopiladi, `media.close` outbox’ga yoziladi. Qator lock’lari xona lock’idan oldin olinadi (`events.LockRooms`). Yangi dars shu xona va qurilmalarning kutilayotgan qayta yuklashini bekor qiladi va yetib bormagan ogohlantirishni qaytaradi.
+- Outbox’ga qator yoziladi (`events.Enqueue`), lekin uni bajaruvchi ishchi Go’da hali yo‘q (Task 10); NestJS ishchisi qatorlarni oladi. Shunga o‘xshash yarim ko‘chirilgan joylar kodda `shortcut:` izohi bilan belgilangan.
+- Yozuvga ruxsat: `RECORDINGS_ENABLED=true` bo‘lmasa `recordingAuthorized` bilan boshlash `409 capability_unavailable`. `lesson_recording_grants` qatorlarini faqat qurilma yurak urishi yozadi (darslar yo‘llari tegmaydi).
+- LiveKit: `LIVEKIT_URL` (faqat ichki `http://host:port`, NestJS bilan bir xil qoida), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (kamida 32 belgi; `*_FILE` ham o‘qiladi). Token HS256 JWT, 10 daqiqa, `nbf` 10 soniya oldin. Xona yaratish `media.RoomService` orqali, 5 soniya chegara; sinovlarda soxta LiveKit.
+- `golang.org/x/net/idna` (WHATWG host qoidasi) uchun `golang.org/x/text` `go.mod` ga bilvosita bog‘liqlik sifatida qo‘shildi (x/net ning o‘z bog‘liqligi, oflayn keshda bor).
+- Go va TS kodining bir xilligi `tests/migration/lesson-vectors.json` bilan sinaladi: `node scripts/migration/lesson-vectors.ts` uni qayta hosil qiladi.
+
 ## Baza migratsiyalari
 
 `migrate.Up(ctx, db, dir)` `apps/api/drizzle` fayllarini NestJS’dagi drizzle-orm 0.45.4 migratori kabi qo‘llaydi: `meta/_journal.json` tartibida, `drizzle.__drizzle_migrations(id, hash, created_at)` jadvali bilan (`hash` fayl matnining sha256 qiymati, `created_at` jurnaldagi `when`), `--> statement-breakpoint` bo‘yicha bo‘lib, hammasi bitta tranzaksiyada. Faqat jurnaldagi oxirgi `created_at` dan yangi `when` qo‘llanadi, shuning uchun NestJS bilan Go bir bazani navbat bilan migratsiya qila oladi va ikkinchisi hech narsa qilmaydi. Go o‘zi DDL yozmaydi: sxema `apps/api/src/db/schema.ts` va drizzle-kit orqali o‘zgaradi.

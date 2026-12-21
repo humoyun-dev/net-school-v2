@@ -22,9 +22,12 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
+	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
+	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
 	"github.com/lib/pq"
 )
 
@@ -38,8 +41,13 @@ type healthResponse struct {
 func (res *healthResponse) Header() http.Header    { return res.headers }
 func (res *healthResponse) WriteHeader(status int) { res.status = status }
 
-// fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
+// routes sozlamasiz (yozuv va ekran uzatish o‘chiq) yig‘adi; sinovlar shuni ishlatadi.
 func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback http.Handler) http.Handler {
+	return buildRoutes(db, channels, settings{PublicOrigin: publicOrigin}, fallback)
+}
+
+// buildRoutes fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
+func buildRoutes(db *sql.DB, channels *messageChannels, cfg settings, fallback http.Handler) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
@@ -54,12 +62,15 @@ func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback
 	list = append(list, organization.Routes(organization.Deps{DB: db})...)
 	list = append(list, devices.Routes(devices.Deps{DB: db})...)
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
+	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
+	list = append(list, policy.Routes(policy.Deps{DB: db})...)
+	list = append(list, media.Routes(media.Deps{DB: db, Config: cfg.Media, PublicOrigin: cfg.PublicOrigin})...)
 	if channels != nil {
 		list = append(list,
 			httpx.Route{Method: "POST", Pattern: "/api/v1/device/commands/{commandId}/receipt", Device: true, Handle: serve(receiptHandler(db))},
 			httpx.Route{Method: "GET", Pattern: "/api/v1/device/messages/ws", Device: true, Handle: serve(channels.stream(db))})
 	}
-	return httpx.Mux(db, publicOrigin, list, fallback)
+	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
 }
 
 func serve(h http.HandlerFunc) func(*httpx.Ctx) {
@@ -135,8 +146,12 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := loadSettings(os.Getenv)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
-		Addr: addr, Handler: routes(db, channels, os.Getenv("PUBLIC_ORIGIN"), fallback),
+		Addr: addr, Handler: buildRoutes(db, channels, cfg, fallback),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,

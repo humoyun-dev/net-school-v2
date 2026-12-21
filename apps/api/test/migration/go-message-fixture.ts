@@ -73,11 +73,23 @@ export function requireLocalGoLoad() {
   }
 }
 
-export const migration = test.extend<{ messagePrototype: boolean; fallback: boolean; hub: Hub }>({
+export type MediaConfig = { url: string; apiKey: string; apiSecret: string };
+
+export const migration = test.extend<{
+  messagePrototype: boolean;
+  fallback: boolean;
+  // LiveKit sozlamasi: ikkala serverga bir xil beriladi (Nest config.media, Go LIVEKIT_*). undefined — ekran uzatish o'chiq.
+  media: MediaConfig | undefined;
+  // RECORDINGS_ENABLED=true (ikkala serverda).
+  recordings: boolean;
+  hub: Hub;
+}>({
   messagePrototype: true,
+  media: undefined,
+  recordings: false,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ messagePrototype, fallback }, use) => {
+  hub: async ({ messagePrototype, fallback, media, recordings }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -88,7 +100,24 @@ export const migration = test.extend<{ messagePrototype: boolean; fallback: bool
         await db.db.execute(sql.raw(notify));
       }
       const tls = await makeCert('localhost');
-      const nest = await startTestApp({ db, tls, ...(fallback ? { trustedProxies: ['127.0.0.1'] } : {}) });
+      const recordingsDir = recordings ? await mkdtemp(join(tmpdir(), 'ns-go-recordings-')) : undefined;
+      const nest = await startTestApp({
+        db,
+        tls,
+        ...(fallback ? { trustedProxies: ['127.0.0.1'] } : {}),
+        ...(media ? { media } : {}),
+        ...(recordings
+          ? {
+              recordings: {
+                dir: recordingsDir as string,
+                captureEnabled: true,
+                retentionDays: 7,
+                quotaBytes: 2 ** 40,
+                maxSegmentBytes: 2 ** 25,
+              },
+            }
+          : {}),
+      });
       // Nest'ni o'chirib sinaydigan testlar uchun: teardown'dagi ikkinchi close zararsiz.
       const closeNest = nest.close;
       let closed: Promise<void> | undefined;
@@ -120,6 +149,10 @@ export const migration = test.extend<{ messagePrototype: boolean; fallback: bool
                   TLS_CERT_FILE: cert,
                   TLS_KEY_FILE: key,
                   ...(fallback ? { HUB_NEST_UPSTREAM: nest.origin, HUB_NEST_CA: cert } : {}),
+                  ...(media
+                    ? { LIVEKIT_URL: media.url, LIVEKIT_API_KEY: media.apiKey, LIVEKIT_API_SECRET: media.apiSecret }
+                    : {}),
+                  ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
                 },
               }),
             );
@@ -157,6 +190,7 @@ listen classroom
         }
       } finally {
         await nest.close();
+        if (recordingsDir) await rm(recordingsDir, { recursive: true, force: true });
       }
     } finally {
       await db.close();
