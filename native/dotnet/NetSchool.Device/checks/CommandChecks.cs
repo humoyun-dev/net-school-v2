@@ -1,22 +1,6 @@
 using System.Text.Json;
 using NetSchool.Device;
 
-internal sealed class FakeClock : IClock
-{
-    public long MonotonicMs { get; set; }
-    public long UptimeMs { get; set; } = 5_000_000;
-    public long WallMs { get; set; } = 1_800_000_000_000;
-    public long BootWallMs => WallMs - UptimeMs;
-
-    // Haqiqiy vaqt o'tishi: monoton ham, uptime ham, devor soati ham.
-    public void Advance(long ms)
-    {
-        MonotonicMs += ms;
-        UptimeMs += ms;
-        WallMs += ms;
-    }
-}
-
 internal sealed class FakeUi : IStudentUi
 {
     private readonly Lock _gate = new();

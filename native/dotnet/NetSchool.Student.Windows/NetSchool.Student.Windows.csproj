@@ -12,6 +12,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- UI himoyalangan DACL bilan ishlaydi: foydalanuvchi muhitidagi DOTNET_STARTUP_HOOKS unga kod yuklamasin. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <DefaultItemExcludes>$(DefaultItemExcludes);checks/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

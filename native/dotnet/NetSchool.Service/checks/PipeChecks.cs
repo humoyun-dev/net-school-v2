@@ -1,0 +1,330 @@
+using System.Buffers.Binary;
+using System.ComponentModel;
+using System.IO.Pipes;
+using System.Reflection;
+using System.Runtime.Versioning;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json.Serialization;
+using NetSchool.Device;
+using NetSchool.Device.Ipc;
+using NetSchool.Service;
+
+internal static class PipeChecks
+{
+    private static readonly Guid Lesson = Guid.Parse("1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5");
+    private static readonly Guid Command = Guid.Parse("00000000-0000-4000-8000-0000000000c1");
+
+    public static readonly AgentStatus Status = new(HubState.TlsError, 1_800_000_000_000, Lesson,
+        new OverlayView(true, "Diqqat", Lesson), 5_000, Enforcement.Hard, new HelpState(Command, "2026-12-21T08:00:00.000Z"), "off", "off");
+
+    public static async Task RunPortableAsync()
+    {
+        await RoundTrip();
+        await Limits();
+        await Strict();
+        Schema();
+        Security();
+        await Session();
+    }
+
+    // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
+    private static byte[] Raw(string json, byte[]? payload = null, int? declared = null)
+    {
+        var header = Encoding.UTF8.GetBytes(json);
+        var frame = new byte[4 + header.Length + (payload?.Length ?? 0)];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, declared ?? header.Length);
+        header.CopyTo(frame, 4);
+        payload?.CopyTo(frame, 4 + header.Length);
+        return frame;
+    }
+
+    private static Task<(PipeMessage Header, byte[] Bytes)> Read(byte[] raw) => PipeFrame.ReadAsync(new MemoryStream(raw));
+
+    private static async Task<T> Echo<T>(T message) where T : PipeMessage
+    {
+        var stream = new MemoryStream();
+        await PipeFrame.WriteAsync(stream, message, ReadOnlyMemory<byte>.Empty);
+        stream.Position = 0;
+        var (header, bytes) = await PipeFrame.ReadAsync(stream);
+        Check.True(bytes.Length == 0 && stream.Position == stream.Length, $"{typeof(T).Name}: kadr to'liq o'qildi");
+        return (T)header;
+    }
+
+    private static async Task RoundTrip()
+    {
+        Check.Eq(await Echo(new StatusMessage { Status = Status }), new StatusMessage { Status = Status }, "status round trip (AgentStatus to'liq)");
+        var show = new ShowMessage { CommandId = Command, Text = "Salom, o'quvchi", TtlMs = 60_000 };
+        Check.Eq(await Echo(show), show, "message round trip");
+        Check.Eq(await Echo(new NoticeMessage { Kind = NoticeKind.FileReceived, Name = "dars.pdf" }),
+            new NoticeMessage { Kind = NoticeKind.FileReceived, Name = "dars.pdf" }, "notice round trip (nom bilan)");
+        Check.Eq(await Echo(new NoticeMessage { Kind = NoticeKind.DiskFull }), new NoticeMessage { Kind = NoticeKind.DiskFull }, "notice round trip (nomsiz)");
+        Check.Eq(await Echo(new HelloMessage { Version = "0.2.0" }), new HelloMessage { Version = "0.2.0" }, "hello round trip");
+        Check.Eq(await Echo(new RenderedMessage { CommandId = Command, Ok = true }), new RenderedMessage { CommandId = Command, Ok = true }, "rendered round trip");
+        Check.Eq(await Echo(new HelpMessage { Action = HelpAction.Withdraw }), new HelpMessage { Action = HelpAction.Withdraw }, "help round trip");
+
+        var stream = new MemoryStream();
+        await PipeFrame.WriteAsync(stream, new HelpMessage { Action = HelpAction.Raise }, ReadOnlyMemory<byte>.Empty);
+        var raw = stream.ToArray();
+        Check.Eq(BinaryPrimitives.ReadInt32LittleEndian(raw), raw.Length - 4, "uzunlik 4 baytli LE");
+        Check.Eq(Encoding.UTF8.GetString(raw, 4, raw.Length - 4), """{"type":"help","action":"raise","bytes":0}""", "sarlavha matni: tur birinchi, camelCase, enum nomi");
+    }
+
+    private static async Task Limits()
+    {
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("{}", declared: PipeFrame.MaxHeaderBytes + 1)),
+            "64 KiB+1 baytli sarlavha o'qilmasdan rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("", declared: 0)), "bo'sh sarlavha rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("{}", declared: -1)), "manfiy uzunlik rad etiladi");
+
+        const string prefix = "{\"type\":\"hello\",\"bytes\":0,\"version\":\"";
+        var exact = prefix + new string('v', PipeFrame.MaxHeaderBytes - prefix.Length - 2) + "\"}";
+        var (hello, _) = await Read(Raw(exact));
+        Check.True(Encoding.UTF8.GetByteCount(exact) == PipeFrame.MaxHeaderBytes && hello is HelloMessage, "aynan 64 KiB sarlavha qabul qilinadi");
+
+        var big = new MemoryStream();
+        await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(big,
+            new ShowMessage { CommandId = Command, Text = new string('x', 70_000), TtlMs = 1 }, ReadOnlyMemory<byte>.Empty), "64 KiB dan katta sarlavha yozilmaydi");
+        Check.Eq(big.Length, 0L, "rad etilgan kadrdan hech narsa yozilmaydi");
+
+        await Check.ThrowsAsync<EndOfStreamException>(() => Read(Raw("""{"type":"hello","bytes":0,"version":"1"}""", declared: 80)),
+            "e'lon qilinganidan qisqa sarlavha EndOfStreamException");
+        await Check.ThrowsAsync<EndOfStreamException>(() => Read(Raw("""{"type":"hello","bytes":5,"version":"1"}""", [1, 2])),
+            "e'lon qilinganidan qisqa baytlar EndOfStreamException");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw($$"""{"type":"hello","bytes":{{PipeFrame.MaxPayloadBytes + 1}},"version":"1"}""")),
+            "32 MiB dan katta bayt e'loni rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"hello","bytes":-1,"version":"1"}""")), "manfiy bytes rad etiladi");
+        var (_, payload) = await Read(Raw("""{"type":"hello","bytes":3,"version":"1"}""", [7, 8, 9]));
+        Check.Eq(Convert.ToHexString(payload), "070809", "e'lon qilingan baytlar sarlavhadan keyin o'qiladi");
+    }
+
+    private static async Task Strict()
+    {
+        var id = Command.ToString();
+        var bad = new (string Json, string Why)[]
+        {
+            ("""{"type":"submit","bytes":0,"lessonId":"1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5","path":"C:\\Users\\Public\\x.docx"}""", "`submit` sarlavhasidagi `path` maydoni rad etiladi"),
+            ($$"""{"type":"rendered","bytes":0,"commandId":"{{id}}","ok":true,"path":"C:\\Windows\\win.ini"}""", "ma'lum turdagi ortiqcha `path` maydoni rad etiladi"),
+            ("""{"type":"evil","bytes":0}""", "noma'lum tur rad etiladi"),
+            ("""{"bytes":0,"version":"1"}""", "tursiz sarlavha rad etiladi"),
+            ("""{"bytes":0,"type":"hello","version":"1"}""", "tur birinchi bo'lmasa rad etiladi"),
+            ("""{"type":"hello","bytes":0,"version":"1","version":"2"}""", "takroriy maydon rad etiladi"),
+            ("""{"type":"help","bytes":0,"action":0}""", "raqamli enum rad etiladi"),
+            ("""{"type":"help","bytes":0,"action":"jump"}""", "noma'lum enum qiymati rad etiladi"),
+            ($$"""{"type":"rendered","bytes":0,"commandId":"{{id}}","ok":"true"}""", "bool o'rnidagi matn rad etiladi"),
+            ($$"""{"type":"message","bytes":0,"commandId":"{{id}}","text":"x","ttlMs":"5"}""", "raqam o'rnidagi matn rad etiladi"),
+            ($$"""{"type":"message","bytes":0,"commandId":"{{id}}","text":null,"ttlMs":5}""", "majburiy matn null bo'lmaydi"),
+            ("""{"type":"rendered","bytes":0,"ok":true}""", "majburiy maydon yetishmasa rad etiladi"),
+            ("""{"type":"hello","bytes":0,"version":"1"} x""", "JSON dan keyingi ortiqcha matn rad etiladi"),
+            ("""{"type":"status","bytes":0,"status":{"hub":"Online","lastSeenAt":null,"lessonId":null,"overlay":{"locked":false,"message":null,"lessonId":null},"overlayRemainingMs":0,"enforcement":"Soft","help":null,"thumbnails":"off"}}""", "AgentStatus maydoni yetishmasa rad etiladi"),
+            ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
+        };
+        foreach (var (json, why) in bad)
+            await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw(json)), why);
+    }
+
+    private static void Schema()
+    {
+        var types = typeof(PipeMessage).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).ToList();
+        var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
+            .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
+                        n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
+        Check.True(types.Count == 6 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
+            .Select(t => t.Name).Order();
+        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RenderedMessage", "UI faqat hello, rendered va help yuboradi");
+    }
+
+    private static void Security()
+    {
+        const string sid = "S-1-5-21-1-2-3-1001";
+        Check.Eq(ProcessSecurity.ProtectedSddl(sid), $"D:P(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;0x121000;;;OW)(A;;0x121000;;;{sid})",
+            "UI jarayoni SDDL (Go sddl.go bilan bir xil)");
+        Check.Eq(ProcessSecurity.ThreadSddl(sid), $"D:P(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;0x120800;;;OW)(A;;0x120800;;;{sid})", "UI ipi SDDL");
+        Check.Eq(ProcessSecurity.ProtectedSddl(""), "D:P(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;0x121000;;;OW)", "foydalanuvchisiz SDDL (SYSTEM jarayoni)");
+        // Foydalanuvchida to'xtatish, xotira, ip, dastak, DACL/egasi huquqlari yo'q.
+        const int processForbidden = 0x0001 | 0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0040 | 0x0080 | 0x0200 | 0x0800 | 0x40000 | 0x80000;
+        const int threadForbidden = 0x0001 | 0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0100 | 0x0200 | 0x40000 | 0x80000;
+        Check.True((ProcessSecurity.UserProcessAccess & processForbidden) == 0 && (ProcessSecurity.UserThreadAccess & threadForbidden) == 0,
+            "o'quvchi huquqlarida taqiqlangan bitlar yo'q");
+        foreach (var bad in new[] { "S-1-5-21-1)(A;;GA;;;WD", "WD", "S-1-5-21-1;x", "s-1-5-21-1", "S-1-5-21-1\n" })
+        {
+            Check.Throws<ArgumentException>(() => ProcessSecurity.ProtectedSddl(bad), $"jarayon SDDL'iga {bad.Trim()} kiritilmaydi");
+            Check.Throws<ArgumentException>(() => StudentPipeServer.Sddl(bad), $"quvur SDDL'iga {bad.Trim()} kiritilmaydi");
+        }
+        Check.Throws<ArgumentException>(() => StudentPipeServer.Sddl(""), "quvur SDDL foydalanuvchisiz bo'lmaydi");
+        Check.Eq(StudentPipeServer.Sddl(sid), $"D:P(A;;GA;;;SY)(A;;GRGW;;;{sid})", "quvur SDDL: faqat SYSTEM va sessiya foydalanuvchisi");
+        Check.Eq(StudentPipeServer.PipeName(3), @"\\.\pipe\netschool-student-3", "quvur nomi sessiyaga xos");
+
+        var adr = File.ReadAllText(Check.RepoFile("docs/adr/0014-windows-helper.md"));
+        Check.True(adr.Contains($"`{ProcessSecurity.ServiceSddl}`", StringComparison.Ordinal), "xizmat DACL ADR 0014 dagi satr bilan bir xil");
+        Check.Eq(string.Join(',', ProcessSecurity.RecoveryDelaysMs), "1000,1000,5000", "qulaganda 1 s, 1 s, 5 s");
+        Check.Eq(ProcessSecurity.RecoveryResetSeconds, 86_400, "hisoblagich 86400 s da nollanadi");
+    }
+
+    // Bir-biriga ulangan quvur juftligi (Linux'da UDS, Windows'da nomli quvur).
+    private static async Task<(NamedPipeServerStream Server, NamedPipeClientStream Client)> Pair()
+    {
+        var name = "ns-check-" + Guid.NewGuid().ToString("N")[..12];
+        var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(server.WaitForConnectionAsync(), client.ConnectAsync(5_000));
+        return (server, client);
+    }
+
+    private static Task Send(Stream s, PipeMessage m) => PipeFrame.WriteAsync(s, m, ReadOnlyMemory<byte>.Empty);
+
+    private static async Task<T> Next<T>(Stream s) where T : PipeMessage
+    {
+        var (header, _) = await PipeFrame.ReadAsync(s).WaitAsync(TimeSpan.FromSeconds(5));
+        return header as T ?? throw new InvalidOperationException($"YIQILDI: {typeof(T).Name} kutilgan, {header.GetType().Name} keldi");
+    }
+
+    private static async Task Session()
+    {
+        var ui = new PipeStudentUi();
+        var helps = new List<HelpAction>();
+        ui.Help = a =>
+        {
+            lock (helps) helps.Add(a);
+            return Task.CompletedTask;
+        };
+        var t0 = DateTime.UtcNow;
+        Check.True(!await ui.ShowMessageAsync(Command, "x", TimeSpan.FromSeconds(30), CancellationToken.None) && DateTime.UtcNow - t0 < TimeSpan.FromSeconds(1),
+            "UI ulanmagan bo'lsa xabar darhol false");
+        ui.Publish(Status);
+        ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        Check.Eq((await Next<StatusMessage>(client)).Status, Status, "hello'dan keyin oxirgi holat qayta yuboriladi");
+        var online = Status with { Hub = HubState.Online, Help = null };
+        ui.Publish(online);
+        Check.Eq((await Next<StatusMessage>(client)).Status, online, "yangi holat UI ga boradi");
+
+        var show = ui.ShowMessageAsync(Command, "Salom", TimeSpan.FromSeconds(30), CancellationToken.None);
+        var shown = await Next<ShowMessage>(client);
+        Check.True(shown is { Text: "Salom", TtlMs: 30_000 } && shown.CommandId == Command, "message UI ga boradi (ttlMs bilan)");
+        await Send(client, new RenderedMessage { CommandId = Guid.NewGuid(), Ok = true });
+        await Send(client, new RenderedMessage { CommandId = Command, Ok = true });
+        Check.True(await show.WaitAsync(TimeSpan.FromSeconds(5)), "rendered{ok:true} xabarni tasdiqlaydi (begona commandId e'tiborsiz)");
+
+        ui.Notice(new StudentNotice(NoticeKind.FileReceived, "dars.pdf"));
+        Check.Eq(await Next<NoticeMessage>(client), new NoticeMessage { Kind = NoticeKind.FileReceived, Name = "dars.pdf" }, "notice UI ga boradi");
+
+        await Send(client, new HelpMessage { Action = HelpAction.Raise });
+        for (var i = 0; i < 100 && helps.Count == 0; i++) await Task.Delay(20);
+        lock (helps) Check.Eq(string.Join(',', helps), "Raise", "help{raise} agentga uzatiladi");
+
+        var pending = ui.ShowMessageAsync(Guid.NewGuid(), "ikkinchi", TimeSpan.FromSeconds(30), CancellationToken.None);
+        await Next<ShowMessage>(client);
+        await client.DisposeAsync();
+        Check.True(!await pending.WaitAsync(TimeSpan.FromSeconds(5)), "UI uzilsa kutilayotgan xabar false");
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(run.IsCompletedSuccessfully, "UI uzilishi xato emas: sessiya tugaydi");
+        await server.DisposeAsync();
+
+        await Violation(ui, c => Send(c, new RenderedMessage { CommandId = Command, Ok = true }), "birinchi xabar hello bo'lmasa ulanish uziladi");
+        await Violation(ui, async c => { await Send(c, new HelloMessage { Version = "1" }); await c.WriteAsync(Raw("""{"type":"evil","bytes":0}""")); },
+            "noma'lum type ulanishni yopadi");
+        await Violation(ui, async c => { await Send(c, new HelloMessage { Version = "1" }); await Send(c, new StatusMessage { Status = Status }); },
+            "UI dan xizmat turidagi xabar ulanishni yopadi");
+        await Violation(ui, async c => { await Send(c, new HelloMessage { Version = "1" }); await Send(c, new HelloMessage { Version = "2" }); },
+            "ikkinchi hello ulanishni yopadi");
+        await Violation(ui, c => c.WriteAsync(Raw("""{"type":"hello","bytes":3,"version":"1"}""", [1, 2, 3])).AsTask(),
+            "bayt tashimaydigan turda bytes>0 ulanishni yopadi");
+    }
+
+    private static async Task Violation(PipeStudentUi ui, Func<Stream, Task> act, string why)
+    {
+        var (server, client) = await Pair();
+        await using var _ = server;
+        await using var __ = client;
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await act(client);
+        await Check.ThrowsAsync<InvalidDataException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)), why);
+    }
+
+    // Wine/Windows: haqiqiy nomli quvur serveri. Har salbiy holatning ijobiy jufti bor (Wine xatosi "uzildi" deb o'qilmasin).
+    [SupportedOSPlatform("windows")]
+    public static async Task RunWindowsAsync()
+    {
+        var sid = WindowsIdentity.GetCurrent().User!.Value;
+        foreach (var sddl in new[] { StudentPipeServer.Sddl(sid), ProcessSecurity.ProtectedSddl(sid), ProcessSecurity.ThreadSddl(sid), ProcessSecurity.ServiceSddl,
+                     DataDir.PrivateDir, DataDir.ReadableDir })
+        {
+            using var sd = ProcessSecurity.Descriptor(sddl);
+            Check.True(!sd.IsInvalid, $"SDDL ConvertStringSecurityDescriptorToSecurityDescriptorW dan o'tadi: {sddl}");
+        }
+        Check.Throws<Win32Exception>(() => ProcessSecurity.Descriptor("D:P(A;;GA;;;S-1-x)").Dispose(), "buzuq SDDL rad etiladi (salbiy nazorat)");
+
+        var session = (uint)Random.Shared.Next(10_000, 60_000);
+        var ui = new PipeStudentUi();
+        ui.Publish(Status);
+        using var server = StudentPipeServer.Listen(session, sid, ui);
+        var self = Environment.ProcessId;
+
+        server.ExpectedPid = self + 4;
+        using (var stranger = StudentPipeClient.Connect(session, self, TimeSpan.FromSeconds(5)))
+        {
+            var closed = await Closed(stranger);
+            Check.True(closed && server.Rejected == 1, "boshqa PID dan kelgan ulanish uziladi");
+        }
+
+        server.ExpectedPid = self;
+        using (var link = StudentPipeClient.Connect(session, self, TimeSpan.FromSeconds(5)))
+        {
+            await Send(link, new HelloMessage { Version = "0.2.0" });
+            Check.Eq((await Next<StatusMessage>(link)).Status, Status, "UI PID dan kelgan ulanish qabul qilinadi va hello aylanadi");
+            var squat = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(session, sid, new PipeStudentUi()).Dispose(),
+                "ikkinchi server nusxasi rad etiladi");
+            Check.True(squat.NativeErrorCode is 5 or 231, $"rad etish kodi ERROR_ACCESS_DENIED/ERROR_PIPE_BUSY ({squat.NativeErrorCode})");
+            var extra = Check.Throws<Win32Exception>(() => StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(session), sid, first: false).Dispose(),
+                "bayroqsiz qo'shimcha nusxa ham rad etiladi (bitta nusxa)");
+            Check.True(extra.NativeErrorCode is 5 or 231, $"qo'shimcha nusxa kodi ({extra.NativeErrorCode})");
+        }
+
+        Check.Throws<UnauthorizedAccessException>(() => StudentPipeClient.Connect(session, self + 4, TimeSpan.FromSeconds(5)).Dispose(),
+            "UI server PID si kutilganidan boshqa bo'lsa ulanmaydi");
+
+        // O'quvchi nomni oldin egallagan: xizmat soxta quvurga ishonmaydi.
+        var taken = (uint)Random.Shared.Next(60_000, 62_000);
+        using (StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(taken), sid, first: false))
+        {
+            var e = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(taken, sid, new PipeStudentUi()).Dispose(),
+                "bitta nusxali soxta quvur egallagan nomda xizmat ochilmaydi");
+            Check.True(e.NativeErrorCode is 5 or 231, $"egallangan nom kodi ({e.NativeErrorCode})");
+        }
+        // Cheksiz nusxali soxta quvurga faqat FILE_FLAG_FIRST_PIPE_INSTANCE to'sqinlik qiladi. Wine bu bayroqni e'tiborsiz
+        // qoldiradi (mutatsiya m3 da ko'rilgan), shuning uchun bu holat faqat haqiqiy Windows'da tekshiriladi.
+        var open = (uint)Random.Shared.Next(62_000, 65_000);
+        using (StudentPipeServer.CreateInstance(StudentPipeServer.PipeName(open), sid, first: false, maxInstances: 255))
+        {
+            if (IsWine)
+                Console.WriteLine("SKIP cheksiz nusxali soxta quvur: Wine FILE_FLAG_FIRST_PIPE_INSTANCE ni qo'llamaydi (Fizik Windows)");
+            else
+            {
+                var e = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(open, sid, new PipeStudentUi()).Dispose(),
+                    "cheksiz nusxali soxta quvur egallagan nomda FILE_FLAG_FIRST_PIPE_INSTANCE xizmatni to'xtatadi");
+                Check.Eq(e.NativeErrorCode, 5, "FILE_FLAG_FIRST_PIPE_INSTANCE kodi ERROR_ACCESS_DENIED");
+            }
+        }
+    }
+
+    private static bool IsWine =>
+        System.Runtime.InteropServices.NativeLibrary.TryLoad("ntdll.dll", out var ntdll) &&
+        System.Runtime.InteropServices.NativeLibrary.TryGetExport(ntdll, "wine_get_version", out _);
+
+    // Server ulanishni uzdimi (o'qish 0 bayt yoki xato beradi).
+    private static async Task<bool> Closed(Stream s)
+    {
+        try
+        {
+            await Send(s, new HelloMessage { Version = "x" });
+            var buffer = new byte[16];
+            return await s.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5)) == 0;
+        }
+        catch (IOException) { return true; }
+    }
+}

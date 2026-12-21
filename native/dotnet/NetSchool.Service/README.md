@@ -1,10 +1,46 @@
-# B03 · Windows fon xizmatining bo‘sh holati
+# NetSchool.Service · talaba xizmati (D01) va B03 o‘lchagichi
 
-`NetSchool.Service.exe` har soniyada bitta mahalliy namuna oladi. Namuna tartib raqami, tizim ishga tushganidan beri o‘tgan millisekundlar va jarayonning boshqariladigan uyum hajmidan iborat. `GC.GetTotalMemory(false)` majburiy GC chaqirmaydi. Oxirgi to‘rtta namuna xotiradagi bir xil massivga yoziladi. Taymer kutish paytida bekor qilinadi. JIT va AOT bir xil ishni workstation GC bilan bajaradi.
+`NetSchool.Service.exe` ikki rejimda ishlaydi. `--student-service` — `NetSchoolStudent` SYSTEM xizmati. Argumentsiz va `--self-check` rejimi B03 o‘lchagichi sifatida o‘zgarmay qoldi. Loyiha `net10.0-windows10.0.19041.0`, `win-x64`, self-contained.
 
-Rejaning 4-betidagi xizmat va faol foydalanuvchi oynasi alohida jarayonlardir. B03 faqat xizmat xostini va yuqoridagi siklni o‘lchaydi. Haqiqiy agentga xos identifikator va disk keshi, hub ulanishi, dars holati, buyruq va kvitansiyalar, IPC, oyna va media xarajatlari bu natijaga kirmaydi. Mavjud Go yordamchisi SYSTEM huquqida himoya siyosatlarini ham bajaradi. [ADR 0014](../../../docs/adr/0014-windows-helper.md)
+## `NetSchoolStudent` (`--student-service`)
 
-## Bir martalik Windows runner uchun SCM parametrlari
+Xizmat Session 0 da `LocalSystem` hisobi bilan ishlaydi va qurilmaning yagona imzolovchisi hisoblanadi. SCM’dan tashqarida yoki boshqa hisobda ishga tushirilsa, kod 1 bilan chiqadi. Ishga tushganda o‘z qaydiga ADR 0014 dagi DACL’ni qo‘yadi. U oddiy foydalanuvchiga xizmatni to‘xtatish yoki o‘chirishga ruxsat bermaydi. Qulaganda xizmat 1 s, 1 s va 5 s dan keyin qayta ishga tushadi, hisoblagich 86 400 s da nollanadi. Nol bo‘lmagan kod bilan chiqish ham qulash hisoblanadi. Task 18 da MSI ham shu qiymatlarni yozadi.
+
+| Qism | Fayl | Vazifasi |
+| --- | --- | --- |
+| Xizmat sikli | `StudentService.cs` | Har 0,5 s da bitta qadam. Eski stek har 60 s da tekshiriladi. Agent ishlaydi, konsol sessiyasi kuzatiladi, UI supervisori ishlaydi |
+| Eski stek | `Windows/LegacyStack.cs` | `NetSchoolHelper` SCM qaydi, HKLM `Run\NetSchool Companion` yoki `NetSchool Companion` jarayoni bo‘lsa, xizmat agentni ishga tushirmaydi. Hech qaysi kalit bilan imzo qo‘yilmaydi, UI ochilmaydi. So‘rov xatosi ham «bor» deb hisoblanadi. Stek qaytsa, agent va UI to‘xtatiladi. O‘tish Task 18 da |
+| Sessiya | `Windows/ConsoleSessions.cs` | `WTSGetActiveConsoleSessionId` va `WTSQueryUserToken`. SCM `SessionChange` hodisasida token qayta so‘raladi |
+| UI ni ochish | `Windows/SessionLauncher.cs` | `CreateProcessAsUserW` sessiya foydalanuvchisi tokeni bilan `winsta0\default` da ishlaydi. Jarayon `CREATE_SUSPENDED` bilan yaratiladi. Kill-on-close Job’ga qo‘shilgach, quvurga kutilgan PID beriladi, keyin jarayon davom ettiriladi |
+| Muhit | `Windows/EnvironmentFilter.cs` | Go `env.go` ro‘yxatiga `DOTNET_`, `COMPlus_`, `CORECLR_`, `CORE_LIBRARIES` qo‘shilgan, ular harf kattaligidan qat’i nazar olib tashlanadi. Known Folders, `Path`, `PATHEXT` va `ComSpec` majburan qo‘yiladi |
+| Jarayon SD | `Windows/ProcessSecurity.cs` | Go `sddl.go` satri ishlatiladi. O‘quvchi UI ni `taskkill /f` qila olmaydi, muzlata olmaydi va DACL’ni o‘zgartira olmaydi |
+| Supervisor | `Windows/Supervisor.cs` | 5 s dan kam yashagan jarayon uchun kutish 1, 2, 4 … 30 s bo‘ladi, aks holda 1 s. Sessiya almashsa, `Move` chaqiriladi |
+| Quvur | `Windows/StudentPipeServer.cs` | Nomi `\\.\pipe\netschool-student-<sessiya>`. DACL `D:P(A;;GA;;;SY)(A;;GRGW;;;<SID>)`, bitta nusxa, `FILE_FLAG_FIRST_PIPE_INSTANCE`. Har ulanishda mijoz PID i UI PID i bilan solishtiriladi. UI tomoni (`StudentPipeClient`) server PID ini SCM’dagi `NetSchoolStudent` PID i bilan solishtiradi |
+| Holat katalogi | `Windows/DataDir.cs` | `%ProgramData%\NetSchool\service`: faqat SYSTEM va BA, meros olinmaydi, egasi BA. Ishonchsiz katalog chetga qayta nomlanadi, o‘rniga yangisi yaratiladi. `companion` profili faqat ishonchli bo‘lsa o‘qiladi va o‘zgartirilmaydi |
+
+Quvur kadri `NetSchool.Device/Ipc` da belgilangan. Avval 4 baytli LE uzunlik, keyin 64 KiB gacha qat’iy JSON sarlavha, so‘ng 32 MiB gacha xom bayt keladi. UI faqat `hello`, `rendered` va `help` yuboradi. Hech bir turda fayl yo‘li maydoni yo‘q. UI exe `Service\..\NetSchool.Student.exe`. Uning publish natijasida `System.StartupHookProvider.IsSupported` qiymati `false`.
+
+Bu vazifada B04 MSI hali `NetSchoolStudent` ni `LocalService` sifatida qayd etadi. Shuning uchun xizmat u yerda kod 1 bilan chiqadi. SYSTEM qaydi va Go helper’dan o‘tish Task 18 da qilinadi.
+
+## Sinov
+
+Repo ildizidan, `nsdotnet` va Wine o‘ramlari rejaning sarlavhasida berilgan.
+
+```sh
+nsdotnet run -c Release --no-restore --project native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -- --portable
+nsdotnet publish native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -c Release --no-restore -p:CheckRid=win-x64 -o native/dotnet/NetSchool.Service/checks/bin/wine
+nswine native/dotnet/NetSchool.Service/checks/bin/wine/ServiceCheck.exe --windows
+```
+
+Wine’da .NET exe ishlashi uchun prefiks `WINEDLLOVERRIDES='mscoree,mshtml='` bilan yaratiladi (`wineboot -i`). Sinov esa `mscoree=b` bilan ishga tushiriladi. Wine yuklovchisi IL-only assembly’larni (`System.Runtime.dll`) faqat o‘rnatilgan `mscoree` orqali ochadi. `mscoree` o‘chirilsa, «Module not found» xatosi chiqadi. Bu Rosetta x64 va ARM64 Wine’da bir xil.
+
+`--portable` qamrovi: muhit filtri va Go vektorlari, supervisor vektorlari, kadr chegaralari va qat’iy sxema, SDDL satrlari, quvur sessiyasi, eski stek darvozasi. Darvoza sinovi soxta soat bilan 3 daqiqa hubga so‘rov ketmasligini tekshiradi. Stek yo‘qolgach, birinchi heartbeat ≤ 60 s da yuborilishi kerak. `--windows` (Wine) qamrovi: SDDL’lar `ConvertStringSecurityDescriptorToSecurityDescriptorW` dan o‘tishi, begona PID uzilishi, ikkinchi va oldindan egallangan server nusxasi rad etilishi, UI tomonidagi server PID tekshiruvi. Shuningdek, `SessionLauncher` bilan bola jarayon ishga tushiriladi: `setx` orqali qo‘yilgan `DOTNET_STARTUP_HOOKS` va `COMPlus_*` unga o‘tmaydi, `Kill` va Job yopilishi jarayonni to‘xtatadi. `--publish-dir <katalog>` Student publish natijasidagi runtimeconfig’ni tekshiradi.
+
+Fizik Windows’da quyidagilar tekshiriladi: SCM orqali SYSTEM bilan start/stop, UI kirgan foydalanuvchi sessiyasida ishlashi, standart o‘quvchi `taskkill /f` qilganda «Access denied» chiqishi, administrator o‘ldirgan UI ≤ 3 s da qaytishi, foydalanuvchi almashganda UI yangi sessiyaga o‘tishi, DACL va `DataDir` qoidalari. Wine ACL, WTS izolyatsiyasi va SCM’ni tasdiqlamaydi.
+
+## B03 · bo‘sh holat o‘lchagichi
+
+Argumentsiz rejim har soniyada bitta mahalliy namuna oladi: tartib raqami, tizim ishga tushganidan beri o‘tgan millisekundlar va boshqariladigan uyum hajmi. `GC.GetTotalMemory(false)` majburiy GC chaqirmaydi. Oxirgi to‘rtta namuna bir xil massivga yoziladi.
 
 | Parametr | Qiymat |
 | --- | --- |
@@ -12,48 +48,17 @@ Rejaning 4-betidagi xizmat va faol foydalanuvchi oynasi alohida jarayonlardir. B
 | ObjectName | `NT AUTHORITY\LocalService` (SID `S-1-5-19`) |
 | ServiceType | `SERVICE_WIN32_OWN_PROCESS` |
 | StartType | `SERVICE_DEMAND_START` (qo‘lda) |
-| BinaryPathName | Tanlangan publish katalogidagi `NetSchool.Service.exe` faylining qo‘shtirnoqqa olingan mutlaq yo‘li, argumentsiz |
+| BinaryPathName | `NetSchool.Service.exe` ning qo‘shtirnoqqa olingan mutlaq yo‘li, argumentsiz |
 
-Hisob va ishga tushirish turini tashqi runner SCM yozuvida belgilaydi. SCM ishga tushirgan xost LocalService SIDini tekshiradi. Boshqa hisob berilsa ishchi boshlanishidan avval kod 1 bilan chiqadi. Xost SCM uchun `AddWindowsService` ishlatadi. SCM STOP taymer kutishini bekor qiladi. Konsolda Ctrl+C yoki Unix muhitida SIGTERM shu to‘xtash yo‘lini ishga tushiradi.
-
-B04 talaba paketida SCM nomi `NetSchoolStudent`, hisob `NT AUTHORITY\LocalService`. SCM buyruq satri qo‘shtirnoqqa olingan `Service\NetSchool.Service.exe` mutlaq yo‘lidan va bitta `--student-service` argumentidan iborat. Bu rejim SCM tashqarisida kod 1 bilan chiqadi. Xizmat ayni to‘rt namunali B03 siklini bajaradi. Talaba oynasi alohida jarayonda ochiladi.
-
-Runner ishga tushirib bo‘lgan xizmatni tekshirish uchun faqat o‘qish so‘rovi:
+SCM ishga tushirgan xost LocalService SID ini tekshiradi, boshqa hisob bo‘lsa kod 1 bilan chiqadi. `--self-check` beshinchi namuna birinchisini almashtirgach xostni to‘xtatadi. Natija kodlari: 0 muvaffaqiyat, 1 tekshiruv xatosi, 2 noma’lum argument. Muddat 10 s.
 
 ```powershell
-Get-CimInstance Win32_Service -Filter "Name='NetSchoolB03Idle' AND State='Running'" |
-    Select-Object Name, StartName, ProcessId
+Get-CimInstance Win32_Service -Filter "Name='NetSchoolB03Idle' AND State='Running'" | Select-Object Name, StartName, ProcessId
 ```
 
-11-betdagi B03 mezoni bo‘yicha tashqi o‘lchagich shu PIDni oynasiz va videosiz 15 daqiqa kuzatadi. Maqsad CPU p95 ≤ 1% va RAM ≤ 80 MB. JIT va AOT o‘lchovlarida bitta mashina, hisob, namuna oralig‘i, CPU normalizatsiyasi va RAM hisoblagichidan foydalaning. Har bir ishga tushirishdan so‘ng yangi PIDni oling. Xizmatning ichki uyum namunasi jarayon RAM o‘lchovini almashtirmaydi.
-
-## Windows x64 uchun yig‘ish
-
-Buyruqlar shu loyiha katalogidan bajariladi. JIT uchun butun publish katalogi kerak. Windows AOT uchun Windows x64 runner, .NET 10 SDK va MSVC x64 C++ build vositalari kerak. [Microsoft Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/cross-compile)
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=false -o bin/b03-jit
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=true -o bin/b03-aot
-```
-
-Har bir exe uchun `--self-check` ayni ishchini ishga tushiradi. Beshinchi namuna birinchi namunani almashtirgach, xost to‘xtatiladi. Tekshiruv ishchi tugaganini, oxirgi to‘rt namuna raqami, vaqt tartibi va uyum hajmini tekshiradi. Muddati 10 soniya. Chiqish kodlari muvaffaqiyatda 0, tekshiruv xatosida 1, noma’lum argumentda 2. PIDni o‘lchashda argumentsiz, uzoq ishlaydigan rejim ishlatiladi.
-
-## Mahalliy tekshiruv
-
-Linux arm64 konteynerida .NET SDK 10.0.405 bilan quyidagi buyruqlar ishlatildi. Ular oddiy xostning o‘zini tekshirishi va SIGTERM bilan to‘xtashini, win-x64 self-contained publish hamda AOT parametri bilan boshqariladigan kod yig‘ilishini qamraydi.
+11-betdagi B03 mezoni: tashqi o‘lchagich PID ni oynasiz va videosiz 15 daqiqa kuzatadi. Maqsad CPU p95 ≤ 1% va RAM ≤ 80 MB. Ochiq savol 3 bo‘yicha o‘lchov yakuniy fizik sessiyada `NetSchoolStudent` (SYSTEM) uchun qayta bajariladi. Loyiha Windows TFM’ga o‘tgani uchun B03 endi Linux’da ishga tushirilmaydi. `--self-check` win-x64 publish natijasida Wine’da yoki Windows’da bajariladi.
 
 ```sh
-docker run --rm -i -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh -es <<'CHECK'
-dotnet --version
-dotnet build -c Release
-timeout 15s dotnet bin/Release/net10.0/NetSchool.Service.dll --self-check
-timeout 10s sh -ec 'dotnet bin/Release/net10.0/NetSchool.Service.dll & pid=$!; sleep 3; kill -TERM "$pid"; wait "$pid"'
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=false
-test -s bin/Release/net10.0/win-x64/publish/coreclr.dll
-test -s bin/Release/net10.0/win-x64/publish/NetSchool.Service.exe
-dotnet build -c Release -r win-x64 -p:PublishAot=true
-CHECK
-file bin/Release/net10.0/win-x64/publish/NetSchool.Service.exe
+nsdotnet publish native/dotnet/NetSchool.Service/NetSchool.Service.csproj -c Release --no-restore -o native/dotnet/NetSchool.Service/bin/wine
+nswine native/dotnet/NetSchool.Service/bin/wine/NetSchool.Service.exe --self-check
 ```
-
-JIT publish natijasi x86-64 Windows PE fayli, yonida .NET 10.0.16 runtime bor. Windows AOT exe faylini bog‘lash, SCM orqali LocalService bilan start/stop va haqiqiy CPU/RAM mezonlari disposable Windows runnerda tekshirilishi qolgan.
