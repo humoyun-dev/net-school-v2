@@ -1,0 +1,90 @@
+# To'lqin kuni: <G01–G05> · <sana>
+
+Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'yiladi (`wave-day.sh` skeletni shu fayldan oladi). Runbook: [`../migration-g-rollout.md`](../migration-g-rollout.md). Mac, Wine yoki lab mashqi bu yerga yozilmaydi. Bo'sh yoki qisman to'ldirilgan nusxa dalil sanalmaydi: «- Reliz:» qatori va oxirgi «Imzo yoki tasdiq (rol):» qatori odam tomonidan to'ldiriladi.
+
+## Umumiy
+
+- Sana va joy:
+- Reliz: hub `…`, talaba `…`, o'qituvchi `…` (dalil JSON dagi `release` bilan bir xil versiyalar)
+- To'lqin: `G0n`, xona `…`, PC `…` (kumulyativ), yangi xonalar `…`
+- Kuzatuv kuni: o'rnatish sanasi `…`, dars bilan kuzatilgan ish kuni `…`
+- Qatnashchilar (rol bo'yicha, ism shart emas): operator, IT, QA, ega
+- IT aloqasi (ism va telefon):
+- Muhit (`environment`): `campus`
+
+## Oldindan tekshiruv
+
+- [ ] `node scripts/poc/criteria.mjs gate <oldingi darvoza>` kod 0 (G01 uchun `gate F07`)
+- [ ] `prep/f07-rollout` qo'llangan (F07 qarori); `main` ga merge qilinmagan
+- [ ] Imzolangan N−1 va N panel katalogida
+- [ ] Qaytaruvchi reliz tayyor, versiyasi `…`, hali tarqatilmagan
+- [ ] O'rnatish darsdan tashqari vaqtda bajarilgan
+- [ ] Har xonada «Mos qurilmalar» soni PC soniga teng (xona: `…`, son: `…`)
+- [ ] `reconnect_watch.py record --all` ishga tushgan, vaqti `…`
+- [ ] G04 va G05: `sample_host.py record` (`proc` va `pg`) ishga tushgan
+- [ ] Soat: eng katta `chrony` farqi `… ms`, hostlar `…`
+- [ ] Yig'uvchi `--help` chiqishi runbook bilan solishtirilgan (birinchi to'lqinda)
+
+## Kun jadvali
+
+| Vaqt | Nima | Xona | Kim | Izoh |
+| --- | --- | --- | --- | --- |
+| | Jurnal boshlandi | | | |
+| | Dars boshi | | | |
+| | | | | |
+| | Jurnal to'xtadi | | | |
+| | `wave-day.sh` yurdi | | | |
+
+## Hisobot chiqishi
+
+`wave-day.sh` chiqishidan faqat raqamlar ko'chiriladi (o'quvchi ismi, kadr va kalit yozilmaydi).
+
+| Ko'rsatkich | Qiymat |
+| --- | --- |
+| Chiqish kodi (0 / 2 / 3) | |
+| «TARQATISH TO'XTATILSIN» chiqdimi | |
+| Kutilgan (`expected`) / kuzatilgan (`observed`) nishonlar | |
+| `offlineAtIssue` | |
+| Yo'qolgan (K10) / takroriy (K11) / xona chegarasi (K12) | |
+| Javobsiz qurilmalar | |
+| Eng sekin xonalar: n, p95, p99, oxirgi javob | |
+| `legacy:found` / `legacy:none` / hisobotsiz | |
+| K05 (p95, maks, qaytmaganlar) | |
+| K04 (p95) | |
+| K01, K07 (NetProbe, eng yomon xona) | |
+| K08, K09 (markaziy server) | |
+
+## Natija
+
+| Qadam ID | Hisob | Qiymat | Chegara | Holat |
+| --- | --- | --- | --- | --- |
+| `G0n` | bajarilmagan shartlar soni | | 0 | |
+
+Dalil fayli: `results/<sana>-<g0n>-<nom>.json#G0n`
+
+Shartlar (har bajarilmagani qiymatni 1 ga oshiradi):
+
+- [ ] «Mos qurilmalar» soni har xonada PC soniga teng
+- [ ] Hamma qurilma .NET relizida, `legacy:found` yo'q
+- [ ] Kamida bir to'liq ish kuni dars bilan kuzatilgan
+- [ ] `campus_report.py` va `wave-day.sh` kod 0
+- [ ] K10 = K11 = K12 = 0 (`observed == expected`)
+- [ ] To'lqinga xos o'lchovlar o'tkazilgan va chegaradan oshmagan
+- [ ] Ochiq voqea yo'q
+
+## Kuzatuvlar va og'ishlar
+
+- Yo'qolgan yoki takroriy amal, javobsiz qurilmalar:
+- Yiqilgan tarqatishlar va xato kodlari:
+- Qaror (keyingi to'lqin boshlanadimi):
+
+## Voqea (to'xtatish bo'lsa)
+
+- Vaqt va qaysi mezon:
+- Xona va qurilma ID si:
+- Tarqatish to'xtatildi (vaqti): `…`
+- Qaytarilgan xonalar va usul (E05 3-yo'li), xabar tasdig'i:
+- Sabab:
+- Tuzatish va qayta o'tkazish sanasi:
+
+Imzo yoki tasdiq (rol):
