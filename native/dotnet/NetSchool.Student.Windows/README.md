@@ -29,6 +29,7 @@ dotnet run -c Release --project tests/migration/WatchPipeCheck/WatchPipeCheck.cs
 ```
 
 - **Bajarildi.** Portativ sinov mingta kadr ortidan faqat eng so‘nggisi qolishini, qayta chizish so‘rovlarining birlashishini, BGRA uzunligi va o‘lchamlarini, birinchi va keyingi kadr muddatlarini, to‘xtashdan keyingi callback’larni tekshirdi. Windows x64 paketi haqiqiy sessiya, dekoder va Go manbalari bilan kross-yig‘ildi. Uchta bajariladigan faylning PE x64 sarlavhasi va ikkala Go dasturining modul yo‘li tekshirildi.
-- **Windows’da bajarilishi qolgan.** `WindowCheck` yig‘ildi. U sintetik kadrning rangi va nisbatini xotirada tekshiradi. Yopish, Esc, shu sinov oynasiga yuborilgan WTS xabarlari, sessiya xatosi va 20 soniyalik jimlikdan so‘ng bekor qilishni kuzatadi. Haqiqiy Windows’da qulf, RDP uzilishi, Media Foundation orqali dekodlash va bir dars namoyishini oxirigacha ko‘rish alohida qabul dalilini talab qiladi.
+- **Oyna va MSI.** Wine 10 x64 va alohida Xvfb displeyida `WindowCheck` joriy yig‘ma bilan 7/7 holatdan o‘tdi. Student 0.1.3 MSI paketidan chiqarilgan `NetSchool.Student.dll` va `NetSchool.Media.Windows.dll` bilan ayni sinov ham 7/7 natija berdi. Sinov 1280×720 va 1920×1080 BGRA kadrlari bilan yuqori qizil va pastki ko‘k qismni hamda qora hoshiyani tekshiradi. Oyna tugma, Esc, sintetik qulf, RDP va konsol uzilishi xabarlari, sessiya xatosi hamda 20 soniyalik jimlikda yopildi.
+- **Fizik qabul.** Windows x64 da tizimning o‘zi yuborgan qulf va RDP xabarlarini, Media Foundation dekoderini, haqiqiy dars namoyishini va ekrandan ekrangacha kechikishni tekshirish kerak.
 
 Windows x64 o‘rnatish sinovida talaba oynasi, Watch, Media va alohida LocalService uchun bitta MSI yig‘iladi. [B04 talaba paketi](../../../packaging/windows/student/README.md)

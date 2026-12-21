@@ -29,14 +29,18 @@ internal static class WindowCheck
                     open.PerformClick();
                     var (present, token) = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     var viewer = form.OwnedForms.OfType<WatchWindow>().Single();
+                    viewer.ClientSize = new Size(720, 600);
                     var surface = viewer.Controls.OfType<VideoSurface>().Single();
-                    byte[] red = [0, 0, 255, 0, 0, 0, 255, 0];
-                    await Task.Run(() => present(2, 1, red));
+                    var (width, height) = why == "Escape" ? (1920, 1080) : (1280, 720);
+                    var pixels = TwoColorFrame(width, height);
+                    await Task.Run(() => present(width, height, pixels));
                     using (var drawn = new Bitmap(surface.Width, surface.Height))
                     {
                         surface.DrawToBitmap(drawn, surface.ClientRectangle);
-                        var center = drawn.GetPixel(surface.Width / 2, surface.Height / 2);
-                        if (center.R < 240 || center.G > 5 || center.B > 5 ||
+                        var upper = drawn.GetPixel(surface.Width / 2, surface.Height / 3);
+                        var lower = drawn.GetPixel(surface.Width / 2, 2 * surface.Height / 3);
+                        if (upper.R < 240 || upper.G > 5 || upper.B > 5 ||
+                            lower.B < 240 || lower.G > 5 || lower.R > 5 ||
                             drawn.GetPixel(surface.Width / 2, 0).ToArgb() != Color.Black.ToArgb())
                             throw new Exception("Sintetik BGRA kadr yoki tomonlar nisbati noto‘g‘ri.");
                     }
@@ -53,7 +57,7 @@ internal static class WindowCheck
                     await Until(() => token.IsCancellationRequested && viewer.IsDisposed, why == "jimlik" ? 25 : 5);
                     if (!release.Task.IsCompleted && open.Enabled)
                         throw new Exception("Eski sessiya tugamasdan yangi sessiya ochildi.");
-                    present(2, 1, red);
+                    present(width, height, pixels);
                     release.TrySetResult();
                     await Until(() => open.Enabled);
                 }
@@ -65,6 +69,16 @@ internal static class WindowCheck
         };
         Application.Run(form);
         return result;
+    }
+
+    private static byte[] TwoColorFrame(int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        var colors = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+        // Windows BGRA: dekoder har pikselga alfa 255 qo‘yadi. Tepa qizil, past ko‘k.
+        colors[..(colors.Length / 2)].Fill(0xffff0000);
+        colors[(colors.Length / 2)..].Fill(0xff0000ff);
+        return pixels;
     }
 
     private static async Task Until(Func<bool> condition, int seconds = 5)
