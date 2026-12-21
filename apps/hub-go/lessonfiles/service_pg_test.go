@@ -2,6 +2,7 @@ package lessonfiles
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testbody"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
 
@@ -336,5 +338,93 @@ func TestUploadRefusedWhenTheArchiveLooksUnmounted(t *testing.T) {
 	os.WriteFile(filepath.Join(f.dir, ".netschool-archive"), nil, 0o600)
 	if _, err := f.svc.Share(ctx, f.teacher(), "c2", f.lesson, "a", strings.NewReader("hello")); err != nil {
 		t.Fatalf("belgi bilan: %v", err)
+	}
+}
+
+// httpx.Work konteksti tana oqimi davomida ham ishlaydi: sekin yuklash tugaganda u muddati o‘tgan bo‘ladi. DB bosqichi yangi
+// kontekst bilan yurishi kerak (aks holda fayl diskda, javob 500, qayta urinish ham xuddi shunday yiqiladi).
+func TestSlowUploadsOutliveTheWorkContext(t *testing.T) {
+	f := newFixture(t)
+	short := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(t.Context(), 150*time.Millisecond)
+	}
+	ctx, cancel := short()
+	defer cancel()
+	body := bytes.Repeat([]byte{1}, 400)
+	file, err := f.svc.Share(ctx, f.teacher(), "c1", f.lesson, "a.bin", testbody.Slow(body, 4, 100*time.Millisecond))
+	if err != nil || file.Size != 400 {
+		t.Fatalf("Share: %+v %v", file, err)
+	}
+	work := bytes.Repeat([]byte{2}, 400)
+	declared, err := f.svc.Declare(t.Context(), f.device, DeclareInput{LessonID: f.lesson, Name: "ish.zip", Size: 400, SHA256: sum(work)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = short()
+	defer cancel()
+	if err := f.svc.Receive(ctx, f.device, declared.ID, 400, testbody.Slow(work, 4, 100*time.Millisecond)); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files WHERE status = 'ready'`); n != 2 || len(f.names(t)) != 2 {
+		t.Fatalf("tayyor %d, fayllar %v", n, f.names(t))
+	}
+}
+
+// Mijoz yuklash o‘rtasida uzilsa vaqtinchalik fayl o‘chadi, qator yaratilmaydi/tayyor bo‘lmaydi.
+func TestDisconnectMidUploadLeavesNothing(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	body := bytes.Repeat([]byte{1}, 400)
+	if _, err := f.svc.Share(ctx, f.teacher(), "c1", f.lesson, "a.bin", testbody.Broken(body, 100)); err == nil {
+		t.Fatal("uzilish xato bo‘lishi kerak")
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files`); n != 0 || len(f.names(t)) != 0 {
+		t.Fatalf("Share: qator %d, fayllar %v", n, f.names(t))
+	}
+	declared, _ := f.svc.Declare(ctx, f.device, DeclareInput{LessonID: f.lesson, Name: "ish.zip", Size: 400, SHA256: sum(body)})
+	if err := f.svc.Receive(ctx, f.device, declared.ID, 400, testbody.Broken(body, 100)); err == nil {
+		t.Fatal("uzilish xato bo‘lishi kerak")
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files WHERE status = 'ready'`); n != 0 || len(f.names(t)) != 0 {
+		t.Fatalf("Receive: tayyor %d, fayllar %v", n, f.names(t))
+	}
+	if err := f.svc.Receive(ctx, f.device, declared.ID, 400, bytes.NewReader(body)); err != nil { // qayta urinish o‘tadi
+		t.Fatalf("qayta urinish: %v", err)
+	}
+}
+
+// Qurilma e’lon qilish yo‘li ham ulanmagan hajmga yozmaydi (belgi yo‘q, fayl yo‘q, qatorlar bor): 503.
+func TestDeclareRefusedWhenTheArchiveLooksUnmounted(t *testing.T) {
+	f := newFixture(t)
+	f.DB.Exec(`INSERT INTO lesson_files (organization_id, site_id, lesson_id, kind, name, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 'material', 'old', 5, $4, 'ready', $5)`, f.Org, f.Site, f.lesson, sum([]byte("x")), clock)
+	in := DeclareInput{LessonID: f.lesson, Name: "ish.zip", Size: 5, SHA256: sum([]byte("hello"))}
+	if _, err := f.svc.Declare(t.Context(), f.device, in); code(err) != "upstream_unavailable" {
+		t.Fatalf("belgisiz: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files WHERE kind = 'submission'`); n != 0 {
+		t.Fatalf("e’lon yozildi: %d", n)
+	}
+	os.WriteFile(filepath.Join(f.dir, ".netschool-archive"), nil, 0o600)
+	if _, err := f.svc.Declare(t.Context(), f.device, in); err != nil {
+		t.Fatalf("belgi bilan: %v", err)
+	}
+}
+
+// Faol A darsidagi qurilma boshqa B darsining faylini ololmaydi (Nest `scope_denied`).
+func TestDeviceCannotDownloadAnotherLessonsFile(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	file, err := f.svc.Share(ctx, f.teacher(), "c1", f.lesson, "a.txt", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := deviceauth.Device{ID: f.Device(t, f.OtherRoom, &clock), OrganizationID: f.Org, SiteID: f.Site}
+	f.Lesson(t, f.OtherRoom, f.OtherRoomTeacher, clock) // B darsi faol, qurilma uning a’zosi
+	if _, err := f.svc.DeviceDownload(ctx, other, file.ID); code(err) != "scope_denied" {
+		t.Fatalf("boshqa darsning fayli: %v", err)
+	}
+	if _, err := f.svc.DeviceDownload(ctx, f.device, file.ID); err != nil {
+		t.Fatalf("o‘z darsining fayli: %v", err)
 	}
 }

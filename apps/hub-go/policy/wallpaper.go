@@ -3,9 +3,7 @@ package policy
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/archive"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/receive"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/uuid"
 )
 
 // Sarlavha bo‘yicha tur: JPEG `FF D8 FF`, PNG 8 baytli imzo. Boshqa narsa (SVG, GIF…) rasm hisoblanmaydi.
@@ -72,12 +71,15 @@ func (s *Service) UploadWallpaper(ctx context.Context, a *access.Actor, corr str
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	temp := filepath.Join(dir, ".upload-"+uuid())
+	temp := filepath.Join(dir, ".upload-"+uuid.New())
 	defer os.Remove(temp)
 	got, err := receive.File(body, temp, wallpaperMaxBytes, len(pngHead))
 	if err != nil {
 		return nil, err
 	}
+	// Tana sekin kelgan bo‘lishi mumkin: audit (DB) uchun yangi kontekst (httpx.After).
+	ctx, cancel := httpx.After(ctx)
+	defer cancel()
 	kind := imageKind(got.Head)
 	if got.TooLarge || got.Size == 0 || kind == "" {
 		return nil, &httpx.APIError{Code: "validation_failed", Message: "File is not a JPEG or PNG image up to 10 MB"}
@@ -97,14 +99,6 @@ func (s *Service) UploadWallpaper(ctx context.Context, a *access.Actor, corr str
 	return image, err
 }
 
-// uuid tasodifiy UUIDv4 (vaqtinchalik fayl nomi).
-func uuid() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
 // WallpaperForPanel GET /policies/wallpaper-image/:sha256: chaqiruvchining ko‘lamidagi (tashkilot qatlami yoki so‘ralgan sayt qatlami)
 // bazaviy versiya ishora qilgan rasm; yuklangan-saqlanmagan rasm va boshqa saytning rasmi ko‘rinmaydi.
 func (s *Service) WallpaperForPanel(ctx context.Context, a *access.Actor, corr string, siteID *string, sha string) (*WallpaperFile, error) {
@@ -112,7 +106,7 @@ func (s *Service) WallpaperForPanel(ctx context.Context, a *access.Actor, corr s
 	if err != nil {
 		return nil, err
 	}
-	if !sha256Pattern.MatchString(sha) {
+	if !httpx.IsSHA256Hex(sha) {
 		return nil, &httpx.APIError{Code: "not_found"}
 	}
 	var text string
@@ -149,7 +143,7 @@ func (s *Service) openWallpaper(image *jsonord.Obj) (*WallpaperFile, error) {
 	}
 	sha, _ := image.Get("sha256").(string)
 	kind, _ := image.Get("contentType").(string)
-	if !sha256Pattern.MatchString(sha) {
+	if !httpx.IsSHA256Hex(sha) {
 		return nil, notFound
 	}
 	if s.FilesDir == "" {

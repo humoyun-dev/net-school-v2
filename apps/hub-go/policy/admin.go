@@ -177,9 +177,12 @@ func (s *Service) storedWallpaper(document *jsonord.Obj) error {
 	sha, _ := image.Get("sha256").(string)
 	kind, _ := image.Get("contentType").(string)
 	size, _ := image.Get("size").(float64)
-	info, err := os.Stat(wallpaperPath(s.FilesDir, sha, kind))
-	if s.FilesDir == "" || err != nil || float64(info.Size()) != size {
-		return &httpx.APIError{Code: "validation_failed", Message: "Wallpaper image is not uploaded"}
+	notUploaded := &httpx.APIError{Code: "validation_failed", Message: "Wallpaper image is not uploaded"}
+	if s.FilesDir == "" {
+		return notUploaded
+	}
+	if info, err := os.Stat(wallpaperPath(s.FilesDir, sha, kind)); err != nil || float64(info.Size()) != size {
+		return notUploaded
 	}
 	return nil
 }

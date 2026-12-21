@@ -26,7 +26,6 @@ type Deps struct {
 
 var (
 	fileNameChars = regexp.MustCompile(`^[^\p{Cc}\p{Cf}]+$`)
-	sha256Hex     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // validName contracts `fileNameSchema`: 1–200 belgi (kod nuqtasi), boshqaruv va yo‘nalish belgilarisiz (Cf: `.exe` ni `.docx` qilib
@@ -185,7 +184,7 @@ func parseDeclare(b httpx.Body) (DeclareInput, bool) {
 	name, ok2 := b.Str("name")
 	sha, ok3 := b.Str("sha256")
 	size, ok4 := httpx.Int(json.RawMessage(b["size"]))
-	if !ok1 || !ok2 || !ok3 || !ok4 || !httpx.StrictUUID(lesson) || !validName(name) || !sha256Hex.MatchString(sha) || size < 1 {
+	if !ok1 || !ok2 || !ok3 || !ok4 || !httpx.StrictUUID(lesson) || !validName(name) || !httpx.IsSHA256Hex(sha) || size < 1 {
 		return in, false
 	}
 	return DeclareInput{LessonID: lesson, Name: name, SHA256: sha, Size: size}, true

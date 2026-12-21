@@ -4,9 +4,7 @@ package lessonfiles
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +17,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/archive"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/receive"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/uuid"
 )
 
 const (
@@ -108,13 +107,6 @@ func (s *Service) store() (*Store, error) {
 	return s.Store, nil
 }
 
-func uuid() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
 // lockQuota kvota tekshiruvlari navbatlanadi. `no key update`: audit yozuvlarining tashkilot FK’si kutmaydi (aks holda dars tugashi
 // bilan deadlock).
 func lockQuota(ctx context.Context, tx *sql.Tx, organizationID string) error {
@@ -160,7 +152,7 @@ func (s *Service) Share(ctx context.Context, a *access.Actor, corr, lessonID, na
 	if err := archive.Writable(ctx, s.DB, "lesson files", store.Dir, archive.FilesRows); err != nil {
 		return nil, err
 	}
-	id := uuid()
+	id := uuid.New()
 	temp := filepath.Join(store.Dir, ".upload-"+id)
 	if err := os.MkdirAll(store.Dir, 0o755); err != nil {
 		return nil, err
@@ -170,6 +162,9 @@ func (s *Service) Share(ctx context.Context, a *access.Actor, corr, lessonID, na
 	if err != nil {
 		return nil, err
 	}
+	// Tana sekin kelgan bo‘lishi mumkin: DB bosqichi uchun yangi kontekst (httpx.After).
+	ctx, cancel := httpx.After(ctx)
+	defer cancel()
 	if got.TooLarge || got.Size == 0 {
 		return nil, &httpx.APIError{Code: "validation_failed", Message: "File is empty or too large"}
 	}
@@ -465,7 +460,7 @@ func (s *Service) Declare(ctx context.Context, device deviceauth.Device, in Decl
 		return &Declared{existing, "pending"}, tx.Commit()
 	}
 	deviceID := device.ID
-	row, err := s.insert(ctx, tx, store, lesson, insertValues{id: uuid(), kind: "submission", name: in.Name, size: in.Size, sha256: in.SHA256, status: "pending", deviceID: &deviceID})
+	row, err := s.insert(ctx, tx, store, lesson, insertValues{id: uuid.New(), kind: "submission", name: in.Name, size: in.Size, sha256: in.SHA256, status: "pending", deviceID: &deviceID})
 	if err != nil {
 		return nil, err
 	}
@@ -548,12 +543,14 @@ func (s *Service) Receive(ctx context.Context, device deviceauth.Device, fileID 
 	if err := os.MkdirAll(store.Dir, 0o755); err != nil {
 		return err
 	}
-	temp := filepath.Join(store.Dir, ".upload-"+uuid())
+	temp := filepath.Join(store.Dir, ".upload-"+uuid.New())
 	defer os.Remove(temp)
 	got, err := receive.File(body, temp, file.Size, 0)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := httpx.After(ctx)
+	defer cancel()
 	if got.TooLarge || got.Size != file.Size || got.SHA256 != file.sha256 {
 		return &httpx.APIError{Code: "validation_failed", Message: "Content does not match the declaration"}
 	}
@@ -581,7 +578,7 @@ func (s *Service) Receive(ctx context.Context, device deviceauth.Device, fileID 
 	}
 	org, site := file.organizationID, file.siteID
 	if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &org, SiteID: &site, Action: "lesson.file_submit", TargetType: "lesson", TargetID: file.LessonID,
-		Result: "succeeded", Details: map[string]any{"fileId": file.ID, "deviceId": device.ID, "name": file.Name, "size": file.Size}}, "device-"+uuid()); err != nil {
+		Result: "succeeded", Details: map[string]any{"fileId": file.ID, "deviceId": device.ID, "name": file.Name, "size": file.Size}}, "device-"+uuid.New()); err != nil {
 		return err
 	}
 	if err := os.Rename(temp, filepath.Join(store.Dir, file.ID)); err != nil {

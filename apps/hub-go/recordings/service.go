@@ -4,7 +4,6 @@ package recordings
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/archive"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/collate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/receive"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/uuid"
 	"github.com/lib/pq"
 )
 
@@ -65,13 +65,6 @@ func (s *Service) captureStore() (*Store, error) {
 		return nil, &httpx.APIError{Code: "capability_unavailable", Message: "Recording is disabled"}
 	}
 	return store, nil
-}
-
-func uuid() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // DeclareInput `declareRecordingRequestSchema` natijasi.
@@ -157,7 +150,7 @@ func (s *Service) Declare(ctx context.Context, device deviceauth.Device, in Decl
 	}
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO lesson_recordings (id, organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11) ON CONFLICT DO NOTHING`,
-		uuid(), lesson.organizationID, lesson.siteID, lesson.lessonID, device.ID, in.Seq, in.StartedAt, in.DurationMs, in.Size, in.SHA256, s.now()); err != nil {
+		uuid.New(), lesson.organizationID, lesson.siteID, lesson.lessonID, device.ID, in.Seq, in.StartedAt, in.DurationMs, in.Size, in.SHA256, s.now()); err != nil {
 		return "", err
 	}
 	var id string
@@ -216,12 +209,15 @@ func (s *Service) Receive(ctx context.Context, device deviceauth.Device, id stri
 	if err := archive.Writable(ctx, s.DB, "recordings", store.Dir, archive.RecordingsRows); err != nil {
 		return err
 	}
-	temp := filepath.Join(store.Dir, ".upload-"+uuid())
+	temp := filepath.Join(store.Dir, ".upload-"+uuid.New())
 	defer os.Remove(temp)
 	got, err := receive.File(body, temp, row.size, 0)
 	if err != nil {
 		return err
 	}
+	// Tana sekin kelgan bo‘lishi mumkin: DB bosqichi uchun yangi kontekst (httpx.After).
+	ctx, cancel := httpx.After(ctx)
+	defer cancel()
 	if got.TooLarge || got.Size != row.size || got.SHA256 != row.sha256 {
 		return &httpx.APIError{Code: "validation_failed", Message: "Content does not match the declaration"}
 	}

@@ -157,10 +157,8 @@ func ParseDeclare(b httpx.Body) (DeclareInput, bool) {
 	size, ok7 := httpx.Int(b["size"])
 	at, ok8 := ParseDateTime(started)
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !httpx.StrictUUID(lesson) || mode != "visible-lesson" ||
-		!sha256Hex.MatchString(sha) || seq < 0 || seq > int32Max || duration < 1 || duration > int32Max || size < 1 || size > int32Max {
+		!httpx.IsSHA256Hex(sha) || seq < 0 || seq > int32Max || duration < 1 || duration > int32Max || size < 1 || size > int32Max {
 		return in, false
 	}
 	return DeclareInput{LessonID: lesson, SHA256: sha, Seq: seq, DurationMs: duration, Size: size, StartedAt: at}, true
 }
-
-var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

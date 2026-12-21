@@ -2,6 +2,7 @@ package policy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testbody"
 )
 
 func (f *fixture) admin() *access.Actor {
@@ -389,4 +391,58 @@ func sameJSON(t *testing.T, a, b []byte) bool {
 		t.Fatal("JSON emas")
 	}
 	return canon(t, x) == canon(t, y)
+}
+
+// Sekin oboi yuklash tugaganda httpx.Work konteksti muddati o‘tgan bo‘ladi: rasm rename qilingan, audit esa yangi kontekst bilan yoziladi.
+func TestSlowWallpaperUploadOutlivesTheWorkContext(t *testing.T) {
+	f := newFixture(t)
+	f.svc.FilesDir = t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	image, err := f.svc.UploadWallpaper(ctx, f.admin(), "c1", nil, testbody.Slow(jpeg(400), 4, 100*time.Millisecond))
+	if err != nil || image.Size != 404 {
+		t.Fatalf("%+v %v", image, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM audit_events WHERE action = 'policy.wallpaper_upload'`); n != 1 {
+		t.Fatalf("audit: %d", n)
+	}
+}
+
+// Mijoz uzilsa vaqtinchalik fayl o‘chadi, rasm ham audit ham yozilmaydi.
+func TestWallpaperDisconnectMidUploadLeavesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.svc.FilesDir = t.TempDir()
+	if _, err := f.svc.UploadWallpaper(t.Context(), f.admin(), "c1", nil, testbody.Broken(jpeg(400), 100)); err == nil {
+		t.Fatal("uzilish xato bo‘lishi kerak")
+	}
+	entries, _ := os.ReadDir(filepath.Join(f.svc.FilesDir, "wallpapers"))
+	if len(entries) != 0 || f.count(t, `SELECT count(*) FROM audit_events WHERE action = 'policy.wallpaper_upload'`) != 0 {
+		t.Fatalf("qoldiq: %v", entries)
+	}
+}
+
+// Buzilgan (`applied` obyekt emas) saqlangan receipt yangisini yozishga xalaqit bermaydi va nil dereferensga olib kelmaydi.
+func TestReceiptOverACorruptStoredRowDoesNotPanic(t *testing.T) {
+	f := newFixture(t)
+	id := f.Device(t, f.Room, &clock)
+	device := deviceauth.Device{ID: id, OrganizationID: f.Org, SiteID: f.Site}
+	for _, applied := range []string{`[]`, `"x"`, `7`} {
+		f.DB.Exec(`DELETE FROM policy_receipts`)
+		if _, err := f.DB.Exec(`INSERT INTO policy_receipts (organization_id, site_id, device_id, layer, reporter, applied, content_hash, rules, repaired, reported_at)
+			VALUES ($1, $2, $3, 'baseline', 'helper', $4::jsonb, $5, '{}', '[]', $6)`, f.Org, f.Site, id, applied, strings.Repeat("a", 64), clock); err != nil {
+			t.Fatal(err)
+		}
+		r := &Receipt{Layer: "baseline", Revision: Revision{Org: 1}, Hash: strings.Repeat("b", 64), Rules: jsonord.NewObj()}
+		if err := f.svc.RecordReceipt(t.Context(), device, "helper", r, "c1"); err != nil {
+			t.Fatalf("%s: %v", applied, err)
+		}
+		var hash string
+		f.DB.QueryRow(`SELECT content_hash FROM policy_receipts WHERE device_id = $1`, id).Scan(&hash)
+		if hash != strings.Repeat("b", 64) {
+			t.Fatalf("%s: yangi receipt yozilmadi", applied)
+		}
+	}
+	if isOlder(&Receipt{Layer: "lesson", LessonID: "x", Version: 1}, nil) {
+		t.Fatal("nil saqlangan qiymat eski emas")
+	}
 }

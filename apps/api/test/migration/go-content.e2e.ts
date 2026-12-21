@@ -29,7 +29,7 @@ const scrub = (text: string) =>
     .replace(UUID, '<uuid>')
     .replace(TIME, '<time>')
     .replace(/"remainingSeconds":\d+/g, '"remainingSeconds":<n>')
-    .replace(/"(seq|cursor)":"\d+"/g, '"$1":"<n>"'); // voqealar seq'i ikki dunyo uchun umumiy hisoblagichdan
+    .replace(/"(seq|cursor|sequence)":"\d+"/g, '"$1":"<n>"'); // voqealar seq'i ikki dunyo uchun umumiy hisoblagichdan
 
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(600, 7)]);
 const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(300, 5)]);
@@ -425,7 +425,7 @@ const fileSteps = async (r: Rec, w: World, lessonId: string, filesDir: string) =
   await r.as('download unknown', 'teacher', 'GET', `/api/v1/lesson-files/${randomUUID()}/content`);
   await r.as('download bad id', 'teacher', 'GET', '/api/v1/lesson-files/nope/content');
   await r.dev('device download', a, 'GET', `/api/v1/device/files/${fileId}`);
-  await r.dev('device download outside', outside, 'GET', `/api/v1/device/files/${fileId}`);
+  await r.dev('device download from another lesson', outside, 'GET', `/api/v1/device/files/${fileId}`);
   await r.dev('device download unknown', a, 'GET', `/api/v1/device/files/${randomUUID()}`);
 
   // O'quvchi ishi.
@@ -471,16 +471,19 @@ const fileSteps = async (r: Rec, w: World, lessonId: string, filesDir: string) =
 
 const helpSteps = async (r: Rec, w: World, lessonId: string) => {
   const { a, outside } = w.pcs;
-  await r.dev('help outside lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
+  await r.dev('help in another lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
   await r.dev('help invalid body', a, 'POST', '/api/v1/device/help-request', { body: { text: 'x' } });
   const raised = await r.dev('help raise', a, 'POST', '/api/v1/device/help-request', { body: {} });
   await r.dev('help raise again', a, 'POST', '/api/v1/device/help-request', { body: {} });
+  // Cursorsiz so'rov: ochiq qo'l snapshot'ga tushadi (helprequests.OpenOfLesson Nest bilan bayt-ma-bayt).
+  await r.as('help resync open', 'teacher', 'GET', `/api/v1/events?roomId=${w.room}`);
   const id: string = raised.json.id;
   await r.as('help clear other', 'other', 'DELETE', `/api/v1/help-requests/${id}`);
   await r.as('help clear', 'teacher', 'DELETE', `/api/v1/help-requests/${id}`);
   await r.as('help clear again', 'teacher', 'DELETE', `/api/v1/help-requests/${id}`);
   await r.as('help clear unknown', 'teacher', 'DELETE', `/api/v1/help-requests/${randomUUID()}`);
   await r.dev('help raise new', a, 'POST', '/api/v1/device/help-request', { body: {} });
+  await r.as('help resync new', 'teacher', 'GET', `/api/v1/events?roomId=${w.room}`);
   await r.dev('help withdraw', a, 'DELETE', '/api/v1/device/help-request');
   await r.dev('help withdraw none', a, 'DELETE', '/api/v1/device/help-request');
   await r.as('help events', 'teacher', 'GET', `/api/v1/events?roomId=${w.room}&after=0`);
@@ -602,6 +605,8 @@ migration.extend({ files: { maxBytes: 2 ** 20 } }).skipIf(!binary)(
     ] as const) {
       const lesson = await startLesson(hub.nest, w.cookies.teacher, w.room);
       expect(lesson.status).toBe(201);
+      // Boshqa xonadagi faol dars: uning a'zosi A darsining faylini ololmaydi (device download outside).
+      expect((await startLesson(hub.nest, w.cookies.other, w.outsideRoom)).status).toBe(201);
       await lessonPolicySteps(r, w, lesson.json.id);
       await fileSteps(r, w, lesson.json.id, hub.dirs.files);
       await helpSteps(r, w, lesson.json.id);

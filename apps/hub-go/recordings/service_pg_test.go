@@ -2,6 +2,7 @@ package recordings
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testbody"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
 
@@ -291,5 +293,62 @@ func TestDeclareRefusedWhenTheArchiveIsMissingButHasRows(t *testing.T) {
 	os.RemoveAll(f.svc.Store.Dir)
 	if _, err := f.svc.Declare(ctx, f.device, f.declare(webm, 1, lessonStart.Add(12*time.Minute), time.Minute)); code(err) != "upstream_unavailable" {
 		t.Fatalf("ulanmagan arxiv: %v", err)
+	}
+}
+
+// Sekin segment yuklash tugaganda httpx.Work konteksti muddati o‘tgan bo‘ladi; DB bosqichi yangi kontekst bilan yurishi kerak.
+func TestSlowUploadOutlivesTheWorkContext(t *testing.T) {
+	f := newFixture(t)
+	id, err := f.svc.Declare(t.Context(), f.device, f.declare(webm, 0, lessonStart.Add(10*time.Minute), time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	if err := f.svc.Receive(ctx, f.device, id, int64(len(webm)), testbody.Slow(webm, 4, 100*time.Millisecond)); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_recordings WHERE status = 'ready'`); n != 1 {
+		t.Fatalf("tayyor: %d", n)
+	}
+}
+
+// Mijoz uzilsa vaqtinchalik fayl o‘chadi, segment pending qoladi (qayta urinish o‘tadi).
+func TestDisconnectMidUploadLeavesNothing(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	id, _ := f.svc.Declare(ctx, f.device, f.declare(webm, 0, lessonStart.Add(10*time.Minute), time.Minute))
+	if err := f.svc.Receive(ctx, f.device, id, int64(len(webm)), testbody.Broken(webm, 50)); err == nil {
+		t.Fatal("uzilish xato bo‘lishi kerak")
+	}
+	entries, _ := os.ReadDir(f.dir)
+	for _, e := range entries {
+		if e.Name() != ".netschool-archive" { // birinchi e’londa yangi o‘rnatishga yoziladi
+			t.Fatalf("qoldiq: %s", e.Name())
+		}
+	}
+	if f.count(t, `SELECT count(*) FROM lesson_recordings WHERE status = 'ready'`) != 0 {
+		t.Fatal("tayyor segment qoldi")
+	}
+	if err := f.svc.Receive(ctx, f.device, id, int64(len(webm)), bytes.NewReader(webm)); err != nil {
+		t.Fatalf("qayta urinish: %v", err)
+	}
+}
+
+// Yozuvlar uchun ham belgisiz ulanmagan hajmga e’lon yozilmaydi: ready qatorlar bor, papka mavjud-u bo‘sh.
+func TestDeclareRefusedWithoutTheSentinelWhenRowsExist(t *testing.T) {
+	f := newFixture(t)
+	f.exec(t, `INSERT INTO lesson_recordings (organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, $4, 99, $5, 1000, 5, $6, 'ready', $5)`, f.Org, f.Site, f.lesson, f.device.ID, clock, sum([]byte("x")))
+	in := f.declare(webm, 0, lessonStart.Add(10*time.Minute), time.Minute)
+	if _, err := f.svc.Declare(t.Context(), f.device, in); code(err) != "upstream_unavailable" {
+		t.Fatalf("belgisiz: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_recordings WHERE status = 'pending'`); n != 0 {
+		t.Fatalf("e’lon yozildi: %d", n)
+	}
+	os.WriteFile(filepath.Join(f.dir, ".netschool-archive"), nil, 0o600)
+	if _, err := f.svc.Declare(t.Context(), f.device, in); err != nil {
+		t.Fatalf("belgi bilan: %v", err)
 	}
 }

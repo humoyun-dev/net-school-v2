@@ -3,6 +3,7 @@ package httpx
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -126,3 +127,8 @@ func IsUUID(s string) bool {
 	}
 	return true
 }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// IsSHA256Hex contracts `z.string().regex(/^[0-9a-f]{64}$/)`: kichik harfli 64 belgi.
+func IsSHA256Hex(s string) bool { return sha256Hex.MatchString(s) }

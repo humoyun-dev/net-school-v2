@@ -223,6 +223,8 @@ describe('device uploads recording segments', () => {
     await endLesson(app, teacher, lessonId);
     const [ended] = await app.db.db.select({ at: lessons.endedAt }).from(lessons).where(eq(lessons.id, lessonId));
     const endedAt = ended?.at?.getTime() ?? 0;
+    // Soat tugashdan keyin yuradi: "segment hozirdan keyin tugaydi" sharti emas, aynan ended_at sharti sinaladi.
+    now += 60_000;
     const duration = (ms: number) => ({
       seq: 5 + ms,
       startedAt,

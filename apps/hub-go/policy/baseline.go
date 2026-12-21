@@ -22,8 +22,7 @@ const (
 )
 
 var (
-	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	controlChars  = regexp.MustCompile(`[\x00-\x1f\x7f-\x9f]`)
+	controlChars = regexp.MustCompile(`[\x00-\x1f\x7f-\x9f]`)
 )
 
 // hashOf policy.service.ts `hashOf`: kanonik JSON’ning SHA-256 hex.
@@ -181,7 +180,7 @@ func parseWallpaperImage(raw json.RawMessage) (*jsonord.Obj, bool) {
 	sha, ok1 := b.Str("sha256")
 	kind, ok2 := b.Str("contentType")
 	size, ok3 := httpx.Int(b["size"])
-	if !ok1 || !ok2 || !ok3 || !sha256Pattern.MatchString(sha) || kind != "image/jpeg" && kind != "image/png" || size < 1 || size > wallpaperMaxBytes {
+	if !ok1 || !ok2 || !ok3 || !httpx.IsSHA256Hex(sha) || kind != "image/jpeg" && kind != "image/png" || size < 1 || size > wallpaperMaxBytes {
 		return nil, false
 	}
 	image := jsonord.NewObj()

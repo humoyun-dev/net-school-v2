@@ -50,7 +50,17 @@ func Respond(c *Ctx, err error) {
 // Work mutatsiya ishi uchun kontekst: mijoz uzilsa ham ish tugaydi (Nest so‘rovni to‘xtatmaydi), 30 soniya bilan chegaralangan.
 // Aks holda uzib yuborilgan login urinishi xatolar hisoblagichiga tushmay qolardi.
 func Work(c *Ctx) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(c.R.Context()), 30*time.Second)
+	return context.WithTimeout(context.WithoutCancel(c.R.Context()), WorkTimeout)
+}
+
+// WorkTimeout bitta mutatsiya ishi (DB bosqichi) uchun chegara; sinovlar qisqartiradi.
+var WorkTimeout = 30 * time.Second
+
+// After uzoq tana bosqichidan (fayl yuklash) keyin DB ishi uchun yangi kontekst: `Work` konteksti tana oqimi davomida ham ishlaydi,
+// shuning uchun sekin yuklash tugagach u allaqachon muddati o‘tgan bo‘ladi va `database/sql` uni rad etardi (fayl diskda, javob 500).
+// Mijoz uzilishi bu ishni to‘xtatmaydi (Work kabi).
+func After(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), WorkTimeout)
 }
 
 // PeerIP request-context.ts `clientIpOf`: soket manzili ishonchli proksi (TRUSTED_PROXY_ADDRESSES) bo‘lsa X-Forwarded-For ning

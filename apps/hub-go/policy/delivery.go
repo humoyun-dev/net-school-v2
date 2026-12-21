@@ -43,7 +43,7 @@ func ParseReceipt(b httpx.Body) (*Receipt, bool) {
 	}
 	r := &Receipt{Layer: layer}
 	hash, ok := b.Str("hash")
-	if !ok || !sha256Pattern.MatchString(hash) {
+	if !ok || !httpx.IsSHA256Hex(hash) {
 		return nil, false
 	}
 	r.Hash = hash
@@ -292,6 +292,9 @@ func number(o *jsonord.Obj, key string) (float64, bool) {
 // isOlder policy-delivery.service.ts `#isOlder`: bazaviy revision orqaga ketmaydi (har komponent alohida monoton); dars qatlamida
 // bir xil dars uchun eski versiya.
 func isOlder(r *Receipt, stored *jsonord.Obj) bool {
+	if stored == nil { // `applied` obyekt emas (buzilgan qator): solishtirib bo‘lmaydi, yangi receipt yoziladi
+		return false
+	}
 	if r.Layer == "baseline" {
 		org, okOrg := number(stored, "org")
 		site, okSite := number(stored, "site")
