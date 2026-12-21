@@ -103,7 +103,7 @@ def _same(left, right):
     return os.path.samefile(left, right) if left.exists() and right.exists() else left == right
 
 
-def _step(raw, lab):
+def _step(raw, lab, scale_only=False):
     step = {k: v for k, v in raw.items() if k != "status"}  # Holatni chaqiruvchi emas, qoida beradi.
     for key in ("id", "stat", "unit"):
         if not step.get(key):
@@ -116,10 +116,13 @@ def _step(raw, lab):
         step["details"] = {**details, "withinLimit": within}
     elif "details" in step and step["details"] is None:
         del step["details"]
-    return {"id": step.pop("id"), "status": "partial" if lab else ("passed" if within else "failed"), **step}
+    # scale_only: to'lqin miqyosidagi qadam indeks qatorini yopmaydi (checker `passed` ni qabul qiladi, shuning uchun `partial`).
+    status = "partial" if lab else "failed" if not within else "partial" if scale_only else "passed"
+    return {"id": step.pop("id"), "status": status, **step}
 
 
-def write(path, *, environment, release, conditions, protocol, steps, clock_sync=None, date=None):
+def write(path, *, environment, release, conditions, protocol, steps, clock_sync=None, date=None, scale_only=False,
+          extra=None):
     if environment not in ENVIRONMENTS:
         raise ValueError(f"unknown environment {environment!r}")
     if not (isinstance(release, dict) and set(release) == RELEASE_KEYS
@@ -134,6 +137,10 @@ def write(path, *, environment, release, conditions, protocol, steps, clock_sync
     date = _date.today().isoformat() if date is None else date
     _check_date(date)
     lab = environment == "lab"
+    extra = extra or {}
+    if not isinstance(extra, dict) or {"schema", "date", "environment", "release", "conditions", "protocol", "clockSync",
+                                       "steps"} & set(extra):
+        raise ValueError("extra must be an object without evidence keys")
     if clock_sync is not None or any(s.get("id") in NEEDS_CLOCK for s in steps):
         _check_clock(clock_sync)
     if not lab:
@@ -151,7 +158,7 @@ def write(path, *, environment, release, conditions, protocol, steps, clock_sync
     body = {"schema": SCHEMA, "date": date, "environment": environment,
             "release": release, "conditions": conditions, "protocol": protocol,
             **({"clockSync": clock_sync} if clock_sync else {}),
-            "steps": [_step(s, lab) for s in steps]}
+            **extra, "steps": [_step(s, lab, scale_only) for s in steps]}
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "x", encoding="utf-8") as out:  # "x": yozilgan dalil ustidan yozilmaydi.
         json.dump(body, out, indent=2, ensure_ascii=False)

@@ -114,10 +114,16 @@ class ReportTest(unittest.TestCase):
             except SystemExit as error:  # argparse: majburiy --heartbeats yo'q
                 code = error.code
         self.assertEqual(code, expect, stderr.getvalue())
+        self.stderr = stderr.getvalue()
+        if expect == 3:  # to'xtatish: dalil yoziladi
+            self.assertTrue(out.exists())
+            self.doc = json.loads(out.read_text())
+            return {s["id"]: s for s in self.doc["steps"]}
         if expect:
             self.assertFalse(out.exists())
             return None
-        return {s["id"]: s for s in json.loads(out.read_text())["steps"]}
+        self.doc = json.loads(out.read_text())
+        return {s["id"]: s for s in self.doc["steps"]}
 
     def test_missing_receipts_count_as_lost(self):
         rows = [target(1), target(2), target(3, ack=None, status="sent")]
@@ -214,6 +220,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(steps["K10"]["details"]["missingTargets"], 1)
         self.assertEqual(steps["K10"]["details"]["lostDevices"], [device(30)])
 
+    def test_missing_rows_of_commands_outside_the_send_log_are_ignored(self):
+        # O'qituvchi buyrug'i tanlangan qurilmaga yuborilgan: 2-qurilma uning `missing` qatori, lekin fanout buyrug'i emas.
+        other = "00000000-0000-4000-8000-000000000009"
+        rows = [target(1), target(2), target(1, command=other, issued=70, ack=70.03), missing(2, command_id=other, issued=70)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends())
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"], steps["K10"]["observed"]), (0, 3, 3))
+        self.assertEqual(steps["K10"]["details"]["missingTargets"], 0)
+
+    def test_missing_row_of_a_sent_command_still_counts_as_lost_with_the_send_log(self):
+        rows = [target(1), missing(2)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends())
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"]), (1, 2))
+
     def test_offline_member_missing_from_the_fanout_is_not_counted_lost(self):
         rows = [target(1), missing(2)]
         steps = self.run_report(self.report(rows), self.beats([1, 2], skip=(2,)))
@@ -282,6 +301,110 @@ class ReportTest(unittest.TestCase):
         lost = self.run_report(self.report([target(1), target(2, ack=None, status="sent")], name="r2.csv"),
                                self.beats([1, 2]), sends=self.sends(sent=60), environment="campus", extra=extra)
         self.assertEqual(lost["K10"]["status"], "failed")
+
+    # --- G to'lqini: --wave, --rooms-file, to'xtatish (kod 3) ---
+    def wave(self, rooms=(ROOM,), wave="G01", name="rooms.txt"):
+        path = self.dir / name
+        path.write_text("# to'lqin xonalari\n" + "\n".join(rooms) + "\n", encoding="utf-8")
+        return ["--wave", wave, "--rooms-file", str(path)]
+
+    def campus_extra(self, *more):
+        conditions = {"server": {"cores": 16, "ramGiB": 32}, "devices": ["pc-01", "pc-02"]}
+        return ["--conditions", json.dumps(conditions), *more]
+
+    def test_wave_flags_are_in_help(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            campus_report.run(["--help"])
+        for flag in ("--wave", "--rooms-file", "--files-lost"):
+            self.assertIn(flag, out.getvalue())
+
+    def test_isolated_interpreter_can_run_the_script(self):
+        # wave-day.sh `python3 -I campus_report.py` ni chaqiradi: -I skript katalogini sys.path ga qo'shmaydi.
+        import subprocess
+        run = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/migration/campus_report.py"), "--help"],
+                             capture_output=True, encoding="utf-8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for flag in ("--wave", "--rooms-file", "--heartbeats", "--sends", "--scope", "--clock", "--environment",
+                     "--protocol", "--conditions", "--out", "--date", "--hub", "--student", "--teacher"):
+            self.assertIn(flag, run.stdout)
+
+    def test_clean_wave_is_labelled_and_never_closes_criteria_rows(self):
+        steps = self.run_report(self.report([target(1, ack=60.01), target(2, ack=60.02)]), self.beats([1, 2]),
+                                sends=self.sends(sent=60), environment="campus",
+                                extra=self.campus_extra(*self.wave()))
+        # G01 miqyosi: qadamlar `partial`, `passed` emas (checker faqat `passed` ni indeks qatoriga qabul qiladi).
+        self.assertEqual({k: v["status"] for k, v in steps.items()},
+                         {k: "partial" for k in ("K02", "K10", "K11", "K12")})
+        for step in steps.values():
+            self.assertEqual(step["details"]["wave"], {"id": "G01", "rooms": 1, "fullCampus": False})
+        self.assertNotIn("stop", self.doc)
+        self.assertEqual(steps["K10"]["value"], 0)
+
+    def test_full_campus_wave_can_close_rows_only_with_every_room(self):
+        rooms = ["20000000-0000-4000-8000-%012d" % n for n in range(100)]
+        rows = [target(n, room=rooms[n - 1], ack=60.01) for n in range(1, 101)]
+        spread = {n: rooms[n - 1] for n in range(1, 101)}
+        steps = self.run_report(self.report(rows), self.beats(range(1, 101), rooms=spread), sends=self.sends(sent=60),
+                                scope="campus", environment="campus", extra=self.campus_extra(*self.wave(rooms, "G05")))
+        self.assertEqual({v["status"] for v in steps.values()}, {"passed"})
+        self.assertEqual(steps["K10"]["details"]["wave"], {"id": "G05", "rooms": 100, "fullCampus": True})
+        (self.dir / "out.json").unlink()
+        (self.dir / "out-rooms.csv").unlink()
+        part = rooms[:99]
+        steps = self.run_report(self.report(rows[:99], name="r99.csv"), self.beats(range(1, 100), rooms=spread),
+                                sends=self.sends(sent=60), scope="campus", environment="campus",
+                                extra=self.campus_extra(*self.wave(part, "G05", name="r99.txt")))
+        self.assertEqual({v["status"] for v in steps.values()}, {"partial"})
+
+    def test_wave_stops_on_a_foreign_room_delivery(self):
+        rows = [target(1), target(2, lesson_room_id=OTHER_ROOM)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=60), expect=3,
+                                extra=self.wave())
+        self.assertEqual(steps["K12"]["value"], 1)
+        self.assertIs(self.doc["stop"], True)
+        self.assertEqual([r["code"] for r in self.doc["stopReasons"]], ["wrong_room"])
+        self.assertEqual(self.doc["stopReasons"][0]["step"], "K12")
+        self.assertIn("TARQATISH TO'XTATILSIN", self.stderr)
+
+    def test_wave_stops_on_a_duplicate_execution(self):
+        rows = [target(1), target(2, r_succeeded=2)]
+        self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=60), expect=3, extra=self.wave())
+        self.assertEqual([r["code"] for r in self.doc["stopReasons"]], ["duplicate_execution"])
+
+    def test_wave_stops_on_lost_or_missing_messages(self):
+        rows = [target(1), target(2, ack=None, status="sent"), missing(3)]
+        self.run_report(self.report(rows), self.beats([1, 2, 3]), sends=self.sends(sent=60), expect=3, extra=self.wave())
+        self.assertEqual([r["code"] for r in self.doc["stopReasons"]], ["data_loss"])
+        self.assertEqual(self.doc["stopReasons"][0]["value"], 2)
+
+    def test_wave_stops_on_a_reported_file_loss(self):
+        extra = self.wave() + ["--files-lost", "2"]
+        self.run_report(self.report([target(1)]), self.beats([1]), sends=self.sends(sent=60), expect=3, extra=extra)
+        self.assertEqual([(r["code"], r["value"]) for r in self.doc["stopReasons"]], [("file_loss", 2)])
+
+    def test_wave_lists_every_trigger(self):
+        rows = [target(1, lesson_room_id=OTHER_ROOM, r_succeeded=2), target(2, ack=None, status="sent")]
+        self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=60), expect=3, extra=self.wave())
+        self.assertEqual({r["code"] for r in self.doc["stopReasons"]}, {"wrong_room", "duplicate_execution", "data_loss"})
+
+    def test_a_loss_is_not_a_stop_without_a_wave(self):
+        self.run_report(self.report([target(1), target(2, ack=None, status="sent")]), self.beats([1, 2]))
+        self.assertNotIn("stop", self.doc)
+
+    def test_files_lost_needs_a_wave_and_a_whole_number(self):
+        self.run_report(self.report([target(1)]), self.beats([1]), extra=["--files-lost", "1"], expect=2)
+        self.run_report(self.report([target(1)]), self.beats([1]), extra=[*self.wave(), "--files-lost", "-1"], expect=2)
+
+    def test_wave_input_errors_exit_2_not_3(self):
+        report, beats = self.report([target(1, lesson_room_id=OTHER_ROOM)]), self.beats([1])
+        self.run_report(report, beats, extra=["--wave", "G01"], expect=2)  # --rooms-file yo'q
+        self.run_report(report, beats, extra=["--rooms-file", str(self.dir / "x.txt")], expect=2)  # --wave yo'q
+        self.run_report(report, beats, extra=self.wave(("xona-emas",)), expect=2)
+        self.run_report(report, beats, extra=self.wave((ROOM, ROOM)), expect=2)
+        self.run_report(report, beats, extra=self.wave((OTHER_ROOM,), name="o.txt"), expect=2)  # hisobot xonasi ro'yxatda yo'q
+        self.run_report(report, beats, extra=self.wave((ROOM, OTHER_ROOM), name="two.txt"), expect=2)  # ROOM o'lchanmagan
+        self.run_report(report, beats, extra=["--wave", "G09", "--rooms-file", str(self.dir / "rooms.txt")], expect=2)
 
     def test_lab_output_outside_lab_dir_is_refused(self):
         stderr = io.StringIO()

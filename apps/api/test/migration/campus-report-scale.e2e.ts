@@ -1,7 +1,7 @@
 // campus-report.sql kampus hajmida chiziqli ishlaydi: 3 000 qurilma x 20 xabar = 60 000 nishon, 120 000 kvitansiya.
 // Eski variant (har nishon uchun command_receipts ni ikki marta skanerlovchi LATERAL) bu hajmda daqiqalar oladi.
 // Faqat real PostgreSQL (TEST_DATABASE_URL) va psql bilan.
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { sql } from 'drizzle-orm';
@@ -17,7 +17,9 @@ const script = join(resolve(import.meta.dirname, '../../../..'), 'scripts/migrat
 const devices = 3000;
 const commands = 20;
 const bound = 30_000;
-const enabled = Boolean(process.env.TEST_DATABASE_URL);
+const hasPsql = spawnSync('psql', ['--version'], { stdio: 'ignore' }).status === 0;
+const enabled = Boolean(process.env.TEST_DATABASE_URL) && hasPsql;
+if (!hasPsql) console.warn("campus-report-scale o'tkazib yuborildi: psql topilmadi (PostgreSQL klient kerak)");
 let app: TestApp;
 
 beforeAll(async () => {

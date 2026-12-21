@@ -7,9 +7,17 @@ K02/K03 vaqti drayver (`fanout`) yuborgan paytdan `acknowledged_at` gacha; `--se
 `issued_at` asosidagi raqamlar yoziladi. Bo'sh oyna, yarim CSV yoki oynani qoplamaydigan jurnal 2 kodi bilan tugaydi.
 
 `missing` qatori: buyruq berilgan paytda dars a'zosi bo'lgan, lekin buyruqda nishoni yo'q qurilma (masalan 30 dan 29 tasiga
-yuborilgan). Onlayn bo'lsa yo'qotilgan hisoblanadi. Qurilma xonasi (K12) heartbeat jurnalidagi xonadan olinadi; SQL dagi
+yuborilgan). Onlayn bo'lsa yo'qotilgan hisoblanadi. `--sends` berilganda faqat shu jurnaldagi buyruqlarning `missing` qatorlari
+hisobga olinadi (tanlangan qurilmalarga yuborilgan o'qituvchi buyrug'i boshqa a'zolarni yo'qotilgan qilmaydi). Qurilma xonasi (K12) heartbeat jurnalidagi xonadan olinadi; SQL dagi
 hozirgi xona jurnaldagidan farq qilsa (qurilma ko'chirilgan) hisobot 2 kodi bilan tugaydi. K10-K12 `lab` dan tashqarida
 `--sends` siz yozilmaydi: drayver jurnali yuborilgan buyruqlar to'liqligini tasdiqlaydi.
+
+G to'lqini (`wave-day.sh`): `--wave G01..G05 --rooms-file <fayl>` (to'lqin xonalari, kumulyativ). Hisobot xonalari shu
+ro'yxatga teng bo'lishi shart (yetishmaydigan yoki ortiqcha xona 2 kodi: o'lchanmagan xona «0 yo'qotish» emas). Qadamlar
+`details.wave` da miqyosni yozadi va 100 xonali G05 dan boshqa hamma to'lqinda `partial` qoladi: to'lqin miqyosi indeks qatorini
+yopmaydi. To'xtatish qoidasi (faqat `--wave` bilan): K12 > 0 (`wrong_room`), K11 > 0 (`duplicate_execution`), K10 > 0 yoki
+`--files-lost` > 0 (`data_loss`, `file_loss`) bo'lsa dalil yoziladi (`stop: true`, `stopReasons`), kod 3 va stderr da
+«TARQATISH TO'XTATILSIN». Kodlar: 0 toza, 2 kirish yoki izchillik xatosi (dalil yo'q), 3 to'xtatish.
 """
 import argparse
 import bisect
@@ -21,11 +29,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` (wave-day.sh) skript katalogini sys.path ga qo'shmaydi
 import evidence  # noqa: E402
+import reconnect_watch  # noqa: E402
 
 ONLINE_WINDOW = timedelta(seconds=30)
 TERMINAL = {"succeeded", "failed"}
 LIMITS = {"K02": 50, "K03": 250}
+FULL_CAMPUS_ROOMS = 100  # G05: to'liq kampus; faqat shu miqyosdagi dalil indeks qatorini yopishi mumkin.
+BANNER = "TARQATISH TO'XTATILSIN"
 COLUMNS = ("kind", "room_id", "lesson_id", "command_id", "type", "issued_at", "device_id", "sent_at", "acknowledged_at",
            "finished_at", "status", "r_acknowledged", "r_succeeded", "r_failed", "r_ack_after_final", "lesson_room_id",
            "device_room_id", "total", "window_from", "window_to")
@@ -167,8 +179,19 @@ def detail(table):
     return {room: {k: v for k, v in row.items() if k not in ("samples", "room_id")} for room, row in table.items()}
 
 
+def stop_reasons(steps, files_lost):
+    """To'xtatish sabablari (K12 xato xona, K11 takror, K10 yo'qolgan nishon, yo'qolgan fayl)."""
+    value = {s["id"]: s["value"] for s in steps}
+    found = [("wrong_room", "K12", value["K12"]), ("duplicate_execution", "K11", value["K11"]),
+             ("data_loss", "K10", value["K10"]), ("file_loss", "files", files_lost)]
+    return [dict(code=code, step=step, value=count) for code, step, count in found if count > 0]
+
+
 def analyse(report, heartbeats, sends, scope):
     targets, begin, finish = report
+    if sends is not None:
+        # `missing` faqat fanout buyrug'i uchun ma'noli: tanlangan qurilmalarga yuborilgan buyruq boshqa a'zolarni «yo'qotilgan» qilmasin.
+        targets = [t for t in targets if t["kind"] == "target" or t["command_id"] in sends]
     beats, logged = read_heartbeats(heartbeats, (begin, finish))
     for t in targets:
         t["online"] = online(beats, t["device_id"], t["issued"])
@@ -229,6 +252,30 @@ def write_rooms(path, table):
         writer.writerows(table.values())
 
 
+def whole_arg(text):
+    if not (text.isascii() and text.isdecimal()):
+        raise argparse.ArgumentTypeError(f"manfiy bo'lmagan butun son kerak: {text!r}")
+    return int(text)
+
+
+def wave_rooms(args, report):
+    """(--wave, --rooms-file) juftligini tekshiradi; xonalar ro'yxatini qaytaradi yoki None."""
+    if bool(args.wave) != bool(args.rooms_file):
+        raise ReportError("--wave va --rooms-file birga beriladi")
+    if args.files_lost and not args.wave:
+        raise ReportError("--files-lost faqat --wave bilan")
+    if not args.wave:
+        return None
+    rooms = reconnect_watch.read_rooms(args.rooms_file)
+    if len(set(rooms)) != len(rooms):
+        raise ReportError(f"{args.rooms_file}: takroriy xona")
+    seen = {t["room_id"] for t in report[0]}
+    if seen != set(rooms):
+        raise ReportError(f"hisobot xonalari to'lqin ro'yxatiga teng emas: ro'yxatda yo'q {sorted(seen - set(rooms))[:3]}, "
+                          f"hisobotda yo'q (o'lchanmagan) {sorted(set(rooms) - seen)[:3]}")
+    return rooms
+
+
 def parser():
     cmd = argparse.ArgumentParser(description=__doc__)
     cmd.add_argument("report_csv", help="psql --csv -f campus-report.sql natijasi")
@@ -240,6 +287,11 @@ def parser():
     cmd.add_argument("--protocol", required=True)
     cmd.add_argument("--conditions", default="{}", help="JSON")
     cmd.add_argument("--out", required=True)
+    cmd.add_argument("--wave", choices=("G01", "G02", "G03", "G04", "G05"),
+                     help="G to'lqini: miqyosni yozadi, to'xtatish qoidasini yoqadi (--rooms-file bilan)")
+    cmd.add_argument("--rooms-file", help="to'lqin xonalari (har qatorda bitta UUID); hisobot xonalari shunga teng bo'lishi shart")
+    cmd.add_argument("--files-lost", type=whole_arg, default=0,
+                     help="--wave bilan: fayl solishtiruvida yo'qolgan fayllar soni (> 0 bo'lsa to'xtatish)")
     cmd.add_argument("--rooms-out", help="xonalar bo'yicha CSV (standart: <out>-rooms.csv)")
     cmd.add_argument("--date")
     for key in sorted(evidence.RELEASE_KEYS):
@@ -257,18 +309,30 @@ def run(argv=None):
             if target_path.exists():
                 raise FileExistsError(f"{target_path} mavjud: ustidan yozilmaydi")
         report = read_report(args.report_csv)
+        rooms = wave_rooms(args, report)
         sends = read_sends(args.sends) if args.sends else None
         steps, table = analyse(report, args.heartbeats, sends, args.scope)
+        full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS
+        reasons = stop_reasons(steps, args.files_lost) if rooms else []
+        if rooms:
+            for step in steps:
+                step["details"] = {**step.get("details", {}), "wave": {"id": args.wave, "rooms": len(rooms), "fullCampus": full}}
         path = evidence.write(args.out, environment=args.environment,
                               release={k: getattr(args, k) for k in evidence.RELEASE_KEYS},
                               conditions=json.loads(args.conditions), protocol=args.protocol, steps=steps,
-                              clock_sync=json.loads(Path(args.clock).read_text(encoding="utf-8")), date=args.date)
+                              clock_sync=json.loads(Path(args.clock).read_text(encoding="utf-8")), date=args.date,
+                              scale_only=bool(rooms) and not full,
+                              extra={"wave": args.wave, "stop": True, "stopReasons": reasons} if reasons
+                              else {"wave": args.wave} if rooms else None)
         write_rooms(rooms_out, table)
     except (ValueError, OSError, json.JSONDecodeError, FileExistsError) as error:
         print(f"campus_report: {error}", file=sys.stderr)
         return 2
     print(path)
     print(rooms_out)
+    if reasons:
+        print(f"{BANNER}: " + "; ".join(f"{r['code']} ({r['step']} = {r['value']})" for r in reasons), file=sys.stderr)
+        return 3
     return 0
 
 

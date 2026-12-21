@@ -26,19 +26,21 @@ Maqsad: K10, K11, K12 (yo‘qolgan, takroriy, xona chegarasi) va K02 (bir xona x
 
 1. `fanout` binarini yig‘ing: `go build -o fanout tests/migration/classroom_probe.go`.
 2. Xona UUID sini `rooms.txt` ga yozing (bitta qator).
-3. Soatni o‘lchang. Raqam qo‘lda yozilmaydi. Har hostda (hub, yuk mashinasi, shlyuz, baza, o‘qituvchi PC) dars oldidan va dars oxirida:
+3. Soatni o‘lchang. Raqam qo‘lda yozilmaydi. Har hostda (hub, yuk mashinasi, shlyuz, baza, o‘qituvchi PC) dars oldidan va dars oxirida, har safar alohida `--host` yorlig‘i bilan (`hub-1-start`, `hub-1-end`) va rol bilan (`hub`, `driver`, `gateway`, `db`, `pc`):
    ```sh
-   python3 scripts/migration/clock_collect.py collect --host <host-nomi> --out clock-<host-nomi>.json
+   python3 scripts/migration/clock_collect.py collect --host hub-1-start --role hub --out clock-hub-1-start.json
+   python3 scripts/migration/clock_collect.py collect --host driver-1-start --role driver --out clock-driver-1-start.json
    ```
    Skript `chronyc tracking` ni o‘qiydi (`--format ntpq` bilan `ntpq -c rv`). Buyruq yo‘q, sinxronlanmagan yoki chiqish tushunarsiz bo‘lsa 2 kodi bilan tugaydi. Fayllarni bir joyga yig‘ib:
    ```sh
    python3 scripts/migration/clock_collect.py merge clock-*.json --out chrony.json
    ```
-   `chrony.json` dagi `maxOffsetMs` 1 dan oshsa, K02 yopilmaydi: avval soatni tuzating.
+   `merge` hub va drayver (`fanout` mashinasi) rolidagi fayllarni talab qiladi, aks holda 2 kodi bilan tugaydi. `chrony.json` dagi `maxOffsetMs` 1 dan oshsa, K02 yopilmaydi: avval soatni tuzating.
 4. Har PC’da IT o‘z vositasi bilan (GPO yoki qo‘lda, administrator) o‘lchovni ishga tushiradi. Faqat o‘qiydi, dars davomida ishlaydi:
    ```powershell
-   powershell -File scripts\migration\measure-lesson.ps1 -OutputDirectory C:\f01 -LessonMinutes 60
+   powershell -ExecutionPolicy Bypass -File scripts\migration\measure-lesson.ps1 -OutputDirectory C:\f01 -LessonMinutes 60
    ```
+   `-ExecutionPolicy Bypass` faqat shu jarayon uchun va faqat IT yurgizganda: skript faqat o‘qiydi (jarayon va xizmat hisoblagichlari), hech narsa o‘zgartirmaydi. Shu sababli NetSchool API uni bajarmaydi va tizim siyosati (`Set-ExecutionPolicy`) o‘zgartirilmaydi.
    U `NetSchoolStudent` (xizmat, SYSTEM) va `NetSchool.Student` (oyna) jarayonlarining CPU o‘rtachasi va p95 sini (butun mashina quvvatiga nisbatan foiz, B03 bilan bir xil), RAM maksimumini va `absentSamples` (jarayon yo‘q edi), `unreadableSamples` (o‘qib bo‘lmadi) sonlarini `lesson-<PC nomi>.json` ga yozadi. Fayl har daqiqada saqlanadi; to‘xtatilsa `complete: false`. Yo‘q yoki o‘qilmagan namuna hech qachon 0 % deb hisoblanmaydi.
 
 ### Dars (45–80 daqiqa)
@@ -50,8 +52,9 @@ Maqsad: K10, K11, K12 (yo‘qolgan, takroriy, xona chegarasi) va K02 (bir xona x
 2. Oyna boshini yozing: `FROM=$(date -u +%FT%TZ)`.
 3. `fanout` darsni ochadi va butun dars davomida bir vaqtda xabar yuboradi. Kirish ma’lumotlari stdin orqali:
    ```sh
-   set -e; ./fanout fanout < fanout-input.json > sends.csv   # xato kodi tekshiriladi; sends.csv bo‘sh yoki yarim bo‘lsa hisobotni yurgizmang
+   ./fanout fanout < fanout-input.json > sends.csv || { echo "fanout yiqildi: sends.csv yaroqsiz"; rm -f sends.csv; }
    ```
+   `set -e` ishlatmang (u interaktiv qobiqni yopib qo‘yadi). `fanout` xato bersa `sends.csv` o‘chiriladi; bo‘sh yoki yarim `sends.csv` bilan hisobotni yurgizmang.
    `fanout-input.json`: `origin`, `ca` (PEM matni), `messages`, `intervalMs`, `text`, `endLessons`, `rooms: [{roomId, username, password}]`. Dars o‘qituvchi oynasidan ochilgan bo‘lsa, xonaga `lessonId` ni ham yozing.
 4. Darsda qo‘lda: fayl yuboring, namoyish ruxsatini bering, bitta PC’da yordam so‘rang va qaytaring. Darsni tugating.
 5. Oyna oxirini yozing: `TO=$(date -u +%FT%TZ)`. Keyin `reconnect_watch.py` ni to‘xtating (`Ctrl+C`). U `#end` va `#gaps` qatorlarini yozib tugaydi.
@@ -68,7 +71,7 @@ python3 scripts/migration/campus_report.py report.csv --heartbeats heartbeats.cs
 
 - Natija: `<sana>-f01.json` (K02, K10, K11, K12) va `<sana>-f01-rooms.csv` (xona bo‘yicha n, p95, p99, maks, oxirgi javob, javobsiz va oflayn qurilmalar soni).
 - K02 vaqti `fanout` yuborgan paytdan `acknowledged_at` gacha. `--sends` `lab` dan tashqarida majburiy: K10–K12 ham shu jurnal bilan yuborilgan buyruqlar to‘liqligini tasdiqlaydi.
-- `campus-report.sql` buyruq berilganda dars a’zosi bo‘lgan, lekin nishoni yaratilmagan qurilmani `missing` qator qiladi (masalan 30 dan 29 tasiga yuborilgan). Onlayn bo‘lsa u yo‘qotilgan (K10). Bu faqat `fanout` buyruqlari (hamma a’zoga) uchun to‘g‘ri; tanlangan qurilmalarga yuborilgan buyruqni bu hisobotga kiritmang.
+- `campus-report.sql` buyruq berilganda dars a’zosi bo‘lgan, lekin nishoni yaratilmagan qurilmani `missing` qator qiladi (masalan 30 dan 29 tasiga yuborilgan). `campus_report.py` `--sends` bilan faqat `fanout` jurnalidagi buyruqlarning `missing` qatorlarini hisoblaydi: tanlangan qurilmalarga yuborilgan o‘qituvchi buyrug‘i boshqa a’zolarni yo‘qotilgan qilmaydi. Onlayn `missing` a’zo yo‘qotilgan (K10).
 - K12 qurilma xonasini heartbeat jurnalidan oladi (`reconnect_watch.py` har qurilmaning xonasini yozadi). Oyna davomida qurilma boshqa xonaga ko‘chirilsa yoki jurnal bilan DB xonasi farq qilsa hisobot 2 kodi bilan tugaydi: ko‘chirishni oyna tashqarisida qiling va qayta yuriting.
 - K11 qurilmada necha marta bajarilganini emas, hubga necha yakuniy kvitansiya kelganini (yoki yakundan keyin `acknowledged` kelganini) o‘lchaydi.
 - Buyruq paytida oflayn hisoblangan, lekin keyin javob bergan qurilmalar `K10.details.offlineButAnswered` da ko‘rinadi. Ro‘yxat bo‘sh bo‘lmasa jurnal teshigini tekshiring.
