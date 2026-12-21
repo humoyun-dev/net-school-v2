@@ -38,11 +38,13 @@ function call(origin, ca, method, path, { body, cookie, key } = {}) {
   });
 }
 
-export async function connectHub({ origin, ca, username, password }) {
+// allowPasswordChange: yangi yaratilgan foydalanuvchi parolini almashtirishi uchun (faqat load-seed.mjs).
+export async function connectHub({ origin, ca, username, password, allowPasswordChange = false }) {
   const login = await call(origin, ca, 'POST', '/api/v1/auth/login', { body: { username, password } });
   if (login.status !== 200) throw new HubError(login.status, login.json?.error?.code ?? 'login_failed', 'login failed');
   const cookie = String(login.headers['set-cookie']?.[0] ?? '').split(';')[0];
-  if (login.json?.user?.mustChangePassword) throw new Error('change the password in the panel first');
+  if (login.json?.user?.mustChangePassword && !allowPasswordChange)
+    throw new Error('change the password in the panel first');
   const ok = (res) => {
     if (res.status >= 400) {
       throw new HubError(res.status, res.json?.error?.code ?? 'error', res.json?.error?.message ?? 'request failed');
@@ -51,6 +53,7 @@ export async function connectHub({ origin, ca, username, password }) {
   };
   return {
     origin,
+    ca,
     async get(path) {
       return ok(await call(origin, ca, 'GET', path, { cookie })).json;
     },

@@ -42,6 +42,7 @@ jobs:
       - run: python3 tests/migration/test_reconnect_watch.py
       - run: python3 tests/migration/test_campus_report.py
       - run: python3 tests/migration/test_clock_collect.py
+      - run: python3 tests/migration/test_sample_host.py
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/hub-go/go.mod
