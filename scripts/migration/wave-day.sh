@@ -3,7 +3,7 @@
 #
 #   wave-day.sh <G01..G05> <sana YYYY-MM-DD> <rooms-file> --environment lab|campus --dir <katalog> \
 #       --from <ISO vaqt, mintaqa bilan> --to <ISO vaqt> --clock <chrony.json> --hub V --student V --teacher V \
-#       --files-lost <N> [--conditions <JSON>] [--expect-rooms <N>] [--min-span-hours <H>] \
+#       --files-lost <N> --file-check-ref <fayl> [--conditions <JSON>] [--expect-rooms <N>] [--min-span-hours <H>] \
 #       [--heartbeats <csv>] [--sends <csv>] [--watch <reconnect_watch json> ...] \
 #       [--server <nom> [--host-csv <csv> ...]] [--skip-file-check (faqat lab)]
 #
@@ -19,6 +19,10 @@
 #   --files-lost   MAJBURIY: fayl solishtiruvi (file-check.sql / data-check.sh, runbook §4.4) topgan yo'qolgan fayllar soni.
 #                  Berilmasa «FILE CHECK NOT RUN», kod 2. > 0 bo'lsa to'xtatish. `--skip-file-check` faqat `lab` da;
 #                  u chiqishda baland ovozda yoziladi va dalil `conditions.fileCheck` da qayd etiladi.
+#   --file-check-ref  campus da --files-lost bilan MAJBURIY: saqlangan file-check/data-check chiqishi (mavjud, bo'sh emas).
+#                  Uning sha256 va yo'li dalilda `conditions.fileCheck = {source: "operator", filesLost, ref, sha256}` bo'lib
+#                  qoladi. Qo'lda yozilgan «0» ning o'zi yetmaydi. wave-day tekshiruvni o'zi yuritmaydi, shuning uchun
+#                  «run: true» demaydi: faqat operator keltirgan manba va uning hashini yozadi.
 #   --dir          jurnallar katalogi (repodan tashqarida, docs/poc/results/ ichida emas; runbook §4.2). Undan olinadi:
 #                    <G0n>-heartbeat-<sana>.csv   (reconnect_watch.py record; bo'lmasa skript to'xtaydi)
 #                    <G0n>-fanout-<sana>.csv      (classroom_probe fanout)
@@ -30,7 +34,8 @@
 #   --conditions   JSON obyekt (campus da devices yoki hosts shart; mac/wine/nsmig/lab belgilari rad etiladi, evidence.py
 #                  qoidasi). Unga `wave`, `roomCount`, `window`, `fileCheck` qo'shiladi.
 #   --watch        reconnect_watch.py watch natijasi (takrorlanishi mumkin): tekshiriladi va nusxalanadi, muhiti
-#                  --environment bilan bir xil. campus da G01 K05 ni, G05 K05 va K06 ni shunday talab qiladi.
+#                  --environment bilan, `date` va `conditions.wave` esa <sana> va <G0n> bilan bir xil bo'lishi shart
+#                  (watch ni `--date <sana> --conditions '{"wave":"G0n",...}'` bilan yozing). campus da G01 K05 ni, G05 K05 va K06 ni shunday talab qiladi.
 #   --server       G04/G05: sample_host.py summarize --server <nom> --central (K08, K09). campus da G04/G05 uchun majburiy.
 #
 # Ketma-ketlik: campus-report.sql (psql, faqat o'qish) -> campus_report.py -> sample_host.py summarize -> legacy-report.sql.
@@ -40,9 +45,12 @@
 # Skript hech qachon `G0n` darvoza qadamini yozmaydi va «Reliz» hamda «Imzo» qatorlarini to'ldirmaydi: bu odamning ishi (§5).
 #
 # To'xtatish qoidasi (spec G): K10, K11 yoki K12 > 0, observed != expected, `stop: true`, yo'qolgan fayl (--files-lost > 0) yoki
-# campus_report.py kod 3. Birinchi qatorda «TARQATISH TO'XTATILSIN», kod 3, <sana>-<g0n>-stop.json yoziladi va boshqa
-# yig'uvchilar yurmaydi. Shu to'lqin va sana uchun keyingi yurishlar stop.json ni olib tashlamaguncha kod 3 bilan rad etiladi:
-# uni faqat qaror egasi (runbook §6) qo'lda o'chiradi.
+# campus_report.py kod 3. Birinchi qatorda «TARQATISH TO'XTATILSIN», kod 3, boshqa yig'uvchilar yurmaydi. Vakolatli to'xtatish
+# yozuvi repodan tashqarida, hamma checkout uchun bitta: ${NETSCHOOL_STOP_DIR:-~/.netschool/rollout-stop}/<G0n>-<sana>-stop.json
+# (lab mashqida `lab-` old qo'shimchasi bilan: mashq campus kunini to'smaydi). Nusxasi dalil yonida <sana>-<g0n>-stop.json.
+# Shu to'lqin va sana uchun keyingi yurishlar avval vakolatli katalogni tekshiradi va yozuvni olib tashlamaguncha kod 3 bilan
+# rad etadi: uni faqat qaror egasi (runbook §6) qo'lda o'chiradi. Yozuvni yozib bo'lmasa «STOP RECORD NOT WRITTEN» chiqadi, kod baribir 3.
+# Kill -9 dan qolgan `.stage-<pid>-*` fayllar keyingi yurish boshida (pid tirik bo'lmasa) o'chiriladi.
 # Chiqish kodi: 0 toza (o'tkazib yuborilgan qadam bo'lsa chiqishda ro'yxati), 2 kirish yoki vosita xatosi, to'liqsiz o'lchov
 # (jurnal yo'q, yig'uvchi yiqildi, expected 0, majburiy qadam o'tkazib yuborilgan), 3 to'xtatish (2 dan ustun).
 # psql faqat o'qish (default_transaction_read_only=on). PGSSLMODE=verify-full tashqaridan berilishi shart (campus va lab);
@@ -58,18 +66,19 @@ fail() { echo "wave-day: $1" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 wave="" date="" rooms_file="" environment="" dir="" from="" to="" clock="" hub="" student="" teacher=""
-conditions="{}" heartbeats="" sends="" server="" files_lost="" expect_rooms="" min_span="6" skip_file_check=0
+conditions="{}" heartbeats="" sends="" server="" files_lost="" file_ref="" expect_rooms="" min_span="6" skip_file_check=0
+umask 077
 host_csvs=() watches=() pos=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --skip-file-check) skip_file_check=1; shift ;;
-    --environment|--dir|--from|--to|--clock|--hub|--student|--teacher|--conditions|--heartbeats|--sends|--watch|--server|--host-csv|--files-lost|--expect-rooms|--min-span-hours)
+    --environment|--dir|--from|--to|--clock|--hub|--student|--teacher|--conditions|--heartbeats|--sends|--watch|--server|--host-csv|--files-lost|--file-check-ref|--expect-rooms|--min-span-hours)
       [ "$#" -ge 2 ] || fail "$1 uchun qiymat kerak"
       case "$1" in
         --environment) environment=$2 ;; --dir) dir=$2 ;; --from) from=$2 ;; --to) to=$2 ;; --clock) clock=$2 ;;
         --hub) hub=$2 ;; --student) student=$2 ;; --teacher) teacher=$2 ;; --conditions) conditions=$2 ;;
-        --heartbeats) heartbeats=$2 ;; --sends) sends=$2 ;; --server) server=$2 ;; --files-lost) files_lost=$2 ;;
+        --heartbeats) heartbeats=$2 ;; --sends) sends=$2 ;; --server) server=$2 ;; --files-lost) files_lost=$2 ;; --file-check-ref) file_ref=$2 ;;
         --expect-rooms) expect_rooms=$2 ;; --min-span-hours) min_span=$2 ;;
         --watch) watches+=("$2") ;; --host-csv) host_csvs+=("$2") ;;
       esac
@@ -196,12 +205,32 @@ elif cmd == "outdir":  # root yo'l...: hech biri docs/poc/results/ ichida emas
         real = os.path.realpath(path)  # symlink ham ochiladi
         if real == results or real.startswith(results + os.sep):
             bail(f"{path} docs/poc/results/ ichida: lab mashqi va xom jurnallar u yerga yozilmaydi")
-elif cmd == "watch":  # fayl muhit to'liq(0/1) -> qadam IDlari
+elif cmd == "fcjson":  # filesLost ref sha256
+    print(json.dumps({"source": "operator", "filesLost": int(args[0]), "ref": args[1] or None, "sha256": args[2] or None},
+                     ensure_ascii=False))
+elif cmd == "sha256":  # fayl -> hash; mavjud va bo'sh emas
+    import hashlib
+    try:
+        data = open(args[0], "rb").read()
+    except OSError:
+        bail(f"{args[0]} o'qilmadi")
+    if not data.strip():
+        bail(f"{args[0]} bo'sh: fayl solishtiruvi chiqishi emas")
+    print(hashlib.sha256(data).hexdigest())
+elif cmd == "outside":  # root yo'l: yo'l repo ichida emas
+    root = os.path.realpath(args[0])
+    real = os.path.realpath(args[1])
+    if real == root or real.startswith(root + os.sep):
+        bail(f"{args[1]} repo ichida: vakolatli to'xtatish yozuvi repodan tashqarida turishi shart")
+elif cmd == "watch":  # fayl muhit to'liq(0/1) wave sana -> qadam IDlari
     doc = load(args[0])
     if not (isinstance(doc, dict) and doc.get("schema") == "netschool-evidence/1" and isinstance(doc.get("steps"), list)):
         bail("--watch: netschool-evidence/1 dalili emas")
     if doc.get("environment") != args[1]:
         bail(f"--watch muhiti {doc.get('environment')!r}, --environment {args[1]!r}: lab va campus aralashtirilmaydi")
+    if doc.get("date") != args[4] or (doc.get("conditions") or {}).get("wave") != args[3]:
+        bail(f"--watch {args[3]} / {args[4]} to'lqin kuniga tegishli emas (dalil: wave {(doc.get('conditions') or {}).get('wave')!r}, "
+             f"date {doc.get('date')!r})")
     steps = [s for s in doc["steps"] if isinstance(s, dict)]
     ids = [s.get("id") for s in steps if s.get("id") in ("K05", "K06")]
     if not ids:
@@ -273,7 +302,8 @@ elif cmd == "csvrows":  # fayl: sarlavhadan tashqari kamida bitta qator
         rows = [r for r in csv.reader(handle) if r]
     if len(rows) < 2:
         bail(f"{args[0]}: faqat sarlavha yoki bo'sh: o'lchov yo'q")
-elif cmd == "stopfile":  # yo'l wave sana muhit sabablar...
+elif cmd == "stopfile":  # yo'l wave sana muhit sabablar... (katalog yaratiladi; mavjud yozuv ustidan yozilmaydi)
+    os.makedirs(os.path.dirname(args[0]), exist_ok=True)
     body = {"wave": args[1], "date": args[2], "environment": args[3], "reasons": args[4:],
             "recordedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "note": "Tarqatish to'xtatilgan. Faqat qaror egasi (runbook §6) bu faylni qo'lda o'chiradi."}
@@ -311,14 +341,20 @@ room_count=$(printf '%s\n' "$room_csv" | tr ',' '\n' | wc -l | tr -d ' ')
 skipped=()
 if [ "$skip_file_check" -eq 1 ]; then
   [ "$environment" = lab ] || fail "FILE CHECK NOT RUN: --skip-file-check faqat --environment lab bilan"
-  [ -z "$files_lost" ] || fail "--files-lost va --skip-file-check birga berilmaydi"
+  [ -z "$files_lost" ] && [ -z "$file_ref" ] || fail "--files-lost/--file-check-ref va --skip-file-check birga berilmaydi"
   file_check='{"run": false, "skipped": "lab"}'
   skipped+=("fayl solishtiruvi (--skip-file-check)")
 else
   [ -n "$files_lost" ] || fail "FILE CHECK NOT RUN: --files-lost <N> majburiy (file-check natijasi, runbook §4.4)"
   case "$files_lost" in *[!0-9]*|"") fail "--files-lost butun son bo'lishi kerak: $files_lost" ;; esac
-  file_check="{\"run\": true, \"filesLost\": $((10#$files_lost))}"
   files_lost=$((10#$files_lost))
+  if [ -n "$file_ref" ]; then
+    ref_hash=$(py sha256 "$file_ref") || exit 2
+    file_check=$(py fcjson "$files_lost" "$file_ref" "$ref_hash")
+  else
+    [ "$environment" = lab ] || fail "FILE CHECK NOT RUN: campus da --files-lost bilan --file-check-ref <saqlangan file-check chiqishi> majburiy (qo'lda yozilgan son yetmaydi)"
+    file_check=$(py fcjson "$files_lost" "" "")
+  fi
 fi
 
 # xonalar soni
@@ -359,12 +395,26 @@ fi
 [ -d "$out" ] || fail "chiqish katalogi yo'q: $out"
 out=$(cd "$out" && pwd -P)
 stop_json="$out/$prefix-stop.json"
-if [ -e "$stop_json" ]; then
-  echo "$BANNER"
-  echo "to'lqin $wave, $date: oldingi to'xtatish yozuvi bor: $stop_json"
-  echo "Qaror egasi (runbook §6) uni qo'lda o'chirmaguncha shu to'lqin va sana uchun hisobot yurmaydi."
-  exit 3
-fi
+stop_dir=${NETSCHOOL_STOP_DIR:-$HOME/.netschool/rollout-stop}
+py outside "$root" "$stop_dir" || exit 2
+stop_name="$wave-$date-stop.json"
+[ "$environment" != lab ] || stop_name="lab-$stop_name"
+stop_auth="$stop_dir/$stop_name"
+for record in "$stop_auth" "$stop_json"; do
+  if [ -e "$record" ]; then
+    echo "$BANNER"
+    echo "to'lqin $wave, $date: oldingi to'xtatish yozuvi bor: $record"
+    echo "Qaror egasi (runbook §6) uni qo'lda o'chirmaguncha shu to'lqin va sana uchun hisobot yurmaydi."
+    exit 3
+  fi
+done
+# kill -9 dan qolgan `.stage-<pid>-*` (pid tirik bo'lmasa) olib tashlanadi
+for stale in "$out"/.stage-*; do
+  [ -e "$stale" ] || continue
+  stale_pid=${stale##*/.stage-}
+  stale_pid=${stale_pid%%-*}
+  if ! kill -0 "$stale_pid" 2>/dev/null; then rm -f "$stale"; echo "wave-day: eski qoldiq olib tashlandi: ${stale##*/}" >&2; fi
+done
 
 [ -n "$heartbeats" ] || heartbeats="$dir/$wave-heartbeat-$date.csv"
 [ -n "$sends" ] || sends="$dir/$wave-fanout-$date.csv"
@@ -377,7 +427,7 @@ case "$wave" in G01) need_ids="K05" ;; G05) need_ids="K05 K06" ;; esac
 have_ids=""
 for file in ${watches[@]+"${watches[@]}"}; do
   [ -f "$file" ] || fail "--watch fayli yo'q: $file"
-  have_ids="$have_ids $(py watch "$file" "$environment" "$full")" || exit 2
+  have_ids="$have_ids $(py watch "$file" "$environment" "$full" "$wave" "$date")" || exit 2
 done
 for id in $need_ids; do
   case " $have_ids " in *" $id "*) ;; *)
@@ -419,7 +469,7 @@ contract campus_report.py "$help_text" --wave --rooms-file --files-lost --heartb
 if [ -n "$server" ]; then
   [ -f "$here/sample_host.py" ] || fail "kerakli fayl yo'q: scripts/migration/sample_host.py"
   help_text=$(python3 -I "$here/sample_host.py" summarize --help 2>/dev/null) || fail "sample_host.py summarize --help ishlamadi"
-  contract sample_host.py "$help_text" --server --central --environment --protocol --conditions --clock --out --date \
+  contract sample_host.py "$help_text" --server --central --from --to --environment --protocol --conditions --clock --out --date \
     --hub --student --teacher
 fi
 
@@ -442,10 +492,11 @@ done
 protocol="results/$prefix-manual.md"
 case "$wave" in G05) scope=campus ;; *) scope=room ;; esac
 log=$(mktemp "${TMPDIR:-/tmp}/wave-day.XXXXXX")
+psql_err=$(mktemp "${TMPDIR:-/tmp}/wave-day-psql.XXXXXX")
 made_report=0
 cleanup() {
   local status=$?
-  rm -f "$log" "$s_json" "$s_rooms" "$s_host" "$s_legacy"
+  rm -f "$log" "$psql_err" "$s_json" "$s_rooms" "$s_host" "$s_legacy"
   if [ "$status" -eq 2 ] && [ "$made_report" -eq 1 ]; then rm -f "$report_csv"; fi
 }
 trap cleanup EXIT
@@ -453,8 +504,8 @@ say() { echo "$*" >>"$log"; }
 
 # psql: faqat o'qish; stderr dan faqat xato sarlavhalari (DETAIL va qator mazmuni emas) ko'rsatiladi.
 pg() {
-  local errs status
-  errs=$(mktemp "${TMPDIR:-/tmp}/wave-day-psql.XXXXXX")
+  local errs=$psql_err status
+  : >"$errs"
   set +e
   PGOPTIONS="${PGOPTIONS:-} -c default_transaction_read_only=on" psql -X -q --csv -v ON_ERROR_STOP=1 "$@" 2>"$errs"
   status=$?
@@ -462,7 +513,7 @@ pg() {
   if [ "$status" -ne 0 ]; then
     grep -E '^(psql: error|psql: xato|ERROR:|FATAL:)' "$errs" | head -3 | cut -c1-200 >&2 || true
   fi
-  rm -f "$errs"
+  : >"$errs"
   return "$status"
 }
 
@@ -475,20 +526,21 @@ say "oyna: $from .. $to ($span soat)"
 say "xom hisobot: $report_csv"
 [ "$skip_file_check" -eq 0 ] || say "DIQQAT: FILE CHECK O'TKAZIB YUBORILDI (--skip-file-check, faqat lab)"
 
-stop_now() { # stop_now <sabablar>: dalil (bo'lsa) saqlanadi, to'xtatish yozuvi, skelet, banner, kod 3
+stop_now() { # stop_now <sabablar>: avval banner, keyin yozuvlar (ular yozilmasa ham kod 3)
   local reasons=$1 reason
   local list=()
   while IFS= read -r reason; do [ -z "$reason" ] || list+=("$reason"); done <<EOF
 $reasons
 EOF
-  [ -f "$s_json" ] && mv "$s_json" "$campus_json"
-  [ -f "$s_rooms" ] && mv "$s_rooms" "$rooms_csv"
-  py stopfile "$stop_json" "$wave" "$date" "$environment" "${list[@]}"
-  skeleton_made
   echo "$BANNER"
   echo "to'lqin $wave, $date, muhit $environment"
   printf '%s\n' "${list[@]}"
-  echo "To'xtatish yozuvi: $stop_json (faqat qaror egasi o'chiradi)"
+  if [ -f "$s_json" ]; then mv "$s_json" "$campus_json" || echo "EVIDENCE NOT SAVED: $campus_json" >&2; fi
+  if [ -f "$s_rooms" ]; then mv "$s_rooms" "$rooms_csv" || echo "EVIDENCE NOT SAVED: $rooms_csv" >&2; fi
+  py stopfile "$stop_auth" "$wave" "$date" "$environment" "${list[@]}" || echo "STOP RECORD NOT WRITTEN: $stop_auth" >&2
+  py stopfile "$stop_json" "$wave" "$date" "$environment" "${list[@]}" || echo "STOP RECORD NOT WRITTEN: $stop_json" >&2
+  skeleton_made || echo "SKELETON NOT WRITTEN: $skeleton" >&2
+  echo "To'xtatish yozuvi: $stop_auth (faqat qaror egasi o'chiradi)"
   cat "$log"
   echo "Keyingi qadam: runbook §6. Boshqa hech narsa qilinmaydi: qolgan yig'uvchilar yurmadi."
   exit 3
@@ -531,7 +583,7 @@ py roomscsv "$rooms_file" "$s_rooms" || exit 2
 if [ -n "$server" ]; then
   set +e
   python3 -I "$here/sample_host.py" summarize "${host_csvs[@]}" --server "$server" --central --environment "$environment" \
-    --protocol "$protocol" --conditions "$conditions" --clock "$clock" --out "$s_host" --date "$date" \
+    --from "$from" --to "$to" --protocol "$protocol" --conditions "$conditions" --clock "$clock" --out "$s_host" --date "$date" \
     --hub "$hub" --student "$student" --teacher "$teacher" >>"$log" 2>&1
   rc=$?
   set -e

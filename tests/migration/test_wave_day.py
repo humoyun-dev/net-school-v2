@@ -1,9 +1,12 @@
+import hashlib
+import csv
 import json
 import os
 import stat
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -15,7 +18,7 @@ BANNER = "TARQATISH TO'XTATILSIN"
 ROOM_A, ROOM_B = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 CAMPUS_FLAGS = ["--wave", "--rooms-file", "--files-lost", "--heartbeats", "--sends", "--scope", "--clock", "--environment",
                 "--protocol", "--conditions", "--out", "--rooms-out", "--date", "--hub", "--student", "--teacher"]
-HOST_FLAGS = ["--server", "--central", "--environment", "--protocol", "--conditions", "--clock", "--out", "--date",
+HOST_FLAGS = ["--server", "--central", "--from", "--to", "--environment", "--protocol", "--conditions", "--clock", "--out", "--date",
               "--hub", "--student", "--teacher"]
 
 # campus_report.py / sample_host.py bu yerda soxta: wave-day.sh faqat ularning `--help` shartnomasi, chiqish kodi va dalil
@@ -76,6 +79,7 @@ case "$*" in
     echo "room_id,legacy_found,legacy_none"
     [ -n "${STUB_LEGACY_EMPTY:-}" ] || echo "00000000-0000-4000-8000-000000000001,0,2" ;;
   *)
+    if [ -n "${STUB_REPORT_FILE:-}" ]; then cat "$STUB_REPORT_FILE"; exit 0; fi
     echo "kind,room_id"
     [ -n "${STUB_REPORT_EMPTY:-}" ] || echo "target,00000000-0000-4000-8000-000000000001" ;;
 esac
@@ -87,7 +91,7 @@ def clean(**changes):
     return [(k, changes.get(k, v)) for k, v in CLEAN]
 
 
-class WaveDayTest(unittest.TestCase):
+class WaveDayBase(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -120,6 +124,11 @@ class WaveDayTest(unittest.TestCase):
         self.clock = self.work / "clock.json"
         self.clock.write_text(json.dumps({"maxOffsetMs": 0.4, "hosts": ["hub-host", "fanout-host"]}))
         self.window = ["--from", "2026-12-21T03:00:00Z", "--to", "2026-12-21T13:00:00Z"]
+        self.stop_dir = self.work / "stop"
+        self.tmp = self.work / "tmp"
+        self.tmp.mkdir()
+        self.ref = self.work / "file-check.txt"
+        self.ref.write_text("files checked: 120, lost: 0\n")
 
     def stub(self, **cfg):
         path = self.tree / "stub.json"
@@ -135,18 +144,20 @@ class WaveDayTest(unittest.TestCase):
         for name in ("heartbeat", "fanout"):
             (self.journal / f"{wave}-{name}-2026-12-21.csv").write_text("x\n")
 
-    def watch(self, environment, ids=("K05",), status="partial", name="reconnect.json"):
+    def watch(self, environment, ids=("K05",), status="partial", name="reconnect.json", wave="G01", date="2026-12-21"):
         path = self.work / name
-        path.write_text(json.dumps({"schema": "netschool-evidence/1", "environment": environment,
+        path.write_text(json.dumps({"schema": "netschool-evidence/1", "environment": environment, "date": date,
+                                    "conditions": {"wave": wave},
                                     "steps": [{"id": i, "status": status, "stat": "p95", "value": 1.2, "limit": 2,
                                                "unit": "s"} for i in ids]}))
         return str(path)
 
     def run_cli(self, *args, wave="G01", date="2026-12-21", environment="lab", extra_env=None, journal=True,
-                files_lost="0", rooms=None, watch=True, window=True, conditions=None, **kw):
+                files_lost="0", ref=True, rooms=None, watch=True, window=True, conditions=None, **kw):
         env = {**os.environ, "PATH": f"{self.tree / 'bin'}:{os.environ['PATH']}", "STUB_TREE": str(self.tree),
                "NETSCHOOL_LAB_EVIDENCE": str(self.lab), "HOME": str(self.work), "PGPASSWORD": "s3cret-password",
-               "PGSSLMODE": "verify-full", **(extra_env or {})}
+               "PGSSLMODE": "verify-full", "NETSCHOOL_STOP_DIR": str(self.stop_dir), "TMPDIR": str(self.tmp),
+               **(extra_env or {})}
         argv = [BASH, str(self.script), wave, date, str(rooms or self.rooms)]
         if environment:
             argv += ["--environment", environment]
@@ -157,6 +168,8 @@ class WaveDayTest(unittest.TestCase):
                 argv += self.window
         if files_lost is not None:
             argv += ["--files-lost", files_lost]
+            if ref:
+                argv += ["--file-check-ref", str(self.ref)]
         if watch and wave == "G01" and environment in ("lab", "campus") and "--watch" not in args:
             argv += ["--watch", self.watch(environment)]
         argv += list(args)
@@ -174,7 +187,8 @@ class WaveDayTest(unittest.TestCase):
 
     def wipe(self):
         """Oldingi yurish natijalari: ustidan yozilmagani uchun keyingi yurishdan oldin olib tashlanadi."""
-        for leftover in [*self.lab.iterdir(), *self.results.iterdir(), *self.journal.glob("*-report-*.csv")]:
+        stops = list(self.stop_dir.iterdir()) if self.stop_dir.exists() else []
+        for leftover in [*self.lab.iterdir(), *self.results.iterdir(), *self.journal.glob("*-report-*.csv"), *stops]:
             leftover.unlink()
 
     def assert_stop(self, run):
@@ -184,7 +198,10 @@ class WaveDayTest(unittest.TestCase):
     def assert_nothing_written(self):
         self.assertEqual((self.listing(self.lab), self.listing(self.results)), ([], []))
         self.assertEqual(list(self.journal.glob("*-report-*")), [])
+        self.assertEqual(self.listing(self.tmp), [])  # psql stderr va log vaqtinchalik fayllari ham qolmaydi
 
+
+class WaveDayTest(WaveDayBase):
     # --- muhit ---
     def test_environment_is_required_and_has_no_default(self):
         run = self.run_cli(environment=None, extra_env={"WAVE_ENVIRONMENT": "campus", "ENVIRONMENT": "campus"})
@@ -513,7 +530,10 @@ class WaveDayTest(unittest.TestCase):
         run = self.run_cli(environment="campus", files_lost="0")
         self.assertEqual(run.returncode, 0, run.stderr)
         doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
-        self.assertEqual(doc["conditions"]["fileCheck"], {"run": True, "filesLost": 0})
+        digest = hashlib.sha256(self.ref.read_bytes()).hexdigest()
+        self.assertEqual(doc["conditions"]["fileCheck"],
+                         {"source": "operator", "filesLost": 0, "ref": str(self.ref), "sha256": digest})
+        self.assertNotIn("run", doc["conditions"]["fileCheck"])
 
     # --- psql ---
     def test_psql_is_read_only_and_only_error_headlines_are_shown(self):
@@ -555,8 +575,8 @@ class WaveDayTest(unittest.TestCase):
         self.prepare("G05")
         (self.journal / "G05-host.csv").write_text("t,cpu\n")
         base = ("--server", "hub-central", "--expect-rooms", "100")
-        one = self.watch("campus", ("K05",), name="a.json")
-        both = [self.watch("campus", ("K05",), name="b.json"), self.watch("campus", ("K06",), name="c.json")]
+        one = self.watch("campus", ("K05",), name="a.json", wave="G05")
+        both = [self.watch("campus", ("K05",), name="b.json", wave="G05"), self.watch("campus", ("K06",), name="c.json", wave="G05")]
         self.assertEqual(self.run_cli(*base, "--watch", one, wave="G05", environment="campus", rooms=rooms).returncode, 2)
         run = self.run_cli(*base, "--watch", both[0], "--watch", both[1], wave="G05", environment="campus", rooms=rooms)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -566,7 +586,7 @@ class WaveDayTest(unittest.TestCase):
     def test_g05_needs_expect_rooms_equal_to_the_list(self):
         self.prepare("G05")
         (self.journal / "G05-host.csv").write_text("t,cpu\n")
-        both = ["--watch", self.watch("lab", ("K05", "K06"))]
+        both = ["--watch", self.watch("lab", ("K05", "K06"), wave="G05")]
         common = ("--server", "hub-central", *both)
         self.assertEqual(self.run_cli(*common, wave="G05").returncode, 2)  # --expect-rooms yo'q
         self.assertEqual(self.run_cli(*common, "--expect-rooms", "100", wave="G05").returncode, 2)  # ro'yxatda 2 xona
@@ -601,8 +621,8 @@ class WaveDayTest(unittest.TestCase):
         (self.journal / "G05-host.csv").write_text("t,cpu\n")
         self.campus_cfg(status="passed")
         self.stub(host={"status": "passed"})
-        watches = ["--watch", self.watch("campus", ("K05",), "passed", "a.json"),
-                   "--watch", self.watch("campus", ("K06",), "passed", "b.json")]
+        watches = ["--watch", self.watch("campus", ("K05",), "passed", "a.json", "G05"),
+                   "--watch", self.watch("campus", ("K06",), "passed", "b.json", "G05")]
         run = self.run_cli("--server", "hub-central", "--expect-rooms", "100", *watches, wave="G05", environment="campus",
                            rooms=rooms)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -623,6 +643,7 @@ class WaveDayTest(unittest.TestCase):
         self.assertIn(str(self.journal / "G04-host.csv"), call)
         self.assertIn("--central", call)
         self.assertEqual(call[call.index("--server") + 1], "hub-central")
+        self.assertEqual(call[call.index("--from") + 1], "2026-12-21T03:00:00Z")
         self.assertIn("2026-12-21-g04-host.json", self.listing(self.results))
 
     def test_g04_on_lab_lists_the_skipped_host_step(self):
@@ -669,11 +690,240 @@ class WaveDayTest(unittest.TestCase):
         self.assertEqual(run.returncode, 2)
         self.assertEqual(self.calls("campus_report"), [])
 
+    # --- fix round 2 ---
+    def wipe_results_only(self):
+        for leftover in [*self.lab.iterdir(), *self.results.iterdir(), *self.journal.glob("*-report-*.csv")]:
+            leftover.unlink()
+
+    def test_file_check_ref_is_mandatory_on_campus_and_is_hashed(self):
+        run = self.run_cli(environment="campus", ref=False)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("FILE CHECK NOT RUN", run.stderr)
+        for bad in (self.work / "yoq.txt", self.work):
+            self.assertEqual(self.run_cli("--file-check-ref", str(bad), environment="campus", ref=False).returncode, 2)
+        empty = self.work / "empty.txt"
+        empty.write_text(" \n")
+        self.assertEqual(self.run_cli("--file-check-ref", str(empty), environment="campus", ref=False).returncode, 2)
+        self.assertEqual(self.calls("psql"), [])
+        self.assert_nothing_written()
+        run = self.run_cli(environment="campus")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        args = self.campus_args()
+        check = json.loads(args[args.index("--conditions") + 1])["fileCheck"]
+        self.assertEqual(check["source"], "operator")
+        self.assertEqual(check["sha256"], hashlib.sha256(self.ref.read_bytes()).hexdigest())
+        self.wipe()
+        self.assertEqual(self.run_cli("--skip-file-check", files_lost=None).returncode, 0)  # lab skip o'zgarmagan
+        self.wipe()
+        self.assertEqual(self.run_cli("--skip-file-check", "--file-check-ref", str(self.ref), files_lost=None).returncode, 2)
+        self.wipe()
+        self.assertEqual(self.run_cli(ref=False).returncode, 0)  # lab mashqida ref ixtiyoriy
+        doc = json.loads((self.lab / "2026-12-21-g01-campus.json").read_text())
+        self.assertIsNone(doc["conditions"]["fileCheck"]["sha256"])
+
+    def test_authoritative_stop_record_lives_outside_the_checkout_and_blocks_every_checkout(self):
+        self.campus_cfg(steps=clean(K12=[1, 60, 60]))
+        self.assert_stop(self.run_cli(environment="campus"))
+        auth = self.stop_dir / "G01-2026-12-21-stop.json"
+        self.assertTrue(auth.exists())
+        self.assertEqual(json.loads(auth.read_text())["wave"], "G01")
+        self.assertTrue((self.results / "2026-12-21-g01-stop.json").exists())  # dalil yonidagi nusxa
+        # boshqa checkout: ichki nusxa yo'q, lekin vakolatli yozuv rad etadi
+        self.wipe_results_only()
+        self.campus_cfg()
+        before = len(self.calls("psql"))
+        run = self.run_cli(environment="campus")
+        self.assert_stop(run)
+        self.assertIn("G01-2026-12-21-stop.json", run.stdout)
+        self.assertEqual(len(self.calls("psql")), before)
+        auth.unlink()
+        self.assertEqual(self.run_cli(environment="campus").returncode, 0)
+
+    def test_lab_rehearsal_stop_never_blocks_a_campus_day(self):
+        self.campus_cfg(steps=clean(K12=[1, 60, 60]))
+        self.assert_stop(self.run_cli())
+        self.assertEqual(self.listing(self.stop_dir), ["lab-G01-2026-12-21-stop.json"])
+        self.wipe_results_only()
+        self.campus_cfg()
+        self.assertEqual(self.run_cli(environment="campus").returncode, 0)
+
+    def test_stop_banner_and_exit_3_survive_an_unwritable_stop_record(self):
+        blocker = self.work / "not-a-dir"
+        blocker.write_text("x")
+        self.campus_cfg(steps=clean(K12=[1, 60, 60]))
+        run = self.run_cli(extra_env={"NETSCHOOL_STOP_DIR": str(blocker / "sub")})
+        self.assert_stop(run)
+        self.assertIn("STOP RECORD NOT WRITTEN", run.stderr)
+        self.assertTrue((self.lab / "2026-12-21-g01-stop.json").exists())  # dalil yonidagi nusxa baribir yoziladi
+        self.assertTrue((self.lab / "2026-12-21-g01-campus.json").exists())
+
+    def test_stop_dir_inside_the_checkout_is_refused(self):
+        run = self.run_cli(extra_env={"NETSCHOOL_STOP_DIR": str(self.tree / "docs/poc/stop")})
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(self.calls("psql"), [])
+
+    def test_temp_files_do_not_survive_success_failure_or_stop(self):
+        self.assertEqual(self.run_cli().returncode, 0)
+        self.assertEqual(self.listing(self.tmp), [])
+        self.wipe()
+        self.assertEqual(self.run_cli(extra_env={"STUB_PSQL_RC": "3"}).returncode, 2)
+        self.assertEqual(self.listing(self.tmp), [])
+        self.campus_cfg(steps=clean(K12=[1, 60, 60]))
+        self.assert_stop(self.run_cli())
+        self.assertEqual(self.listing(self.tmp), [])
+
+    def test_watch_must_belong_to_the_wave_and_date(self):
+        for kw in ({"wave": "G02"}, {"date": "2026-12-20"}):
+            run = self.run_cli("--watch", self.watch("lab", **kw), watch=False)
+            self.assertEqual(run.returncode, 2, kw)
+        bare = self.work / "bare.json"
+        bare.write_text(json.dumps({"schema": "netschool-evidence/1", "environment": "lab", "date": "2026-12-21",
+                                    "steps": [{"id": "K05", "status": "partial"}]}))
+        self.assertEqual(self.run_cli("--watch", str(bare), watch=False).returncode, 2)  # conditions.wave yo'q
+        self.assertEqual(self.calls("psql"), [])
+
+    def test_nan_and_infinite_counts_are_not_numbers(self):
+        nan, inf = float("nan"), float("inf")
+        for k10 in ([nan, nan, nan], [0, nan, nan], [0, inf, inf], [0, 60, nan]):
+            self.campus_cfg(steps=clean(K10=k10))
+            self.assertEqual(self.run_cli().returncode, 2, k10)
+            self.assert_nothing_written()
+
+    def test_stale_stage_leftovers_are_removed_but_a_live_run_is_kept(self):
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        old = self.lab / f".stage-{dead.pid}-campus.json"
+        mine = self.lab / f".stage-{os.getpid()}-campus.json"
+        old.write_text("{}")
+        mine.write_text("{}")
+        run = self.run_cli()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(mine.exists())
+        self.assertIn("eski qoldiq", run.stderr)
+        mine.unlink()
+
     def test_help_exits_zero(self):
         run = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, encoding="utf-8", timeout=20)
         self.assertEqual(run.returncode, 0)
         self.assertIn("--environment", run.stdout)
         self.assertIn("--files-lost", run.stdout)
+
+
+def stamp(seconds):
+    moment = datetime(2026, 12, 21, 3, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+
+
+def device(n):
+    return "10000000-0000-4000-8000-%012d" % n
+
+
+REPORT_COLUMNS = ["kind", "room_id", "lesson_id", "command_id", "type", "issued_at", "device_id", "sent_at", "acknowledged_at",
+                  "finished_at", "status", "r_acknowledged", "r_succeeded", "r_failed", "r_ack_after_final",
+                  "lesson_room_id", "device_room_id", "total", "window_from", "window_to"]
+
+
+class RealCollectorTest(WaveDayBase):
+    """Haqiqiy campus_report.py, reconnect_watch.py, evidence.py va haqiqiy shakldagi hisobot CSV, jurnal va fanout bilan.
+    Faqat psql (tayyor CSV beradi) soxta; sample_host.py uchun faqat `--help` shartnomasi tekshiriladi."""
+
+    def setUp(self):
+        super().setUp()
+        mig = self.tree / "scripts/migration"
+        for name in ("campus_report.py", "reconnect_watch.py", "sample_host.py"):
+            (mig / name).write_text((REPO / "scripts/migration" / name).read_text(encoding="utf-8"), encoding="utf-8")
+        self.rooms.write_text(f"{ROOM_A}\n{ROOM_B}\n")
+        self.write_inputs()
+
+    def write_inputs(self, foreign=False):
+        rows, sends, beats = [], [], []
+        base_ms = datetime(2026, 12, 21, 3, 1, tzinfo=timezone.utc).timestamp() * 1000
+        for index, room in enumerate((ROOM_A, ROOM_B)):
+            command = "20000000-0000-4000-8000-%012d" % (index + 1)
+            sends.append(f"{command},{room},{base_ms:.0f},9.5")
+            for n in range(3):
+                dev = device(index * 3 + n + 1)
+                beats.append([dev, stamp(50), stamp(51), room])
+                other = ROOM_B if (foreign and index == 0 and n == 0) else room  # xato manzil: dars xonasi boshqa
+                rows.append(dict.fromkeys(REPORT_COLUMNS, "") | dict(
+                    kind="target", room_id=room, lesson_id="30000000-0000-4000-8000-%012d" % (index + 1),
+                    command_id=command, type="message.show", issued_at=stamp(60), device_id=dev, sent_at=stamp(60.01),
+                    acknowledged_at=stamp(60.04), finished_at=stamp(60.1), status="succeeded", r_acknowledged=1,
+                    r_succeeded=1, r_failed=0, r_ack_after_final=0, lesson_room_id=other, device_room_id=room))
+        rows.append(dict.fromkeys(REPORT_COLUMNS, "") | dict(kind="total", total=len(rows), window_from=stamp(0),
+                                                             window_to=stamp(36000)))
+        self.report = self.work / "psql-report.csv"
+        with self.report.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.DictWriter(out, fieldnames=REPORT_COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        header = "command_id,room_id,sent_at_ms,http202_ms\n"
+        (self.journal / "G01-fanout-2026-12-21.csv").write_text(header + "\n".join(sends) + "\n")
+        with (self.journal / "G01-heartbeat-2026-12-21.csv").open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["device_id", "heartbeat_at", "polled_at", "room_id"])
+            writer.writerow(["#start", "", stamp(-60), ""])
+            writer.writerows(beats)
+            writer.writerow(["#end", "", stamp(36060), ""])
+            writer.writerow(["#gaps", "", "", ""])
+
+    def real_run(self, *args, **kw):
+        return self.run_cli(*args, extra_env={"STUB_REPORT_FILE": str(self.report)}, **kw)
+
+    def test_real_help_flags_match_what_wave_day_probes(self):
+        for command, flags in ((["campus_report.py"], CAMPUS_FLAGS), (["sample_host.py", "summarize"], HOST_FLAGS)):
+            text = subprocess.run(["python3", "-I", str(REPO / "scripts/migration" / command[0]), *command[1:], "--help"],
+                                  capture_output=True, encoding="utf-8", check=True).stdout
+            for flag in flags:
+                self.assertRegex(text, rf"(^|[^\w-]){flag}([^\w-]|$)", f"{command} {flag}")
+
+    def test_real_lab_run_passes_conditions_through_and_writes_the_rooms_csv_with_online(self):
+        run = self.real_run()
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        doc = json.loads((self.lab / "2026-12-21-g01-campus.json").read_text())
+        self.assertEqual(doc["conditions"]["wave"], "G01")
+        self.assertEqual(doc["conditions"]["roomCount"], 2)
+        self.assertEqual(doc["conditions"]["fileCheck"]["source"], "operator")
+        self.assertEqual(doc["environment"], "lab")
+        steps = {s["id"]: s for s in doc["steps"]}
+        self.assertEqual([(steps[k]["expected"], steps[k]["observed"]) for k in ("K10", "K11", "K12")], [(6, 6)] * 3)
+        with (self.lab / "2026-12-21-g01-campus-rooms.csv").open() as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual({r["room_id"]: r["online"] for r in rows}, {ROOM_A: "3", ROOM_B: "3"})
+        self.assertTrue(any(line.startswith("target,") for line in self.report.read_text().splitlines()))
+
+    def test_real_campus_run_keeps_wave_scale_steps_partial(self):
+        run = self.real_run(environment="campus")
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
+        self.assertEqual(doc["environment"], "campus")
+        self.assertTrue(doc["steps"])
+        # haqiqiy kollektor o'zi `partial` yozadi (scale_only); wave-day buni faqat tekshiradi (passed bo'lsa kod 2).
+        self.assertEqual({s["status"] for s in doc["steps"]}, {"partial"})
+        self.assertEqual(doc["steps"][0]["details"]["wave"], {"id": "G01", "rooms": 2, "fullCampus": False})
+
+    def test_real_wrong_room_delivery_stops_the_wave(self):
+        self.write_inputs(foreign=True)
+        run = self.real_run(environment="campus")
+        self.assert_stop(run)
+        self.assertIn("K12", run.stdout)
+        doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
+        self.assertTrue(doc["stop"])
+        self.assertTrue((self.stop_dir / "G01-2026-12-21-stop.json").exists())
+
+    def test_real_lost_files_stop_the_wave(self):
+        run = self.real_run(environment="campus", files_lost="2")
+        self.assert_stop(run)
+        self.assertIn("yo'qolgan fayllar = 2", run.stdout)
+        doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
+        self.assertEqual(doc["conditions"]["fileCheck"]["filesLost"], 2)
+
+    def test_real_empty_window_is_exit_2(self):
+        self.report.write_text(",".join(REPORT_COLUMNS) + "\n")
+        run = self.real_run()
+        self.assertEqual(run.returncode, 2)
+        self.assert_nothing_written()
 
 
 if __name__ == "__main__":
