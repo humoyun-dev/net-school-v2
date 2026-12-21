@@ -19,10 +19,14 @@
 #   --files-lost   MAJBURIY: fayl solishtiruvi (file-check.sql / data-check.sh, runbook §4.4) topgan yo'qolgan fayllar soni.
 #                  Berilmasa «FILE CHECK NOT RUN», kod 2. > 0 bo'lsa to'xtatish. `--skip-file-check` faqat `lab` da;
 #                  u chiqishda baland ovozda yoziladi va dalil `conditions.fileCheck` da qayd etiladi.
-#   --file-check-ref  campus da --files-lost bilan MAJBURIY: saqlangan file-check/data-check chiqishi (mavjud, bo'sh emas).
-#                  Uning sha256 va yo'li dalilda `conditions.fileCheck = {source: "operator", filesLost, ref, sha256}` bo'lib
-#                  qoladi. Qo'lda yozilgan «0» ning o'zi yetmaydi. wave-day tekshiruvni o'zi yuritmaydi, shuning uchun
-#                  «run: true» demaydi: faqat operator keltirgan manba va uning hashini yozadi.
+#   --file-check-ref  campus da --files-lost bilan MAJBURIY: operator keltirgan saqlangan file-check/data-check chiqishi. Bu
+#                  AUDIT IZI, tekshirilgan dalil EMAS: wave-day mazmunini o'qimaydi va `--files-lost` ning to'g'riligini isbotlamaydi.
+#                  Faqat shu bog'lanadi: fayl mavjud, kamida 1 bayt, o'zgargan vaqti `--to` dan keyin (tekshiruv jurnal to'xtagach
+#                  yuradi) va kelajakda emas. Sha256 va yo'li dalilda `conditions.fileCheck = {source: "operator", filesLost,
+#                  ref, sha256}` bo'lib qoladi («run: true» deb yozilmaydi).
+#                  TODO (Task 22 / E03): file-check.sql chiqish formati (sarlavha, sanoq) paydo bo'lgach, shu yerda mazmun tekshiruvi
+#                  qo'shiladi. Keyingi mezon tekshiruvchisi `source: "operator"` ni TEKSHIRILMAGAN deb olishi va har to'lqin+kun uchun
+#                  ref sha256 ning noyobligini talab qilishi kerak (bir fayl ikki kunga ko'rsatilmasin).
 #   --dir          jurnallar katalogi (repodan tashqarida, docs/poc/results/ ichida emas; runbook §4.2). Undan olinadi:
 #                    <G0n>-heartbeat-<sana>.csv   (reconnect_watch.py record; bo'lmasa skript to'xtaydi)
 #                    <G0n>-fanout-<sana>.csv      (classroom_probe fanout)
@@ -53,6 +57,11 @@
 # Shu to'lqin va sana uchun keyingi yurishlar avval vakolatli katalogni tekshiradi va yozuvni olib tashlamaguncha kod 3 bilan
 # rad etadi: uni faqat qaror egasi (runbook §6) qo'lda o'chiradi. Yozuvni yozib bo'lmasa «STOP RECORD NOT WRITTEN» chiqadi, kod baribir 3.
 # Kill -9 dan qolgan `.stage-<pid>-*` fayllar keyingi yurish boshida (pid tirik bo'lmasa) o'chiriladi.
+# umask 077: dalil, hisobot va xom CSV (--dir) fayllari 0600 bo'ladi, ularni faqat shu skriptni yurgizgan hisob (operator) o'qiydi;
+# QA va qaror egasi ularni operatordan nazorat ostida oladi (egasi chmod g+r qilsa ham bo'ladi). Vakolatli to'xtatish katalogi
+# bitta hisob yoki umumiy mount bo'lishi shart (hamma checkout shuni ko'radi). campus da NETSCHOOL_STOP_DIR /tmp, repo yoki
+# mktemp ko'rinishidagi katalogga ko'rsatsa rad etiladi; katalog yaratiladi (0700) va yozish sinaladi; yo'li har yurishda chiqadi
+# va dalilda `conditions.stopRecord`. Yozuvni o'chirish qaror egasining ishi (runbook §6).
 # Chiqish kodi: 0 toza (o'tkazib yuborilgan qadam bo'lsa chiqishda ro'yxati), 2 kirish yoki vosita xatosi, to'liqsiz o'lchov
 # (jurnal yo'q, yig'uvchi yiqildi, expected 0, majburiy qadam o'tkazib yuborilgan), 3 to'xtatish (2 dan ustun).
 # psql faqat o'qish (default_transaction_read_only=on). PGSSLMODE=verify-full tashqaridan berilishi shart (campus va lab);
@@ -70,13 +79,13 @@ usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0
 wave="" date="" rooms_file="" environment="" dir="" from="" to="" clock="" hub="" student="" teacher=""
 conditions="{}" heartbeats="" sends="" server="" files_lost="" file_ref="" expect_rooms="" min_span="6" skip_file_check=0
 umask 077
-host_csvs=() watches=() pos=()
+host_csvs=() watches=() pos=() bad_args=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --skip-file-check) skip_file_check=1; shift ;;
     --environment|--dir|--from|--to|--clock|--hub|--student|--teacher|--conditions|--heartbeats|--sends|--watch|--server|--host-csv|--files-lost|--file-check-ref|--expect-rooms|--min-span-hours)
-      [ "$#" -ge 2 ] || fail "$1 uchun qiymat kerak"
+      if [ "$#" -lt 2 ]; then bad_args="$bad_args $1(qiymat yo'q)"; shift; continue; fi
       case "$1" in
         --environment) environment=$2 ;; --dir) dir=$2 ;; --from) from=$2 ;; --to) to=$2 ;; --clock) clock=$2 ;;
         --hub) hub=$2 ;; --student) student=$2 ;; --teacher) teacher=$2 ;; --conditions) conditions=$2 ;;
@@ -85,12 +94,13 @@ while [ "$#" -gt 0 ]; do
         --watch) watches+=("$2") ;; --host-csv) host_csvs+=("$2") ;;
       esac
       shift 2 ;;
-    -*) fail "noma'lum argument $1 (--help)" ;;
+    -*) bad_args="$bad_args $1(noma'lum)"; shift ;;
     *) pos+=("$1"); shift ;;
   esac
 done
-[ "${#pos[@]}" -eq 3 ] || fail "ishlatilishi: wave-day.sh <G0n> <sana> <rooms-file> --environment lab|campus ... (--help)"
-wave=${pos[0]} date=${pos[1]} rooms_file=${pos[2]}
+# Noto'g'ri argumentlar to'xtatish yozuvi tekshirilgandan KEYIN rad etiladi: to'xtatilgan to'lqinning xato qayta yurishi ham kod 3 oladi.
+[ "${#pos[@]}" -ge 2 ] || fail "ishlatilishi: wave-day.sh <G0n> <sana> <rooms-file> --environment lab|campus ... (--help)"
+wave=${pos[0]} date=${pos[1]} rooms_file=${pos[2]:-}
 
 PYCODE=$(cat <<'PY'
 import csv, json, os, re, sys
@@ -199,7 +209,7 @@ elif cmd == "conditions":  # conditions wave roomCount from to span fileCheck
         bail("--conditions JSON obyekt bo'lishi kerak")
     print(json.dumps({**value, "wave": args[1], "roomCount": int(args[2]),
                       "window": {"from": args[3], "to": args[4], "spanHours": float(args[5])},
-                      "fileCheck": json.loads(args[6])}, ensure_ascii=False))
+                      "fileCheck": json.loads(args[6]), "stopRecord": args[7]}, ensure_ascii=False))
 elif cmd == "outdir":  # root yo'l...: hech biri docs/poc/results/ ichida emas
     root = os.path.realpath(args[0])
     results = os.path.join(root, "docs", "poc", "results")
@@ -210,15 +220,33 @@ elif cmd == "outdir":  # root yo'l...: hech biri docs/poc/results/ ichida emas
 elif cmd == "fcjson":  # filesLost ref sha256
     print(json.dumps({"source": "operator", "filesLost": int(args[0]), "ref": args[1] or None, "sha256": args[2] or None},
                      ensure_ascii=False))
-elif cmd == "sha256":  # fayl -> hash; mavjud va bo'sh emas
+elif cmd == "sha256":  # fayl, --to -> hash; mavjud, bo'sh emas, --to dan keyin yozilgan va kelajakda emas
     import hashlib
+    import time
     try:
         data = open(args[0], "rb").read()
+        modified = os.stat(args[0]).st_mtime
     except OSError:
         bail(f"{args[0]} o'qilmadi")
     if not data.strip():
         bail(f"{args[0]} bo'sh: fayl solishtiruvi chiqishi emas")
+    if modified < stamp(args[1]).timestamp():
+        bail(f"{args[0]} --to ({args[1]}) dan oldin o'zgargan: fayl solishtiruvi jurnal to'xtagach yurishi kerak")
+    if modified > time.time() + 5:
+        bail(f"{args[0]} o'zgargan vaqti kelajakda")
     print(hashlib.sha256(data).hexdigest())
+elif cmd == "stopdir":  # katalog, override(1|""), TMPDIR: campus da override /tmp, mktemp ko'rinishidagi katalogga ko'rsatmasin
+    if args[1]:
+        real = os.path.realpath(args[0])
+        roots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"]
+        if args[2]:
+            roots.append(os.path.realpath(args[2]))
+        for base in roots:
+            if real == base or real.startswith(base.rstrip(os.sep) + os.sep):
+                bail(f"campus: NETSCHOOL_STOP_DIR vaqtinchalik katalogda ({base}): vakolatli yozuv yo'qolishi mumkin")
+        for part in real.split(os.sep):
+            if re.match(r"^(tmp|temp)[._-]?[A-Za-z0-9_]{4,}$", part) or re.match(r"^[^.].*\.[A-Za-z0-9]{6}$", part):
+                bail(f"campus: NETSCHOOL_STOP_DIR mktemp ko'rinishida ({part}): doimiy umumiy katalog kerak")
 elif cmd == "outside":  # root yo'l: yo'l repo ichida emas
     root = os.path.realpath(args[0])
     real = os.path.realpath(args[1])
@@ -327,6 +355,44 @@ case "$wave" in G0[1-5]) ;; *) fail "to'lqin G01..G05 bo'lishi kerak: $wave" ;; 
 py date "$date" || exit 2
 [ -n "$environment" ] || fail "--environment majburiy (lab yoki campus), standart qiymati yo'q"
 case "$environment" in lab|campus) ;; *) fail "--environment faqat lab yoki campus: $environment" ;; esac
+# --- to'xtatish yozuvi: to'lqin, sana va muhit ma'lum bo'lishi bilan, boshqa argumentlar tekshirilishidan oldin ---
+# (to'xtatilgan to'lqinning noto'g'ri qayta yurishi ham kod 3 va banner oladi; kod 2 faqat to'lqin/sana/muhit yaroqsiz bo'lsa)
+lower=$(printf '%s' "$wave" | tr 'A-Z' 'a-z')
+prefix="$date-$lower"
+if [ "$environment" = lab ]; then
+  out=${NETSCHOOL_LAB_EVIDENCE:-}
+  if [ -z "$out" ]; then
+    [ -n "${HOME:-}" ] || fail "HOME o'rnatilmagan va NETSCHOOL_LAB_EVIDENCE berilmagan: lab katalogi aniq emas"
+    out="$HOME/.netschool/migration-lab/evidence"
+  fi
+  py outdir "$root" "$out" || exit 2  # katalog yaratilishidan oldin
+  mkdir -p "$out" 2>/dev/null || true
+else
+  out="$root/docs/poc/results"
+fi
+[ -d "$out" ] || fail "chiqish katalogi yo'q: $out"
+out=$(cd "$out" && pwd -P)
+stop_json="$out/$prefix-stop.json"
+stop_dir=${NETSCHOOL_STOP_DIR:-}
+if [ -z "$stop_dir" ]; then
+  [ -n "${HOME:-}" ] || fail "HOME o'rnatilmagan va NETSCHOOL_STOP_DIR berilmagan: vakolatli to'xtatish katalogi aniq emas"
+  stop_dir="$HOME/.netschool/rollout-stop"
+fi
+py outside "$root" "$stop_dir" || exit 2
+stop_name="$wave-$date-stop.json"
+[ "$environment" != lab ] || stop_name="lab-$stop_name"
+stop_auth="$stop_dir/$stop_name"
+for record in "$stop_auth" "$stop_json"; do
+  if [ -e "$record" ]; then
+    echo "$BANNER"
+    echo "to'lqin $wave, $date: oldingi to'xtatish yozuvi bor: $record"
+    echo "Qaror egasi (runbook §6) uni qo'lda o'chirmaguncha shu to'lqin va sana uchun hisobot yurmaydi."
+    exit 3
+  fi
+done
+
+[ -z "$bad_args" ] || fail "argument xatosi:$bad_args (--help)"
+[ "${#pos[@]}" -eq 3 ] || fail "ishlatilishi: wave-day.sh <G0n> <sana> <rooms-file> --environment lab|campus ... (--help)"
 for need in dir from to clock hub student teacher; do
   [ -n "${!need}" ] || fail "--$need majburiy"
 done
@@ -351,10 +417,10 @@ else
   case "$files_lost" in *[!0-9]*|"") fail "--files-lost butun son bo'lishi kerak: $files_lost" ;; esac
   files_lost=$((10#$files_lost))
   if [ -n "$file_ref" ]; then
-    ref_hash=$(py sha256 "$file_ref") || exit 2
+    ref_hash=$(py sha256 "$file_ref" "$to") || exit 2
     file_check=$(py fcjson "$files_lost" "$file_ref" "$ref_hash")
   else
-    [ "$environment" = lab ] || fail "FILE CHECK NOT RUN: campus da --files-lost bilan --file-check-ref <saqlangan file-check chiqishi> majburiy (qo'lda yozilgan son yetmaydi)"
+    [ "$environment" = lab ] || fail "FILE CHECK NOT RUN: campus da --files-lost bilan --file-check-ref <saqlangan file-check chiqishi> majburiy (operator keltirgan audit izi)"
     file_check=$(py fcjson "$files_lost" "" "")
   fi
 fi
@@ -380,42 +446,33 @@ for var in PGDATABASE PGSERVICE PGOPTIONS; do
     fail "$var da sslmode=verify-full dan boshqa qiymat bor: TLS tekshiruvi o'chirilmaydi"
   fi
 done
-conditions=$(py conditions "$conditions" "$wave" "$room_count" "$from" "$to" "$span" "$file_check") || exit 2
+conditions=$(py conditions "$conditions" "$wave" "$room_count" "$from" "$to" "$span" "$file_check" "$stop_auth") || exit 2
 
 # --- yo'llar ---
-lower=$(printf '%s' "$wave" | tr 'A-Z' 'a-z')
-prefix="$date-$lower"
 py outdir "$root" "$dir" || exit 2
 [ -d "$dir" ] || fail "--dir katalogi yo'q: $dir"
-if [ "$environment" = lab ]; then
-  out=${NETSCHOOL_LAB_EVIDENCE:-$HOME/.netschool/migration-lab/evidence}
-  py outdir "$root" "$out" || exit 2  # katalog yaratilishidan oldin
-  mkdir -p "$out" 2>/dev/null || true
-else
-  out="$root/docs/poc/results"
+# campus: vakolatli to'xtatish katalogi o'lchovdan OLDIN yaratiladi (0700) va yozish sinaladi; yo'li har yurishda chiqadi.
+if [ "$environment" = campus ]; then
+  py stopdir "$stop_dir" "${NETSCHOOL_STOP_DIR:+1}" "${TMPDIR:-}" || exit 2
+  mkdir -p "$stop_dir" 2>/dev/null || fail "to'xtatish katalogini yaratib bo'lmadi: $stop_dir"
+  probe="$stop_dir/.probe-$$"
+  { : >"$probe"; } 2>/dev/null && rm -f "$probe" || fail "to'xtatish katalogiga yozib bo'lmaydi: $stop_dir (to'xtatish yozuvi yozilmasa to'lqin yurmaydi)"
 fi
-[ -d "$out" ] || fail "chiqish katalogi yo'q: $out"
-out=$(cd "$out" && pwd -P)
-stop_json="$out/$prefix-stop.json"
-stop_dir=${NETSCHOOL_STOP_DIR:-$HOME/.netschool/rollout-stop}
-py outside "$root" "$stop_dir" || exit 2
-stop_name="$wave-$date-stop.json"
-[ "$environment" != lab ] || stop_name="lab-$stop_name"
-stop_auth="$stop_dir/$stop_name"
-for record in "$stop_auth" "$stop_json"; do
-  if [ -e "$record" ]; then
-    echo "$BANNER"
-    echo "to'lqin $wave, $date: oldingi to'xtatish yozuvi bor: $record"
-    echo "Qaror egasi (runbook §6) uni qo'lda o'chirmaguncha shu to'lqin va sana uchun hisobot yurmaydi."
-    exit 3
-  fi
-done
-# kill -9 dan qolgan `.stage-<pid>-*` (pid tirik bo'lmasa) olib tashlanadi
+# kill -9 dan qolgan `.stage-<pid>-*` (pid tirik bo'lmasa) olib tashlanadi. kill -0 boshqa hisobning tirik jarayoni uchun
+# ham EPERM beradi: u TIRIK hisoblanadi (aks holda boshqa operatorning staging fayli o'chib ketadi).
+pid_alive() {
+  local err
+  err=$(kill -0 "$1" 2>&1) && return 0
+  case "$err" in *[Nn]ot\ permitted*|*EPERM*|*[Pp]ermission*) return 0 ;; esac
+  [ ! -d "/proc/$1" ] || return 0
+  ps -p "$1" >/dev/null 2>&1
+}
 for stale in "$out"/.stage-*; do
   [ -e "$stale" ] || continue
   stale_pid=${stale##*/.stage-}
   stale_pid=${stale_pid%%-*}
-  if ! kill -0 "$stale_pid" 2>/dev/null; then rm -f "$stale"; echo "wave-day: eski qoldiq olib tashlandi: ${stale##*/}" >&2; fi
+  case "$stale_pid" in ""|*[!0-9]*) continue ;; esac
+  if ! pid_alive "$stale_pid"; then rm -f "$stale"; echo "wave-day: eski qoldiq olib tashlandi: ${stale##*/}" >&2; fi
 done
 
 [ -n "$heartbeats" ] || heartbeats="$dir/$wave-heartbeat-$date.csv"
@@ -619,6 +676,7 @@ else
   echo "wave-day: $wave $date muhit $environment: kod 0, to'xtatish qoidasi tekshirildi (fayllar yo'qolgan: $files_lost)"
 fi
 echo "oyna: $from .. $to ($span soat), $room_count xona"
+echo "to'xtatish yozuvi (vakolatli): $stop_auth"
 cat "$log"
 for json in "$campus_json" "$host_json" "$out/$prefix-reconnect-"*.json; do
   [ ! -f "$json" ] || { echo "$json"; py summary "$json"; }

@@ -2,6 +2,7 @@ import hashlib
 import csv
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -124,11 +125,17 @@ class WaveDayBase(unittest.TestCase):
         self.clock = self.work / "clock.json"
         self.clock.write_text(json.dumps({"maxOffsetMs": 0.4, "hosts": ["hub-host", "fanout-host"]}))
         self.window = ["--from", "2026-12-21T03:00:00Z", "--to", "2026-12-21T13:00:00Z"]
-        self.stop_dir = self.work / "stop"
+        self.stop_dir = self.work / ".netschool/rollout-stop"  # NETSCHOOL_STOP_DIR berilmasa: $HOME/.netschool/rollout-stop
         self.tmp = self.work / "tmp"
         self.tmp.mkdir()
         self.ref = self.work / "file-check.txt"
         self.ref.write_text("files checked: 120, lost: 0\n")
+        self.touch_ref(self.ref, "2026-12-21T13:01:00+00:00")  # --to (13:00Z) dan keyin yozilgan
+
+    @staticmethod
+    def touch_ref(path, iso):
+        moment = datetime.fromisoformat(iso).timestamp()
+        os.utime(path, (moment, moment))
 
     def stub(self, **cfg):
         path = self.tree / "stub.json"
@@ -153,11 +160,12 @@ class WaveDayBase(unittest.TestCase):
         return str(path)
 
     def run_cli(self, *args, wave="G01", date="2026-12-21", environment="lab", extra_env=None, journal=True,
-                files_lost="0", ref=True, rooms=None, watch=True, window=True, conditions=None, **kw):
+                files_lost="0", ref=True, rooms=None, watch=True, window=True, conditions=None, remove_env=(), **kw):
         env = {**os.environ, "PATH": f"{self.tree / 'bin'}:{os.environ['PATH']}", "STUB_TREE": str(self.tree),
                "NETSCHOOL_LAB_EVIDENCE": str(self.lab), "HOME": str(self.work), "PGPASSWORD": "s3cret-password",
-               "PGSSLMODE": "verify-full", "NETSCHOOL_STOP_DIR": str(self.stop_dir), "TMPDIR": str(self.tmp),
-               **(extra_env or {})}
+               "PGSSLMODE": "verify-full", "TMPDIR": str(self.tmp), **(extra_env or {})}
+        for name in remove_env:
+            env.pop(name, None)
         argv = [BASH, str(self.script), wave, date, str(rooms or self.rooms)]
         if environment:
             argv += ["--environment", environment]
@@ -804,6 +812,90 @@ class WaveDayTest(WaveDayBase):
         self.assertTrue(mine.exists())
         self.assertIn("eski qoldiq", run.stderr)
         mine.unlink()
+
+    # --- fix round 3 ---
+    def test_campus_preflights_the_stop_dir_before_any_measurement(self):
+        (self.work / ".netschool").write_text("fayl, katalog emas")  # $HOME/.netschool katalog bo'lib yaratilolmaydi
+        run = self.run_cli(environment="campus")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("to'xtatish katalog", run.stderr)
+        self.assertEqual(self.calls("psql"), [])
+        self.assert_nothing_written()
+
+    def test_campus_creates_the_stop_dir_privately_and_prints_and_records_its_path(self):
+        run = self.run_cli(environment="campus")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(stat.S_IMODE(self.stop_dir.stat().st_mode), 0o700)
+        expected = self.stop_dir / "G01-2026-12-21-stop.json"
+        self.assertIn(f"to'xtatish yozuvi (vakolatli): {expected}", run.stdout)
+        doc = json.loads((self.results / "2026-12-21-g01-campus.json").read_text())
+        self.assertEqual(doc["conditions"]["stopRecord"], str(expected))
+        self.assertEqual(self.listing(self.stop_dir), [])  # sinov fayli qoldirilmaydi
+
+    def test_campus_refuses_a_temporary_or_mktemp_looking_stop_dir_override(self):
+        for target in (self.work / "stop", Path("/tmp/rollout-stop"), Path("/var/tmp/x"), self.tmp / "stop",
+                       Path("/srv/ops/tmpab12cd/stop"), Path("/srv/ops/wave.AbC123/stop")):
+            run = self.run_cli(environment="campus", extra_env={"NETSCHOOL_STOP_DIR": str(target)})
+            self.assertEqual(run.returncode, 2, target)
+            self.assertIn("NETSCHOOL_STOP_DIR", run.stderr)
+        self.assertEqual(self.calls("psql"), [])
+        # lab mashqida vaqtinchalik katalog mumkin (mashq campus kunini to'smaydi)
+        self.assertEqual(self.run_cli(extra_env={"NETSCHOOL_STOP_DIR": str(self.work / "stop")}).returncode, 0)
+
+    def test_campus_accepts_a_permanent_stop_dir_override(self):
+        shared = Path.home() / f".wave-day-test-{os.getpid()}"
+        self.addCleanup(shutil.rmtree, shared, True)
+        run = self.run_cli(environment="campus", extra_env={"NETSCHOOL_STOP_DIR": str(shared / "stop")})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(shared.joinpath("stop").is_dir())
+        self.assertFalse(self.stop_dir.exists())
+
+    def test_unset_home_is_a_clear_exit_2_not_an_unbound_variable(self):
+        for environment in ("campus", "lab"):
+            run = self.run_cli(environment=environment, remove_env=("HOME", "NETSCHOOL_STOP_DIR", "NETSCHOOL_LAB_EVIDENCE"))
+            self.assertEqual(run.returncode, 2, environment)
+            self.assertIn("HOME", run.stderr)
+            self.assertNotIn("unbound variable", run.stderr)
+        self.assertEqual(self.calls("psql"), [])
+
+    def test_file_check_ref_must_be_newer_than_the_window_end_and_not_in_the_future(self):
+        for iso in ("2026-12-21T12:59:00+00:00", "2026-12-20T09:00:00+00:00", "2099-01-01T00:00:00+00:00"):
+            self.touch_ref(self.ref, iso)
+            for environment in ("campus", "lab"):
+                run = self.run_cli(environment=environment)
+                self.assertEqual(run.returncode, 2, (iso, environment))
+                self.assertRegex(run.stderr, r"--to|kelajak")
+        self.assertEqual(self.calls("psql"), [])
+        self.touch_ref(self.ref, "2026-12-21T13:00:00+00:00")  # aynan --to: chegarada ruxsat
+        self.assertEqual(self.run_cli(environment="campus").returncode, 0)
+
+    def test_file_check_ref_is_documented_as_an_unverified_audit_trail(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("AUDIT IZI", text)
+        self.assertNotIn("yetmaydi", text)
+        self.assertIn("Task 22", text)
+        self.assertIn("TEKSHIRILMAGAN", text)
+
+    def test_stale_cleanup_treats_a_live_process_of_another_user_as_alive(self):
+        # pid 1 boshqa foydalanuvchiniki (root): kill -0 EPERM beradi, lekin jarayon tirik.
+        theirs = self.lab / ".stage-1-campus.json"
+        theirs.write_text("{}")
+        run = self.run_cli()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(theirs.exists())
+        self.assertNotIn(".stage-1-", run.stderr)
+
+    def test_a_malformed_rerun_of_a_stopped_wave_still_prints_the_stop_banner(self):
+        self.campus_cfg(steps=clean(K12=[1, 60, 60]))
+        self.assert_stop(self.run_cli())
+        self.campus_cfg()
+        run = self.run_cli(journal=False, files_lost=None)  # --dir, --from, --clock ... yo'q
+        self.assert_stop(run)
+        self.assertEqual(self.run_cli("--bogus").returncode, 3)
+        self.assertEqual(self.run_cli(wave="G06").returncode, 2)  # to'lqin yaroqsiz: kod 2
+        self.assertEqual(self.run_cli(date="2026-13-01").returncode, 2)
+        self.assertEqual(self.run_cli(environment="staging").returncode, 2)
+        self.assertEqual(self.run_cli(wave="G02").returncode, 2)  # boshqa to'lqin to'xtatilmagan, jurnali yo'q
 
     def test_help_exits_zero(self):
         run = subprocess.run([BASH, str(SCRIPT), "--help"], capture_output=True, encoding="utf-8", timeout=20)

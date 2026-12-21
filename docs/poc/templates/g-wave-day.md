@@ -51,7 +51,7 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'y
 | Ko'rsatkich | Qiymat |
 | --- | --- |
 | Chiqish kodi (0 / 2 / 3) | |
-| Fayl solishtiruvi: `--files-lost` qiymati va `--file-check-ref` fayli (yo'li va sha256; `--skip-file-check` faqat lab) | |
+| Fayl solishtiruvi: `--files-lost` qiymati va `--file-check-ref` fayli (yo'li va sha256; bu operator audit izi, tekshirilmaydi; `--skip-file-check` faqat lab) | |
 | O'tkazib yuborilgan qadamlar (chiqishdagi «TO'LIQ EMAS» ro'yxati; campus da bo'sh bo'lishi shart) | |
 | Hisobot oynasi (soat), xonalar soni | |
 | To'xtatish yozuvi yozilganmi: `~/.netschool/rollout-stop/<G0n>-<sana>-stop.json` va dalil yonidagi nusxa (o'chirishi faqat qaror egasi) | |
