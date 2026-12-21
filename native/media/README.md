@@ -74,6 +74,8 @@ Linux/arm64 Docker, Go 1.26.12, alohida LiveKit 1.13.11. O‘lchov `./native/med
 
 Nest qatorida proksining `8fe1df7` versiyasi sinaldi. Imzosiz qurilma so‘rovi va boshqa kalit bilan imzolangan Bearer uchun HTTP 401 qaytdi. O‘qituvchi namoyishni to‘xtatgach, qurilmaning navbatdagi tomosha so‘rovi 409 oldi. Bu sinov C# oynasini ishga tushirmaydi.
 
+Joriy Nest bilan `TestNestMedia` bir xil darsda ikkala profilni ketma-ket uzatdi. Go brokeri bergan tomosha ruxsati ikkala oqimni ham ochdi. 720p/15 da 60 kadrning 53 tasi yetdi (7–59), 1080p/30 da 120 kadrning 105 tasi yetdi (15–119). Kanalga yozishdan o‘qishgacha p95 mos ravishda **34 ms** va **39 ms**. To‘rtta media jarayoni stdin yopilganda toza chiqdi. Hub namoyishni yopgach, qurilmaning keyingi imzolangan tomosha so‘roviga `409` qaytdi.
+
 ## Bitta nashriyotchi va 30 ta tomoshabin
 
 ```sh
@@ -88,7 +90,7 @@ FFmpeg xotirada 1280×720 o‘lchamli 90 ta noyob sintetik H.264 AU tayyorlaydi.
 - **Kanal p95** har tomoshabin uchun mos AU nashriyotchining stdin’iga yozila boshlanganidan tomoshabinning stdout’idan to‘liq o‘qilguncha o‘lchanadi. p95 tartiblangan `N` ta qiymatning `ceil(0.95 × N)`-o‘rnidagi qiymatidir. Yo‘qolgan AU kechikish taqsimotiga kirmaydi va yo‘qotish ustunida sanaladi.
 - Sinov 30 ta stdout’da aynan bir xil manba AU olinganini tekshiradi. Uzatish davomida, birinchi AU yozilishidan boshlab, har bir soniyalik oraliqda nechta jarayon kamida bitta noyob AU o‘qiganini ham chiqaradi. Kamida bitta oraliqda 30 ta jarayonning barchasi qatnashishi shart. Bunda yakuniy kutish soniyasi hisobga kirmaydi.
 
-Sinf rejimida har bir konteynerga ko‘pi bilan 4 CPU, 3 GiB xotira va 768 ta PID ajratiladi. FFmpeg binari olinadigan konteyner ishga tushirilmaydi. Klient konteynerining muddati yig‘ish bilan birga 480 s, SFU’niki 90 s, ikki Go sinoviniki jami 70 s. Media uzatishda host portlari e’lon qilinmaydi, Docker tarmog‘i ichki, STUN manzili loopback. Maktab qurilmasi, ekran va pilot kalitlari ishlatilmaydi. Natija Go kanalidan Go kanaligacha bo‘lgan transportni o‘lchaydi. Eng sust sinf kompyuteridagi Windows tasvir olish, dekodlash va monitor kechikishi fizik 1→30 sinovini talab qiladi.
+Sinf rejimida har bir konteynerga ko‘pi bilan 4 CPU, 3 GiB xotira va 768 ta PID ajratiladi. FFmpeg binari olinadigan konteyner ishga tushirilmaydi. Klient konteyneriga yig‘ish bilan birga 480 s, SFU’ga 120 s, Go sinovlariga jami 100 s beriladi. Media uzatishda host portlari e’lon qilinmaydi, Docker tarmog‘i ichki, STUN manzili loopback. Maktab qurilmasi, ekran va pilot kalitlari ishlatilmaydi. Natija Go kanalidan Go kanaligacha bo‘lgan transportni o‘lchaydi. Eng sust sinf kompyuteridagi Windows tasvir olish, dekodlash va monitor kechikishi fizik 1→30 sinovini talab qiladi.
 
 ### 2026-12-21 dagi 1→30 o‘lchovi
 
@@ -133,7 +135,18 @@ Birinchi AU bo‘yicha p95 **1 267 ms**, eng kech olgan jarayon **watch-13** (1 
 
 ## Kech qo‘shilgan tomoshabinlar
 
-`./native/media/test-interop.sh` bitta faol tomoshabinga yana bittasini qo‘shadi. `--classroom` rejimida bitta faol tomoshabinga bir vaqtda yana 29 tasi qo‘shiladi. Sinov 720p/15 da ishlaydi. Har bir so‘rovdan keyin FFmpeg yangi raqamli tasvirdan SPS/PPS/IDR yaratadi. Har bir kech qo‘shilgan jarayonning birinchi kadri mustaqil ochiladi. Keyin beshta ketma-ket kadr ochilib, piksel qiymatlari manba bilan solishtiriladi.
+`./native/media/test-interop.sh` avval bitta tomoshabinga oqimni ochadi. Jonli oqimga yana bitta tomoshabin qo‘shiladi. `--classroom` buyrug‘i bilan 29 tasi birgalikda qo‘shiladi. Har ikki sinov 1280×720 da 15 kadr/s va 1920×1080 da 30 kadr/s bilan bajariladi. Sinov kodlangan manbaning profilini, o‘lchamini va SPS ichida yozilgan kadr tezligini tekshiradi. LiveKit ham xonada kutilgan o‘lchamdagi bitta H.264 ekran trekini ko‘rsatishi kerak.
+
+Odatiy tayanch kadrlar oralig‘i 12 soniya. Kech ulanish boshlanganidan keyin nashriyotchi trek uchun tayanch kadr so‘rovini olsa, sinovdagi FFmpeg yangi SPS/PPS/IDR yaratadi. Har bir yangi tomoshabinning 8 soniyasi bor. FFmpeg avval uning birinchi kadrini mustaqil ochadi. So‘ng boshqa dekoder shu kadr va keyingi beshta kadrning o‘lchami, tartibi va 16×9 katakdagi piksel qiymatlarini manba bilan solishtiradi. Bir nechta RTCP so‘rovi bitta bildirishnomaga birlashishi mumkin.
+
+| Profil | Kech qo‘shilib tasvir olganlar | Ulanishdan birinchi kadrgacha, ms | So‘rovdan birinchi kadrgacha, ms | Ulanishdan mustaqil dekodgacha, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 720p/15 | 1/1 | 309 | 107 | 353 |
+| 1080p/30 | 1/1 | 282 | 75 | 334 |
+| 720p/15 | 29/29 | 693 | 129 | 961 |
+| 1080p/30 | 29/29 | 1 026 | 64 | 1 316 |
+
+2026-12-21 dagi Linux/arm64 sinovida Go binarlari mahalliy keshdan oflayn yig‘ildi. Ikkala rejimda ham klient va SFU konteynerlarining har biriga 4 CPU va 3 GiB xotira ajratildi. 29 tomoshabinli qatorlarda p95 ko‘rsatilgan. CSV dagi vaqt belgilari birinchi manba kadridan boshlab butun millisekundlarda yozilgan. Ulanish vaqti tegishli Go jarayonini ishga tushirishdan boshlanadi. Birinchi kadr vaqti jarayonning chiqish kanalidan to‘liq AU o‘qilgan payt, mustaqil dekod vaqti esa FFmpeg birinchi kadrni tekshirib bo‘lgan payt. Har bir sinfda 31/31 jarayon stdin yopilganda toza chiqdi. Kadrlar 16×9 katakdan hosil qilingan. Haqiqiy ish stolining uzatish hajmi, Windows apparat enkoderining tayanch kadr so‘roviga javobi va ikki monitor orasidagi kechikish fizik sinovda o‘lchanadi. [60 ta ulanishning kadr raqamlari va vaqt belgilari](../../docs/poc/results/b02-kech-ulanish-2026-12-21.csv)
 
 Talaba `0.1.2` bilan 2026-12-21 dagi sinf sinovida 29/29 tomoshabin odatiy 12 soniyalik tayanch kadr oralig‘i tugashidan oldin tasvir oldi. Tomoshabin ishga tushishidan birinchi to‘liq AU gacha p95 **1 838 ms**, birinchi mustaqil FFmpeg dekodigacha p95 **1 895 ms** bo‘ldi. Tegishli tayanch kadr so‘rovidan AU kelguncha p95 **87 ms** bo‘ldi. Bu hisobga Windows’da ekrandan olish va monitorga chizish kirmaydi.
 

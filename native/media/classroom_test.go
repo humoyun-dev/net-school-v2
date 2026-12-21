@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/livekit/protocol/livekit"
-	lk "github.com/livekit/server-sdk-go/v2"
 )
 
 const (
@@ -97,10 +96,12 @@ func TestClassroom(t *testing.T) {
 	}
 	var readers sync.WaitGroup
 	watchers := make([]watcher, classSize)
+	watchIDs := make([]string, classSize)
 	started := time.Now()
 	for i := range watchers {
 		w := &watchers[i]
 		w.id = fmt.Sprintf("watch-%02d", i+1)
+		watchIDs[i] = w.id
 		w.child = spawn("watch", w.id)
 		readers.Go(func() { w.collect(indices) })
 	}
@@ -126,7 +127,7 @@ func TestClassroom(t *testing.T) {
 	}
 	// Bitta umumiy o'lchov oynasi. Oxirgi kadr uchun hamma bolaga bir xil 1 s beriladi.
 	cutoff := time.Now().Add(time.Second)
-	checkRoster(t, ctx, admin, room, watchers)
+	checkScreenRoster(t, ctx, admin, room, watchIDs, 1280, 720)
 	select {
 	case <-ctx.Done():
 		t.Fatal("qabul muddati tugadi")
@@ -177,39 +178,7 @@ func TestClassroomLateJoin(t *testing.T) {
 		os.Getenv("B02_TEST_BIN") != "/tmp/b02-media" {
 		t.Skip("test-interop.sh --classroom kerak")
 	}
-	checkLateWatchers(t, classSize-1)
-}
-
-func checkRoster(t *testing.T, ctx context.Context, admin *lk.RoomServiceClient, room string, watchers []watcher) {
-	t.Helper()
-	p, err := admin.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: room})
-	if err != nil {
-		t.Error("SFU ro'yxati olinmadi")
-		return
-	}
-	watchOnly := make(map[string]bool, len(watchers))
-	teacher := false
-	for _, peer := range p.Participants {
-		perm := peer.Permission
-		if perm == nil {
-			continue
-		}
-		if peer.Identity == "teacher" {
-			teacher = perm.CanPublish && !perm.CanSubscribe && len(peer.Tracks) == 1 && peer.Tracks[0].Source == livekit.TrackSource_SCREEN_SHARE
-		} else {
-			watchOnly[peer.Identity] = perm.CanSubscribe && !perm.CanPublish && !perm.CanPublishData && len(peer.Tracks) == 0
-		}
-	}
-	confirmed := 0
-	for i := range watchers {
-		if watchOnly[watchers[i].id] {
-			confirmed++
-		}
-	}
-	t.Logf("SFU ro'yxati: nashriyotchi=%t, mustaqil faqat tomosha ruxsatlari=%d/%d", teacher, confirmed, len(watchers))
-	if !teacher || confirmed != len(watchers) || len(p.Participants) != len(watchers)+1 {
-		t.Error("SFU ishtirokchilari yoki ruxsatlar mos emas")
-	}
+	checkLateProfiles(t, classSize-1)
 }
 
 func p95(values []time.Duration) time.Duration {

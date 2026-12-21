@@ -16,7 +16,7 @@ sfuShell=(-c)
 if [[ "$mode" == --classroom ]]; then
   lifetime=480
   tags=classroom
-  sfuShell=(-c 'exec timeout 90 /bin/sh -c "$1"' sh)
+  sfuShell=(-c 'exec timeout 120 /bin/sh -c "$1"' sh)
 fi
 launch() {
   local action=$1
@@ -72,7 +72,9 @@ docker network connect "$network" "$client"
 docker network disconnect bridge "$client"
 
 encoder=$(launch create --network none mwader/static-ffmpeg@sha256:a8090df5f5608daef387e1b2e93b98aaacb4d92153ad904e7d715c725724fca4)
-docker cp "$encoder:/ffmpeg" - | docker exec -i "$client" tar -xf - -C /usr/local/bin
+for tool in ffmpeg ffprobe; do
+  docker cp "$encoder:/$tool" - | docker exec -i "$client" tar -xf - -C /usr/local/bin
+done
 docker exec "$client" sh -ec '
   cd /dev/shm
   umask 077
@@ -112,7 +114,7 @@ YAML
 if [[ "$mode" == --classroom ]]; then
   docker exec -e B02_TEST_CLASSROOM=1 -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
     curl --silent --fail --max-time 2 --retry-connrefused --retry 6 --retry-max-time 10 http://b02-sfu:7880 >/dev/null
-    exec /tmp/b02-tests -test.run "^TestClassroom(LateJoin)?$" -test.v -test.timeout 70s
+    exec /tmp/b02-tests -test.run "^TestClassroom(LateJoin)?$" -test.v -test.timeout 100s
   '
   exit
 fi

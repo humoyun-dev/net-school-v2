@@ -139,6 +139,43 @@ func syntheticHub(t *testing.T, dir string, echoBearer func() bool) (*httptest.S
 	return gateway, admin, key
 }
 
+// SFU e’lon qilgan profilni ham tekshiramiz. Dekodlangan kadr o‘lchami buning o‘rnini bosa olmaydi.
+func checkScreenRoster(t *testing.T, ctx context.Context, admin *lk.RoomServiceClient, room string, watchIDs []string, width, height int) {
+	t.Helper()
+	list, err := admin.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: room})
+	if err != nil || len(list.Participants) != len(watchIDs)+1 {
+		t.Fatal("SFU ishtirokchilari soni mos emas")
+	}
+	watching := make(map[string]bool, len(watchIDs))
+	for _, id := range watchIDs {
+		watching[id] = true
+	}
+	teacher := false
+	for _, peer := range list.Participants {
+		perm := peer.Permission
+		if peer.Identity == "teacher" {
+			if perm == nil || !perm.CanPublish || perm.CanSubscribe || len(peer.Tracks) != 1 {
+				t.Fatal("O‘qituvchining SFU treki yoki ruxsati mos emas")
+			}
+			track := peer.Tracks[0]
+			if track.Type != livekit.TrackType_VIDEO || track.Source != livekit.TrackSource_SCREEN_SHARE ||
+				!strings.EqualFold(track.MimeType, "video/H264") || int(track.Width) != width || int(track.Height) != height {
+				t.Fatalf("SFU ekran treki %dx%d H.264 bo‘lishi kerak, olingani: %dx%d %s", width, height, track.Width, track.Height, track.MimeType)
+			}
+			teacher = true
+			continue
+		}
+		if !watching[peer.Identity] || perm == nil || !perm.CanSubscribe || perm.CanPublish || perm.CanPublishData || len(peer.Tracks) != 0 {
+			t.Fatal("SFU tomoshabini yoki uning ruxsati mos emas")
+		}
+		delete(watching, peer.Identity)
+	}
+	if !teacher || len(watching) != 0 {
+		t.Fatal("SFU ro‘yxatida kutilgan ishtirokchi yo‘q")
+	}
+	t.Logf("SFU: bitta %dx%d H.264 ekran treki, %d ta faqat tomosha qiluvchi", width, height, len(watchIDs))
+}
+
 func TestSyntheticLiveKit(t *testing.T) {
 	dir := os.Getenv("B02_TEST_DIR")
 	if dir == "" {
@@ -276,7 +313,7 @@ func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish he
 	frames := 4 * fps
 	units, indices := syntheticClip(t, ctx, size, fps, frames)
 	bin := os.Getenv("B02_TEST_BIN")
-	out := startChild(t, ctx, bin, ca, watch).out
+	viewer := startChild(t, ctx, bin, ca, watch)
 	started := time.Now()
 	publisher := startChild(t, ctx, bin, ca, publish)
 	in, published := publisher.in, publisher.out
@@ -292,7 +329,7 @@ func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish he
 	go func() {
 		defer close(got)
 		for {
-			b, err := readBlock(out, maxAU)
+			b, err := readBlock(viewer.out, maxAU)
 			if err != nil {
 				return
 			}
@@ -335,12 +372,21 @@ func checkStream(t *testing.T, ctx context.Context, ca string, watch, publish he
 			t.Fatal("qabul muddati tugadi", last)
 		}
 	}
+	if err := viewer.in.Close(); err != nil {
+		t.Fatal("tomoshabin kanali yopilmadi")
+	}
 	if err := in.Close(); err != nil {
 		t.Fatal(err)
 	}
 	tail, err := io.ReadAll(published)
 	if err != nil || len(tail) != 0 || ctx.Err() != nil {
 		t.Fatal("nashr uchun faqat bitta tasdiq kutilgan")
+	}
+	if err := viewer.cmd.Wait(); err != nil {
+		t.Fatal("tomoshabin toza chiqmadi")
+	}
+	if err := publisher.cmd.Wait(); err != nil {
+		t.Fatal("nashriyotchi toza chiqmadi")
 	}
 	if len(latencies) < fps*2 || lastAt.Sub(firstAt) < 1500*time.Millisecond {
 		t.Fatal("yetarli davomiy oqim kelmadi")
@@ -369,5 +415,12 @@ func TestNestMedia(t *testing.T) {
 	bad := input.Watch
 	bad.Token = testToken(t, uuid.NewString(), "watch", bad.Room)
 	checkRejected(t, ctx, bad, ca, false)
-	checkStream(t, ctx, ca, input.Watch, input.Publish)
+	// Go brokerining tomosha ruxsati ikkala profilda ham o‘sha-o‘sha. Sifatni o‘qituvchi tanlaydi.
+	for _, fps := range []int{15, 30} {
+		t.Run(strconv.Itoa(fps), func(t *testing.T) {
+			publish := input.Publish
+			publish.FPS = fps
+			checkStream(t, ctx, ca, input.Watch, publish)
+		})
+	}
 }

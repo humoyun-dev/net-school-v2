@@ -317,6 +317,14 @@ Nest bilan birga ishga tushirilgan lokal sinovda avval bitta tomoshabin jonli ta
 
 Talaba `0.1.3` oldingi kadrning oxirgi belgisi kelmaganda ham ketma-ket yetgan keyingi to‘liq tayanch kadrni qabul qiladi. Uchta sintetik sinf sinovida har safar 29/29 talaba mustaqil dekodladi. Ulanishdan birinchi kadr yetguncha p95 **770–827 ms**, mustaqil FFmpeg dekodigacha **842–912 ms** bo‘ldi. Oldingi talaba bilan ayni uch sinovda birinchi kadrgacha p95 **1 886–2 168 ms** edi.
 
+### 720p va 1080p da darsga kech qo‘shilish
+
+Mahalliy LiveKit sinovida bitta talaba namoyishni ko‘rib turgan paytda yana 1 yoki 29 talaba qo‘shildi. 720p/15 va 1080p/30 profillarining ikkalasida ham har bir yangi talaba mustaqil ochiladigan birinchi kadrni va keyingi beshta kadrni to‘g‘ri o‘lcham va tartibda oldi. 29 talaba qo‘shilganida birinchi kadrni olish vaqti p95 bo‘yicha 720p da **693 ms**, 1080p da **1 026 ms** bo‘ldi. Birinchi kadrni FFmpeg bilan mustaqil ochishgacha p95 mos ravishda **961 ms** va **1 316 ms**. [Sinov buyrug‘i, sharoiti va o‘lchovlar](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)
+
+Sinf sinovi takrorlanganda kech qo‘shilgan bitta oluvchining kanalidan har profil uchun oltita kadr saqlandi. Student `0.1.4` MSI ichidagi `NetSchool.Media.Windows.dll` 720p da 43–48, 1080p da 74–79 raqamli kadrlarni Wine 10 x64 va OpenH264 bilan ochdi. Har kadrda 144 katak tekshirildi, rang kanallaridagi eng katta farq 255 birlikdan 1 bo‘ldi. Kutilgan kadr raqamini o‘zgartirish tekshiruvda xato berdi.
+
+Rosetta barcha holatlarni bitta jarayonda bajarganda keyingi dekoderni ochishda `SIGTRAP` bilan to‘xtadi. Har bir profilning birinchi kadri, oltita kadrdan iborat ketma-ketligi va kutishni bekor qilish amali alohida jarayonlarda o‘tdi (6/6). Sinovda `DOTNET_gcConcurrent=0` va `DOTNET_TieredCompilation=0` qo‘llandi. O‘qituvchi monitoridagi o‘zgarish talaba monitorida ko‘ringuncha p95 ≤150 ms bo‘lishi fizik Windows sinovida tekshiriladi. [Kamera bilan tekshirish tartibi](../../poc/migration-display-latency.md)
+
 ## B02. Apparat enkoderini tanlash
 
 O‘qituvchi dasturi 720p/15 va 1080p/30 uchun avval Windows apparat H.264 enkoderini ochadi. U ishlamasa dasturiy kodek hali yuborilmagan kadrlar bilan davom etadi. Almashgandan keyingi birinchi tasvir mustaqil ochilishi kerak. O‘qituvchi oynasida ishlayotgan enkoder ko‘rinadi. Navbat, kodek almashishi va rozilik qaytarilishi mahalliy sinovda tekshirildi. [Enkoder va Windows diagnostikasi](../../../native/dotnet/NetSchool.Media.Windows/README.md#tekshiruv)

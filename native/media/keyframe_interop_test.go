@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,15 +21,16 @@ import (
 )
 
 const (
-	lateFPS          = 15
-	lateGOP          = 180
-	lateSamples      = 5
-	latePeriod       = time.Second / lateFPS
-	ordinaryInterval = time.Second * lateGOP / lateFPS
+	lateSamples      = 6 // Birinchi mustaqil IDR va undan keyingi beshta AU.
+	ordinaryInterval = 12 * time.Second
 	joinBudget       = 8 * time.Second
 )
 
-// 16×9 katak 720p ga kattalashtiriladi. Birinchi qatorda kadr raqami bor;
+type lateProfile struct{ width, height, fps int }
+
+func (p lateProfile) gop() int { return p.fps * int(ordinaryInterval/time.Second) }
+
+// 16×9 katak tanlangan profil o‘lchamiga kattalashtiriladi. Birinchi qatorda kadr raqami bor;
 // qolgan kataklar ham raqamga bog‘liq. Dekoder natijasini xom manba bilan solishtiramiz.
 func lateImage(index int) []byte {
 	pixels := make([]byte, 16*9)
@@ -50,16 +52,17 @@ type lateEncoder struct {
 	au  *bufio.Scanner
 }
 
-func startLateEncoder(t *testing.T, ctx context.Context, index int) *lateEncoder {
+func startLateEncoder(t *testing.T, ctx context.Context, p lateProfile, index int) *lateEncoder {
 	t.Helper()
 	var raw bytes.Buffer
-	for i := index; i <= lateGOP; i++ {
+	for i := index; i <= p.gop(); i++ {
 		raw.Write(lateImage(i))
 	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-filter_threads", "1", "-f", "rawvideo",
-		"-pix_fmt", "gray", "-s", "16x9", "-r", "15", "-i", "pipe:0", "-vf", "scale=1280:720:flags=neighbor,format=yuv420p",
+		"-pix_fmt", "gray", "-s", "16x9", "-r", strconv.Itoa(p.fps), "-i", "pipe:0", "-vf",
+		fmt.Sprintf("scale=%d:%d:flags=neighbor,format=yuv420p", p.width, p.height),
 		"-c:v", "libx264", "-threads", "1", "-profile:v", "baseline", "-preset", "ultrafast", "-tune", "zerolatency",
-		"-x264-params", fmt.Sprintf("aud=1:repeat-headers=1:keyint=%d:min-keyint=%d:scenecut=0", lateGOP, lateGOP),
+		"-x264-params", fmt.Sprintf("aud=1:repeat-headers=1:keyint=%d:min-keyint=%d:scenecut=0", p.gop(), p.gop()),
 		"-flush_packets", "1", "-f", "h264", "pipe:1")
 	cmd.Stdin = &raw
 	out, err := cmd.StdoutPipe()
@@ -96,6 +99,40 @@ func (e *lateEncoder) close() {
 	e.cmd.Wait()
 }
 
+// Xom Annex B oqimida ffprobe r_frame_rate qiymatini taxmin qiladi. Tezlikni
+// enkoder chiqargan progressiv SPS ichidagi VUI vaqtidan tekshiramiz.
+func checkLateBitstream(t *testing.T, ctx context.Context, p lateProfile, idr []byte) {
+	t.Helper()
+	ctx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	probe := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-threads", "1", "-f", "h264", "-i", "pipe:0",
+		"-select_streams", "v:0", "-show_entries", "stream=profile,width,height", "-of", "csv=p=0")
+	probe.Stdin = bytes.NewReader(idr)
+	info, err := probe.Output()
+	if err != nil || strings.TrimSpace(string(info)) != fmt.Sprintf("Constrained Baseline,%d,%d", p.width, p.height) {
+		t.Fatalf("H.264 profil yoki o‘lcham xato: %q (%v)", info, err)
+	}
+	trace := exec.CommandContext(ctx, "ffmpeg", "-v", "info", "-threads", "1", "-f", "h264", "-i", "pipe:0",
+		"-frames:v", "1", "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "null", "-")
+	trace.Stdin = bytes.NewReader(idr)
+	headers, err := trace.CombinedOutput()
+	if err != nil {
+		t.Fatalf("SPS tekshiruvi: %v", err)
+	}
+	values := make(map[string]string)
+	for line := range strings.Lines(string(headers)) {
+		f := strings.Fields(line)
+		if n := len(f); n >= 4 && f[n-2] == "=" {
+			values[f[n-4]] = f[n-1]
+		}
+	}
+	if values["frame_mbs_only_flag"] != "1" || values["fixed_frame_rate_flag"] != "1" ||
+		values["num_units_in_tick"] != "1" || values["time_scale"] != strconv.Itoa(2*p.fps) {
+		t.Fatalf("SPS VUI %d fps progressiv oqimga mos emas", p.fps)
+	}
+	t.Logf("H.264 Constrained Baseline: %d×%d, %d fps", p.width, p.height, p.fps)
+}
+
 type lateBlock struct {
 	from int
 	data []byte
@@ -121,9 +158,12 @@ func readLateBlocks(ctx context.Context, r io.Reader, from, keep int, limit uint
 	}
 }
 
-func decodeLate(ctx context.Context, data []byte, indices []int) error {
+func decodeLate(ctx context.Context, p lateProfile, data []byte, indices []int) error {
+	// Asl o‘lchamda crop hech narsani kesmaydi. Boshqa o‘lchamda kenglik kirishdan
+	// katta bo‘lib, filtr xato qaytaradi. Shundan keyingina piksel kataklari kichraytiriladi.
+	filter := fmt.Sprintf("crop=w='if(eq(iw,%d)*eq(ih,%d),iw,iw+2)':h=ih,scale=16:9:flags=neighbor,format=gray", p.width, p.height)
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-err_detect", "explode", "-threads", "1",
-		"-f", "h264", "-i", "pipe:0", "-filter_threads", "1", "-vf", "scale=16:9:flags=neighbor,format=gray",
+		"-f", "h264", "-i", "pipe:0", "-filter_threads", "1", "-vf", filter,
 		"-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "pipe:1")
 	cmd.Stdin = bytes.NewReader(data)
 	got, err := cmd.Output()
@@ -141,9 +181,16 @@ func decodeLate(ctx context.Context, data []byte, indices []int) error {
 	return nil
 }
 
-func TestLateWatchKeyframe(t *testing.T) { checkLateWatchers(t, 1) }
+func TestLateWatchKeyframe(t *testing.T) { checkLateProfiles(t, 1) }
 
-func checkLateWatchers(t *testing.T, lateCount int) {
+func checkLateProfiles(t *testing.T, lateCount int) {
+	t.Helper()
+	for _, p := range []lateProfile{{1280, 720, 15}, {1920, 1080, 30}} {
+		t.Run(fmt.Sprintf("%dp%d", p.height, p.fps), func(t *testing.T) { checkLateWatchers(t, lateCount, p) })
+	}
+}
+
+func checkLateWatchers(t *testing.T, lateCount int, p lateProfile) {
 	t.Helper()
 	dir, bin := os.Getenv("B02_TEST_DIR"), os.Getenv("B02_TEST_BIN")
 	if dir != "/dev/shm" || bin != "/tmp/b02-media" {
@@ -175,12 +222,13 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 	})
 	spawn := func(role, name string) *sidecar {
 		h := hello{Origin: gateway.URL, URL: "wss" + strings.TrimPrefix(gateway.URL, "https"), Room: room, Role: role,
-			Token: participantToken(t, secret, role, name, room), FPS: lateFPS, KeyframeFeedback: keyframeOption(role == "publish")}
+			Token: participantToken(t, secret, role, name, room), FPS: p.fps, KeyframeFeedback: keyframeOption(role == "publish")}
 		return startChild(t, ctx, bin, filepath.Join(dir, "ca.pem"), h)
 	}
 
 	// Odatiy oqimning keyingi IDR chegarasini aynan shu enkoder bilan tekshiramiz.
-	encoder := startLateEncoder(t, ctx, 0)
+	lateGOP := p.gop()
+	encoder := startLateEncoder(t, ctx, p, 0)
 	defer func() { encoder.close() }()
 	var ordinary [][]byte
 	for encoder.au.Scan() {
@@ -194,6 +242,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 	if encoder.au.Err() != nil || len(ordinary) != lateGOP+1 {
 		t.Fatal("odatiy GOP to‘liq yaratilmagan")
 	}
+	checkLateBitstream(t, ctx, p, ordinary[0])
 
 	publisher := spawn("publish", "teacher")
 	ack, err := readBlock(publisher.out, 16)
@@ -210,9 +259,11 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 		clip                                     []byte
 	}
 	viewers := make([]viewer, lateCount+1)
+	watchIDs := make([]string, len(viewers))
 	startWatch := func(i int) {
+		watchIDs[i] = fmt.Sprintf("watch-%02d", i)
 		viewers[i].started = time.Now()
-		viewers[i].child = spawn("watch", fmt.Sprintf("watch-%02d", i))
+		viewers[i].child = spawn("watch", watchIDs[i])
 		keep := lateSamples
 		if i == 0 {
 			keep = lateGOP
@@ -247,7 +298,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 				decodes <- decoded{id, len(pictures) == 1, time.Now(), decodeCtx.Err()}
 				return
 			}
-			err := decodeLate(decodeCtx, clip, pictures)
+			err := decodeLate(decodeCtx, p, clip, pictures)
 			decodes <- decoded{id, len(pictures) == 1, time.Now(), err}
 			<-slots
 		}()
@@ -255,7 +306,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 
 	var pending, lastRequest, natural, lateUpgrade time.Time
 	var warmP, warmLast, early, feedback, forced, complete int
-	tick := time.NewTicker(latePeriod)
+	tick := time.NewTicker(time.Second / time.Duration(p.fps))
 	defer tick.Stop()
 	for complete < 2*lateCount {
 		select {
@@ -288,7 +339,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 			if !pending.IsZero() {
 				// So‘rov kelgach, aynan navbatdagi tasvir uchun yangi enkoder SPS/PPS/IDR yaratadi.
 				encoder.close()
-				encoder = startLateEncoder(t, ctx, i)
+				encoder = startLateEncoder(t, ctx, p, i)
 				forced++
 			}
 			var au []byte
@@ -353,6 +404,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 			}
 			v := &viewers[b.from]
 			if len(v.indices) == 0 {
+				// Track so‘rovlari birlashtiriladi; lateUpgrade guruhning birinchi WSS ulanishidir.
 				if lateUpgrade.IsZero() {
 					select {
 					case lateUpgrade = <-lateSignal:
@@ -376,8 +428,8 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 				checkDecode(b.from, v.clip, v.indices)
 			}
 		case d := <-decodes:
-			if d.err != nil || !d.at.Before(natural) {
-				t.Fatalf("tomoshabin %d: GOP ichida dekod bajarilmadi: %v", d.viewer, d.err)
+			if d.err != nil || !d.at.Before(natural) || d.at.After(viewers[d.viewer].started.Add(joinBudget)) {
+				t.Fatalf("tomoshabin %d: belgilangan muddatda dekod bajarilmadi: %v", d.viewer, d.err)
 			}
 			if d.first {
 				viewers[d.viewer].firstDecoded = d.at
@@ -406,6 +458,7 @@ func checkLateWatchers(t *testing.T, lateCount int) {
 		t.Logf("%s: n=%d p95=%s max=%s", metric.name, lateCount, metric.samples[(95*lateCount+99)/100-1].Round(time.Millisecond), metric.samples[lateCount-1].Round(time.Millisecond))
 	}
 	t.Logf("Oddiy GOP %d AU / %s, dastlabki/kech keyframe bloklari %d/%d, majburiy IDR %d", lateGOP, ordinaryInterval, early, feedback, forced)
+	checkScreenRoster(t, ctx, admin, room, watchIDs, p.width, p.height)
 	for _, v := range viewers {
 		v.child.in.Close()
 	}
