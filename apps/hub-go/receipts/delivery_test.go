@@ -185,7 +185,7 @@ func TestTakeMessage(t *testing.T) {
 	}
 	// Yetkazish Nest #take kabi faqat nishon holatiga qaraydi: xona yoki a’zolik o‘zgarishi nishonni bekor qiladi
 	// (devices.service #leaveLesson). Bu yerdagi «ko‘chgan, lekin bekor qilinmagan» holat buyruq berishdan endi kelib
-	// chiqmaydi: Issue a’zolikni FOR SHARE o‘qiydi, ko‘chirish uni kutadi va keyin yangi nishonlarni ham bekor qiladi
+	// chiqmaydi: Issue a’zolikni FOR NO KEY UPDATE bilan qulflaydi, ko‘chirish uni kutadi va keyin yangi nishonlarni ham bekor qiladi
 	// (go-commands.e2e.ts dagi poyga sinovlari). Sinov holat tekshiruvi qaysi ustunlarga tayanishini qayd etadi.
 	exec("UPDATE devices SET room_id=$1", other)
 	exec("UPDATE lesson_devices SET released_at=$1", now)

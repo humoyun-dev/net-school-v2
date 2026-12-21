@@ -913,7 +913,7 @@ run('an expired command is never delivered', async ({ hub }) => {
 });
 
 // Xona chegarasi: buyruq berilgandan keyin boshqa xonaga ko‘chirilgan kompyuter (Nest PUT /devices/:id/room) Go long-poll’i
-// va WSS orqali hech narsa olmaydi. Poyga sinovlari: Issue a’zolikni FOR SHARE o‘qiydi, shuning uchun ko‘chirish qaysi
+// va WSS orqali hech narsa olmaydi. Poyga sinovlari: Issue a’zolikni FOR NO KEY UPDATE bilan qulflaydi, shuning uchun ko‘chirish qaysi
 // tartibda kelmasin, ko‘chgan qurilmada ochiq nishon qolmaydi («Boshqa xonaga yuborilgan buyruqlar 0 ta»).
 async function moveFixture(hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'ca'> }) {
   const db = hub.nest.db.db;
@@ -991,7 +991,20 @@ async function moveFixture(hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'c
       },
     };
   };
-  return { c, moved, stays, issue, move, targetsOf, nothingDelivered, gate, db };
+  // Shu bazada qator yoki advisory qulfida kutayotgan backend’lar soni n ga yetguncha (vaqtga tayanmasdan).
+  const lockWaiters = (n: number) =>
+    expect
+      .poll(
+        async () =>
+          (
+            (await db.execute(
+              sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+            )) as unknown as { rows: { n: number }[] }
+          ).rows[0]?.n,
+        { timeout: 5000, interval: 20 },
+      )
+      .toBe(n);
+  return { c, moved, stays, lesson, issue, move, targetsOf, nothingDelivered, gate, lockWaiters, db };
 }
 
 run('a device moved to another room after an issue receives nothing through Go', async ({ hub }) => {
@@ -1011,8 +1024,9 @@ run('a move racing an issue that already read the lesson members cancels the new
   const issuing = f.issue();
   await g.reached();
   const moving = f.move();
-  // FOR SHARE: ko‘chirish UPDATE lesson_devices da Issue’ni kutadi (aks holda bekor qilinadigan nishon topmay commit bo‘lardi).
-  await delay(300);
+  // Ko‘chirish UPDATE lesson_devices da Issue’ning qator qulfini kutadi (aks holda bekor qilinadigan nishon topmay commit bo‘lardi):
+  // ikki kutuvchi — to‘siqdagi Issue va qulfdagi ko‘chirish.
+  await f.lockWaiters(2);
   await g.release();
   const [issued, moved] = await Promise.all([issuing, moving]);
   expect([issued.status, moved.status]).toEqual([202, 200]);
@@ -1028,7 +1042,8 @@ run('an issue racing an uncommitted move does not target the departing device', 
   const moving = f.move();
   await g.reached();
   const issuing = f.issue();
-  await delay(300);
+  // Issue ko‘chirish qulflagan a’zolik qatorida kutadi: to‘siqdagi ko‘chirish va qulfdagi Issue.
+  await f.lockWaiters(2);
   await g.release();
   const [moved, issued] = await Promise.all([moving, issuing]);
   expect([moved.status, issued.status]).toEqual([200, 202]);
@@ -1036,4 +1051,57 @@ run('an issue racing an uncommitted move does not target the departing device', 
   expect(await f.targetsOf(f.moved.id)).toEqual([]);
   expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
   await f.nothingDelivered();
+});
+
+// Bir darsda bir vaqtda ikki overlay buyrug‘i (ikki marta bosish yoki o‘qituvchi + admin, har biri o‘z kaliti bilan):
+// a’zolik qulfi ularni navbatga qo‘yadi, deadlock (40P01 → 500) yo‘q, overlay holati keyingi seq bo‘yicha.
+run('concurrent overlay commands in one lesson both succeed without a deadlock', async ({ hub }) => {
+  const f = await moveFixture(hub);
+  // To‘siq har raundda qayta ushlanadi: buyruq INSERT’i oldidan advisory qulfda kutadi. Shared: ochilgach ikkala Issue birga
+  // o‘tadi (to‘siqning o‘zi ularni navbatga qo‘ymaydi), navbatni faqat a’zolik qulfi beradi.
+  await f.db.execute(
+    sql.raw(`CREATE FUNCTION gate_7431904() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock_shared(7431904, 1); RETURN NULL; END $$`),
+  );
+  await f.db.execute(
+    sql.raw(`CREATE TRIGGER gate_7431904 BEFORE INSERT ON commands FOR EACH STATEMENT EXECUTE FUNCTION gate_7431904()`),
+  );
+  const holder = new pg.Client({ connectionString: hub.nest.db.databaseUrl });
+  await holder.connect();
+  try {
+    for (let round = 0; round < 20; round++) {
+      const types = round % 2 === 0 ? ['overlay.lock', 'overlay.lock'] : ['overlay.lock', 'overlay.unlock'];
+      await holder.query('BEGIN; SELECT pg_advisory_xact_lock(7431904, 1)');
+      const replies = types.map((type, i) =>
+        hub.go.request('POST', `/api/v1/lessons/${f.lesson}/commands`, {
+          cookie: i === 0 ? f.c.cookies.teacher : f.c.cookies.admin,
+          body: { type, payload: {} },
+          headers: { 'idempotency-key': key() },
+        }),
+      );
+      // Ikkalasi ham yo‘lda: biri to‘siqda, ikkinchisi birinchining a’zolik qulfida (avval ikkalasi to‘siqda turardi).
+      await f.lockWaiters(2);
+      await holder.query('COMMIT');
+      const done = await Promise.all(replies);
+      expect(
+        done.map((r) => r.status),
+        `raund ${round}`,
+      ).toEqual([202, 202]);
+      const issued = done.map((r, i) => ({ type: types[i], seq: Number(r.json.sequence) }));
+      const last = issued.reduce((a, b) => (b.seq > a.seq ? b : a));
+      const overlay = await f.db
+        .select({ locked: lessonDevices.overlayLocked, seq: lessonDevices.overlaySeq })
+        .from(lessonDevices)
+        .where(eq(lessonDevices.lessonId, f.lesson));
+      expect(overlay, `raund ${round}`).toEqual(
+        overlay.map(() => ({ locked: last.type === 'overlay.lock', seq: last.seq })),
+      );
+    }
+    expect(await f.db.select({ id: commands.id }).from(commands).where(eq(commands.lessonId, f.lesson))).toHaveLength(
+      40,
+    );
+  } finally {
+    await holder.end();
+    await f.db.execute(sql.raw('DROP TRIGGER gate_7431904 ON commands'));
+  }
 });

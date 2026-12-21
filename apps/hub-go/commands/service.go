@@ -165,9 +165,11 @@ func (s *Service) issue(ctx context.Context, tx *sql.Tx, a *access.Actor, corr s
 	if status != "active" {
 		return nil, &httpx.APIError{Code: "conflict", Message: "Lesson has ended"}
 	}
-	// A’zolik qatorlari FOR SHARE: qurilmani xonadan ko‘chirish (#leaveLesson: UPDATE lesson_devices, so‘ng shu tranzaksiyada
-	// nishonlarni bekor qilish) shu buyruq commit bo‘lguncha kutadi va uning nishonlarini ham bekor qiladi; ko‘chirish oldinroq
-	// bo‘lsa, qator qayta tekshiriladi va chiqqan qurilma nishon bo‘lmaydi. Nest’da bu poyga ochiq (javob baytlari bir xil).
+	// A’zolik qatorlari FOR NO KEY UPDATE (device_id tartibida): qurilmani xonadan ko‘chirish (#leaveLesson: UPDATE
+	// lesson_devices, so‘ng shu tranzaksiyada nishonlarni bekor qilish) shu buyruq commit bo‘lguncha kutadi va uning nishonlarini
+	// ham bekor qiladi; ko‘chirish oldinroq bo‘lsa, qator qayta tekshiriladi va chiqqan qurilma nishon bo‘lmaydi. FOR SHARE emas:
+	// ikki overlay buyrug‘i ikkalasi ham share olib, keyin applyOverlay UPDATE’ida bir-birini kutib deadlock (40P01) bo‘lardi;
+	// shu qulf bilan bir darsdagi buyruqlar navbatga turadi. Nest’da bu poyga ochiq (javob baytlari bir xil).
 	// shortcut: bekor qilish NestJS devices.service.ts da; Task 11 qurilmani ko‘chirish/retire’ni ko‘chirganda shu sweep
 	// (a’zolikni yopish + ochiq nishonlarni bekor qilish bitta tranzaksiyada) birga ko‘chishi shart.
 	members, err := members(ctx, tx, l.id, true)
@@ -310,10 +312,10 @@ func view(ctx context.Context, q queryer, id string) (*Command, error) {
 	return &c, rows.Err()
 }
 
-func members(ctx context.Context, q queryer, lessonID string, forShare bool) ([]string, error) {
+func members(ctx context.Context, q queryer, lessonID string, lock bool) ([]string, error) {
 	query := `SELECT device_id FROM lesson_devices WHERE lesson_id = $1 AND released_at IS NULL`
-	if forShare {
-		query += ` FOR SHARE`
+	if lock {
+		query += ` ORDER BY device_id FOR NO KEY UPDATE`
 	}
 	rows, err := q.QueryContext(ctx, query, lessonID)
 	if err != nil {
