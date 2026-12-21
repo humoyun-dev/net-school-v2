@@ -28,6 +28,8 @@ Vazifalar va limitlar foydalanuvchi taqdim etgan `NetSchool_DotNet_Go_ish_rejasi
 
 ## C. Go serveri · 6–10-haftalar
 
+Egasining 2026-12-21 dagi qaroriga ko‘ra C bosqichi B06 qabulidan oldin boshlanadi. Fizik Windows sinovlari oxirida birga o‘tkaziladi, ungacha B06 ochiq qoladi. [C bosqichining amalga oshirish rejasi](2026-12-21-c-bosqichi-go-server.md)
+
 | Kod | Hafta | Mas’ul | Oldingi vazifalar | Vazifa va qabul sharti |
 | --- | --- | --- | --- | --- |
 | C01 | 6 | Go | B06 | **Go API asosini yaratish.** v1 so‘rov va javoblari qayta sinovdan o‘tdi. Kirish huquqlari eski tizimga mos. |
