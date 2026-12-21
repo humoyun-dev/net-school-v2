@@ -1,4 +1,3 @@
-import { test } from 'vitest';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedUser } from '../support/seed.ts';
 import { binary, migration, profileMigration, receiptPath } from './go-message-fixture.ts';
@@ -136,6 +135,15 @@ profileMigration.skipIf(!binary)(
         expectStatus: 413,
       },
       { name: 'login with body "{"', method: 'POST', path: '/api/v1/auth/login', body: '{', expectStatus: 400 },
+      // Task 6: /sites Go’ga ko‘chdi, sessiya va parol talabi endi Go’ning o‘zida tekshiriladi.
+      { name: 'sites without a cookie', method: 'GET', path: '/api/v1/sites', expectStatus: 401 },
+      {
+        name: 'sites as a mustChangePassword user',
+        method: 'GET',
+        path: '/api/v1/sites',
+        cookie: reset,
+        expectStatus: 403,
+      },
     ]);
   },
 );
@@ -156,7 +164,3 @@ migration.skipIf(!binary)(
     ]);
   },
 );
-
-// Bu yo‘llar Go’ga ko‘chirilganda holatlar parity() ga o‘tkaziladi.
-test.todo('GET /api/v1/sites without a cookie → 401 unauthenticated (Task 6)');
-test.todo('GET /api/v1/sites as a mustChangePassword user → 403 password_change_required (Task 6)');

@@ -17,11 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
+	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
 	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/lib/pq"
 )
 
@@ -48,6 +51,9 @@ func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback
 		}},
 	}
 	list = append(list, identity.Routes(identity.Deps{DB: db})...)
+	list = append(list, organization.Routes(organization.Deps{DB: db})...)
+	list = append(list, devices.Routes(devices.Deps{DB: db})...)
+	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	if channels != nil {
 		list = append(list,
 			httpx.Route{Method: "POST", Pattern: "/api/v1/device/commands/{commandId}/receipt", Device: true, Handle: serve(receiptHandler(db))},

@@ -47,6 +47,14 @@ Login cheklovi (IP bo‘yicha 60 soniyada 30 urinish) jarayon xotirasida, Nest�
 
 Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i Go’ga ko‘chmaguncha NestJS’da qoladi. Go ishchilari ko‘chirilmaguncha bu qiymatni `go` qilmang: outbox qatorlarini hech kim bajarmaydi.
 
+## Tashkilot, saytlar, xonalar va audit jurnali
+
+`GET|POST /sites`, `PATCH /sites/:siteId`, `GET|POST /sites/:siteId/rooms`, `PATCH /rooms/:roomId`, `GET /rooms/:roomId/teachers`, `PUT|DELETE /rooms/:roomId/teachers/:userId` (`organization` paketi), `GET /rooms/:roomId/devices` (`devices`) va `GET /audit-events` (`auditlog`; yozuvchi `audit` da qoladi, chunki `httpx` uni import qiladi) Go’da. Nomdosh sayt yoki xona `409 conflict` (`name_taken`), yaroqsiz, begona yoki noma’lum id `403 scope_denied` (mavjudlik oshkor bo‘lmasin) va denied audit yoziladi; xona o‘qituvchisini biriktirish `room.assign_teacher` ruxsati va saytdagi `teacher` roli talab qiladi (`409 not_a_teacher`).
+
+Xona qurilmalari ro‘yxatida Companion aloqasi 30 soniya oynasi bilan hisoblanadi (`online`/`stale`/`never`), capability’lar helper hisoboti (90 soniyadan yangi bo‘lsa) va faol dars bloklash holatidan `devices.Effective` orqali Nest `effectiveCapabilities` kabi qayta hisoblanadi. Hisobot va audit `details` jsonb matni `internal/jsonord` bilan o‘qiladi: kalit tartibi PostgreSQL jsonb tartibida (uzunlik bo‘yicha), butun son kalitlar JS obyekti kabi avval, sonlar JS `Number` kabi. MeshAgent holati hali hisoblanmaydi (MeshCentral adapteri Go’da yo‘q): bog‘langan qurilma `unknown`, bog‘lanmagani `unbound`. Adapter ko‘chirilganda `devices.Roster` ga tayyor `agents` xaritasi beriladi.
+
+`GET /audit-events` so‘rovi Express 5 kabi (Node `querystring`) o‘qiladi: `limit[]=2` oddiy noma’lum kalit, takrorlangan kalit esa massiv bo‘lib rad etiladi; `limit` JS `Number()` qoidasi bilan (`1e1`, `0x10`, bo‘shliq). Tartib Nest’dagidek: tekshiruv (400), ruxsat (403), keyin cursor (400). Cursor `[at::text, id]` ning base64url ko‘rinishi, shuning uchun mikrosekund yo‘qolmaydi.
+
 ## Baza migratsiyalari
 
 `migrate.Up(ctx, db, dir)` `apps/api/drizzle` fayllarini NestJS’dagi drizzle-orm 0.45.4 migratori kabi qo‘llaydi: `meta/_journal.json` tartibida, `drizzle.__drizzle_migrations(id, hash, created_at)` jadvali bilan (`hash` fayl matnining sha256 qiymati, `created_at` jurnaldagi `when`), `--> statement-breakpoint` bo‘yicha bo‘lib, hammasi bitta tranzaksiyada. Faqat jurnaldagi oxirgi `created_at` dan yangi `when` qo‘llanadi, shuning uchun NestJS bilan Go bir bazani navbat bilan migratsiya qila oladi va ikkinchisi hech narsa qilmaydi. Go o‘zi DDL yozmaydi: sxema `apps/api/src/db/schema.ts` va drizzle-kit orqali o‘zgaradi.

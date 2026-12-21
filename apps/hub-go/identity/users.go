@@ -10,6 +10,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/pgerr"
 	"github.com/lib/pq"
 )
 
@@ -78,30 +79,6 @@ func nonNil(roles []RoleView) []RoleView {
 	return roles
 }
 
-// isUUID db-errors.ts dagi isUuid: versiya va variant tekshirilmaydi (zod uuid’dan yumshoq), katta-kichik harf farqsiz.
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if c != '-' {
-				return false
-			}
-		case !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'):
-			return false
-		}
-	}
-	return true
-}
-
-func isUniqueViolation(err error) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == "23505"
-}
-
 // sitesOf har tegishli bino uchun bittadan audit yozuvi: rolsiz foydalanuvchi uchun saytsiz bitta yozuv.
 func sitesOf(siteIDs []*string) []*string {
 	var out []*string
@@ -129,7 +106,7 @@ func (s *Users) deny(ctx context.Context, a *access.Actor, corr, action string, 
 
 // List GET /users. siteID nil — butun tashkilot. Yaroqsiz UUID mavjudlikni oshkor qilmaslik uchun rad etiladi.
 func (s *Users) List(ctx context.Context, a *access.Actor, corr string, siteID *string) ([]User, error) {
-	if siteID != nil && !isUUID(*siteID) {
+	if siteID != nil && !httpx.IsUUID(*siteID) {
 		return nil, s.deny(ctx, a, corr, "user.read", audit.Target{TargetType: "site", TargetID: *siteID})
 	}
 	on := audit.Target{TargetType: "site", TargetID: "*"}
@@ -219,7 +196,7 @@ func (s *Users) Create(ctx context.Context, a *access.Actor, corr string, in Cre
 		out = row.present(roles)
 		return s.ok(ctx, tx, a, corr, "user.create", row.ID, sitesOf(sites), map[string]any{"roles": details})
 	})
-	if isUniqueViolation(err) {
+	if pgerr.IsUnique(err) {
 		return nil, conflict("Username or role already exists", "username_taken")
 	}
 	return out, err
@@ -249,7 +226,7 @@ func (s *Users) AddRole(ctx context.Context, a *access.Actor, corr, userID strin
 		}
 		return s.ok(ctx, tx, a, corr, "role.assign", user.ID, []*string{in.SiteID}, map[string]any{"role": in.Role, "siteId": in.SiteID})
 	})
-	if isUniqueViolation(err) {
+	if pgerr.IsUnique(err) {
 		return nil, conflict("Role already assigned", "role_exists")
 	}
 	if err != nil {
@@ -265,7 +242,7 @@ func (s *Users) RemoveRole(ctx context.Context, a *access.Actor, corr, userID, a
 		return err
 	}
 	on := audit.Target{TargetType: "role_assignment", TargetID: assignmentID}
-	if !isUUID(assignmentID) {
+	if !httpx.IsUUID(assignmentID) {
 		return s.deny(ctx, a, corr, "role.remove", on)
 	}
 	var id, role, orgID string
@@ -455,7 +432,7 @@ func (s *Users) requireRoles(ctx context.Context, a *access.Actor, corr string, 
 
 // user aktor tashkilotidagi foydalanuvchi; topilmasa yoki UUID bo‘lmasa begona obyekt kabi rad etiladi.
 func (s *Users) user(ctx context.Context, a *access.Actor, corr, userID, action string) (*userRow, error) {
-	if isUUID(userID) {
+	if httpx.IsUUID(userID) {
 		row, err := scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 AND organization_id = $2`, userID, a.OrganizationID))
 		if err == nil {
 			return row, nil

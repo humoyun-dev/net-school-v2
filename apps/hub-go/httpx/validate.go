@@ -96,3 +96,22 @@ func StrictUUID(s string) bool {
 	}
 	return true
 }
+
+// IsUUID db-errors.ts dagi isUuid: versiya va variant tekshirilmaydi (StrictUUID dan yumshoq), katta-kichik harf farqsiz.
+func IsUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'):
+			return false
+		}
+	}
+	return true
+}

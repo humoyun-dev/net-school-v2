@@ -8,9 +8,11 @@ import { makeDeviceKey } from '../support/device.ts';
 import { loginAs } from '../support/login.ts';
 import { FakeMesh } from '../support/mesh.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
+import { binary, profileMigration } from './go-message-fixture.ts';
+import { parity } from './parity.ts';
 import { probe } from './probe.ts';
 
-const now = Date.parse('2026-12-21T08:00:00.456Z');
+const fixedNow = Date.parse('2026-12-21T08:00:00.456Z');
 const enrolledAt = '2026-12-01T09:00:00.123Z';
 const denied = { http: 403, code: 'scope_denied', message: 'Not allowed' } as const;
 const noSession = { http: 401, code: 'unauthenticated', message: 'Authentication required' } as const;
@@ -25,6 +27,7 @@ type Scenario = {
 
 let app: TestApp;
 let cases: Scenario[];
+let mesh: FakeMesh;
 
 function bare(siteId: string, roomId: string, hostname: string, id: string = randomUUID()): Device {
   return {
@@ -41,8 +44,14 @@ function bare(siteId: string, roomId: string, hostname: string, id: string = ran
 }
 
 beforeAll(async () => {
-  const mesh = new FakeMesh();
-  app = await startTestApp({ now: () => now, deviceManagement: mesh.factory });
+  mesh = new FakeMesh();
+  app = await startTestApp({ now: () => fixedNow, deviceManagement: mesh.factory });
+  cases = await seed(app, fixedNow, mesh);
+});
+
+// mesh null: hub MeshCentral’siz ishlaydi, bog‘langan qurilma agenti `unknown`. Real soat bilan ishlaganda
+// (`now` = ishga tushgan vaqt) heartbeat yangi/eski oynasidan uzoqda tanlanadi: online 5 s, stale 30 s oldin.
+async function seed(app: TestApp, now: number, mesh: FakeMesh | null): Promise<Scenario[]> {
   const db = app.db.db;
   const { orgId, siteId, otherSiteId } = await seedOrg(db);
   const foreign = await seedOrg(db, 'Boshqa maktab');
@@ -76,11 +85,11 @@ beforeAll(async () => {
   const hostname = 'A-01\tLab';
   // Bir xil hostname uchun ID ikkinchi tartib kaliti; katta ID avval kiritiladi.
   const stale = bare(siteId, room, hostname, '10000000-0000-4000-8000-000000000001');
-  stale.agent = 'offline';
+  stale.agent = mesh ? 'offline' : 'unknown';
   stale.companion = { presence: 'stale', lastHeartbeatAt: new Date(now - 30_000).toISOString() };
   const online = bare(siteId, room, hostname, '10000000-0000-4000-8000-000000000002');
-  online.agent = 'online';
-  online.companion = { presence: 'online', lastHeartbeatAt: new Date(now - 29_999).toISOString() };
+  online.agent = mesh ? 'online' : 'unknown';
+  online.companion = { presence: 'online', lastHeartbeatAt: new Date(now - (mesh ? 29_999 : 5_000)).toISOString() };
   online.helperVersion = '1.2.3';
   // Hub yangi Windows helper hisobotidan overlay darajasi va sas_block holatini hisoblaydi.
   online.capabilities = {
@@ -138,7 +147,7 @@ beforeAll(async () => {
   await db.update(sites).set({ meshDomainId: 'lab-b' }).where(eq(sites.id, otherSiteId));
   for (const device of [online, stale, unknown]) {
     const domain = device.siteId === siteId ? 'lab-a' : 'lab-b';
-    mesh.nodes.set(device.id, { domain, name: hostname, online: device === online });
+    mesh?.nodes.set(device.id, { domain, name: hostname, online: device === online });
     await db.insert(meshBindings).values({
       deviceId: device.id,
       organizationId: orgId,
@@ -148,9 +157,9 @@ beforeAll(async () => {
       meshNodeId: device.id,
     });
   }
-  mesh.failingDomains.add('lab-b');
+  mesh?.failingDomains.add('lab-b');
 
-  cases = [
+  return [
     { name: 'assigned room in hostname and ID order', room, cookie: teacher, expected: list(stale, online, unbound) },
     { name: 'assigned empty room', room: empty, cookie: teacher, expected: list() },
     { name: 'unassigned room at same site', room: other, cookie: teacher, expected: denied },
@@ -163,7 +172,7 @@ beforeAll(async () => {
     { name: 'revoked', room, cookie: revoked, expected: noSession },
     { name: 'password change required', room, cookie: reset, expected: mustChange },
   ];
-});
+}
 
 afterAll(async () => {
   await app?.close();
@@ -194,3 +203,33 @@ test.each(['https', 'dotnet', 'go'] as const)('%s reads the v1 room device roste
     );
   }
 });
+
+// Go hub MeshCentral’siz ishlaydi: bog‘langan qurilma `unknown`. Javob kutilganga va NestJS baytlariga (ETag bilan) teng.
+profileMigration.skipIf(!binary)(
+  'the Go hub serves the room device roster with the same bytes as Nest',
+  async ({ hub }) => {
+    const goCases = await seed(hub.nest, Date.now(), null);
+    const path = (room: string) => `/api/v1/rooms/${room}/devices`;
+    for (const { name, room, cookie, expected } of goCases) {
+      const res = await hub.go.request('GET', path(room), { cookie, headers: { 'x-correlation-id': 'c03-roster-go' } });
+      expect({ http: res.status, body: res.json }, name).toStrictEqual(
+        expected.http === 200
+          ? expected
+          : {
+              http: expected.http,
+              body: { error: { code: expected.code, message: expected.message, correlationId: 'c03-roster-go' } },
+            },
+      );
+    }
+    await parity(
+      hub,
+      goCases.map(({ name, room, cookie, expected }) => ({
+        name,
+        method: 'GET',
+        path: path(room),
+        cookie,
+        expectStatus: expected.http,
+      })),
+    );
+  },
+);

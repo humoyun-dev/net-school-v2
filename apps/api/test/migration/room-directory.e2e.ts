@@ -5,6 +5,7 @@ import { auditEvents, organizations, sites } from '../../src/db/schema.ts';
 import { startTestApp, type TestApp } from '../support/app.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
+import { binary, profileMigration } from './go-message-fixture.ts';
 import { probe } from './probe.ts';
 
 const directory = '/api/v1/sites';
@@ -29,6 +30,10 @@ let cases: ReadCase[];
 
 beforeAll(async () => {
   app = await startTestApp();
+  cases = await seed(app);
+});
+
+async function seed(app: TestApp): Promise<ReadCase[]> {
   const db = app.db.db;
   const orgId = randomUUID();
   await db.insert(organizations).values({ id: orgId, name: 'Sinov maktabi' });
@@ -76,7 +81,7 @@ beforeAll(async () => {
     siteId,
     targetId,
   });
-  cases = [
+  const cases: ReadCase[] = [
     { name: 'admin sites', path: directory, cookie: admin, expected: siteList(a, b, c) },
     { name: 'teacher sites', path: directory, cookie: teacher, expected: siteList(a, b) },
     { name: 'teacher assigned in A', path: roomsPath(a.id), cookie: teacher, expected: roomList(a101) },
@@ -124,7 +129,8 @@ beforeAll(async () => {
       { name: `password change ${path}`, path, cookie: reset, expected: resetRequired },
     );
   }
-});
+  return cases;
+}
 
 afterAll(async () => {
   await app?.close();
@@ -137,8 +143,8 @@ function checkResponse(row: { http: number; body: unknown } | undefined, scenari
   expect(row, scenario.name).toStrictEqual(expected);
 }
 
-async function checkAudit(correlationId: string, denials: Denial[]) {
-  const rows = await app.db.db
+async function checkAudit(correlationId: string, denials: Denial[], db = app.db.db) {
+  const rows = await db
     .select({
       organizationId: auditEvents.organizationId,
       actorUserId: auditEvents.actorUserId,
@@ -194,3 +200,26 @@ test.each(['go', 'dotnet'] as const)('%s reads the same historical v1 directory 
     cases.flatMap((scenario) => scenario.denial ?? []),
   );
 });
+
+// Go hub o‘zi javob beradi (NestJS’ga uzatmasdan): javob, correlation sarlavhasi va rad etish auditi Nest bilan bir xil.
+profileMigration.skipIf(!binary)(
+  'the Go hub serves the historical v1 directory with the same audit contract',
+  async ({ hub }) => {
+    const goCases = await seed(hub.nest);
+    const correlationId = 'c03-directory-go-hub';
+    for (const scenario of goCases) {
+      const response = await hub.go.request('GET', scenario.path, {
+        cookie: scenario.cookie,
+        headers: { 'x-correlation-id': correlationId },
+      });
+      expect(response.headers.get('x-correlation-id'), scenario.name).toBe(correlationId);
+      expect(response.headers.get('content-type'), scenario.name).toMatch(/^application\/json\b/);
+      checkResponse({ http: response.status, body: response.json }, scenario, correlationId);
+    }
+    await checkAudit(
+      correlationId,
+      goCases.flatMap((scenario) => scenario.denial ?? []),
+      hub.nest.db.db,
+    );
+  },
+);

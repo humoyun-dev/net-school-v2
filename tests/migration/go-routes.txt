@@ -10,3 +10,14 @@ PATCH /api/v1/users/:userId
 POST /api/v1/users/:userId/password-reset
 POST /api/v1/users/:userId/roles
 DELETE /api/v1/users/:userId/roles/:assignmentId
+GET /api/v1/sites
+POST /api/v1/sites
+PATCH /api/v1/sites/:siteId
+GET /api/v1/sites/:siteId/rooms
+POST /api/v1/sites/:siteId/rooms
+PATCH /api/v1/rooms/:roomId
+GET /api/v1/rooms/:roomId/teachers
+PUT /api/v1/rooms/:roomId/teachers/:userId
+DELETE /api/v1/rooms/:roomId/teachers/:userId
+GET /api/v1/rooms/:roomId/devices
+GET /api/v1/audit-events
