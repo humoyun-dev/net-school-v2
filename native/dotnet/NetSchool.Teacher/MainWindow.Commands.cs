@@ -22,6 +22,8 @@ public partial class MainWindow
     private bool liveSeen;
     private Guid? liveLessonId;
     private bool reloadPending;
+    private readonly OverlayKeys overlayKeys = new();
+    private DeviceRow[] shownRows = [];
 
     // Kuzatuv xona + sessiya bo‘yicha bitta. Dars almashsa ham davom etadi (hodisalar xonaga tegishli).
     private void EnsureFollowing()
@@ -36,8 +38,25 @@ public partial class MainWindow
         var cancellation = new CancellationTokenSource();
         var state = new RoomLiveState();
         (following, followedHub, followedRoom, live) = (cancellation, hub, room, state);
-        _ = LiveFollower.RunAsync(hub.Events, room.Id, state, () => { if (live == state) LiveChanged(); },
-            () => { if (live == state) RosterSessionExpired(); }, LiveFollower.NewBackoff(), Task.Delay, cancellation.Token);
+        _ = FollowAsync(hub, room, state, cancellation);
+    }
+
+    // Kuzatuv kutilmaganda tugasa, jim o‘lmaydi: xabar chiqadi va «Darsni yangilash» uni qayta ishga tushiradi.
+    private async Task FollowAsync(TeacherSession hub, AssignedRoom room, RoomLiveState state, CancellationTokenSource cancellation)
+    {
+        bool expired = false;
+        try
+        {
+            await LiveFollower.RunAsync(hub.Events, room.Id, state, () => { if (live == state) LiveChanged(); },
+                () => { expired = true; if (live == state) RosterSessionExpired(); }, LiveFollower.NewBackoff(), Task.Delay, cancellation.Token);
+        }
+        catch (Exception ex) when (!cancellation.IsCancellationRequested)
+        {
+            Trace.TraceError($"LiveFollower to‘xtadi: {ex.GetType().Name}");
+        }
+        if (cancellation.IsCancellationRequested || expired || live != state) return;
+        following = null;
+        Notice.Text = "Jonli yangilanish to‘xtadi. «Darsni yangilash» tugmasi uni qayta ishga tushiradi.";
     }
 
     private void StopFollowing()
@@ -48,6 +67,8 @@ public partial class MainWindow
         liveLessonId = null;
         selectedDevices.Clear();
         rosterRows = [];
+        shownRows = [];
+        overlayKeys.Clear();
         CommandSummary.Text = "";
     }
 
@@ -63,13 +84,21 @@ public partial class MainWindow
             if (active?.Id != lesson?.Id)
             {
                 if (busy) reloadPending = true;
-                else _ = RunAsync(LoadLessonAsync);
+                else _ = ReloadFromLiveAsync();
                 return;
             }
         }
         if (lessonVerified && lesson != null && active?.Id == lesson.Id) RefreshHelp(state);
         RenderRoster();
         RenderResults();
+    }
+
+    // Avtomatik qayta yuklash tasdiqlanmasa, buyruq tugmalari o‘chiq qoladi (CanSend) va sabab ko‘rsatiladi.
+    internal async Task ReloadFromLiveAsync()
+    {
+        await RunAsync(LoadLessonAsync);
+        if (session != null && !lessonVerified && !busy)
+            Notice.Text = "Dars holati avtomatik tasdiqlanmadi. Buyruqlar o‘chirildi. «Darsni yangilash» tugmasini bosing.";
     }
 
     // Ro‘yxat o‘zgarmasa, o‘qituvchi tanlagan qator saqlanadi.
@@ -96,15 +125,35 @@ public partial class MainWindow
 
     private void RenderRoster()
     {
+        // Ro‘yxatdan chiqqan kompyuter tanlovda qolmasin (ro‘yxat yuklanayotganda bo‘sh bo‘lishi mumkin).
+        if (rosterRows.Length > 0) selectedDevices.IntersectWith(rosterRows.Select(r => r.DeviceId));
         var rows = CommandResults.Rows(rosterRows, LessonCommands(), Lang);
-        renderingRoster = true;
-        try
+        if (!rows.SequenceEqual(shownRows))
         {
-            RosterList.ItemsSource = rows;
-            foreach (var row in rows.Where(r => selectedDevices.Contains(r.DeviceId))) RosterList.SelectedItems.Add(row);
+            // Qator o‘zgarmasa ListBox ga tegmaymiz; o‘zgarsa aylantirish joyi va tanlov tiklanadi.
+            var scroll = FindScrollViewer(RosterList);
+            var offset = scroll?.VerticalOffset ?? 0;
+            renderingRoster = true;
+            try
+            {
+                RosterList.ItemsSource = shownRows = rows;
+                foreach (var row in rows.Where(r => selectedDevices.Contains(r.DeviceId))) RosterList.SelectedItems.Add(row);
+                RosterList.UpdateLayout();
+                scroll?.ScrollToVerticalOffset(offset);
+            }
+            finally { renderingRoster = false; }
         }
-        finally { renderingRoster = false; }
         UpdateControls();
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer found || (found = FindScrollViewer(child)!) != null) return found;
+        }
+        return null;
     }
 
     private void RenderResults()
@@ -139,10 +188,24 @@ public partial class MainWindow
     {
         if (!CanSend || lesson is not { } target || session is not { } hub) return;
         var targets = CommandResults.Targets(selectedDevices, target);
-        var key = Guid.NewGuid();
-        var command = locking
-            ? await hub.Classroom.LockAsync(target.Id, LockMessage.Text, targets, key)
-            : await hub.Classroom.UnlockAsync(target.Id, targets, key);
+        var type = locking ? "overlay.lock" : "overlay.unlock";
+        // Yangi niyat yangi kalit oladi; noaniq xatodan keyingi takror bosish ayni kalitni ishlatadi.
+        var key = overlayKeys.KeyFor(target.Id, type, locking ? LockMessage.Text : null, targets);
+        ClassroomCommand command;
+        try
+        {
+            command = locking
+                ? await hub.Classroom.LockAsync(target.Id, LockMessage.Text, targets, key)
+                : await hub.Classroom.UnlockAsync(target.Id, targets, key);
+        }
+        catch (Exception ex)
+        {
+            overlayKeys.Settled(ex);
+            if (overlayKeys.HasPending)
+                Delivery.Text = "Hub buyruqni qabul qilgan bo‘lishi mumkin. Qayta bosish ayni so‘rovni takrorlaydi.";
+            throw;
+        }
+        overlayKeys.Settled(null);
         if (session != hub || lesson?.Id != target.Id) return;
         live?.Apply(command);
         RenderRoster();

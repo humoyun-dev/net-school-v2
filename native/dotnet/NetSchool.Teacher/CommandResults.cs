@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Globalization;
 using System.Numerics;
 using NetSchool.Client;
@@ -6,7 +7,7 @@ using NetSchool.Client;
 namespace NetSchool.Teacher;
 
 // Buyruq natijalarining matni (uz/ru/en, veb-panelning target.* kalitlari bilan bir xil ma’no) va ro‘yxat satrlari.
-internal sealed record DeviceRow(Guid DeviceId, string Name, string Companion, string Agent, string Result);
+internal sealed record DeviceRow(Guid DeviceId, string Name, string Companion, string Agent, string Result, string Lock);
 
 internal static class CommandResults
 {
@@ -66,10 +67,11 @@ internal static class CommandResults
         BigInteger.TryParse(command.Sequence, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : BigInteger.MinusOne;
 
     // Har qurilma uchun unga tegishli eng yangi (sequence bo‘yicha) buyruq natijasi: «Bloklash: Bajarildi».
-    internal static Dictionary<Guid, string> LatestPerDevice(IEnumerable<ClassroomCommand> commands, string lang)
+    internal static Dictionary<Guid, string> LatestPerDevice(IEnumerable<ClassroomCommand> commands, string lang,
+        Func<ClassroomCommand, bool>? include = null)
     {
         var latest = new Dictionary<Guid, (BigInteger Sequence, string Text)>();
-        foreach (var command in commands)
+        foreach (var command in commands.Where(c => include?.Invoke(c) ?? true))
         {
             var sequence = Sequence(command);
             foreach (var target in command.Targets)
@@ -81,9 +83,12 @@ internal static class CommandResults
 
     internal static DeviceRow[] Rows(IEnumerable<RosterRow> roster, IEnumerable<ClassroomCommand> commands, string lang)
     {
-        var latest = LatestPerDevice(commands, lang);
+        var all = commands.ToArray();
+        var latest = LatestPerDevice(all, lang);
+        // Qulf holati keyingi xabar yoki fayl natijasi bilan yashirilmasin: eng yangi overlay buyrug‘i alohida.
+        var overlay = LatestPerDevice(all, lang, c => c.Type.StartsWith("overlay.", StringComparison.Ordinal));
         return roster.Select(row => new DeviceRow(row.DeviceId, row.Name, row.Companion, row.Agent,
-            latest.GetValueOrDefault(row.DeviceId) ?? None)).ToArray();
+            latest.GetValueOrDefault(row.DeviceId) ?? None, overlay.GetValueOrDefault(row.DeviceId) ?? None)).ToArray();
     }
 
     // Tanlov bo‘sh: darsdagi barcha qurilmalar (null). Aks holda faqat shu darsga biriktirilgan qatorlar.
@@ -113,4 +118,31 @@ internal static class SharingBadge
     internal const string Active = "Sinfga ulashilmoqda";
 
     internal static string Title(bool sharing) => sharing ? $"{Base} · {Active}" : Base;
+}
+
+// Bloklash/ochish uchun Idempotency-Key. Tarmoq xatosi, kutish vaqti yoki 5xx dan keyin natija noaniq: ayni niyat
+// (dars, tur, matn, nishonlar to‘plami) ayni kalit bilan takrorlanadi. Muvaffaqiyat yoki 4xx dan keyin kalit yangilanadi.
+internal sealed class OverlayKeys
+{
+    private (string Intent, Guid Key)? pending;
+
+    internal Guid KeyFor(Guid lessonId, string type, string? message, Guid[]? targets)
+    {
+        var intent = $"{lessonId:N}|{type}|{message}|{string.Join(',', (targets ?? []).Order())}";
+        if (pending is { } current && current.Intent == intent) return current.Key;
+        var key = Guid.NewGuid();
+        pending = (intent, key);
+        return key;
+    }
+
+    // error == null: hub qabul qildi. Aniq rad (4xx, 408 dan boshqa) ham keyingi bosishni yangi niyat qiladi.
+    internal void Settled(Exception? error)
+    {
+        if (error is null or HubRequestException { StatusCode: >= (HttpStatusCode)400 and < (HttpStatusCode)500 and not HttpStatusCode.RequestTimeout })
+            pending = null;
+    }
+
+    internal bool HasPending => pending != null;
+
+    internal void Clear() => pending = null;
 }

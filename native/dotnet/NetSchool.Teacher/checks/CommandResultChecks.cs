@@ -20,6 +20,8 @@ internal static class CommandResultChecks
         await StaleCursorAsync();
         await ReconnectAsync();
         await SessionExpiredAsync();
+        await FollowerSurvivesAsync();
+        OverlayRetryKeys();
         PanelAndBadge();
         NoEmbeddedBrowser(Path.GetDirectoryName(Path.GetDirectoryName(source))!);
         await SingleInstanceAsync();
@@ -76,6 +78,11 @@ internal static class CommandResultChecks
         var rows = CommandResults.Rows(roster, [lockAll, unlockA], "uz");
         Check(rows.Length == 3 && rows[0].Result == "Ochish: Kutmoqda" && rows[1].Result.StartsWith("Bloklash: Xato") && rows[2].Result == "—",
             "ro‘yxat ustunida natija");
+        // Keyingi xabar qulf holatini yashirmaydi: qulf alohida, eng yangi overlay buyrug‘idan olinadi.
+        var later = Command("message.show", 12, (a, "succeeded", null), (b, "succeeded", null));
+        var shown = CommandResults.Rows(roster, [lockAll, unlockA, later], "uz");
+        Check(shown[0].Result == "Xabar: Bajarildi" && shown[0].Lock == "Ochish: Kutmoqda" && shown[1].Lock.StartsWith("Bloklash: Xato") &&
+            shown[2].Lock == "—", "qulf ko‘rsatkichi xabardan keyin ham saqlanadi");
     }
 
     private static void Targets()
@@ -234,6 +241,56 @@ internal static class CommandResultChecks
         Check(state.Cursor == "41", "kursor yangilandi");
     }
 
+    // Kutilmagan istisno (changed() yoki ArgumentException) kuzatuvni o‘ldirmaydi: Backoff bilan davom etadi.
+    // Bo‘sh javob (hub wait ni e’tiborsiz qoldirsa) ham kamida 250 ms kutish bilan takrorlanadi.
+    private static async Task FollowerSurvivesAsync()
+    {
+        Guid device = Guid.NewGuid(), lesson = Guid.NewGuid();
+        int polls = 0, throws = 0;
+        var script = new Script(request =>
+        {
+            if (!request.RequestUri!.Query.Contains("after=")) return Json(Page("50", true, [], Snapshot(LessonJson(lesson, [device]), [])));
+            polls++;
+            return polls switch
+            {
+                1 => Json(Page("50", false, [])),
+                _ => Json(Page("51", false, [Event(51, "help_request.raised", lesson, new { helpRequestId = Guid.NewGuid(), deviceId = device })]))
+            };
+        });
+        var state = new RoomLiveState();
+        var delays = new List<TimeSpan>();
+        await Follow(Hub(script), state, () => state.HelpRequests.Count == 1, delays, changed: () =>
+        {
+            if (throws++ == 0) throw new ArgumentException("UI xatosi");
+        });
+        Check(throws >= 2, "changed() istisnosidan keyin kuzatuv davom etdi");
+        Check(delays.Contains(TimeSpan.FromMilliseconds(250)) && state.Cursor == "51", "bo‘sh javobdan keyin kamida 250 ms kutish");
+    }
+
+    // Aniq noaniqlik qoidasi (veb intent.ts bilan bir xil): tarmoq xatosi/5xx dan keyin kalit saqlanadi, muvaffaqiyat yoki 4xx dan keyin yangilanadi.
+    private static void OverlayRetryKeys()
+    {
+        Guid lessonId = Guid.NewGuid(), a = Guid.NewGuid(), b = Guid.NewGuid();
+        var keys = new OverlayKeys();
+        var first = keys.KeyFor(lessonId, "overlay.lock", "Diqqat", [a, b]);
+        keys.Settled(new TaskCanceledException("timeout"));
+        Check(keys.KeyFor(lessonId, "overlay.lock", "Diqqat", [b, a]) == first, "kutish vaqti tugagach, ayni niyat ayni kalitni ishlatadi");
+        keys.Settled(new HubRequestException(HttpStatusCode.ServiceUnavailable, "unavailable", "x", null, null));
+        Check(keys.KeyFor(lessonId, "overlay.lock", "Diqqat", [a, b]) == first, "5xx dan keyin kalit saqlanadi");
+        var other = keys.KeyFor(lessonId, "overlay.lock", "Diqqat", [a]);
+        Check(other != first, "boshqa nishonlar to‘plami: yangi kalit");
+        keys.Settled(null);
+        Check(keys.KeyFor(lessonId, "overlay.lock", "Diqqat", [a]) != other, "muvaffaqiyatdan keyin yangi kalit");
+        var denied = keys.KeyFor(lessonId, "overlay.unlock", null, null);
+        keys.Settled(new HubRequestException(HttpStatusCode.Forbidden, "scope_denied", "x", null, null));
+        Check(keys.KeyFor(lessonId, "overlay.unlock", null, null) != denied, "4xx dan keyin yangi kalit");
+        var timed = keys.KeyFor(lessonId, "overlay.unlock", null, null);
+        keys.Settled(new HubRequestException(HttpStatusCode.RequestTimeout, "timeout", "x", null, null));
+        Check(keys.KeyFor(lessonId, "overlay.unlock", null, null) == timed, "408 noaniq natija: kalit saqlanadi");
+        Check(keys.KeyFor(lessonId, "overlay.lock", "Diqqat", null) != timed && keys.KeyFor(Guid.NewGuid(), "overlay.lock", "Diqqat", null) != first,
+            "boshqa tur yoki dars: yangi kalit");
+    }
+
     private static async Task SessionExpiredAsync()
     {
         var script = new Script(_ => Json(new { error = new { code = "unauthenticated", message = "x" } }, HttpStatusCode.Unauthorized));
@@ -256,17 +313,30 @@ internal static class CommandResultChecks
             SharingBadge.Title(true) != SharingBadge.Title(false), "ulashish sarlavhasi");
     }
 
-    // Tashqi brauzer vidjeti yo‘q: paket, havola va manbalarda WebView2 yoki WebBrowser uchramasligi kerak.
+    // Brauzer vidjeti yo‘q: paket, havola va manbalarda (butun loyiha daraxti, bin/obj/checks dan tashqari) WebView2 yoki WebBrowser uchramasligi kerak.
     private static void NoEmbeddedBrowser(string project)
     {
         var forbidden = new[] { "WebView2", "WebBrowser", "Microsoft.Web" };
-        var files = Directory.EnumerateFiles(project, "*.*", SearchOption.TopDirectoryOnly)
-            .Where(f => f.EndsWith(".csproj") || f.EndsWith(".cs") || f.EndsWith(".xaml")).ToArray();
-        Check(files.Any(f => f.EndsWith("NetSchool.Teacher.csproj")) && files.Length > 10, "manba fayllari topildi");
-        foreach (var file in files)
-            Check(!forbidden.Any(File.ReadAllText(file).Contains), $"{Path.GetFileName(file)} ichida brauzer vidjeti bor");
-        foreach (var dependency in new[] { "../NetSchool.Client/NetSchool.Client.csproj", "../NetSchool.Media.Windows/NetSchool.Media.Windows.csproj" })
-            Check(!forbidden.Any(File.ReadAllText(Path.Combine(project, dependency)).Contains), $"{dependency} ichida brauzer vidjeti bor");
+        var extensions = new[] { ".csproj", ".cs", ".xaml", ".props", ".targets", ".config", ".json", ".manifest", ".resx" };
+        var skipped = new[] { "bin", "obj", "checks" };
+        var roots = new[] { project, Path.GetFullPath(Path.Combine(project, "../NetSchool.Client")), Path.GetFullPath(Path.Combine(project, "../NetSchool.Media.Windows")) };
+        int scanned = 0;
+        foreach (var root in roots)
+        {
+            Check(Directory.Exists(root), $"{root} topilmadi");
+            var pending = new Stack<string>([root]);
+            while (pending.Count > 0)
+            {
+                var dir = pending.Pop();
+                foreach (var child in Directory.EnumerateDirectories(dir).Where(d => !skipped.Contains(Path.GetFileName(d)))) pending.Push(child);
+                foreach (var file in Directory.EnumerateFiles(dir).Where(f => extensions.Contains(Path.GetExtension(f))))
+                {
+                    scanned++;
+                    Check(!forbidden.Any(File.ReadAllText(file).Contains), $"{Path.GetFileName(file)} ichida brauzer vidjeti bor");
+                }
+            }
+        }
+        Check(scanned > 25, "manba fayllari topildi");
     }
 
     private static async Task SingleInstanceAsync()
@@ -281,6 +351,35 @@ internal static class CommandResultChecks
         Check(!second.IsFirst, "ikkinchi nusxa birinchi emas");
         Check(await SingleInstance.SignalFirstAsync(name, TimeSpan.FromSeconds(5)), "ikkinchi nusxa birinchisiga xabar beradi");
         await shown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        stop.Cancel();
+        try { await listening; } catch (OperationCanceledException) { }
+        await BlockedDispatcherAsync();
+    }
+
+    // WPF Dispatcher oqimi OnStartup da bloklanadi: await davomi shu oqimga qaytmoqchi bo‘lsa, ikkinchi nusxa qotib qoladi.
+    // Bu kontekst davomlarni hech qachon bajarmaydi (bloklangan Dispatcher kabi). Qotsa, tekshiruv vaqt bo‘yicha yiqiladi.
+    private sealed class NeverPumpedContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+        public override void Send(SendOrPostCallback d, object? state) { }
+    }
+
+    private static async Task BlockedDispatcherAsync()
+    {
+        var name = $"Local\\NetSchool.Teacher.check-{Guid.NewGuid():N}";
+        using var first = SingleInstance.Acquire(name);
+        using var stop = new CancellationTokenSource();
+        int shown = 0;
+        var listening = first.ListenAsync(() => Interlocked.Increment(ref shown), stop.Token);
+        bool? signalled = null;
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new NeverPumpedContext());
+            signalled = SingleInstance.SignalFirst(name, TimeSpan.FromSeconds(3));
+        }) { IsBackground = true };
+        thread.Start();
+        var finished = await Task.Run(() => thread.Join(TimeSpan.FromSeconds(10)));
+        Check(finished && signalled == true, "bloklangan Dispatcher da ikkinchi nusxa qotib qoldi (SignalFirst)");
         stop.Cancel();
         try { await listening; } catch (OperationCanceledException) { }
     }

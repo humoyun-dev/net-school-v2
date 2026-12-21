@@ -14,7 +14,7 @@ public partial class App : Application
         if (!instance.IsFirst)
         {
             // Mavjud oyna oldinga chiqadi. Xabar yetmasa ham ikkinchi nusxa ochilmaydi.
-            try { SingleInstance.SignalFirstAsync(SingleInstance.TeacherName, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+            try { SingleInstance.SignalFirst(SingleInstance.TeacherName, TimeSpan.FromSeconds(3)); }
             catch (Exception) { }
             Shutdown();
             return;

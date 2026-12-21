@@ -221,6 +221,7 @@ public partial class MainWindow : Window
         LessonDetails.Text = "";
         LockMessage.Clear();
         CommandSummary.Text = "";
+        overlayKeys.Clear();
     }
 
     private bool CanSend => lessonVerified && lesson != null && profile != null &&
@@ -346,7 +347,7 @@ public partial class MainWindow : Window
             if (reloadPending && session != null)
             {
                 reloadPending = false;
-                _ = RunAsync(LoadLessonAsync);
+                _ = ReloadFromLiveAsync();
             }
         }
     }

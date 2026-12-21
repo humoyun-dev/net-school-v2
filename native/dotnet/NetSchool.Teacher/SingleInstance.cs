@@ -40,12 +40,17 @@ internal sealed class SingleInstance : IDisposable
         }
     }
 
+    // Dispatcher oqimidan chaqiriladi. Naiv `.GetAwaiter().GetResult()` UI oqimini band qiladi va await davomi
+    // shu oqimga qaytmoqchi bo‘lib qotadi, shuning uchun ish alohida oqimda bajariladi.
+    internal static bool SignalFirst(string name, TimeSpan timeout) =>
+        Task.Run(() => SignalFirstAsync(name, timeout)).GetAwaiter().GetResult();
+
     internal static async Task<bool> SignalFirstAsync(string name, TimeSpan timeout)
     {
         try
         {
             await using var client = new NamedPipeClientStream(".", Pipe(name), PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await client.ConnectAsync((int)timeout.TotalMilliseconds);
+            await client.ConnectAsync((int)timeout.TotalMilliseconds).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException) { return false; }
