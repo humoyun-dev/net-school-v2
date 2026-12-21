@@ -75,8 +75,7 @@ public sealed class Agent
     // Miniatura (Companion `agent.ts`): hub yo'riqnomasi va capability holati. Hammasi `_gate` ostida.
     private ThumbnailDirective? _directive;
     private string _thumbnailCapability = "available";
-    // Birinchi heartbeat'da oqim qayta ulanmaydi; dars almashsa avval `Stop` (hub soketni eski doiraga bog'lagan).
-    private bool _heartbeatSeen;
+    // Dars almashsa avval `Stop` (hub soketni eski doiraga bog'lagan).
     private Guid? _directiveLesson;
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
@@ -173,8 +172,8 @@ public sealed class Agent
                 {
                     // Dars yo'riqnomasi birinchi; darssiz admin kuzatuvi yuqori darajadagi yo'riqnoma beradi.
                     var directive = hb.Lesson?.Thumbnails ?? hb.Thumbnails;
-                    if (directive != null && _heartbeatSeen && hb.Lesson?.Id != _directiveLesson) deps.Thumbnails?.Stop();
-                    (_directive, _directiveLesson, _heartbeatSeen) = (directive, hb.Lesson?.Id, true);
+                    if (directive != null && hb.Lesson?.Id != _directiveLesson) deps.Thumbnails?.Stop();
+                    (_directive, _directiveLesson) = (directive, hb.Lesson?.Id);
                     return s with
                     {
                         Hub = HubState.Online,

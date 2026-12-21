@@ -194,15 +194,6 @@ internal static class AgentChecks
         await rig.Agent.StopAsync();
         Check.Eq(stream.Events.Last(), "stop", "Agent.StopAsync oqimni to'xtatadi");
 
-        // Birinchi heartbeat dars bilan kelsa avval Stop chaqirilmaydi (qayta ulash emas, birinchi ochish).
-        var first = new FakeStream();
-        await using var firstRig = AgentRig.Create(thumbnails: first);
-        firstRig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
-        firstRig.Agent.Start();
-        await Checks.Eventually(() => first.Events.Contains("start 1000/480"), "birinchi heartbeat dars bilan: oqim ochiladi");
-        await Task.Delay(200);
-        Check.True(first.Events.SkipWhile(e => e != "start 1000/480").All(e => e == "start 1000/480"), "ochilgach (qayta heartbeat va capability bilan ham) Stop chaqirilmaydi");
-
         // Capability `requires_permission` yoki `unsupported`: oqim ochilmaydi, holat sababni aytadi.
         foreach (var (facts, state) in new[]
                  {

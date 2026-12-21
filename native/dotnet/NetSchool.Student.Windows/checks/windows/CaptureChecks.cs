@@ -92,8 +92,9 @@ internal static class CaptureChecks
 
     private static async Task Real(FakeService service, FakeCapture fake)
     {
-        var real = ScreenCapture.InputDesktopIsDefault();
-        Console.WriteLine($"INFO kirish ish stoli Default: {real}");
+        // Haqiqiy tekshiruv (almashtirilmagan): oddiy ish stolida `OpenInputDesktop` + nom `Default` bo'lishi shart, aks holda ishlab
+        // chiqarishda miniatura umuman chiqmaydi.
+        CheckKit.Require(ScreenCapture.InputDesktopIsDefault(), "kirish ish stoli Default (OpenInputDesktop va GetUserObjectInformation ishlaydi)");
         var screen = SystemInformation.PrimaryMonitorSize;
         Console.WriteLine($"INFO displey {screen.Width}x{screen.Height}");
         using var wall = new Form
@@ -107,8 +108,6 @@ internal static class CaptureChecks
         var saved = ScreenCapture.InputDesktopIsDefault;
         try
         {
-            // Wine kirish ish stolini Default deb bermasa, secure desktop qoidasi alohida tekshiriladi (quyida), rang esa majburan.
-            if (!real) ScreenCapture.InputDesktopIsDefault = () => true;
             var frame = await Task.Run(() => ScreenCapture.Jpeg(320)) ?? throw new InvalidOperationException("YIQILDI: haqiqiy olish kadr bermadi");
             CheckKit.Require(frame is [0xFF, 0xD8, 0xFF, ..] && frame.Length is > 100 and <= ThumbnailLimits.MaxBytes, $"haqiqiy olish: JPEG, hajmi chegarada ({frame.Length} bayt)");
             using var image = new Bitmap(new MemoryStream(frame));
