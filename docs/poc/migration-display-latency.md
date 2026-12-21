@@ -14,7 +14,12 @@ pc,marker,source_frame,display_frame
 ```
 
 ```sh
-python3 scripts/migration/display-latency.py frames.csv --fps 240 --markers 3 --receivers 1
+python3 scripts/migration/display-latency.py frames.csv --fps 240 --markers 3 \
+  --receivers 1 --active-receivers 30 --profile 720p/15
 ```
 
-CSV misolidagi qiymatlar sun’iy. Hisoblagich har bir qurilma uchun ko‘ringan raqamlar soni, yo‘qolganlar, p95 va eng katta kechikishni chiqaradi. Yetishmagan raqam bo‘lsa, 150 ms chegarasiga moslik aniqlanmagan qoladi. 240 kadr/s kamerada bir kadr taxminan 4,17 ms. Mezonga yaqin natijaga kamera aniqligini ham qo‘shib baho bering. Birinchi video kadrining ulanish vaqti alohida o‘lchanadi. [Qabul mezonlari](../superpowers/plans/2026-12-21-dotnet-go-ish-jadvali.md)
+CSV misolidagi qiymatlar sun’iy. `--receivers 1 --active-receivers 30` bilan hisobot 30 ta oluvchi faol bo‘lgan paytda kamera bilan o‘lchangan bitta PC natijasini beradi. Profil yoki faol oluvchilar soni kiritilmasa, tegishli maydon `null` bo‘ladi.
+
+Kamera tezligiga tasvir olingan paytdagi kadr/s qiymatini kiriting. Sekinlashtirilgan videoning ijro tezligi boshqa bo‘lishi mumkin. Har ikki ekranda raqamdan oldingi kadrni ham tekshiring. Kadr tushib qolgan yoki takrorlangan yozuvni qayta oling.
+
+Hisoblagich har bir PC uchun ko‘ringan va yo‘qolgan raqamlar sonini, p95 hamda maksimal kechikishni chiqaradi. Har bir ekrandagi o‘zgarish ikkita kamera kadri orasida ro‘y beradi. Shu sababli p95 ning pastki va yuqori chegarasi kadrlar farqidan hisoblangan qiymatdan bir kamera kadri oralig‘igacha farq qiladi. Masalan, 240 kadr/s da 36 kadr farq 150 ms baho va 145,83–154,17 ms oraliq beradi. `within_150ms` qiymati oraliqning yuqori uchi 150 ms dan oshmasa `true`, pastki uchi 150 ms dan oshsa `false` bo‘ladi. Oraliq mezonni kesib o‘tsa yoki raqam yetishmasa, qiymat `null` qoladi. Bu chegaralar faqat kamera kadrlarining vaqt aniqligini qamraydi. Birinchi video kadrigacha ulanish vaqti alohida o‘lchanadi. [Qabul mezonlari](../superpowers/plans/2026-12-21-dotnet-go-ish-jadvali.md)

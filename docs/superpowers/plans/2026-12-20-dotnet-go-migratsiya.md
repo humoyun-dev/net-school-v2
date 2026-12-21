@@ -222,6 +222,8 @@ Shu enkoderning sun’iy oqimlari mahalliy Go media jarayoni va LiveKit orqali u
 
 Sinov qabul qiluvchilar ulanib bo‘lgach boshlandi. Monitorlar orasidagi 150 ms kechikish mezoni uchun fizik o‘lchov kerak. [Kamera bilan o‘lchash](../../poc/migration-display-latency.md)
 
+Kamera hisoblagichi vaqt aniqligini p95 qaroriga qo‘shadi. 240 kadr/s da 36 kadr farq uchun 145,83–154,17 ms oraliq chiqadi va 150 ms mezoni ochiq qoladi. Buyruq satri orqali uchta kamera tezligi va to‘qqizta ma’lum kechikish bilan 1 620 ta sun’iy kadr jufti tekshirildi. 27 ta sinovning har birida haqiqiy berilgan kechikish hisoblangan oraliqqa tushdi. Hisobotda tanlangan profil va jami faol oluvchilar sonini ko‘rsatish mumkin.
+
 ## B04. O‘qituvchi paketi
 
 Windows x64 uchun [C# Setup va MSI retsepti](../../../packaging/windows/teacher/README.md) tayyorlandi. O‘qituvchi paketi joriy foydalanuvchiga o‘rnatiladi. MSI tarkibida WPF ilovasi, media jarayoni va .NET kutubxonalari bor. Setup ichki MSI va o‘zining Authenticode imzosini, noshirni, mahsulot ID si hamda versiyani tekshiradi. O‘rnatish yakunida MSI qaydi va fayllar manifest bilan solishtiriladi.

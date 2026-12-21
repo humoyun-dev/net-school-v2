@@ -2,14 +2,18 @@
 import argparse
 import csv
 import json
+import math
 import sys
 from fractions import Fraction
 from pathlib import Path
 
 
-def summarize(rows, fps, count, receivers):
+def summarize(rows, fps, count, receivers, *, active_receivers=None, profile=None):
     if not (0 < fps <= 2000 and 1 <= count <= 1000 and 1 <= receivers <= 30):
         raise ValueError("Kamera tezligi, raqamlar yoki qurilmalar soni yaroqsiz")
+    if active_receivers is not None and not (receivers <= active_receivers <= 30):
+        raise ValueError("Faol oluvchilar soni o‘lchangan qurilmalar sonidan kam yoki 30 tadan ko‘p")
+    frame_ms = Fraction(1000, fps)
     frames = [{} for _ in range(receivers)]
     for row in rows:
         if None in row or None in row.values():
@@ -33,15 +37,27 @@ def summarize(rows, fps, count, receivers):
         starts = [dest for _, dest in ordered if dest is not None]
         if sources != sorted(set(sources)) or starts != sorted(set(starts)):
             raise ValueError("Raqamlar kamera yozuvida ketma-ket kelishi kerak")
-        delays = sorted(Fraction((dest - source) * 1000, fps) for source, dest in ordered if dest is not None)
+        delays = sorted((dest - source) * frame_ms for source, dest in ordered if dest is not None)
         p95 = delays[(95 * len(delays) + 99) // 100 - 1] if delays else None
+        # O‘zgarish oldingi va birinchi ko‘ringan kadr oralig‘ida sodir bo‘lgan.
+        lower = max(0, p95 - frame_ms) if delays else None
+        upper = p95 + frame_ms if delays else None
+        within_limit = None
+        if len(delays) == count:
+            if upper <= 150:
+                within_limit = True
+            elif lower > 150:
+                within_limit = False
         result.append({
             "pc": pc, "seen": len(delays), "missing": count - len(delays),
             "p95_ms": round(float(p95), 2) if p95 is not None else None,
+            "p95_lower_ms": math.floor(lower * 100) / 100 if delays else None,
+            "p95_upper_ms": math.ceil(upper * 100) / 100 if delays else None,
             "max_ms": round(float(delays[-1]), 2) if delays else None,
-            "within_150ms": p95 <= 150 if len(delays) == count else None,
+            "within_150ms": within_limit,
         })
-    return {"camera_fps": str(fps), "markers": count, "receivers": result}
+    return {"camera_fps": str(fps), "markers": count, "active_receivers": active_receivers,
+            "profile": profile, "receivers": result}
 
 
 def main():
@@ -49,13 +65,16 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("--fps", type=Fraction, required=True)
     parser.add_argument("--markers", type=int, required=True)
-    parser.add_argument("--receivers", type=int, required=True)
+    parser.add_argument("--receivers", type=int, required=True, help="Kamera bilan o‘lchangan qurilmalar soni")
+    parser.add_argument("--active-receivers", type=int, help="Namoyishni ochgan barcha oluvchilar soni")
+    parser.add_argument("--profile", choices=("720p/15", "1080p/30"), help="O‘qituvchi tanlagan profil")
     args = parser.parse_args()
     with args.csv.open(encoding="utf-8-sig", newline="") as file:
         rows = csv.DictReader(file)
         if rows.fieldnames != ["pc", "marker", "source_frame", "display_frame"]:
             raise ValueError("CSV ustunlarini yo‘riqnoma bo‘yicha yozing")
-        print(json.dumps(summarize(rows, args.fps, args.markers, args.receivers), indent=2))
+        print(json.dumps(summarize(rows, args.fps, args.markers, args.receivers,
+                                   active_receivers=args.active_receivers, profile=args.profile), indent=2))
 
 
 if __name__ == "__main__":
