@@ -1,0 +1,59 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace NetSchool.Device;
+
+// Har so'rov imzosi: `NSDEV1\n{method}\n{pathWithQuery}\n{timestamp}\n{sha256hex(body)}`, Ed25519, base64url.
+// Hub `ts > last_signed_ts` talab qiladi: timestamp qat'iy o'sadi, soat noto'g'ri bo'lsa hub `Date` offseti qo'shiladi.
+// Companion `identity.ts` va helper `hub/signer.go` bilan bir xil. Ko'p oqimdan xavfsiz.
+public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, Func<long> wallMs)
+{
+    // Hub `Date` (soniya aniqligida) bilan qurilma soati shundan ko'p farq qilsa, imzo soati tuzatiladi.
+    public const long ClockSkewToleranceMs = 5_000;
+
+    private readonly Lock _gate = new();
+    private long _offsetMs;
+    private long _last;
+
+    public long HubTimeMs()
+    {
+        lock (_gate) return wallMs() + _offsetMs;
+    }
+
+    public IReadOnlyList<KeyValuePair<string, string>> Sign(string method, string pathWithQuery, ReadOnlySpan<byte> body)
+    {
+        long ts;
+        lock (_gate)
+        {
+            ts = Math.Max(wallMs() + _offsetMs, _last + 1);
+            _last = ts;
+        }
+        var timestamp = ts.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var input = $"NSDEV1\n{method}\n{pathWithQuery}\n{timestamp}\n{Convert.ToHexStringLower(SHA256.HashData(body))}";
+        var headers = new List<KeyValuePair<string, string>>
+        {
+            new("x-ns-device-id", deviceId.ToString()),
+            new("x-ns-timestamp", timestamp),
+            new("x-ns-signature", Base64Url.EncodeToString(key.Sign(Encoding.UTF8.GetBytes(input)))),
+        };
+        if (signer != null) headers.Add(new("x-ns-signer", signer));
+        return headers;
+    }
+
+    // Hub vaqtiga moslash: farq 5 s dan oshsa offset shunga o'rnatiladi, aks holda nolga qaytadi.
+    // Offset o'zgarsa oxirgi timestamp ham tuzatilgan soatga tortiladi, aks holda oldinda ketgan soatdan
+    // yozilgan kelajakdagi timestamp'lardan keyingi imzolar ham hub oynasidan tashqarida qolardi.
+    public void SyncClock(long hubMs)
+    {
+        lock (_gate)
+        {
+            var now = wallMs();
+            var skew = hubMs - now;
+            var offset = Math.Abs(skew) > ClockSkewToleranceMs ? skew : 0;
+            if (offset == _offsetMs) return;
+            _offsetMs = offset;
+            _last = Math.Min(_last, now + offset - 1);
+        }
+    }
+}
