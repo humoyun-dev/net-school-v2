@@ -65,6 +65,7 @@ jobs:
       # Migratsiya mezonlari va darvozalar indeksi (lab dalili `passed` bo'la olmaydi).
       - run: node scripts/poc/criteria.mjs
       - run: python3 tests/migration/test_evidence.py
+      - run: python3 tests/migration/test_wave_day.py
 
   contract:
     runs-on: ubuntu-latest

@@ -119,7 +119,8 @@ Har to'lqinda: dars vaqtida har xonaga kamida 20 ta xabar `fanout` bilan yuboril
 
 1. Heartbeat jurnalini to'xtating. Jurnal kun oynasini to'liq qoplashi shart.
 2. Hisobotni yurgizing:
-   `scripts/migration/wave-day.sh G0n <sana> <rooms-file>` (+ aniq muhit kirishi, `campus`: operator yozadi, aniq shakli Task 17 da)
+   `scripts/migration/wave-day.sh G0n <sana> <rooms-file> --environment campus --dir <katalog> --from <kun boshi> --to <kun oxiri> --clock <chrony.json> --hub <v> --student <v> --teacher <v> --conditions <JSON>`
+   (`--environment` majburiy, standarti yo'q; mashqda `lab`. `--from`/`--to` vaqtlari mintaqa bilan: `2026-12-21T03:00:00Z`. G04/G05 da yana `--server <nom>`, uzilish o'tkazilgan bo'lsa `--watch <json>`. Hamma kirish `--help` da.)
    Skript ketma-ket `campus-report` (kunlik heartbeat jurnali va `fanout` CSV bilan), `reconnect_watch watch` natijasi (uzilish o'tkazilgan bo'lsa), `sample_host summarize` va `legacy-report.sql` ni yuritadi. Kirish yo'llari skript sarlavhasidagi izohda. Heartbeat jurnali bo'lmasa skript to'xtaydi.
 3. Birinchi qatorda «TARQATISH TO'XTATILSIN» chiqsa, §6 ga o'ting. Boshqa hech narsa qilinmaydi.
 4. Qo'shimcha o'lchovlar:
