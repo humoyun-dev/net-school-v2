@@ -8,7 +8,10 @@ namespace NetSchool.Teacher;
 internal sealed class TeacherSession : IDisposable
 {
     private readonly HttpClient hub;
+    private readonly HttpClient live;
     public ClassroomClient Classroom { get; }
+    // Xona hodisalari long-poll (wait=25): umumiy 20 s kutish vaqti unga yetmaydi. Cookie va ulanishlar umumiy.
+    public ClassroomClient Events { get; }
     public Uri Origin => hub.BaseAddress!;
 
     public TeacherSession(string address)
@@ -19,13 +22,16 @@ internal sealed class TeacherSession : IDisposable
             !Uri.TryCreate(input, UriKind.Absolute, out var origin) || origin.Host.Length == 0)
             throw new ArgumentException("Hub manzilini https://server yoki https://server:port shaklida kiriting.");
 
-        hub = new HttpClient(new HttpClientHandler
+        var handler = new HttpClientHandler
         {
             AllowAutoRedirect = false,
             UseCookies = true,
             CookieContainer = new CookieContainer()
-        }) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(20) };
+        };
+        hub = new HttpClient(handler, disposeHandler: false) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(20) };
+        live = new HttpClient(handler, disposeHandler: true) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(40) };
         Classroom = new ClassroomClient(hub);
+        Events = new ClassroomClient(live);
     }
 
     public Task SignInAsync(string username, string password) =>
@@ -43,5 +49,9 @@ internal sealed class TeacherSession : IDisposable
         throw new HttpRequestException("Hub sessiya so‘rovini qabul qilmadi.", null, response.StatusCode);
     }
 
-    public void Dispose() => hub.Dispose();
+    public void Dispose()
+    {
+        live.Dispose();
+        hub.Dispose();
+    }
 }

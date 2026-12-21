@@ -11,6 +11,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Qayta urinish oralig‘i (Backoff) NetSchool.Device bilan umumiy: bitta fayl, Device ning kriptografik paketlarisiz. -->
+    <Compile Include="../NetSchool.Device/Backoff.cs" Link="Backoff.cs" />
     <ProjectReference Include="../NetSchool.Client/NetSchool.Client.csproj" />
     <ProjectReference Include="../NetSchool.Media.Windows/NetSchool.Media.Windows.csproj" />
   </ItemGroup>

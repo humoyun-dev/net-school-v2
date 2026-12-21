@@ -68,6 +68,21 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
             else throw new InvalidDataException("Dars amali so‘rov manziliga mos kelmadi.");
             body = JsonSerializer.SerializeToNode(lesson, ProbeJson.Default.Lesson);
         }
+        else if (path.Split('/') is ["", "api", "v1", "lessons", var overlayLesson, "commands"] && item.TryGetProperty("overlay", out var overlay))
+        {
+            var key = overlay.GetProperty("requestId").GetGuid();
+            Guid[]? targets = overlay.TryGetProperty("targetDeviceIds", out var ids)
+                ? ids.EnumerateArray().Select(id => id.GetGuid()).ToArray() : null;
+            var lessonGuid = Guid.Parse(overlayLesson);
+            var result = overlay.GetProperty("action").GetString() switch
+            {
+                "lock" => await client.LockAsync(lessonGuid, overlay.TryGetProperty("message", out var text) ? text.GetString() : null, targets, key),
+                "unlock" => await client.UnlockAsync(lessonGuid, targets, key),
+                _ => throw new InvalidDataException("Overlay amali noma’lum.")
+            };
+            body = JsonSerializer.SerializeToNode(result, ProbeJson.Default.ClassroomCommand);
+            http = 202;
+        }
         else if (path.Split('/') is ["", "api", "v1", "lessons", var lessonId, "commands"] && item.TryGetProperty("message", out var message))
         {
             var result = await client.SendMessageAsync(Guid.Parse(lessonId), message.GetProperty("text").GetString()!,
@@ -98,6 +113,14 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
                 http = 204;
                 body = null;
             }
+        }
+        else if (item.TryGetProperty("events", out var events))
+        {
+            // Long-poll: after va wait bilan (wait > 0 bo‘lsa hub yangi hodisani kutadi).
+            var page = await client.GetRoomEventsAsync(events.GetProperty("roomId").GetGuid(),
+                events.TryGetProperty("after", out var cursor) ? cursor.GetString() : null,
+                events.TryGetProperty("wait", out var wait) ? wait.GetInt32() : 0);
+            body = JsonSerializer.SerializeToNode(page, ProbeJson.Default.RoomEventsPage);
         }
         else if (path.Split('/') is ["", "api", "v1", "commands", var commandId])
             body = JsonSerializer.SerializeToNode(await client.GetCommandAsync(Guid.Parse(commandId)), ProbeJson.Default.ClassroomCommand);
@@ -130,6 +153,7 @@ if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] !
 await CheckDirectoryAsync();
 await CheckRosterAsync();
 await CheckLessonWritesAsync();
+await CheckCommandWritesAsync();
 await CheckHelpAsync();
 if (root.GetProperty("requests").EnumerateArray().Any(r => r.TryGetProperty("show", out _)))
 {
@@ -296,6 +320,72 @@ static async Task CheckLessonWritesAsync()
     try { await End(new ClassroomClient(denied)); }
     catch (HubRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && ex.Code == "scope_denied" && ex.CorrelationId == "qa-end") { return; }
     throw new InvalidOperationException("Darsni yopishdagi ruxsat xatosi saqlanmadi.");
+}
+
+static async Task CheckCommandWritesAsync()
+{
+    var lesson = Guid.NewGuid();
+    var key = Guid.NewGuid();
+    Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+    var now = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+    var path = $"/api/v1/lessons/{lesson:D}/commands";
+    ClassroomCommand Reply(string type, params Guid[] devices) => new(Guid.NewGuid(), lesson, type, "1", now, now.AddMinutes(1),
+        devices.Select(d => new CommandTarget(d, "pending", null, now)).ToArray(), new() { ["pending"] = devices.Length });
+    async Task CheckPost(string payload, ClassroomCommand reply, Func<ClassroomClient, Task<ClassroomCommand>> write)
+    {
+        var handler = new SavedResponse(JsonSerializer.Serialize(reply, ProbeJson.Default.ClassroomCommand), HttpStatusCode.Accepted, async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post || request.RequestUri != new Uri("https://hub.test" + path) ||
+                request.Headers.GetValues("Origin").Single() != "https://hub.test" ||
+                request.Headers.GetValues("Idempotency-Key").Single() != key.ToString("D") ||
+                request.Content?.Headers.ContentType?.MediaType != "application/json" ||
+                !JsonNode.DeepEquals(JsonNode.Parse(payload), JsonNode.Parse(await request.Content.ReadAsStringAsync(ct))))
+                throw new InvalidDataException("Buyruq so‘rovining manzili, sarlavhasi yoki JSON tanasi mos kelmadi.");
+        });
+        using var hub = new HttpClient(handler) { BaseAddress = new Uri("https://hub.test") };
+        if (JsonSerializer.Serialize(await write(new ClassroomClient(hub)), ProbeJson.Default.ClassroomCommand) !=
+            JsonSerializer.Serialize(reply, ProbeJson.Default.ClassroomCommand))
+            throw new InvalidOperationException("Buyruq javobi to‘liq qaytmadi.");
+    }
+    Task<ClassroomCommand> Lock(ClassroomClient c, string? text, Guid[]? targets) => c.LockAsync(lesson, text, targets, key);
+    await CheckPost("""{"type":"overlay.lock","payload":{}}""", Reply("overlay.lock", first, second), c => Lock(c, null, null));
+    await CheckPost("""{"type":"overlay.lock","payload":{}}""", Reply("overlay.lock", first), c => Lock(c, " \uFEFF\t ", null));
+    await CheckPost("""{"type":"overlay.lock","payload":{"message":"Diqqat"}}""", Reply("overlay.lock", first, second), c => Lock(c, "  Diqqat\n", null));
+    await CheckPost("""{"type":"overlay.lock","payload":{"message":"Diqqat"},"targetDeviceIds":["%s"]}""".Replace("%s", second.ToString("D")),
+        Reply("overlay.lock", second), c => Lock(c, "Diqqat", [second]));
+    await CheckPost("""{"type":"overlay.unlock","payload":{}}""", Reply("overlay.unlock", first, second), c => c.UnlockAsync(lesson, null, key));
+    await CheckPost("""{"type":"overlay.unlock","payload":{},"targetDeviceIds":["%s","%t"]}""".Replace("%s", first.ToString("D")).Replace("%t", second.ToString("D")),
+        Reply("overlay.unlock", second, first), c => c.UnlockAsync(lesson, [first, second], key));
+
+    static string Json(ClassroomCommand command) => JsonSerializer.Serialize(command, ProbeJson.Default.ClassroomCommand);
+    // Boshqa dars, boshqa tur yoki boshqa qurilmaga ketgan javob qabul qilinmaydi.
+    await RejectSaved<InvalidDataException>(Json(Reply("overlay.lock", first) with { LessonId = Guid.NewGuid() }), c => Lock(c, null, null), HttpStatusCode.Accepted);
+    await RejectSaved<InvalidDataException>(Json(Reply("overlay.unlock", first)), c => Lock(c, null, null), HttpStatusCode.Accepted);
+    await RejectSaved<InvalidDataException>(Json(Reply("overlay.lock", first, second)), c => Lock(c, null, [first]), HttpStatusCode.Accepted);
+    await RejectSaved<InvalidDataException>(Json(Reply("overlay.lock", first)), c => Lock(c, null, null)); // faqat 202
+    await RejectSaved<JsonException>("{}", c => Lock(c, null, null), HttpStatusCode.Accepted);
+    await RejectSaved<ArgumentOutOfRangeException>("{}", c => Lock(c, new string('a', 201), null));
+    await RejectSaved<ArgumentException>("{}", c => Lock(c, null, []));
+    await RejectSaved<ArgumentException>("{}", c => Lock(c, null, [first, first]));
+    await RejectSaved<ArgumentException>("{}", c => Lock(c, null, [Guid.Empty]));
+    await RejectSaved<ArgumentException>("{}", c => Lock(c, null, Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray()));
+    await RejectSaved<ArgumentException>("{}", c => c.LockAsync(Guid.Empty, null, null, key));
+    await RejectSaved<ArgumentException>("{}", c => c.UnlockAsync(lesson, null, Guid.Empty));
+
+    // Long-poll: wait faqat after bilan va 0–25 oralig‘ida; so‘rovga &wait=25 qo‘shiladi.
+    var room = Guid.NewGuid();
+    var page = JsonSerializer.Serialize(new RoomEventsPage("9", false, []), ProbeJson.Default.RoomEventsPage);
+    var poll = new SavedResponse(page, HttpStatusCode.OK, (request, _) =>
+    {
+        if (request.RequestUri != new Uri($"https://hub.test/api/v1/events?roomId={room:D}&after=9&wait=25"))
+            throw new InvalidDataException("Long-poll manzili xato.");
+        return Task.CompletedTask;
+    });
+    using (var hub = new HttpClient(poll) { BaseAddress = new Uri("https://hub.test") })
+        if ((await new ClassroomClient(hub).GetRoomEventsAsync(room, "9", 25)).Cursor != "9")
+            throw new InvalidOperationException("Long-poll javobi o‘zgardi.");
+    await RejectSaved<ArgumentOutOfRangeException>(page, c => c.GetRoomEventsAsync(room, "9", 26));
+    await RejectSaved<ArgumentException>(page, c => c.GetRoomEventsAsync(room, null, 5));
 }
 
 static async Task CheckHelpAsync()

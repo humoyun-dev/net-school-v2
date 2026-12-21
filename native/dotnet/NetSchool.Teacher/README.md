@@ -31,9 +31,19 @@ Faol namoyishda tanlangan filial va xona nomi, tasvir sifati yonida ishlayotgan 
 
 Ulashishni tasdiqlashdan oldin 1280 × 720, 15 kadr/s yoki 1920 × 1080, 30 kadr/s profilini tanlash mumkin. Manbaning tomonlar nisbati saqlanadi. Enkoder ulgurmasa navbatda eng yangi xom kadr qoladi. Go jarayoni trek ochilganini tasdiqlaydi. Talaba ekranidagi birinchi kadr va tasvir kechikishi qabul qiluvchida alohida o‘lchanadi. [Kanal formati va sintetik LiveKit sinovi](../../media/README.md)
 
+## Buyruqlar, natijalar va jonli yangilanish
+
+Faol darsda dars egasi xonani bloklaydi yoki ochadi: «Bloklash matni» ixtiyoriy (200 belgigacha), «Bloklash» va «Ochish» tugmalari. «Xonadagi kompyuterlar» ro‘yxatida bir nechta qatorni tanlash (Ctrl bilan) buyruqni faqat shu kompyuterlarga yuboradi. Tanlov bo‘lmasa, buyruq darsdagi barcha kompyuterlarga boradi. Har bosish alohida `Idempotency-Key` bilan yuboriladi. Har kompyuterning qatorida unga tegishli eng yangi buyruq natijasi chiqadi: kutmoqda, yuborildi, qabul qilindi, bajarildi, xato (sabab bilan), muddat o‘tdi yoki bekor qilindi. «Buyruqlar natijasi» ostida oxirgi beshta buyruqning holatlar bo‘yicha soni turadi. Matnlar tizim tiliga ko‘ra uz, ru yoki en.
+
+Ro‘yxat, yordam so‘rovlari va natijalar `GET /api/v1/events?roomId=…&after=<seq>&wait=25` long-poll bilan o‘zi yangilanadi. Aloqa uzilsa, ilova oxirgi `seq` dan davom etadi va urinishlar orasida `Backoff` (1–30 s) kutadi. Hub kursor eskirganini bildirsa, holat to‘liq qayta yuklanadi. Boshqa dars boshlansa yoki tugasa, dars tasdiqlangan yo‘l bilan qayta o‘qiladi. 401 sessiyani tugatadi.
+
+«Panelni brauzerda ochish» hub manzilini tizim brauzerida ochadi (`UseShellExecute`). Fayllar, miniaturalar, siyosat, masofaviy ekran, yozuvlar va o‘quvchi taqdimoti React panelda qoladi. WPF ichida WebView2 yoki `WebBrowser` yo‘q.
+
+Ilovaning bitta nusxasi ishlaydi (`Local\NetSchool.Teacher` mutexi). Ikkinchi ishga tushirish mavjud oynani oldinga chiqaradi. Sinfga ulashish davomida oyna sarlavhasida «Sinfga ulashilmoqda» yozuvi va vazifalar panelida qizil belgi ko‘rinadi. Oyna kichraytirilsa ulashish to‘xtaydi, shuning uchun tray kerak emas.
+
 ## Tekshirish
 
-Katalog doirasi, bir xil nomlar, eski ID lar, dars ochish va yakunlash, noaniq so‘rovni takrorlash, xatodan keyin qayta yuklash, yordam so‘rovini aniq ID bo‘yicha yopish, ko‘rik ruxsati va media javoblarini ekransiz tekshirish uchun:
+Katalog doirasi, bir xil nomlar, eski ID lar, dars ochish va yakunlash, noaniq so‘rovni takrorlash, xatodan keyin qayta yuklash, yordam so‘rovini aniq ID bo‘yicha yopish, buyruq natijalari matni, jonli kuzatuv, uzilgandan keyin davom etish, eskirgan kursor, panelni ochish, yagona nusxa, ko‘rik ruxsati va media javoblarini ekransiz tekshirish uchun:
 
 ```sh
 dotnet run -c Release --project native/dotnet/NetSchool.Teacher/checks/SessionCheck.csproj -- --portable

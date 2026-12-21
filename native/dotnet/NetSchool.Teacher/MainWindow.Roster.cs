@@ -11,15 +11,9 @@ public partial class MainWindow
     {
         roster.Cancel();
         RosterPanel.Visibility = Visibility.Collapsed;
+        rosterRows = [];
         RosterList.ItemsSource = null;
         RosterStatus.Text = "";
-    }
-
-    private void ShowRoster(RosterRow[] rows, string status)
-    {
-        RosterList.ItemsSource = rows;
-        RosterStatus.Text = status;
-        RosterPanel.Visibility = Visibility.Visible;
     }
 
     private void RosterSessionExpired()

@@ -6,7 +6,7 @@ using NetSchool.Client;
 
 namespace NetSchool.Teacher;
 
-internal sealed record RosterRow(string Name, string Companion, string Agent);
+internal sealed record RosterRow(string Name, string Companion, string Agent, Guid DeviceId = default);
 
 internal sealed class RoomRoster
 {
@@ -45,7 +45,7 @@ internal sealed class RoomRoster
             var labels = AssignedRoom.Disambiguate(devices.ToDictionary(d => d.Id,
                 d => AssignedRoom.DisplayName(d.Hostname, $"Qurilma ID: {d.Id:D}")));
             var rows = devices.Select(d => new RosterRow(labels[d.Id], CompanionLabel(d.Companion.Presence),
-                AgentLabel(d.Agent))).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+                AgentLabel(d.Agent), d.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToArray();
             show(rows, rows.Length == 0 ? "Xonaga kompyuter biriktirilmagan." : $"Kompyuterlar soni: {rows.Length}.");
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
