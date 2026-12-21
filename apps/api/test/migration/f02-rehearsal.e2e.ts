@@ -1,14 +1,15 @@
 // F02 mashqi (lab): lokal Go hubda 300 (yoki F02_ROOMS x 30) imzolangan WSS agenti, bitta yuk bosqichi.
 // Oqim: load-seed.mjs (bino, xonalar, o'qituvchilar, enrollment tokenlari) -> bitta token haqiqiy claim -> agentlar -> `fanout` ->
 // sample_host.py (hub jarayoni `ps:<pid>` va `pg`) + reconnect_watch.py -> campus_report.py + sample_host.py summarize.
-// Natija `lab`: hamma qadam `partial`. Fayllar repodan tashqarida (F02_EVIDENCE_DIR yoki NETSCHOOL_LAB_EVIDENCE, standart: vaqtinchalik katalog).
+// Natija `lab`: hamma qadam `partial`. Fayllar repodan tashqarida: F02_EVIDENCE_DIR, standart ~/.netschool/migration-lab/evidence/f02.
+// Vaqt chegaralari agentlar soniga qarab o'sadi (120 s + 0.25 s x agent; F02_POLL_TIMEOUT_MS, F02_FANOUT_TIMEOUT_MS, F02_TEST_TIMEOUT_MS bilan almashtiriladi).
 // Agentlar go-message-sockets.ts dagi mijozlar: haqiqiy DeviceHost D shoxida (build-device-host.sh bu shoxda yo'q).
 // Claim hubda IP bo'yicha 30/daqiqa: faqat bitta token claim qilinadi, qolgan qurilmalar bazaga yoziladi (jismoniy yurishda DeviceHost
 // tokenlarni daqiqasiga <= 28 tadan claim qiladi, runbook F02).
 // Kerak: MIGRATION_GO_HUB, TEST_DATABASE_URL, MIGRATION_CLASSROOM_PROBE, python3, psql, lsof.
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -46,14 +47,19 @@ const messages = 20;
 const hold = Number(process.env.F02_HOLD_MS ?? 5000);
 // Haqiqiy heartbeat oralig'i 10 s (2 s da 1 000 qurilma lab agentini o'zi to'ldirib, imzo vaqtlari orqada qoladi).
 const heartbeatMs = Number(process.env.F02_HEARTBEAT_MS ?? 10_000);
+const agentCount = rooms * perRoom;
+const pollTimeout = Number(process.env.F02_POLL_TIMEOUT_MS ?? 120_000 + 250 * agentCount);
+const fanoutTimeout = Number(process.env.F02_FANOUT_TIMEOUT_MS ?? 120_000 + 250 * agentCount);
+const testTimeout = Number(process.env.F02_TEST_TIMEOUT_MS ?? 300_000 + 1000 * agentCount);
 const TEACHER_PASSWORD = 'Yuk-sinov-parol-2026';
 
 lab.skipIf(absent.length > 0)(
   `${rooms * perRoom} agents hold one load stage and the collectors report it`,
-  { timeout: 600_000 },
+  { timeout: testTimeout },
   async ({ hub: { nest, go } }) => {
     const dir = await mkdtemp(join(tmpdir(), 'ns-f02-'));
-    const evidenceDir = process.env.F02_EVIDENCE_DIR ?? process.env.NETSCHOOL_LAB_EVIDENCE ?? dir;
+    const evidenceDir = process.env.F02_EVIDENCE_DIR ?? join(homedir(), '.netschool/migration-lab/evidence/f02');
+    await mkdir(evidenceDir, { recursive: true });
     const stops: (() => Promise<void> | void)[] = [];
     try {
       const databaseUrl = nest.db.databaseUrl;
@@ -145,8 +151,11 @@ lab.skipIf(absent.length > 0)(
       // 4. Yuk bosqichi: har xonada `messages` xabar bir vaqtda, hamma kvitansiya kelguncha kutiladi.
       const from = new Date().toISOString();
       const { stdout } = await new Promise<{ stdout: string }>((resolveRun, reject) => {
-        const child = execFile(probe as string, ['fanout'], { timeout: 300_000, maxBuffer: 1 << 24 }, (error, out) =>
-          error ? reject(error) : resolveRun({ stdout: out }),
+        const child = execFile(
+          probe as string,
+          ['fanout'],
+          { timeout: fanoutTimeout, maxBuffer: 1 << 24 },
+          (error, out) => (error ? reject(error) : resolveRun({ stdout: out })),
         );
         child.stdin?.end(
           JSON.stringify({
@@ -167,7 +176,9 @@ lab.skipIf(absent.length > 0)(
       const sends = join(dir, 'sends.csv');
       await writeFile(sends, stdout);
       expect(stdout.trim().split('\n').length - 1).toBe(rooms * messages);
-      await expect.poll(() => fleet.answered.size, { timeout: 240_000, interval: 250 }).toBe(agents.length * messages);
+      await expect
+        .poll(() => fleet.answered.size, { timeout: pollTimeout, interval: 250 })
+        .toBe(agents.length * messages);
       await delay(hold);
       const to = new Date().toISOString();
       await delay(2500);
@@ -183,9 +194,36 @@ lab.skipIf(absent.length > 0)(
         { env, maxBuffer: 1 << 28 },
       );
       await writeFile(report, csv.stdout);
+      // Lab: hub, drayver va agentlar bitta mashinada (bitta soat). Mac'da chronyc yo'q, shuning uchun `clock_collect.py` ga
+      // chrony formatidagi chiqishni o'z buyrug'imiz beramiz; fayl rol va host yorlig'lari bilan merge qilinadi.
+      // Haqiqiy dalilda `chronyc tracking` har hostda alohida yuritiladi (runbook).
+      const chrony = `python3 -c "print('Leap status     : Normal\\nSystem time     : 0.000000000 seconds fast of NTP time\\nLast offset     : +0.000000000 seconds')"`;
+      const clockParts = [
+        ['rehearsal-hub-start', 'hub'],
+        ['rehearsal-driver-start', 'driver'],
+      ] as const;
+      for (const [host, role] of clockParts) {
+        await run('python3', [
+          script('clock_collect.py'),
+          'collect',
+          '--host',
+          host,
+          '--role',
+          role,
+          '--command',
+          chrony,
+          '--out',
+          join(dir, `${host}.json`),
+        ]);
+      }
       const clock = join(dir, 'chrony.json');
-      // Faqat `lab`: hub, drayver va agentlar bitta mashinada (bitta soat). Haqiqiy dalilda clock_collect.py merge beradi.
-      await writeFile(clock, JSON.stringify({ maxOffsetMs: 0, hosts: ['rehearsal-single-host'] }));
+      await run('python3', [
+        script('clock_collect.py'),
+        'merge',
+        ...clockParts.map(([host]) => join(dir, `${host}.json`)),
+        '--out',
+        clock,
+      ]);
       const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
       const common = [
         '--environment',
@@ -230,7 +268,6 @@ lab.skipIf(absent.length > 0)(
           pgCsv,
           '--server',
           'hub-lab',
-          '--central',
           '--conditions',
           JSON.stringify({ rehearsal: `${agents.length} agent, ${rooms} xona` }),
           '--out',

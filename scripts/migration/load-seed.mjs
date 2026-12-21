@@ -1,18 +1,22 @@
-// F02/F03: tashqi hubni yuk sinovi uchun to'ldiradi: bino, xonalar, o'qituvchilar (xona boshiga bitta) va partiyali enrollment tokenlari.
+// F02/F03: tashqi LAB hubni yuk sinovi uchun to'ldiradi: bino, xonalar, o'qituvchilar (xona boshiga bitta) va partiyali enrollment tokenlari.
 // Natija `seed.json` (netschool-load-seed/1) DeviceHost `agents --manifest` ga kirish: har xona uchun enrollment tokenlari va o'qituvchi login.
 // Qayta yurish xavfsiz: bino, xona va foydalanuvchi nomi bo'yicha topiladi, enrollment faqat yetishmaganiga yaratiladi.
-// Maxfiy: seed.json da enrollment tokenlari bor (hubda faqat hash, token faqat shu yerda). Fayl 0600 va repodan tashqarida yoziladi,
-// o'qituvchi paroli faylga yozilmaydi (faqat NETSCHOOL_TEACHER_PASSWORD muhit o'zgaruvchisi).
-//   NETSCHOOL_PASSWORD=… NETSCHOOL_TEACHER_PASSWORD=… node scripts/migration/load-seed.mjs --origin https://hub --ca hub-ca.pem \
-//     --user admin --out ~/seed.json --rooms 10 --pcs-per-room 30 [--prefix lt] [--ttl-minutes 1440]
+// Jonli hubga tushib qolmaslik uchun: --origin faqat buyruq qatorida (NETSCHOOL_HUB_* muhit o'zgaruvchilari o'qilmaydi), --lab-hub
+// majburiy, origin loopback yoki RFC1918 bo'lmasa qo'shimcha --allow-nonlocal kerak (baland ogohlantirish bilan). Admin paroli
+// faqat NETSCHOOL_LOAD_ADMIN_PASSWORD dan olinadi (egasining jonli NETSCHOOL_PASSWORD i emas).
+// Maxfiy: seed.json da enrollment tokenlari bor (hubda faqat hash). Fayl 0600 va repodan tashqarida yoziladi, o'qituvchi paroli
+// faylga yozilmaydi (faqat NETSCHOOL_TEACHER_PASSWORD).
+//   NETSCHOOL_LOAD_ADMIN_PASSWORD=… NETSCHOOL_TEACHER_PASSWORD=… node scripts/migration/load-seed.mjs --lab-hub \
+//     --origin https://10.0.0.5:8443 --ca hub-ca.pem --user admin --out ~/seed.json --rooms 10 --pcs-per-room 30 [--prefix f02] [--ttl-minutes 1440]
+//   node scripts/migration/load-seed.mjs --lab-hub --origin … --ca … --user … --cleanup ~/seed.json   # API orqali yig'ishtirish
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { connectHub } from '../poc/hub-client.mjs';
-import { cliOptions } from '../poc/hubctl.mjs';
 
 export const SCHEMA = 'netschool-load-seed/1';
 const BATCH = 60; // POST /enrollments/batch chegarasi
@@ -110,37 +114,123 @@ export async function seed(hub, options, previous = null) {
 
 // Tokenlar maxfiy: repo ichiga yozilmaydi, fayl 0600.
 export async function writeSeed(path, manifest) {
+  await mkdir(dirname(resolve(path)), { recursive: true });
   const dir = await realpath(dirname(resolve(path)));
   const target = join(dir, basename(path));
   const inside = relative(await realpath(repoRoot), target);
   if (!inside.startsWith('..') && !inside.startsWith('/'))
     throw new Error('seed.json repo ichiga yozilmaydi (tokenlar maxfiy)');
-  await mkdir(dir, { recursive: true });
   await writeFile(target, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   await chmod(target, 0o600);
   return target;
 }
 
-async function main() {
+const PRIVATE_V4 = /^(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)$/;
+export const isLabHost = (hostname) => hostname === 'localhost' || hostname === '[::1]' || PRIVATE_V4.test(hostname);
+
+// Maqsad hub: faqat buyruq qatoridan. NETSCHOOL_HUB_* (egasining jonli hubi) hech qachon o'qilmaydi.
+export function parseTarget(argv, env = process.env) {
   const { values } = parseArgs({
-    args: process.argv.slice(2),
+    args: argv,
+    strict: false,
+    options: {
+      origin: { type: 'string' },
+      ca: { type: 'string' },
+      user: { type: 'string' },
+      'lab-hub': { type: 'boolean' },
+      'allow-nonlocal': { type: 'boolean' },
+    },
+  });
+  if (!values.origin)
+    throw new Error(
+      "--origin buyruq qatorida majburiy (NETSCHOOL_HUB_ORIGIN o'qilmaydi: jonli hubga tushmaslik uchun)",
+    );
+  if (!values['lab-hub'])
+    throw new Error(
+      '--lab-hub majburiy: bu skript lab hubga bino, xona, foydalanuvchi va tokenlar yaratadi, jonli hubga emas',
+    );
+  const url = URL.parse(values.origin);
+  if (url?.protocol !== 'https:') throw new Error("--origin https:// manzil bo'lishi kerak (TLS o'chirilmaydi)");
+  const warnings = [];
+  if (!isLabHost(url.hostname)) {
+    if (!values['allow-nonlocal']) {
+      throw new Error(
+        `${url.hostname} loopback yoki ichki (RFC1918) lab manzil emas. Aniq lab hub bo'lsa --allow-nonlocal bering`,
+      );
+    }
+    warnings.push(
+      `DIQQAT: ${url.origin} lokal lab manzil emas. Bu hubda bino, xonalar, foydalanuvchilar va tokenlar yaratiladi. Jonli hub emasligiga ishonch hosil qiling.`,
+    );
+  }
+  if (!values.ca || !values.user) throw new Error('--ca (hub CA fayli) va --user majburiy');
+  const password = env.NETSCHOOL_LOAD_ADMIN_PASSWORD;
+  if (!password) throw new Error("NETSCHOOL_LOAD_ADMIN_PASSWORD kerak (NETSCHOOL_PASSWORD o'qilmaydi)");
+  return { hub: { origin: url.origin, ca: readFileSync(values.ca), username: values.user, password }, warnings };
+}
+
+// Lab hubdagi ushbu seed yaratganlarni API orqali yig'adi: qurilmalar o'chiriladi, kutilayotgan tokenlar bekor qilinadi, o'qituvchilar
+// xonadan olinadi va o'chiriladi (disabled). API da bino va xonani o'chirish yo'q: ular bo'sh qobiq bo'lib qoladi, qayta seed
+// ularni qayta ishlatadi. To'liq o'chirish: runbook (faqat lab bazasi).
+export async function cleanup(hub, manifest) {
+  if (manifest?.schema !== SCHEMA) throw new Error(`seed ${SCHEMA} emas`);
+  if (manifest.origin !== hub.origin)
+    throw new Error(`seed ${manifest.origin} uchun, hub ${hub.origin}: boshqa hubni tozalamaydi`);
+  const pending = new Set(
+    (await hub.get(`/api/v1/sites/${manifest.site.id}/enrollments`)).enrollments
+      .filter((e) => e.status === 'pending')
+      .map((e) => e.id),
+  );
+  const done = { devices: 0, enrollments: 0, teachers: 0 };
+  for (const room of manifest.rooms) {
+    if (!room.name.startsWith(`${manifest.prefix}-`)) throw new Error(`${room.name}: prefiksga mos emas, tegilmadi`);
+    for (const device of (await hub.get(`/api/v1/rooms/${room.id}/devices`)).devices) {
+      await hub.send('DELETE', `/api/v1/devices/${device.id}`);
+      done.devices++;
+    }
+    for (const enrollment of room.enrollments.filter((e) => pending.has(e.id))) {
+      await hub.send('DELETE', `/api/v1/enrollments/${enrollment.id}`);
+      done.enrollments++;
+    }
+    if (!room.teacher.username.startsWith(`${manifest.prefix}-t`))
+      throw new Error(`${room.teacher.username}: prefiksga mos emas, tegilmadi`);
+    await hub.send('DELETE', `/api/v1/rooms/${room.id}/teachers/${room.teacher.id}`);
+    await hub.send('PATCH', `/api/v1/users/${room.teacher.id}`, { disabled: true });
+    done.teachers++;
+  }
+  return done;
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const { values } = parseArgs({
+    args: argv,
     strict: false,
     options: {
       out: { type: 'string' },
       rooms: { type: 'string' },
       'pcs-per-room': { type: 'string', default: '30' },
-      prefix: { type: 'string', default: 'lt' },
+      prefix: { type: 'string', default: 'f02' },
       'ttl-minutes': { type: 'string', default: '1440' },
+      cleanup: { type: 'string' },
     },
   });
+  const { hub: target, warnings } = parseTarget(argv);
+  for (const warning of warnings) console.error(`!!! ${warning}`);
+  const hub = await connectHub(target);
+  if (values.cleanup) {
+    const done = await cleanup(hub, JSON.parse(await readFile(resolve(values.cleanup), 'utf8')));
+    console.log(
+      `cleanup: ${done.devices} qurilma, ${done.enrollments} token, ${done.teachers} o'qituvchi. Bino va xonalar qoladi (runbook)`,
+    );
+    return;
+  }
   if (!values.out || !values.rooms) throw new Error('--out va --rooms majburiy (fayl yuqoridagi sarlavhada)');
-  const { hub } = cliOptions(process.argv.slice(2));
   const out = resolve(values.out);
   const previous = await readFile(out, 'utf8').then(JSON.parse, (e) =>
     e.code === 'ENOENT' ? null : Promise.reject(e),
   );
   const manifest = await seed(
-    await connectHub(hub),
+    hub,
     {
       prefix: values.prefix,
       rooms: Number(values.rooms),

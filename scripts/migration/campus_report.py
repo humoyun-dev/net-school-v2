@@ -17,7 +17,11 @@ ro'yxatga teng bo'lishi shart (yetishmaydigan yoki ortiqcha xona 2 kodi: o'lchan
 `details.wave` da miqyosni yozadi va 100 xonali G05 dan boshqa hamma to'lqinda `partial` qoladi: to'lqin miqyosi indeks qatorini
 yopmaydi. To'xtatish qoidasi (faqat `--wave` bilan): K12 > 0 (`wrong_room`), K11 > 0 (`duplicate_execution`), K10 > 0 yoki
 `--files-lost` > 0 (`data_loss`, `file_loss`) bo'lsa dalil yoziladi (`stop: true`, `stopReasons`), kod 3 va stderr da
-«TARQATISH TO'XTATILSIN». Kodlar: 0 toza, 2 kirish yoki izchillik xatosi (dalil yo'q), 3 to'xtatish.
+«TARQATISH TO'XTATILSIN». To'xtatish qarori dalil yozilishiga bog'liq emas: dalil yozilmasa (masalan yaroqsiz --clock) yoki
+ro'yxatdagi xonada buyruq yo'q bo'lsa ham kod 3 qaytadi va `<out>-stop.json` (`netschool-stop/1`, dalil emas) yoziladi.
+O'lchanmagan xona to'xtatish sababi bo'lmasa kod 2. `--interim` (kun davomidagi tezkor tekshiruv): o'lchanmagan xonalar ruxsat,
+natija `netschool-interim/1` (K dalili emas, `results/` ga yozilmaydi), faqat to'xtatish baholanadi (0 yoki 3).
+Kodlar: 0 toza, 2 kirish yoki izchillik xatosi (dalil yo'q), 3 to'xtatish.
 """
 import argparse
 import bisect
@@ -259,21 +263,54 @@ def whole_arg(text):
 
 
 def wave_rooms(args, report):
-    """(--wave, --rooms-file) juftligini tekshiradi; xonalar ro'yxatini qaytaradi yoki None."""
+    """(--wave, --rooms-file) juftligini tekshiradi: (xonalar ro'yxati, o'lchanmagan xonalar) yoki (None, [])."""
     if bool(args.wave) != bool(args.rooms_file):
         raise ReportError("--wave va --rooms-file birga beriladi")
     if args.files_lost and not args.wave:
         raise ReportError("--files-lost faqat --wave bilan")
+    if args.interim and not args.wave:
+        raise ReportError("--interim faqat --wave bilan")
     if not args.wave:
-        return None
+        return None, []
     rooms = reconnect_watch.read_rooms(args.rooms_file)
     if len(set(rooms)) != len(rooms):
         raise ReportError(f"{args.rooms_file}: takroriy xona")
     seen = {t["room_id"] for t in report[0]}
-    if seen != set(rooms):
-        raise ReportError(f"hisobot xonalari to'lqin ro'yxatiga teng emas: ro'yxatda yo'q {sorted(seen - set(rooms))[:3]}, "
-                          f"hisobotda yo'q (o'lchanmagan) {sorted(set(rooms) - seen)[:3]}")
-    return rooms
+    if seen - set(rooms):
+        raise ReportError(f"hisobotda to'lqin ro'yxatida yo'q xona bor: {sorted(seen - set(rooms))[:3]}")
+    return rooms, sorted(set(rooms) - seen)
+
+
+def write_json(path, body):
+    """Dalil emas: to'xtatish yozuvi yoki oraliq natija (`netschool-evidence/1` sxemasi yo'q, ustidan yozilmaydi)."""
+    if evidence._inside(Path(path).resolve(), evidence.ROOT / "docs/poc/results"):
+        raise ReportError("to'xtatish yozuvi va oraliq natija docs/poc/results/ ga yozilmaydi")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8") as out:
+        json.dump(body, out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    return path
+
+
+def banner(reasons):
+    return f"{BANNER}: " + "; ".join(f"{r['code']} ({r['step']} = {r['value']})" for r in reasons)
+
+
+def stop_record(args, reasons, unmeasured, error=None):
+    """To'xtatish qarori dalil yozilishiga bog'liq emas: dalil yozilmasa ham shu yozuv va banner qoladi."""
+    print(banner(reasons), file=sys.stderr)
+    if error:
+        print(f"campus_report: dalil yozilmadi: {error}", file=sys.stderr)
+    if unmeasured:
+        print(f"campus_report: o'lchanmagan xonalar: {', '.join(unmeasured)}", file=sys.stderr)
+    stem = Path(args.out)
+    try:
+        print(write_json(stem.with_name(stem.stem + "-stop.json"),
+                         {"schema": "netschool-stop/1", "wave": args.wave, "stop": True, "stopReasons": reasons,
+                          "unmeasuredRooms": unmeasured, **({"evidenceError": str(error)} if error else {})}))
+    except (OSError, ReportError) as failure:
+        print(f"campus_report: to'xtatish yozuvi yozilmadi: {failure}", file=sys.stderr)
+    return 3
 
 
 def parser():
@@ -292,6 +329,8 @@ def parser():
     cmd.add_argument("--rooms-file", help="to'lqin xonalari (har qatorda bitta UUID); hisobot xonalari shunga teng bo'lishi shart")
     cmd.add_argument("--files-lost", type=whole_arg, default=0,
                      help="--wave bilan: fayl solishtiruvida yo'qolgan fayllar soni (> 0 bo'lsa to'xtatish)")
+    cmd.add_argument("--interim", action="store_true",
+                     help="oraliq tekshiruv (--wave bilan): o'lchanmagan xonalar ruxsat, K dalili yozilmaydi, faqat to'xtatish baholanadi")
     cmd.add_argument("--rooms-out", help="xonalar bo'yicha CSV (standart: <out>-rooms.csv)")
     cmd.add_argument("--date")
     for key in sorted(evidence.RELEASE_KEYS):
@@ -301,6 +340,7 @@ def parser():
 
 def run(argv=None):
     args = parser().parse_args(argv)
+    reasons, unmeasured = [], []
     try:
         if args.environment != "lab" and not args.sends:
             raise ReportError("lab dan tashqarida --sends (fanout jurnali) majburiy: yuborilgan buyruqlar to'liqligi shundan tekshiriladi")
@@ -309,29 +349,51 @@ def run(argv=None):
             if target_path.exists():
                 raise FileExistsError(f"{target_path} mavjud: ustidan yozilmaydi")
         report = read_report(args.report_csv)
-        rooms = wave_rooms(args, report)
+        rooms, unmeasured = wave_rooms(args, report)
         sends = read_sends(args.sends) if args.sends else None
         steps, table = analyse(report, args.heartbeats, sends, args.scope)
-        full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS
+        full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS and not unmeasured
         reasons = stop_reasons(steps, args.files_lost) if rooms else []
+        if args.interim:
+            # Oraliq natija: faqat to'xtatish baholanadi. K dalili emas (boshqa sxema), `results/` ga yozilmaydi.
+            path = write_json(args.out, {"schema": "netschool-interim/1", "wave": args.wave, "stop": bool(reasons),
+                                         "stopReasons": reasons, "unmeasuredRooms": unmeasured,
+                                         "steps": [{k: s[k] for k in ("id", "value", "expected", "observed")} for s in steps]})
+            print(path)
+            if unmeasured:
+                print(f"campus_report: o'lchanmagan xonalar: {', '.join(unmeasured)}", file=sys.stderr)
+            if reasons:
+                print(banner(reasons), file=sys.stderr)
+                return 3
+            return 0
+        if unmeasured and not reasons:
+            raise ReportError(f"to'lqin ro'yxatidagi {len(unmeasured)} xonada buyruq yo'q (o'lchanmagan, masalan {unmeasured[0]}): "
+                              "bo'shliq «0 yo'qotish» emas. Oraliq tekshiruv uchun --interim")
+        if unmeasured:  # to'xtatish bor, lekin qamrov to'liq emas: K dalili yozilmaydi
+            return stop_record(args, reasons, unmeasured)
         if rooms:
             for step in steps:
                 step["details"] = {**step.get("details", {}), "wave": {"id": args.wave, "rooms": len(rooms), "fullCampus": full}}
-        path = evidence.write(args.out, environment=args.environment,
-                              release={k: getattr(args, k) for k in evidence.RELEASE_KEYS},
-                              conditions=json.loads(args.conditions), protocol=args.protocol, steps=steps,
-                              clock_sync=json.loads(Path(args.clock).read_text(encoding="utf-8")), date=args.date,
-                              scale_only=bool(rooms) and not full,
-                              extra={"wave": args.wave, "stop": True, "stopReasons": reasons} if reasons
-                              else {"wave": args.wave} if rooms else None)
-        write_rooms(rooms_out, table)
+        try:
+            path = evidence.write(args.out, environment=args.environment,
+                                  release={k: getattr(args, k) for k in evidence.RELEASE_KEYS},
+                                  conditions=json.loads(args.conditions), protocol=args.protocol, steps=steps,
+                                  clock_sync=json.loads(Path(args.clock).read_text(encoding="utf-8")), date=args.date,
+                                  scale_only=bool(rooms) and not full,
+                                  extra={"wave": args.wave, "stop": True, "stopReasons": reasons} if reasons
+                                  else {"wave": args.wave} if rooms else None)
+            write_rooms(rooms_out, table)
+        except (ValueError, OSError, json.JSONDecodeError) as error:
+            if reasons:  # dalil yozilmadi, lekin to'xtatish qarori yo'qolmasin
+                return stop_record(args, reasons, unmeasured, error)
+            raise
     except (ValueError, OSError, json.JSONDecodeError, FileExistsError) as error:
         print(f"campus_report: {error}", file=sys.stderr)
         return 2
     print(path)
     print(rooms_out)
     if reasons:
-        print(f"{BANNER}: " + "; ".join(f"{r['code']} ({r['step']} = {r['value']})" for r in reasons), file=sys.stderr)
+        print(banner(reasons), file=sys.stderr)
         return 3
     return 0
 

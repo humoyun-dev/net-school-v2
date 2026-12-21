@@ -244,6 +244,9 @@ func fanout() error {
 			time.Sleep(61 * time.Second)
 		}
 		if err != nil || res.StatusCode != http.StatusOK || len(res.Cookies()) == 0 {
+			if err == nil && res.StatusCode == http.StatusTooManyRequests {
+				return fmt.Errorf("o'qituvchi %d kira olmadi: login 429 (hub IP bo'yicha daqiqasiga 30 login), 4 urinishdan keyin ham", i+1)
+			}
 			return fmt.Errorf("o'qituvchi %d kira olmadi", i+1)
 		}
 		cookies[i] = res.Cookies()[0].Name + "=" + res.Cookies()[0].Value

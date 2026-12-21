@@ -13,7 +13,7 @@ jarayon yoki konteynerni o'lchaydi (faqat `lab`: server o'lchovi emas); `pg` `pg
 `summarize` K08 va K09 qadamlarini beradi. `--server` (takrorlanadi) o'lchangan server hostlari (`#start` dagi host nomi); boshqa
 hostlar (LiveKit tuguni, yuk mashinasi) `details.servers[]` da alohida, `central: false` bilan turadi va K08/K09 ga kirmaydi.
 Bir nechta server bo'lsa K08/K09 eng yomonidan olinadi. `--central` markaziy hub serveri ekanini bildiradi:
-`conditions.server` (yadrolar va MemTotal ning butun GiB ga yuqoriga yaxlitlangani) yozuvdagi o'lchovdan olinadi (eng kichik
+`conditions.server` (mantiqiy yadrolar (giperpoto'k) va MemTotal ning butun GiB ga yuqoriga yaxlitlangani) yozuvdagi o'lchovdan olinadi (eng kichik
 server bo'yicha), bayroqdan emas. `--central` siz dalilda server sharti yo'q, qo'lda yozilgan `conditions.server` rad etiladi.
 `--stage <yorliq>` (F02: 300 va 1 000 mijoz) qadamlarni `partial` qoldiradi: bosqich K08/K09 ni yopmaydi, faqat to'liq kampus (G05).
 Uzilish (3 interval yoki 5 s dan katta), `#end` yo'q, oynani qoplamaydigan fayl, bo'sh fayl yoki maskalangan baza sessiyalari
@@ -395,6 +395,8 @@ def summarize(args):
     if not isinstance(conditions, dict):
         raise ValueError("--conditions JSON obyekt bo'lishi kerak")
     if args.central:
+        if any(s["source"] != "proc" for s in chosen):
+            raise ValueError("--central faqat `proc` (butun xost) namunalari bilan: jarayon namunasi 16 yadro / 32 GB ni isbotlamaydi")
         if any(s["cores"] is None or s["ramGiB"] is None for s in chosen):
             raise ValueError("--central: serverning yadro va RAM o'lchovi #start da yo'q")
         measured = {"cores": min(s["cores"] for s in chosen), "ramGiB": min(s["ramGiB"] for s in chosen)}

@@ -85,7 +85,7 @@ Quyidagilarda skript hech narsa yozmaydi va 2 bilan chiqadi: oynada buyruq yo‘
 
 ### G to‘lqini bayroqlari
 
-`campus_report.py` `--wave G01..G05 --rooms-file <fayl> [--files-lost N]` ni ham qabul qiladi (G rejasi, `wave-day.sh` chaqiradi). Xonalar ro‘yxati hisobot xonalariga teng bo‘lishi shart, aks holda 2 kodi. Qadamlar `details.wave` da miqyosni yozadi va 100 xonali G05 dan boshqasida `partial` qoladi (to‘lqin miqyosi indeks qatorini yopmaydi). K12 > 0 (`wrong_room`), K11 > 0 (`duplicate_execution`), K10 > 0 (`data_loss`) yoki `--files-lost` > 0 (`file_loss`) bo‘lsa dalil `stop: true` va `stopReasons` bilan yoziladi, stderr da «TARQATISH TO‘XTATILSIN» chiqadi va kod 3 qaytadi. F01 bu bayroqlarsiz yuradi.
+`campus_report.py` `--wave G01..G05 --rooms-file <fayl> [--files-lost N]` ni ham qabul qiladi (G rejasi, `wave-day.sh` chaqiradi). Xonalar ro‘yxati hisobot xonalariga teng bo‘lishi shart, aks holda 2 kodi. Qadamlar `details.wave` da miqyosni yozadi va 100 xonali G05 dan boshqasida `partial` qoladi (to‘lqin miqyosi indeks qatorini yopmaydi). K12 > 0 (`wrong_room`), K11 > 0 (`duplicate_execution`), K10 > 0 (`data_loss`) yoki `--files-lost` > 0 (`file_loss`) bo‘lsa dalil `stop: true` va `stopReasons` bilan yoziladi, stderr da «TARQATISH TO‘XTATILSIN» chiqadi va kod 3 qaytadi. To‘xtatish qarori dalil yozilishiga bog‘liq emas: dalil yozilmasa (masalan yaroqsiz `--clock`) yoki ro‘yxatdagi xonada buyruq bo‘lmasa ham kod 3 qaytadi va `<out>-stop.json` (`netschool-stop/1`, dalil emas) yoziladi; o‘lchanmagan xona to‘xtatish sababi bo‘lmasa kod 2. `--interim` (kun davomidagi tezkor tekshiruv): o‘lchanmagan xonalar ruxsat, natija `netschool-interim/1` (K dalili emas, `results/` ga yozilmaydi), faqat to‘xtatish baholanadi (0 yoki 3). F01 bu bayroqlarsiz yuradi.
 
 ### Bayonnoma va yopish
 
@@ -129,11 +129,11 @@ Maqsad: hubning outbox navbati, band yadrolari, RAM va tarmoq baytlari mijozlar 
 
 ### Tayyorlov: `load-seed.mjs`
 
-Bino, xonalar, o‘qituvchilar va enrollment tokenlari bir buyruq bilan yaratiladi. Parollar faqat muhit o‘zgaruvchisida, fayl va buyruq qatorida emas:
+Bino, xonalar, o‘qituvchilar va enrollment tokenlari bir buyruq bilan **lab** hubga yaratiladi. Skript jonli hubga tushib qolmasligi uchun himoyalangan: `--origin` faqat buyruq qatorida (`NETSCHOOL_HUB_*` o‘qilmaydi), `--lab-hub` majburiy, origin loopback yoki ichki (RFC1918) manzil bo‘lmasa qo‘shimcha `--allow-nonlocal` va baland ogohlantirish kerak. Admin paroli faqat `NETSCHOOL_LOAD_ADMIN_PASSWORD` dan olinadi (egasining jonli `NETSCHOOL_PASSWORD` i ishlatilmaydi). Parollar muhit o‘zgaruvchisida, fayl va buyruq qatorida emas:
 
 ```sh
-export NETSCHOOL_PASSWORD='<admin paroli>' NETSCHOOL_TEACHER_PASSWORD='<kamida 12 belgi>'
-node scripts/migration/load-seed.mjs --origin https://<hub> --ca hub-ca.pem --user <admin> \
+export NETSCHOOL_LOAD_ADMIN_PASSWORD='<lab admin paroli>' NETSCHOOL_TEACHER_PASSWORD='<kamida 12 belgi>'
+node scripts/migration/load-seed.mjs --lab-hub --origin https://<lab hub> --ca hub-ca.pem --user <admin> \
   --out ~/seed-300.json --rooms 10 --pcs-per-room 30 --prefix f02
 ```
 
@@ -143,6 +143,14 @@ node scripts/migration/load-seed.mjs --origin https://<hub> --ca hub-ca.pem --us
 - O‘qituvchi paroli faylga yozilmaydi. Yangi o‘qituvchining boshlang‘ich paroli tasodifiy, skript uni darhol `NETSCHOOL_TEACHER_PASSWORD` ga almashtiradi (hub aks holda `mustChangePassword` bilan to‘sadi).
 - **Hub bitta IP dan daqiqasiga 30 login va 30 claim qabul qiladi.** 34 o‘qituvchini yaratish va `fanout` ning 34 kirishi shu chegaradan oshadi: skript va `fanout` 429 da 61 s kutib qayta urinadi. Kirish xabarlardan oldin bo‘lgani uchun o‘lchovga tegmaydi, lekin tayyorlov bir necha daqiqa oladi.
 - Claim ham daqiqasiga 30 ta: 1 000 token claim qilish bir IP dan 34 daqiqadan kam emas. DeviceHost agentlari tokenlarni daqiqasiga 28 tadan oshirmay claim qiladi, yoki yuk mashinasi bir nechta IP dan ishlaydi. Agentlar tayyor bo‘lmaguncha bosqich boshlanmaydi.
+
+**Yig‘ishtirish.** Sinovdan keyin:
+
+```sh
+node scripts/migration/load-seed.mjs --lab-hub --origin https://<lab hub> --ca hub-ca.pem --user <admin> --cleanup ~/seed-300.json
+```
+
+Bu API orqali faqat shu seed yaratganlarni olib tashlaydi: xonalardagi qurilmalar o‘chiriladi, kutilayotgan tokenlar bekor qilinadi, o‘qituvchilar xonadan olinadi va o‘chiriladi (`disabled`). Seed boshqa hub uchun bo‘lsa yoki nomlar prefiksga mos kelmasa to‘xtaydi. API da bino va xonani o‘chirish yo‘q: `f02` binosi va `f02-rNNN` xonalari bo‘sh qobiq bo‘lib qoladi (zararsiz, keyingi seed ularni qayta ishlatadi). To‘liq o‘chirish faqat **lab bazasida**: lab hubning bazasini tashlab qayta yarating (`DROP DATABASE <lab baza>; CREATE DATABASE <lab baza>;`, so‘ng hubni migratsiya bilan ishga tushiring). Jonli bazada hech qachon. `seed.json` ni ham o‘chiring (tokenlar).
 
 `seed.json` shakli (`netschool-load-seed/1`) DeviceHost `agents --manifest` buyrug‘ining kirishi: `origin`, `site{id,name}`, `rooms[]{id, name, teacher{id,username}, claimed, enrollments[]{id, token, expiresAt}}`. Har agent bitta tokenni claim qiladi va holat hamda xabar vaqtlarini stdout ga JSON qator qilib yozadi. DeviceHost (`tests/migration/DeviceHost/`, `build-device-host.sh --rid linux-x64`) D shoxida: bu shoxda yo‘q, `agents` rejimi D shoxi birlashgandan keyin qo‘shiladi. Shu paytgacha agentlar sinov mijozlari (`f-agents.ts`).
 
@@ -170,22 +178,26 @@ node scripts/migration/load-seed.mjs --origin https://<hub> --ca hub-ca.pem --us
    ```
 5. Natijada bosqich uchun yoziladiganlar: outbox chuqurligi va eng eski yosh (`details.pg`), band yadrolar (`busyCoresMax`, `busyCoresP95`), RAM (`memMax`), NIC baytlari (`nicRxBytes`, `nicTxBytes` bosqich oynasida o‘sish), xabar p95 (K02 `details.rooms`), K10–K12. Har LiveKit tuguni `details.servers[]` da `central: false` bilan alohida turadi.
 
-`--server` markaziy hub xostining `record --host` nomi. `--central` yadro va RAM ni `#start` o‘lchovidan oladi (MemTotal butun GiB ga yuqoriga yaxlitlanadi), qo‘lda yozilgan `conditions.server` rad etiladi.
+`--server` markaziy hub xostining `record --host` nomi. `--central` faqat `proc` (butun xost) namunalari bilan ishlaydi: yadro va RAM `#start` o‘lchovidan olinadi (MemTotal butun GiB ga yuqoriga yaxlitlanadi), qo‘lda yozilgan `conditions.server` rad etiladi. «16 yadro» sharti uchun yadro soni **mantiqiy CPU** (giperpoto‘k bilan, `nproc`) hisoblanadi: 8 fizik yadro / 16 oqim 16 deb yoziladi. Dalil bayonnomasida buni aytib o‘ting.
+
+**`--stage` shartnomasi.** `summarize --stage <yorliq>` qadamlarni `partial` ushlaydi va yorliqni `details.stage` ga yozadi. `--stage` siz yozilgan K08/K09 to‘liq kampus (G05) deb o‘qiladi va chegaradan oshmasa `passed` bo‘ladi. Shuning uchun F02 bosqichlari va G01–G04 to‘lqinlari (to‘liq emas) `--stage` ni **majburan** berishi kerak (`wave-day.sh` G04 da `--stage <G0n>` ni uzatishi shart; faqat to‘liq 100 xonali G05 `--stage` siz yuradi).
 
 ### 2 kodi bilan tugash (`sample_host.py summarize`)
 
-Hech narsa yozilmaydi: namunalar orasida 3 interval yoki 5 s dan katta uzilish (jarayon yo‘q, `psql` yiqildi: bu hech qachon 0 % emas); `#end` yo‘q (jurnal kesilgan); jurnal bosqich oynasini (`--from`/`--to`) qoplamaydi; bo‘sh yoki namunasiz fayl; ikki fayl bir xil host uchun; `--server` nomi fayllarda yo‘q; `lab` dan tashqarida `proc` bo‘lmagan manba; NIC hisoblagichi kamaygan; baza sessiyalari yashirin (`pg_read_all_stats` yo‘q); `--central` siz yoki o‘lchovga teng bo‘lmagan `conditions.server`. Sababni tuzatib qayta yurgizing, oynani toraytirmang.
+Hech narsa yozilmaydi: namunalar orasida 3 interval yoki 5 s dan katta uzilish (jarayon yo‘q, `psql` yiqildi: bu hech qachon 0 % emas); `#end` yo‘q (jurnal kesilgan); jurnal bosqich oynasini (`--from`/`--to`) qoplamaydi; bo‘sh yoki namunasiz fayl; ikki fayl bir xil host uchun; `--server` nomi fayllarda yo‘q; `lab` dan tashqarida `proc` bo‘lmagan manba; NIC hisoblagichi kamaygan; baza sessiyalari yashirin (`pg_read_all_stats` yo‘q); `--central` ni `proc` bo‘lmagan manba bilan berish; `--central` siz yoki o‘lchovga teng bo‘lmagan `conditions.server`. Sababni tuzatib qayta yurgizing, oynani toraytirmang.
 
 ### Mashq (Mac, lab)
 
-Lokal Go hub, PostgreSQL 17 lab, `load-seed.mjs` (10 xona, 300 token, bitta haqiqiy claim), 300 imzolangan WSS agenti (qolgan qurilmalar bazaga yozilgan), `fanout` (har xonada 20 xabar) va `sample_host.py` (`ps:<hub pid>` va `pg`). `F02_ROOMS=34` bilan 1 020 agent.
+Lokal Go hub, PostgreSQL 17 lab, `load-seed.mjs` (10 xona, 300 token, bitta haqiqiy claim), 300 imzolangan WSS agenti (qolgan qurilmalar bazaga yozilgan), `fanout` (har xonada 20 xabar) va `sample_host.py` (`ps:<hub pid>` va `pg`). `F02_ROOMS=34` bilan 1 020 agent (quyidagi holatga qarang: Mac’da tugamagan).
 
 ```sh
 source ~/.netschool/migration-lab/env.sh
-MIGRATION_CLASSROOM_PROBE="$TMPDIR/classroom-probe" NETSCHOOL_LAB_EVIDENCE=~/.netschool/migration-lab/evidence \
+MIGRATION_CLASSROOM_PROBE="$TMPDIR/classroom-probe" \
   pnpm vitest run --project migration apps/api/test/migration/f02-rehearsal.e2e.ts
 python3 tests/migration/test_sample_host.py
 pnpm vitest run --project unit scripts/migration/test/load-seed.test.ts
 ```
 
-Natija `lab`: hamma qadam `partial`, fayllar `~/.netschool/migration-lab/evidence/f02-<n>-<vaqt>-{campus,host}.json`, `docs/poc/results/` ga tushmaydi. Mashq hub, baza, agentlar va drayver bitta mashinada ishlaydi, hubda fon ishchilari yoqilmagan (shuning uchun outbox ishlanmaydi va chuqurligi o‘sadi), shuning uchun raqamlar maqsadli serverga ko‘chmaydi. Mashq faqat yig‘uvchilarning ishlashini va 2 kodi qoidalarini tekshiradi.
+Natija `lab`: hamma qadam `partial`, fayllar standart `~/.netschool/migration-lab/evidence/f02/f02-<n>-<vaqt>-{campus,host}.json` (`F02_EVIDENCE_DIR` bilan almashtiriladi), `docs/poc/results/` ga tushmaydi. Mashq hub, baza, agentlar va drayver bitta mashinada ishlaydi, hubda fon ishchilari yoqilmagan (shuning uchun outbox ishlanmaydi va chuqurligi o‘sadi), shuning uchun raqamlar maqsadli serverga ko‘chmaydi. Mashq faqat yig‘uvchilarning ishlashini va 2 kodi qoidalarini tekshiradi.
+
+**1 000 mijoz Mac’da: tugamagan (ochiq).** 1 020 agent (`F02_ROOMS=34`) ikki marta yurgizildi, ikkalasida ham hamma kvitansiya kelmadi va dalil yozilmadi: 240 s da 18 915 / 20 400 (~79 kvitansiya/s), 375 s da (vaqt chegarasi 120 s + 0,25 s x agent) 16 303 / 20 400 (~43/s). Sabab isbotlanmagan: bitta Node jarayoni ~40 000 imzolangan so‘rovni yuboradi, shuning uchun bu agent mashinasining (harness) chegarasi bo‘lishi mumkin, hubning yo‘qotishi emas, lekin hub ham yetib bormagan bo‘lishi mumkin. Natijani muvaffaqiyat deb o‘qimang. 1 000 bosqichi alohida Linux x64 yuk mashinasida va DeviceHost agentlari bilan o‘tkaziladi (S2). Mac’da 300 bosqichi tugaydi (10 xona, 6 000 nishon, K10 = K11 = K12 = 0).

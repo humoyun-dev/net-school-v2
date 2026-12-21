@@ -279,9 +279,12 @@ class SummarizeTest(unittest.TestCase):
         self.summarize([self.host_csv("p", source="ps")], environment="campus", conditions={"devices": ["s1"]}, expect=2)
 
     def test_lab_accepts_a_process_source_and_says_so(self):
-        doc = self.summarize([self.host_csv("p", source="ps", cpu=12.0, mem=3.0)])
+        doc = self.summarize([self.host_csv("p", source="ps", cpu=12.0, mem=3.0)], central=False)
         self.assertEqual(self.steps(doc)["K08"]["details"]["servers"][0]["basis"], "process")
         self.assertEqual(self.steps(doc)["K08"]["value"], 12.0)
+
+    def test_central_needs_whole_machine_samples_even_in_the_lab(self):
+        self.summarize([self.host_csv("p", source="ps")], expect=2)
 
     def test_stage_window_must_be_covered(self):
         csv_path = self.host_csv("h", seconds=120)

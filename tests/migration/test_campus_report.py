@@ -115,10 +115,10 @@ class ReportTest(unittest.TestCase):
                 code = error.code
         self.assertEqual(code, expect, stderr.getvalue())
         self.stderr = stderr.getvalue()
-        if expect == 3:  # to'xtatish: dalil yoziladi
-            self.assertTrue(out.exists())
-            self.doc = json.loads(out.read_text())
-            return {s["id"]: s for s in self.doc["steps"]}
+        self.stop_file = out.with_name(out.stem + "-stop.json")
+        if expect == 3:  # to'xtatish: dalil yoziladi (yozib bo'lmasa -stop.json qoladi)
+            self.doc = json.loads(out.read_text()) if out.exists() else None
+            return {s["id"]: s for s in self.doc["steps"]} if self.doc else None
         if expect:
             self.assertFalse(out.exists())
             return None
@@ -388,6 +388,65 @@ class ReportTest(unittest.TestCase):
         self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=60), expect=3, extra=self.wave())
         self.assertEqual({r["code"] for r in self.doc["stopReasons"]}, {"wrong_room", "duplicate_execution", "data_loss"})
 
+    def test_stop_survives_an_evidence_write_failure(self):
+        bad = self.dir / "bad-clock.json"
+        bad.write_text(json.dumps({"maxOffsetMs": -1, "hosts": ["hub-1"]}))
+        self.clock = bad
+        self.run_report(self.report([target(1), target(2, ack=None, status="sent")]), self.beats([1, 2]),
+                        sends=self.sends(sent=60), expect=3, extra=self.wave())
+        self.assertIsNone(self.doc)  # dalil yozilmadi
+        self.assertIn("TARQATISH TO'XTATILSIN", self.stderr)
+        self.assertIn("dalil yozilmadi", self.stderr)
+        stop = json.loads(self.stop_file.read_text())
+        self.assertEqual((stop["schema"], stop["stop"], [r["code"] for r in stop["stopReasons"]]),
+                         ("netschool-stop/1", True, ["data_loss"]))
+        self.assertIn("clock", stop["evidenceError"])
+
+    def test_without_a_stop_an_evidence_write_failure_is_still_exit_2(self):
+        bad = self.dir / "bad-clock.json"
+        bad.write_text(json.dumps({"maxOffsetMs": -1, "hosts": ["hub-1"]}))
+        self.clock = bad
+        self.run_report(self.report([target(1)]), self.beats([1]), sends=self.sends(sent=60), expect=2, extra=self.wave())
+        self.assertFalse(self.stop_file.exists())
+
+    def test_a_stop_in_a_measured_room_wins_over_an_unmeasured_room(self):
+        extra = self.wave((ROOM, OTHER_ROOM))
+        rows = [target(1), target(2, lesson_room_id=OTHER_ROOM)]  # K12 ROOM da; OTHER_ROOM da buyruq yo'q
+        self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=60), expect=3, extra=extra)
+        self.assertIsNone(self.doc)  # qamrov to'liq emas: K dalili yo'q
+        stop = json.loads(self.stop_file.read_text())
+        self.assertEqual(([r["code"] for r in stop["stopReasons"]], stop["unmeasuredRooms"]), (["wrong_room"], [OTHER_ROOM]))
+        self.assertIn(OTHER_ROOM, self.stderr)
+
+    def test_an_unmeasured_room_without_a_stop_is_exit_2_unless_interim(self):
+        extra = self.wave((ROOM, OTHER_ROOM))
+        report, beats = self.report([target(1)]), self.beats([1])
+        self.run_report(report, beats, sends=self.sends(sent=60), expect=2, extra=extra)
+        self.assertIn("--interim", self.stderr)
+        self.run_report(report, beats, sends=self.sends(sent=60), extra=[*extra, "--interim"])
+        out = json.loads((self.dir / "lab" / "out.json").read_text())
+        self.assertEqual((out["schema"], out["stop"], out["unmeasuredRooms"]), ("netschool-interim/1", False, [OTHER_ROOM]))
+
+    def test_interim_never_writes_evidence_and_still_stops(self):
+        extra = [*self.wave((ROOM, OTHER_ROOM)), "--interim"]
+        self.run_report(self.report([target(1, lesson_room_id=OTHER_ROOM)]), self.beats([1]), sends=self.sends(sent=60),
+                        expect=3, extra=extra)
+        out = json.loads((self.dir / "lab" / "out.json").read_text())
+        self.assertEqual(out["schema"], "netschool-interim/1")
+        self.assertIs(out["stop"], True)
+        self.assertNotIn("environment", out)
+        self.assertFalse((self.dir / "lab" / "out-rooms.csv").exists())
+
+    def test_interim_needs_a_wave_and_stays_out_of_results(self):
+        self.run_report(self.report([target(1)]), self.beats([1]), extra=["--interim"], expect=2)
+        results = ROOT / "docs/poc/results"
+        argv = [str(self.report([target(1)], name="r.csv")), "--heartbeats", str(self.beats([1], name="b.csv")), "--scope",
+                "room", "--clock", str(self.clock), "--environment", "lab", "--protocol", PROTOCOL, "--out",
+                str(results / "interim-test.json"), *RELEASE, *self.wave(), "--interim"]
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(campus_report.run(argv), 2)
+        self.assertFalse((results / "interim-test.json").exists())
+
     def test_a_loss_is_not_a_stop_without_a_wave(self):
         self.run_report(self.report([target(1), target(2, ack=None, status="sent")]), self.beats([1, 2]))
         self.assertNotIn("stop", self.doc)
@@ -398,12 +457,13 @@ class ReportTest(unittest.TestCase):
 
     def test_wave_input_errors_exit_2_not_3(self):
         report, beats = self.report([target(1, lesson_room_id=OTHER_ROOM)]), self.beats([1])
+        clean = self.report([target(1)], name="clean.csv")
         self.run_report(report, beats, extra=["--wave", "G01"], expect=2)  # --rooms-file yo'q
         self.run_report(report, beats, extra=["--rooms-file", str(self.dir / "x.txt")], expect=2)  # --wave yo'q
         self.run_report(report, beats, extra=self.wave(("xona-emas",)), expect=2)
         self.run_report(report, beats, extra=self.wave((ROOM, ROOM)), expect=2)
         self.run_report(report, beats, extra=self.wave((OTHER_ROOM,), name="o.txt"), expect=2)  # hisobot xonasi ro'yxatda yo'q
-        self.run_report(report, beats, extra=self.wave((ROOM, OTHER_ROOM), name="two.txt"), expect=2)  # ROOM o'lchanmagan
+        self.run_report(clean, beats, extra=self.wave((ROOM, OTHER_ROOM), name="two.txt"), expect=2)  # OTHER_ROOM o'lchanmagan
         self.run_report(report, beats, extra=["--wave", "G09", "--rooms-file", str(self.dir / "rooms.txt")], expect=2)
 
     def test_lab_output_outside_lab_dir_is_refused(self):
