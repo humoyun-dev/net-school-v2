@@ -1,0 +1,248 @@
+import contextlib
+import csv
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts/migration"))
+import campus_report  # noqa: E402
+
+COLUMNS = ["kind", "room_id", "lesson_id", "command_id", "type", "issued_at", "device_id", "sent_at", "acknowledged_at",
+           "finished_at", "status", "r_acknowledged", "r_succeeded", "r_failed", "r_ack_after_final", "lesson_room_id",
+           "device_room_id", "total", "window_from", "window_to"]
+T0 = datetime(2026, 12, 20, 9, 0, 0, tzinfo=timezone.utc)
+ROOM, OTHER_ROOM, LESSON, COMMAND = ("00000000-0000-4000-8000-00000000%04d" % n for n in (1, 2, 3, 4))
+RELEASE = ["--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0"]
+PROTOCOL = "results/2026-12-20-f01-manual.md"
+
+
+def iso(seconds):
+    return (T0 + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+
+
+def device(n):
+    return "10000000-0000-4000-8000-%012d" % n
+
+
+def target(n, *, issued=60, ack=60.03, status="succeeded", command=COMMAND, room=ROOM, **over):
+    row = dict(kind="target", room_id=room, lesson_id=LESSON, command_id=command, type="message.show",
+               issued_at=iso(issued), device_id=device(n), sent_at=iso(issued + 0.01),
+               acknowledged_at=iso(ack) if ack is not None else "", finished_at=iso(ack + 0.05) if ack is not None else "",
+               status=status, r_acknowledged=1 if ack is not None else 0,
+               r_succeeded=1 if status == "succeeded" else 0, r_failed=0, r_ack_after_final=0,
+               lesson_room_id=room, device_room_id=room, total="", window_from=iso(0), window_to=iso(120))
+    row.update(over)
+    return row
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+        patch = unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(self.dir / "lab")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.clock = self.dir / "chrony.json"
+        self.clock.write_text(json.dumps({"maxOffsetMs": 0.4, "hosts": ["hub-1", "driver-1"]}))
+
+    def report(self, rows, total=None, name="report.csv", window=(0, 120)):
+        path = self.dir / name
+        with path.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.DictWriter(out, fieldnames=COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+            if total is not False:
+                writer.writerow(dict.fromkeys(COLUMNS, "") | dict(kind="total", total=len(rows) if total is None else total,
+                                                                   window_from=iso(window[0]), window_to=iso(window[1])))
+        return path
+
+    def beats(self, devices, *, start=-60, end=300, stop_after=None, gaps="", name="beats.csv", skip=()):
+        """Har qurilma 10 s da heartbeat yuboradi; stop_after dan keyin o'chadi, skip dagilar umuman yubormaydi."""
+        path = self.dir / name
+        with path.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["device_id", "heartbeat_at", "polled_at"])
+            writer.writerow(["#start", "", iso(start)])
+            for n in devices:
+                if n in skip:
+                    continue
+                t = start
+                while t <= (end if stop_after is None else stop_after):
+                    writer.writerow([device(n), iso(t), iso(t + 1)])
+                    t += 10
+            writer.writerow(["#end", "", iso(end)])
+            writer.writerow(["#gaps", gaps, ""])
+        return path
+
+    def sends(self, sent=58, name="sends.csv", command=COMMAND):
+        path = self.dir / name
+        path.write_text(f"command_id,room_id,sent_at_ms,http202_ms\n{command},{ROOM},"
+                        f"{(T0 + timedelta(seconds=sent)).timestamp() * 1000:.0f},12.5\n", encoding="utf-8")
+        return path
+
+    def run_report(self, report, beats, *, sends=None, scope="room", expect=0, environment="lab", extra=()):
+        out = self.dir / "lab" / "out.json" if environment == "lab" else self.dir / "out.json"
+        argv = [str(report), "--scope", scope, "--clock", str(self.clock), "--environment", environment,
+                "--protocol", PROTOCOL, "--out", str(out), *RELEASE, *extra]
+        if beats is not None:
+            argv += ["--heartbeats", str(beats)]
+        if sends is not None:
+            argv += ["--sends", str(sends)]
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                code = campus_report.run(argv)
+            except SystemExit as error:  # argparse: majburiy --heartbeats yo'q
+                code = error.code
+        self.assertEqual(code, expect, stderr.getvalue())
+        if expect:
+            self.assertFalse(out.exists())
+            return None
+        return {s["id"]: s for s in json.loads(out.read_text())["steps"]}
+
+    def test_missing_receipts_count_as_lost(self):
+        rows = [target(1), target(2), target(3, ack=None, status="sent")]
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3]))
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"], steps["K10"]["observed"]), (1, 3, 2))
+        self.assertEqual(steps["K10"]["status"], "partial")  # lab hech qachon passed emas
+        self.assertFalse(steps["K10"]["details"]["withinLimit"])
+
+    def test_offline_at_issue_excluded_from_denominator(self):
+        rows = [target(1), target(2), target(3, ack=None, status="pending")]
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3], skip=(3,)))
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"], steps["K10"]["observed"]), (0, 2, 2))
+        self.assertEqual(steps["K10"]["details"]["offlineAtIssue"], 1)
+        with (self.dir / "lab" / "out-rooms.csv").open() as handle:
+            room = next(csv.DictReader(handle))
+        self.assertEqual((room["offlineAtIssue"], room["online"], room["lost"]), ("1", "2", "0"))
+
+    def test_report_long_after_window_uses_heartbeat_log(self):
+        rows = [target(1), target(2), target(3)]
+        # Hisobot 8 soatdan keyin yurdi: PC'lar o'chib bo'lgan, jurnal esa oyna oxirigacha davom etgan.
+        late = self.beats([1, 2, 3], stop_after=130, end=8 * 3600)
+        steps = self.run_report(self.report(rows), late)
+        self.assertEqual((steps["K10"]["expected"], steps["K10"]["observed"]), (3, 3))
+        self.assertEqual(steps["K10"]["details"]["offlineAtIssue"], 0)
+
+    def test_missing_heartbeat_log_exits_2(self):
+        report = self.report([target(1)])
+        self.run_report(report, None, expect=2)
+        self.run_report(report, self.dir / "yoq.csv", expect=2)
+
+    def test_heartbeat_log_must_cover_the_window(self):
+        report = self.report([target(1)])
+        self.run_report(report, self.beats([1], start=30), expect=2)  # Oyna boshlanganidan keyin boshlangan
+        self.run_report(report, self.beats([1], end=100), expect=2)  # Oyna tugamasdan to'xtagan
+        self.run_report(report, self.beats([1], gaps=f"{iso(50)}/{iso(80)}"), expect=2)  # Oyna ichida uzilish
+        self.run_report(report, self.beats([1], gaps=f"{iso(-50)}/{iso(-20)}"), expect=0)  # Oynadan oldingi uzilish zarar qilmaydi
+
+    def test_heartbeat_log_without_end_row_exits_2(self):
+        beats = self.beats([1])
+        with beats.open(encoding="utf-8") as handle:
+            kept = [line for line in handle if not line.startswith(("#end", "#gaps"))]
+        beats.write_text("".join(kept))
+        self.run_report(self.report([target(1)]), beats, expect=2)
+
+    def test_latency_starts_at_driver_send(self):
+        # Drayver yuborganidan 2 s o'tib issued_at qo'yilgan (B01 da p95 ~ 2,1 s); kvitansiya issued_at dan 30 ms keyin.
+        rows = [target(1, issued=60, ack=60.03)]
+        steps = self.run_report(self.report(rows), self.beats([1]), sends=self.sends(sent=58))
+        self.assertAlmostEqual(steps["K02"]["value"], 2030, delta=1)
+        self.assertEqual((steps["K02"]["expected"], steps["K02"]["observed"]), (1, 1))
+        self.assertEqual(steps["K02"]["limit"], 50)
+
+    def test_campus_scope_writes_k03(self):
+        steps = self.run_report(self.report([target(1)]), self.beats([1]), sends=self.sends(), scope="campus")
+        self.assertIn("K03", steps)
+        self.assertNotIn("K02", steps)
+        self.assertEqual(steps["K03"]["limit"], 250)
+
+    def test_no_sends_no_k02(self):
+        steps = self.run_report(self.report([target(1), target(2)]), self.beats([1, 2]))
+        self.assertEqual(sorted(steps), ["K10", "K11", "K12"])
+        basis = steps["K10"]["details"]["issuedAtBased"]
+        self.assertAlmostEqual(basis["rooms"][ROOM]["p95Ms"], 30, delta=1)
+
+    def test_send_for_a_command_missing_from_the_report_exits_2(self):
+        other = "00000000-0000-4000-8000-00000000ffff"
+        self.run_report(self.report([target(1)]), self.beats([1]), sends=self.sends(command=other), expect=2)
+
+    def test_negative_latency_exits_2(self):
+        # Drayver soati hubdan oldinda: kvitansiya yuborishdan oldin kelgandek ko'rinadi.
+        self.run_report(self.report([target(1)]), self.beats([1]), sends=self.sends(sent=61), expect=2)
+
+    def test_foreign_room_counted(self):
+        rows = [target(1), target(2, device_room_id=OTHER_ROOM), target(3, lesson_room_id="")]
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3]))
+        self.assertEqual((steps["K12"]["value"], steps["K12"]["expected"], steps["K12"]["observed"]), (2, 3, 3))
+
+    def test_duplicate_terminal_counted(self):
+        rows = [target(1, r_succeeded=2), target(2, r_ack_after_final=1), target(3, r_succeeded=0, r_failed=1,
+                                                                             status="failed"), target(4)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3, 4]))
+        self.assertEqual((steps["K11"]["value"], steps["K11"]["expected"]), (2, 4))
+        self.assertEqual(steps["K10"]["value"], 0)  # failed ham yakuniy kvitansiya
+
+    def test_empty_window_exits_2(self):
+        self.run_report(self.report([]), self.beats([1]), expect=2)
+
+    def test_window_with_only_offline_targets_exits_2(self):
+        self.run_report(self.report([target(1, ack=None, status="pending")]), self.beats([1], skip=(1,)), expect=2)
+
+    def test_truncated_csv_exits_2(self):
+        rows = [target(1), target(2), target(3)]
+        self.run_report(self.report(rows, total=4), self.beats([1, 2, 3]), expect=2)
+        self.run_report(self.report(rows, total=False, name="nototal.csv"), self.beats([1, 2, 3]), expect=2)
+        cut = self.report(rows, name="cut.csv")
+        cut.write_text(cut.read_text()[:-40])  # Oxirgi qator va yarim jami qatori yo'q
+        self.run_report(cut, self.beats([1, 2, 3]), expect=2)
+
+    def test_room_p95_uses_percentile(self):
+        # 20 qurilma, kechikish 1..20 ms: ceil(0.95*20) = 19-o'rin.
+        rows = [target(n, issued=60, ack=60 + n / 1000) for n in range(1, 21)]
+        steps = self.run_report(self.report(rows), self.beats(range(1, 21)), sends=self.sends(sent=60))
+        room = steps["K02"]["details"]["rooms"][ROOM]
+        self.assertAlmostEqual(room["p95Ms"], 19, delta=0.01)
+        self.assertAlmostEqual(room["p99Ms"], 20, delta=0.01)
+        self.assertAlmostEqual(room["maxMs"], 20, delta=0.01)
+        self.assertEqual((room["n"], room["unanswered"], room["offlineAtIssue"]), (20, 0, 0))
+        self.assertAlmostEqual(steps["K02"]["value"], 19, delta=0.01)
+
+    def test_unanswered_device_blocks_k02(self):
+        rows = [target(1), target(2, ack=None, status="sent")]
+        steps = self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(sent=59))
+        self.assertEqual((steps["K02"]["expected"], steps["K02"]["observed"]), (2, 1))
+        self.assertEqual(steps["K02"]["details"]["rooms"][ROOM]["unanswered"], 1)
+
+    def test_clean_campus_run_passes_and_a_lost_one_fails(self):
+        extra = ["--conditions", json.dumps({"server": {"cores": 16, "ramGiB": 32}, "devices": ["pc-01", "pc-02"]})]
+        steps = self.run_report(self.report([target(1, ack=60.01), target(2, ack=60.02)]), self.beats([1, 2]),
+                                sends=self.sends(sent=60), environment="campus", extra=extra)
+        self.assertEqual({k: v["status"] for k, v in steps.items()}, {"K02": "passed", "K10": "passed",
+                                                                       "K11": "passed", "K12": "passed"})
+        (self.dir / "out.json").unlink()
+        (self.dir / "out-rooms.csv").unlink()
+        lost = self.run_report(self.report([target(1), target(2, ack=None, status="sent")], name="r2.csv"),
+                               self.beats([1, 2]), environment="campus", extra=extra)
+        self.assertEqual(lost["K10"]["status"], "failed")
+
+    def test_lab_output_outside_lab_dir_is_refused(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = campus_report.run([str(self.report([target(1)])), "--heartbeats", str(self.beats([1])), "--scope",
+                                      "room", "--clock", str(self.clock), "--environment", "lab", "--protocol", PROTOCOL,
+                                      "--out", str(self.dir / "docs-poc-results.json"), *RELEASE])
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
