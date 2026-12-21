@@ -43,6 +43,16 @@ def target(n, *, issued=60, ack=60.03, status="succeeded", command=COMMAND, room
     return row
 
 
+def missing(n, *, issued=60, room=ROOM, **over):
+    """Dars a'zosi, lekin buyruq nishonlari orasida yo'q (SQL `missing` qatori)."""
+    row = dict(kind="missing", room_id=room, lesson_id=LESSON, command_id=COMMAND, type="message.show",
+               issued_at=iso(issued), device_id=device(n), status="missing", r_acknowledged=0, r_succeeded=0,
+               r_failed=0, r_ack_after_final=0, lesson_room_id=room, device_room_id=room, window_from=iso(0),
+               window_to=iso(120))
+    row.update(over)
+    return dict.fromkeys(COLUMNS, "") | row
+
+
 class ReportTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -65,22 +75,22 @@ class ReportTest(unittest.TestCase):
                                                                    window_from=iso(window[0]), window_to=iso(window[1])))
         return path
 
-    def beats(self, devices, *, start=-60, end=300, stop_after=None, gaps="", name="beats.csv", skip=()):
+    def beats(self, devices, *, start=-60, end=300, stop_after=None, gaps="", name="beats.csv", skip=(), rooms=None):
         """Har qurilma 10 s da heartbeat yuboradi; stop_after dan keyin o'chadi, skip dagilar umuman yubormaydi."""
         path = self.dir / name
         with path.open("w", encoding="utf-8", newline="") as out:
             writer = csv.writer(out)
-            writer.writerow(["device_id", "heartbeat_at", "polled_at"])
-            writer.writerow(["#start", "", iso(start)])
+            writer.writerow(["device_id", "heartbeat_at", "polled_at", "room_id"])
+            writer.writerow(["#start", "", iso(start), ""])
             for n in devices:
                 if n in skip:
                     continue
                 t = start
                 while t <= (end if stop_after is None else stop_after):
-                    writer.writerow([device(n), iso(t), iso(t + 1)])
+                    writer.writerow([device(n), iso(t), iso(t + 1), (rooms or {}).get(n, ROOM)])
                     t += 10
-            writer.writerow(["#end", "", iso(end)])
-            writer.writerow(["#gaps", gaps, ""])
+            writer.writerow(["#end", "", iso(end), ""])
+            writer.writerow(["#gaps", gaps, "", ""])
         return path
 
     def sends(self, sent=58, name="sends.csv", command=COMMAND):
@@ -182,8 +192,46 @@ class ReportTest(unittest.TestCase):
 
     def test_foreign_room_counted(self):
         rows = [target(1), target(2, device_room_id=OTHER_ROOM), target(3, lesson_room_id="")]
-        steps = self.run_report(self.report(rows), self.beats([1, 2, 3]))
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3], rooms={2: OTHER_ROOM}))
         self.assertEqual((steps["K12"]["value"], steps["K12"]["expected"], steps["K12"]["observed"]), (2, 3, 3))
+
+    def test_device_moved_since_the_heartbeat_log_exits_2(self):
+        # Jurnal qurilmani A xonada ko'rgan, SQL esa hozir B xonada: K12 ni hozirgi xonadan hisoblab bo'lmaydi.
+        rows = [target(1, device_room_id=OTHER_ROOM)]
+        self.run_report(self.report(rows), self.beats([1]), expect=2)
+
+    def test_device_with_two_rooms_in_the_log_exits_2(self):
+        log = self.beats([1])
+        with log.open("a", encoding="utf-8", newline="") as handle:
+            csv.writer(handle).writerow([device(1), iso(5), iso(6), OTHER_ROOM])
+        self.run_report(self.report([target(1)]), log, expect=2)
+
+    def test_member_missing_from_the_fanout_counts_as_lost(self):
+        # 30 a'zodan 29 tasiga nishon yaratilgan; 30-si `missing` qatori. Onlayn bo'lsa yo'qotilgan.
+        rows = [target(n) for n in range(1, 30)] + [missing(30)]
+        steps = self.run_report(self.report(rows), self.beats(range(1, 31)))
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"], steps["K10"]["observed"]), (1, 30, 29))
+        self.assertEqual(steps["K10"]["details"]["missingTargets"], 1)
+        self.assertEqual(steps["K10"]["details"]["lostDevices"], [device(30)])
+
+    def test_offline_member_missing_from_the_fanout_is_not_counted_lost(self):
+        rows = [target(1), missing(2)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2], skip=(2,)))
+        self.assertEqual((steps["K10"]["value"], steps["K10"]["expected"]), (0, 1))
+
+    def test_target_answered_while_offline_at_issue_is_flagged(self):
+        rows = [target(1), target(2)]
+        steps = self.run_report(self.report(rows), self.beats([1, 2], skip=(2,)))
+        self.assertEqual(steps["K10"]["details"]["offlineButAnswered"], [device(2)])
+
+    def test_k10_to_k12_outside_lab_need_the_driver_log(self):
+        extra = ["--conditions", json.dumps({"server": {"cores": 16, "ramGiB": 32}, "devices": ["pc-01"]})]
+        self.run_report(self.report([target(1)]), self.beats([1]), environment="campus", extra=extra, expect=2)
+
+    def test_existing_rooms_csv_is_refused_before_the_json_is_written(self):
+        (self.dir / "lab").mkdir()
+        (self.dir / "lab" / "out-rooms.csv").write_text("eski")
+        self.run_report(self.report([target(1)]), self.beats([1]), expect=2)
 
     def test_duplicate_terminal_counted(self):
         rows = [target(1, r_succeeded=2), target(2, r_ack_after_final=1), target(3, r_succeeded=0, r_failed=1,
@@ -232,7 +280,7 @@ class ReportTest(unittest.TestCase):
         (self.dir / "out.json").unlink()
         (self.dir / "out-rooms.csv").unlink()
         lost = self.run_report(self.report([target(1), target(2, ack=None, status="sent")], name="r2.csv"),
-                               self.beats([1, 2]), environment="campus", extra=extra)
+                               self.beats([1, 2]), sends=self.sends(sent=60), environment="campus", extra=extra)
         self.assertEqual(lost["K10"]["status"], "failed")
 
     def test_lab_output_outside_lab_dir_is_refused(self):

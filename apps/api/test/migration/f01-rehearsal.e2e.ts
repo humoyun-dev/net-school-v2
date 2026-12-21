@@ -1,7 +1,7 @@
 // F01 mashqi (lab): lokal Go hubda 30 ta agent bir to'liq dars o'tkazadi, keyin hisobot yig'uvchilari yuradi.
 // Agentlar — go-message-sockets.ts dagi imzolangan WSS mijozlari (haqiqiy DeviceHost D shoxida). Natija `lab`: hech qachon `passed` emas.
 // Kerak: MIGRATION_GO_HUB, TEST_DATABASE_URL, MIGRATION_CLASSROOM_PROBE (tests/migration/classroom_probe.go dan yig'ilgan binar), python3, psql.
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -17,11 +17,23 @@ import { loginAs } from '../support/login.ts';
 import { PASSWORD, seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 import { binary, migration, receiptPath } from './go-message-fixture.ts';
 import { sockets } from './go-message-sockets.ts';
+import { pgEnv } from './pg-env.ts';
 
 const run = promisify(execFile);
 const probe = process.env.MIGRATION_CLASSROOM_PROBE;
 const root = resolve(import.meta.dirname, '../../../..');
 const script = (name: string) => join(root, 'scripts/migration', name);
+const available = (command: string) => spawnSync(command, ['--version'], { stdio: 'ignore' }).status === 0;
+const absent = [
+  [!binary, 'MIGRATION_GO_HUB'],
+  [!process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL'],
+  [!probe, 'MIGRATION_CLASSROOM_PROBE'],
+  [!available('psql'), 'psql'],
+  [!available('python3'), 'python3'],
+]
+  .filter(([missing]) => missing)
+  .map(([, name]) => name);
+if (absent.length) console.warn(`f01-rehearsal o'tkazib yuborildi, yetishmaydi: ${absent.join(', ')}`);
 const agents = 30;
 const messages = 20;
 
@@ -41,19 +53,7 @@ const lab = migration.extend({
   },
 });
 
-function pgEnv(databaseUrl: string) {
-  const url = new URL(databaseUrl);
-  return {
-    ...process.env,
-    PGHOST: url.hostname,
-    PGPORT: url.port,
-    PGUSER: decodeURIComponent(url.username),
-    PGPASSWORD: decodeURIComponent(url.password),
-    PGDATABASE: url.pathname.slice(1),
-  };
-}
-
-lab.skipIf(!binary || !probe)(
+lab.skipIf(absent.length > 0)(
   '30 agents run one full lesson and the report counts every message',
   { timeout: 150_000 },
   async ({ hub: { nest, go } }) => {
@@ -196,7 +196,9 @@ lab.skipIf(!binary || !probe)(
       expect(await db.select().from(commandTargets)).toHaveLength(agents * messages);
 
       const clock = join(dir, 'chrony.json');
-      await writeFile(clock, JSON.stringify({ maxOffsetMs: 0, hosts: ['f01-rehearsal-hub'] }));
+      // Faqat `lab` mashqi: hub, drayver va agentlar bitta mashinada, soat ayni bir soat (farq 0 qurilish bo'yicha).
+      // Haqiqiy dalilda bu fayl clock_collect.py merge'dan keladi, qo'lda yozilmaydi.
+      await writeFile(clock, JSON.stringify({ maxOffsetMs: 0, hosts: ['rehearsal-single-host'] }));
       const out = join(dir, 'f01.json');
       const result = await run(
         'python3',
@@ -246,6 +248,7 @@ lab.skipIf(!binary || !probe)(
         expect(step(id)).toMatchObject({ value: 0, expected: agents * messages, observed: agents * messages });
       }
       expect(step('K10')?.details.devices).toBe(agents);
+      expect(step('K10')?.details).toMatchObject({ missingTargets: 0, offlineButAnswered: [], offlineAtIssue: 0 });
       expect(step('K02')).toMatchObject({ expected: agents * messages, observed: agents * messages });
       expect(step('K02')?.details.rooms?.[roomId]).toMatchObject({
         n: agents * messages,

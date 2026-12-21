@@ -5,12 +5,14 @@ Har `--interval` soniyada `devices.last_heartbeat_at` o'qiladi va faqat o'zgarga
 bir keladi, shuning uchun har heartbeat vaqti saqlanadi. Jurnal `campus_report.py` ga «qurilma buyruq vaqtida
 onlayn edimi» degan savolga kun oxirida ham javob beradi (`devices.last_heartbeat_at` faqat oxirgi qiymatni saqlaydi).
 
-CSV: device_id, heartbeat_at, polled_at. `#start`, `#end` (birinchi va oxirgi muvaffaqiyatli so'rov) va `#gaps`
+CSV: device_id, heartbeat_at, polled_at, room_id (qurilmaning o'sha paytdagi xonasi: K12 shu xonadan foydalanadi). `#start`, `#end` (birinchi va oxirgi muvaffaqiyatli so'rov) va `#gaps`
 (15 s dan katta uzilishlar, `boshlanish/tugash;...`) qatorlari belgi bilan ajratiladi. Ulanish PG* o'zgaruvchilari
-bilan (PGSSLMODE=verify-full); TLS bu yerda o'zgartirilmaydi.
+bilan (PGSSLMODE=verify-full); TLS bu yerda o'zgartirilmaydi. Ulanish faqat o'qish uchun
+(`default_transaction_read_only=on`); hisobot uchun alohida faqat-SELECT DB roli ishlating (runbook).
 """
 import argparse
 import csv
+import os
 import re
 import signal
 import subprocess
@@ -21,8 +23,9 @@ from pathlib import Path
 
 GAP_SECONDS = 15
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-COLUMNS = ("device_id", "heartbeat_at", "polled_at")
-QUERY = """SELECT id, to_char(last_heartbeat_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
+COLUMNS = ("device_id", "heartbeat_at", "polled_at", "room_id")
+QUERY = """SELECT id, to_char(last_heartbeat_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), coalesce(room_id::text, '')
 FROM devices WHERE last_heartbeat_at IS NOT NULL
  AND (:'rooms' = '' OR room_id = ANY (string_to_array(:'rooms', ',')::uuid[]))"""
 
@@ -46,49 +49,66 @@ def read_rooms(path):
 
 
 def psql_fetch(rooms):
-    """rooms: UUID ro'yxati (read_rooms tekshirgan) yoki None (hamma xona). Qiymat psql o'zgaruvchisi sifatida beriladi."""
+    """rooms: UUID ro'yxati (read_rooms tekshirgan) yoki None (hamma xona). Qiymat psql o'zgaruvchisi sifatida beriladi.
+    Vaqt tugashi, psql yo'qligi yoki buzuq qator jurnalni to'xtatmaydi: so'rov yiqildi (uzilish) yoki qator o'tkazib yuboriladi."""
+    env = {**os.environ, "PGOPTIONS": (os.environ.get("PGOPTIONS", "") + " -c default_transaction_read_only=on").strip()}
+
     def fetch():
-        run = subprocess.run(["psql", "-X", "-At", "-F", "|", "-v", "ON_ERROR_STOP=1", "-v",
-                              f"rooms={','.join(rooms or [])}"], input=QUERY, capture_output=True, encoding="utf-8",
-                             timeout=30)
+        try:
+            run = subprocess.run(["psql", "-X", "-At", "-F", "|", "-v", "ON_ERROR_STOP=1", "-v",
+                                  f"rooms={','.join(rooms or [])}"], input=QUERY, capture_output=True, encoding="utf-8",
+                                 timeout=30, env=env)
+        except (subprocess.SubprocessError, OSError) as error:
+            raise FetchError(f"psql ishga tushmadi: {error}") from None
         if run.returncode:
             raise FetchError(run.stderr.strip())
-        return dict(line.split("|", 1) for line in run.stdout.splitlines() if line)
+        rows = {}
+        for line in run.stdout.splitlines():
+            parts = line.split("|")
+            if len(parts) == 3 and UUID.match(parts[0]) and STAMP.match(parts[1]) and (not parts[2] or UUID.match(parts[2])):
+                rows[parts[0]] = (parts[1], parts[2])
+            elif line:
+                print(f"reconnect_watch: buzuq qator o'tkazib yuborildi: {line[:80]!r}", file=sys.stderr)
+        return rows
     return fetch
 
 
 def record(fetch, out, *, interval, clock=time.time, sleep=time.sleep, stop=lambda: False, max_polls=None):
-    """Jurnalni `out` ga yozadi (mavjud faylga yozilmaydi). Faqat muvaffaqiyatli so'rovlar orasidagi uzilish sanaladi."""
+    """Jurnalni `out` ga yozadi (mavjud faylga yozilmaydi). Faqat muvaffaqiyatli so'rovlar orasidagi uzilish sanaladi.
+    Kutilmagan xato yoki to'xtatishda ham `#end` va `#gaps` yoziladi: soatlab yozilgan jurnal yarim qolmasin."""
     seen, gaps, previous, polls = {}, [], None, 0
     with open(out, "x", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(COLUMNS)
-        while True:
-            now = clock()
-            try:
-                rows = fetch()
-            except FetchError as error:
-                print(f"reconnect_watch: so'rov yiqildi: {error}", file=sys.stderr)
-                rows = None
-            polls += 1
-            if rows is not None:
-                if previous is None:
-                    writer.writerow(["#start", "", iso(now)])
-                elif now - previous > GAP_SECONDS:
-                    gaps.append(f"{iso(previous)}/{iso(now)}")
-                for device, beat in rows.items():
-                    if seen.get(device) != beat:
-                        seen[device] = beat
-                        writer.writerow([device, beat, iso(now)])
-                previous = now
-                handle.flush()
-            if stop() or (max_polls is not None and polls >= max_polls):
-                break
-            sleep(interval)
+        try:
+            while True:
+                now = clock()
+                try:
+                    rows = fetch()
+                except FetchError as error:
+                    print(f"reconnect_watch: so'rov yiqildi: {error}", file=sys.stderr)
+                    rows = None
+                polls += 1
+                if rows is not None:
+                    if previous is None:
+                        writer.writerow(["#start", "", iso(now), ""])
+                    elif now - previous > GAP_SECONDS:
+                        gaps.append(f"{iso(previous)}/{iso(now)}")
+                    for device, state in rows.items():
+                        if seen.get(device) != state:
+                            seen[device] = state
+                            writer.writerow([device, state[0], iso(now), state[1]])
+                    previous = now
+                    handle.flush()
+                if stop() or (max_polls is not None and polls >= max_polls):
+                    break
+                sleep(interval)
+        finally:
+            if previous is not None:
+                writer.writerow(["#end", "", iso(previous), ""])
+                writer.writerow(["#gaps", ";".join(gaps), "", ""])
         if previous is None:
             raise ValueError("birorta ham muvaffaqiyatli so'rov bo'lmadi")
-        writer.writerow(["#end", "", iso(previous)])
-        writer.writerow(["#gaps", ";".join(gaps), ""])
 
 
 def main(argv=None):

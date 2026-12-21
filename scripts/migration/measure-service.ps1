@@ -1,62 +1,13 @@
 #Requires -Version 7.2
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$Smoke,
-    # F01: dars davomida haqiqiy PC'dagi jarayonlarni o'lchash (B03 yig'ilmasini qurmaydi). IT o'zi ishga tushiradi, faqat o'qiydi.
-    [switch]$Lesson,
-    [ValidateRange(1, 240)][int]$LessonMinutes = 60,
-    [ValidateRange(1, 60)][int]$IntervalSeconds = 5,
-    # D qarori 3: xizmat SYSTEM hisobida (NetSchoolStudent), UI esa foydalanuvchi sessiyasida (NetSchool.Student).
-    [string[]]$ProcessName = @('NetSchoolStudent', 'NetSchool.Student')
+    [switch]$Smoke
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if (-not $IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw "B03 o‘lchovi uchun Windows x64 kerak."
-}
-if ($Lesson) {
-    # Har jarayon nomi bo'yicha barcha nusxalar jamlanadi. CPU: butun mashina quvvatiga nisbatan foiz (B03 bilan bir xil).
-    $resultDir = (New-Item -ItemType Directory -Path $OutputDirectory -ErrorAction Stop).FullName
-    $logical = (Get-CimInstance Win32_ComputerSystem -Property NumberOfLogicalProcessors).NumberOfLogicalProcessors
-    $series = @{}
-    foreach ($name in $ProcessName) { $series[$name] = [System.Collections.Generic.List[object]]::new() }
-    $previous = @{}
-    $tick = [System.Diagnostics.Stopwatch]::StartNew()
-    $last = 0.0
-    $total = [int](($LessonMinutes * 60) / $IntervalSeconds)
-    for ($i = 0; $i -le $total; $i++) {
-        $now = $tick.Elapsed.TotalSeconds
-        foreach ($name in $ProcessName) {
-            $found = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
-            $cpu = 0.0
-            foreach ($p in $found) { $cpu += $p.TotalProcessorTime.TotalSeconds }
-            $ram = 0L
-            foreach ($p in $found) { $ram += $p.WorkingSet64 }
-            if ($previous.ContainsKey($name) -and $now -gt $last -and $cpu -ge $previous[$name]) {
-                $series[$name].Add([pscustomobject]@{ cpu = (($cpu - $previous[$name]) / ($now - $last) / $logical * 100); ram = $ram; count = $found.Count })
-            }
-            $previous[$name] = $cpu
-        }
-        $last = $now
-        if ($i -lt $total) { Start-Sleep -Seconds $IntervalSeconds }
-    }
-    $report = [ordered]@{ hostname = $env:COMPUTERNAME; logicalProcessors = $logical; intervalSeconds = $IntervalSeconds; lessonMinutes = $LessonMinutes; processes = [ordered]@{} }
-    foreach ($name in $ProcessName) {
-        $cpus = @($series[$name] | ForEach-Object { $_.cpu } | Sort-Object)
-        if ($cpus.Count -eq 0) { throw "$name jarayoni o'lchov davomida topilmadi." }
-        $rams = @($series[$name] | ForEach-Object { $_.ram })
-        # p95: tartiblangan N qiymatning ceil(0.95 * N)-o'rindagi qiymati.
-        $report.processes[$name] = [ordered]@{
-            samples = $cpus.Count
-            cpuAveragePercent = [math]::Round(($cpus | Measure-Object -Average).Average, 3)
-            cpuP95Percent = [math]::Round($cpus[[math]::Ceiling(0.95 * $cpus.Count) - 1], 3)
-            ramMaxBytes = ($rams | Measure-Object -Maximum).Maximum
-            maxInstances = ($series[$name] | Measure-Object -Property count -Maximum).Maximum
-        }
-    }
-    $report | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $resultDir "lesson-$($env:COMPUTERNAME).json")
-    return
 }
 $serviceName = 'NetSchoolB03Idle'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {

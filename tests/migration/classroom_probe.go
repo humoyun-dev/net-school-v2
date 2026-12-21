@@ -162,7 +162,7 @@ func main() {
 
 // F01 `fanout`: N o'qituvchi kiradi, darslar ochiladi, har to'siqdan keyin hamma bir vaqtda xabar yuboradi.
 // stdin: {origin, ca, messages, intervalMs, endLessons, text, rooms:[{roomId, lessonId?, username, password}]}.
-// stdout CSV: command_id, room_id, sent_at_ms (so'rov yuborilishidan oldin), http202_ms. Parollar faqat stdin orqali.
+// stdout CSV: command_id, room_id, sent_at_ms (so'rov yuborilishidan oldin, mikrosekund aniqligida), http202_ms. Parollar faqat stdin orqali.
 type fanoutRoom struct{ RoomID, LessonID, Username, Password string }
 type fanoutInput struct {
 	Origin, CA, Text string
@@ -173,7 +173,7 @@ type fanoutInput struct {
 }
 type fanoutRow struct {
 	command, room string
-	sentAtMs      int64
+	sentAtMs      float64
 	http202Ms     float64
 }
 
@@ -273,7 +273,7 @@ func fanout() error {
 					errs = append(errs, fmt.Errorf("xona %d, xabar %d yuborilmadi", i+1, round+1))
 					return
 				}
-				rows = append(rows, fanoutRow{command.ID, in.Rooms[i].RoomID, sent.UnixMilli(), float64(elapsed.Microseconds()) / 1000})
+				rows = append(rows, fanoutRow{command.ID, in.Rooms[i].RoomID, float64(sent.UnixMicro()) / 1000, float64(elapsed.Microseconds()) / 1000})
 			}(i)
 		}
 		ready.Wait()
@@ -296,7 +296,7 @@ func fanout() error {
 	out := csv.NewWriter(os.Stdout)
 	_ = out.Write([]string{"command_id", "room_id", "sent_at_ms", "http202_ms"})
 	for _, r := range rows {
-		_ = out.Write([]string{r.command, r.room, strconv.FormatInt(r.sentAtMs, 10), strconv.FormatFloat(r.http202Ms, 'f', 3, 64)})
+		_ = out.Write([]string{r.command, r.room, strconv.FormatFloat(r.sentAtMs, 'f', 3, 64), strconv.FormatFloat(r.http202Ms, 'f', 3, 64)})
 	}
 	out.Flush()
 	if err := out.Error(); err != nil {

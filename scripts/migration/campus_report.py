@@ -5,6 +5,11 @@ Onlayn holat DB dagi `devices.last_heartbeat_at` dan emas, `reconnect_watch.py r
 kun oxirida yurganda ham maxraj o'zgarmasin. Kvitansiyasi yo'q onlayn nishon yo'qotilgan hisoblanadi.
 K02/K03 vaqti drayver (`fanout`) yuborgan paytdan `acknowledged_at` gacha; `--sends` bo'lmasa faqat `details` ga
 `issued_at` asosidagi raqamlar yoziladi. Bo'sh oyna, yarim CSV yoki oynani qoplamaydigan jurnal 2 kodi bilan tugaydi.
+
+`missing` qatori: buyruq berilgan paytda dars a'zosi bo'lgan, lekin buyruqda nishoni yo'q qurilma (masalan 30 dan 29 tasiga
+yuborilgan). Onlayn bo'lsa yo'qotilgan hisoblanadi. Qurilma xonasi (K12) heartbeat jurnalidagi xonadan olinadi; SQL dagi
+hozirgi xona jurnaldagidan farq qilsa (qurilma ko'chirilgan) hisobot 2 kodi bilan tugaydi. K10-K12 `lab` dan tashqarida
+`--sends` siz yozilmaydi: drayver jurnali yuborilgan buyruqlar to'liqligini tasdiqlaydi.
 """
 import argparse
 import bisect
@@ -70,7 +75,7 @@ def read_report(path):
     total = totals[0]
     targets = []
     for row in rows[:-1]:
-        if row["kind"] != "target":
+        if row["kind"] not in ("target", "missing"):
             raise ReportError(f"noma'lum qator turi: {row['kind']!r}")
         targets.append(dict(
             row, issued=moment(row["issued_at"], "issued_at"),
@@ -84,8 +89,8 @@ def read_report(path):
 
 
 def read_heartbeats(path, window):
-    """(qurilma -> tartiblangan heartbeat vaqtlari). Jurnal oynani to'liq qoplamasa ReportError."""
-    rows = read_csv(path, ("device_id", "heartbeat_at", "polled_at"))
+    """(qurilma -> tartiblangan heartbeat vaqtlari, qurilma -> jurnaldagi xonalar). Jurnal oynani qoplamasa ReportError."""
+    rows = read_csv(path, ("device_id", "heartbeat_at", "polled_at", "room_id"))
     meta = {r["device_id"]: r for r in rows if r["device_id"].startswith("#")}
     if not {"#start", "#end", "#gaps"} <= set(meta):
         raise ReportError(f"{path}: jurnal yakunlanmagan (#start, #end yoki #gaps yo'q)")
@@ -98,11 +103,12 @@ def read_heartbeats(path, window):
         left, right = (moment(part, "#gaps") for part in gap.split("/"))
         if left < finish and right > begin:
             raise ReportError(f"heartbeat jurnalida oyna ichida uzilish bor: {gap}")
-    beats = {}
+    beats, rooms = {}, {}
     for row in rows:
         if not row["device_id"].startswith("#"):
             beats.setdefault(row["device_id"], []).append(moment(row["heartbeat_at"], "heartbeat_at"))
-    return {device: sorted(times) for device, times in beats.items()}
+            rooms.setdefault(row["device_id"], set()).add(row["room_id"])
+    return {device: sorted(times) for device, times in beats.items()}, rooms
 
 
 def read_sends(path):
@@ -163,14 +169,21 @@ def detail(table):
 
 def analyse(report, heartbeats, sends, scope):
     targets, begin, finish = report
-    beats = read_heartbeats(heartbeats, (begin, finish))
+    beats, logged = read_heartbeats(heartbeats, (begin, finish))
     for t in targets:
         t["online"] = online(beats, t["device_id"], t["issued"])
+        seen = logged.get(t["device_id"])
+        if seen and seen != {t["device_room_id"]}:
+            raise ReportError(f"qurilma {t['device_id']} xonasi jurnal va DB da mos emas (ko'chirilgan?): "
+                              f"jurnal {sorted(seen)}, DB {t['device_room_id']!r}; K12 ni hisoblab bo'lmaydi")
     live = [t for t in targets if t["online"]]
     if not live:
         raise ReportError("onlayn nishon yo'q: maxraj 0 (barcha qurilmalar buyruq paytida oflayn edi)")
+    answered_offline = sorted({t["device_id"] for t in targets if not t["online"] and t["ack"] is not None})
     steps, notes = [], {"offlineAtIssue": len(targets) - len(live), "onlineTargets": len(live),
-                    "devices": len({t["device_id"] for t in targets})}
+                        "devices": len({t["device_id"] for t in targets}),
+                        "missingTargets": sum(t["kind"] == "missing" for t in targets),
+                        "offlineButAnswered": answered_offline[:20]}
     issued = summarize(targets, lambda t: t["issued"], "issued_at")
     if sends is None:
         notes["issuedAtBased"] = {"rooms": detail(issued)}
@@ -237,10 +250,15 @@ def parser():
 def run(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.environment != "lab" and not args.sends:
+            raise ReportError("lab dan tashqarida --sends (fanout jurnali) majburiy: yuborilgan buyruqlar to'liqligi shundan tekshiriladi")
+        rooms_out = Path(args.rooms_out or Path(args.out).with_name(Path(args.out).stem + "-rooms.csv"))
+        for target_path in (Path(args.out), rooms_out):
+            if target_path.exists():
+                raise FileExistsError(f"{target_path} mavjud: ustidan yozilmaydi")
         report = read_report(args.report_csv)
         sends = read_sends(args.sends) if args.sends else None
         steps, table = analyse(report, args.heartbeats, sends, args.scope)
-        rooms_out = Path(args.rooms_out or Path(args.out).with_name(Path(args.out).stem + "-rooms.csv"))
         path = evidence.write(args.out, environment=args.environment,
                               release={k: getattr(args, k) for k in evidence.RELEASE_KEYS},
                               conditions=json.loads(args.conditions), protocol=args.protocol, steps=steps,
