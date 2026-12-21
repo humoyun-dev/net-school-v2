@@ -106,23 +106,38 @@ func TestLoadSettings(t *testing.T) {
 	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub"})); err != nil || s.Media != nil || s.RecordingsEnabled || s.PublicOrigin != "https://hub" {
 		t.Fatalf("standart: %+v %v", s, err)
 	}
+	for _, origin := range []string{"", "http://hub", "wss://hub"} {
+		if _, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": origin})); err == nil {
+			t.Errorf("PUBLIC_ORIGIN %q qabul qilindi", origin)
+		}
+	}
 	secret := strings.Repeat("s", 32)
-	s, err := loadSettings(env(map[string]string{"RECORDINGS_ENABLED": "true", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret}))
+	s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "RECORDINGS_ENABLED": "true", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret}))
 	if err != nil || !s.RecordingsEnabled || s.Media == nil || s.Media.APIKey != "k" {
 		t.Fatalf("sozlangan: %+v %v", s, err)
 	}
 	file := t.TempDir() + "/secret"
 	os.WriteFile(file, []byte("  "+secret+"\r\n"), 0o600)
-	if s, err := loadSettings(env(map[string]string{"LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET_FILE": file})); err != nil || s.Media.APISecret != secret {
+	if s, err := loadSettings(env(map[string]string{"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET_FILE": file})); err != nil || s.Media.APISecret != secret {
 		t.Fatalf("_FILE: %+v %v", s, err)
 	}
 	for name, m := range map[string]map[string]string{
 		"yozuv":     {"RECORDINGS_ENABLED": "yes"},
-		"media":     {"LIVEKIT_URL": "https://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret},
-		"fayl yo‘q": {"LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET_FILE": "/nonexistent"},
+		"media":     {"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL": "https://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": secret},
+		"fayl yo‘q": {"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL": "http://sfu:7880", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET_FILE": "/nonexistent"},
 	} {
 		if _, err := loadSettings(env(m)); err == nil {
 			t.Errorf("%s: qabul qilindi", name)
+		}
+	}
+}
+
+// Bir nechta `_FILE` o‘qilmasa, xabar doim birinchisi (LIVEKIT_URL) haqida bo‘ladi.
+func TestLoadSettingsFileErrorIsDeterministic(t *testing.T) {
+	env := map[string]string{"PUBLIC_ORIGIN": "https://hub", "LIVEKIT_URL_FILE": "/nonexistent/url", "LIVEKIT_API_KEY_FILE": "/nonexistent/key", "LIVEKIT_API_SECRET_FILE": "/nonexistent/secret"}
+	for range 50 {
+		if _, err := loadSettings(func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), "/nonexistent/url") {
+			t.Fatalf("xato: %v", err)
 		}
 	}
 }

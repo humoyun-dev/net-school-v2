@@ -67,6 +67,15 @@ type Service struct {
 	DB               *sql.DB
 	Now              func() time.Time
 	RecordingEnabled bool
+	// Hook faqat sinovlar uchun: tranzaksiya ochiq turgan nuqtalarda ("lesson-inserted", "lesson-ended") chaqiriladi,
+	// poyga holatini ushlab turish uchun.
+	Hook func(point string)
+}
+
+func (s *Service) hook(point string) {
+	if s.Hook != nil {
+		s.Hook(point)
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -241,6 +250,7 @@ func (s *Service) Start(ctx context.Context, a *access.Actor, corr, roomID, key 
 		if err != nil {
 			return nil, err
 		}
+		s.hook("lesson-inserted")
 		inRoom, err := stringColumn(ctx, tx, `SELECT id FROM devices WHERE room_id = $1 AND retired_at IS NULL`, room.id)
 		if err != nil {
 			return nil, err
@@ -363,6 +373,7 @@ func (s *Service) EndLesson(ctx context.Context, tx *sql.Tx, lessonID, reason st
 	if err != nil {
 		return nil, err
 	}
+	s.hook("lesson-ended")
 	released, err := stringColumn(ctx, tx, `UPDATE lesson_devices SET released_at = $2 WHERE lesson_id = $1 AND released_at IS NULL RETURNING device_id`, lesson.id, at)
 	if err != nil {
 		return nil, err

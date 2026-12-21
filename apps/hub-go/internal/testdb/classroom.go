@@ -83,3 +83,13 @@ func (c *Classroom) Lesson(t *testing.T, room, teacher string, at time.Time) str
 		SELECT $1, id, organization_id, site_id, $3 FROM devices WHERE room_id = $2 AND retired_at IS NULL`, id, room, at)
 	return id
 }
+
+// NewRoom Site’da yangi xona qo‘shadi va berilgan foydalanuvchilarni unga a’zo qiladi (poyga sinovlari har yurishda yangi xona oladi).
+func (c *Classroom) NewRoom(t *testing.T, name string, members ...string) string {
+	t.Helper()
+	room := scan(t, c.DB, `INSERT INTO rooms (organization_id, site_id, name) VALUES ($1, $2, $3) RETURNING id`, c.Org, c.Site, name)
+	for _, user := range members {
+		exec(t, c.DB, `INSERT INTO room_memberships (organization_id, room_id, user_id) VALUES ($1, $2, $3)`, c.Org, room, user)
+	}
+	return room
+}

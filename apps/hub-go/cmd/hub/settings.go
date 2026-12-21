@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
@@ -28,6 +29,10 @@ func readEnv(getenv func(string) string, name string) (string, error) {
 
 func loadSettings(getenv func(string) string) (settings, error) {
 	s := settings{PublicOrigin: getenv("PUBLIC_ORIGIN")}
+	// config.ts: PUBLIC_ORIGIN majburiy va yo‘lsiz https origin; ekran uzatish URL’i shundan `wss:` ga aylanadi.
+	if !strings.HasPrefix(s.PublicOrigin, "https://") {
+		return s, errors.New("PUBLIC_ORIGIN must be an https origin without a path")
+	}
 	enabled, err := readEnv(getenv, "RECORDINGS_ENABLED")
 	if err != nil {
 		return s, err
@@ -40,8 +45,12 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		return s, errors.New("RECORDINGS_ENABLED must be true or false")
 	}
 	var url, key, secret string
-	for name, dst := range map[string]*string{"LIVEKIT_URL": &url, "LIVEKIT_API_KEY": &key, "LIVEKIT_API_SECRET": &secret} {
-		if *dst, err = readEnv(getenv, name); err != nil {
+	// Tartib qat’iy: bir nechta `_FILE` o‘qilmasa, doim birinchisi (URL, kalit, sir) xabar qilinadi.
+	for _, field := range []struct {
+		name string
+		dst  *string
+	}{{"LIVEKIT_URL", &url}, {"LIVEKIT_API_KEY", &key}, {"LIVEKIT_API_SECRET", &secret}} {
+		if *field.dst, err = readEnv(getenv, field.name); err != nil {
 			return s, err
 		}
 	}

@@ -42,6 +42,14 @@ type Service struct {
 	Config       *Config
 	Rooms        RoomService
 	PublicOrigin string
+	// Hook faqat sinovlar uchun: ("show-starting" — xona yaratishdan oldin, "show-updated" — tranzaksiya ochiq turganda) chaqiriladi, poyga holatini ushlab turish uchun.
+	Hook func(point string)
+}
+
+func (s *Service) hook(point string) {
+	if s.Hook != nil {
+		s.Hook(point)
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -65,7 +73,12 @@ func (s *Service) access(identity, role string, video any) (ShowAccess, error) {
 	if err != nil {
 		return ShowAccess{}, err
 	}
-	return ShowAccess{Role: role, URL: strings.Replace(s.PublicOrigin, "https:", "wss:", 1), Token: AccessToken(*cfg, identity, video, s.now())}, nil
+	// `publicOrigin.replace(/^https:/, 'wss:')`: faqat boshidagi sxema almashadi.
+	url := s.PublicOrigin
+	if rest, ok := strings.CutPrefix(url, "https:"); ok {
+		url = "wss:" + rest
+	}
+	return ShowAccess{Role: role, URL: url, Token: AccessToken(*cfg, identity, video, s.now())}, nil
 }
 
 type lessonRow struct{ id, organizationID, siteID, roomID, teacherUserID, status string }
@@ -113,10 +126,10 @@ func (s *Service) Start(ctx context.Context, a *access.Actor, corr, lessonID str
 		}
 	}
 	showID := newUUID()
+	s.hook("show-starting")
 	if err := s.Rooms.CreateRoom(ctx, showID, 600, s.now()); err != nil {
 		return nil, &httpx.APIError{Code: "upstream_unavailable", Message: "Media server is not available"}
 	}
-	live := false
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -132,7 +145,10 @@ func (s *Service) Start(ctx context.Context, a *access.Actor, corr, lessonID str
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
-	live = err == nil
+	live := err == nil
+	if live {
+		s.hook("show-updated")
+	}
 	// Shu orada dars tugagan: yaratilgan xona o‘chiriladi. Oldingi ko‘rsatuv xonasi ham yopiladi.
 	stale := ""
 	if !live {
