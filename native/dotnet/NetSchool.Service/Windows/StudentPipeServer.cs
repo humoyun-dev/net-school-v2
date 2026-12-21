@@ -103,6 +103,14 @@ internal sealed class PipeStudentUi : IStudentUi
         }
     }
 
+    // Ishlab turgan (UI tasdiqlagan) yozuv muddatini UI ga yetkazadi; yozuv yo'q yoki hali boshlanmagan bo'lsa hech narsa.
+    public void RenewRecording(int leaseMs)
+    {
+        lock (_gate)
+            lock (_recGate)
+                if (_out != null && _rec is { Running: true } run) _out.Writer.TryWrite(new RecordingLeaseMessage { Gen = run.Gen, LeaseMs = leaseMs });
+    }
+
     // `recordingStop` yuboradi va UI oxirgi bo'lakni berib yopilishini `timeout` gacha kutadi (kechikkan bo'lak shu vaqtgacha qabul qilinadi).
     public async Task StopRecordingAsync(TimeSpan timeout)
     {

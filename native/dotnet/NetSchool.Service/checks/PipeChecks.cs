@@ -72,6 +72,7 @@ internal static class PipeChecks
         var start = new RecordingStartMessage { Gen = 3, SegmentSeconds = 60, Fps = 2, MaxWidth = 1920, BitrateKbps = 600, LeaseMs = 19_000 };
         Check.Eq(await Echo(start), start, "recording round trip");
         Check.Eq(await Echo(new RecordingStopMessage { Gen = 3 }), new RecordingStopMessage { Gen = 3 }, "recordingStop round trip");
+        Check.Eq(await Echo(new RecordingLeaseMessage { Gen = 3, LeaseMs = 19_000 }), new RecordingLeaseMessage { Gen = 3, LeaseMs = 19_000 }, "recordingLease round trip");
         Check.Eq(await Echo(new RecordingStartedMessage { Gen = 3 }), new RecordingStartedMessage { Gen = 3 }, "recordingStarted round trip");
         Check.Eq(await Echo(new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }), new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }, "recordingFailed round trip");
         Check.Eq(await Echo(new RecordingStoppedMessage { Gen = 3 }), new RecordingStoppedMessage { Gen = 3 }, "recordingStopped round trip");
@@ -183,6 +184,7 @@ internal static class PipeChecks
             ("""{"type":"recordingSegment","bytes":0,"gen":1,"startedAt":1}""", "`recordingSegment` durationMs siz rad etiladi"),
             ("""{"type":"recordingStarted","bytes":0,"gen":"1"}""", "raqam o'rnidagi matn gen rad etiladi"),
             ("""{"type":"recordingFailed","bytes":0,"gen":1}""", "`recordingFailed` reason siz rad etiladi"),
+            ("""{"type":"recordingLease","bytes":0,"gen":1}""", "`recordingLease` leaseMs siz rad etiladi"),
             ("""{"type":"recordingFailed","bytes":0,"gen":1,"reason":null}""", "reason null bo'lmaydi"),
             ("""{"type":"recording","bytes":0,"gen":1,"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600}""", "`recording` leaseMs siz rad etiladi"),
             ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
@@ -197,7 +199,7 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 16 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 17 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
         Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage",

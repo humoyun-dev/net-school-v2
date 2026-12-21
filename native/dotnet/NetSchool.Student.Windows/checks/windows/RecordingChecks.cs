@@ -159,6 +159,25 @@ internal static class RecordingChecks
         CheckKit.Equal(grabber().Calls, expired, "muddatdan keyin kadr yo'q");
         service.Drain();
 
+        // 5b) Ruxsat yangilanadi: 900 ms lik muddat xizmat har ~400 ms da yangilab turganda 3 s dan oshib ham tugamaydi; yangilash to'xtasa muddat tugaydi.
+        var expiredBefore = events.Count("send:failed:lease_expired");
+        await service.SendAsync(Start(8, leaseMs: 900));
+        await service.NextAsync<RecordingStartedMessage>("8-sessiya: belgi tasdiqlandi");
+        var renewing = Task.Run(async () =>
+        {
+            for (var i = 0; i < 8; i++)
+            {
+                await Task.Delay(400);
+                await service.SendAsync(new RecordingLeaseMessage { Gen = 8, LeaseMs = 900 });
+            }
+        });
+        await renewing;
+        CheckKit.Equal(events.Count("send:failed:lease_expired"), expiredBefore, "ruxsat yangilab turilganda muddat tugamadi (3,2 s > 900 ms)");
+        CheckKit.Require(grabber().Calls >= 20, $"yangilangan ruxsatda kadr olish davom etdi ({grabber().Calls} kadr)");
+        var renewedExpiry = await service.NextAsync<RecordingFailedMessage>("yangilash to'xtadi: muddat tugadi", 5);
+        CheckKit.Equal(renewedExpiry.Reason, "lease_expired", "yangilash to'xtagach UI o'zi to'xtaydi (lease_expired)");
+        service.Drain();
+
         // 6) Secure desktop (UAC, Win+L): olish to'xtaydi.
         script(n => n >= 3 ? GrabResult.SecureDesktop : GrabResult.Frame);
         await service.SendAsync(Start(5));

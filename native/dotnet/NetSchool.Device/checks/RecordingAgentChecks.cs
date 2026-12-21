@@ -36,7 +36,8 @@ internal static class RecordingAgentChecks
         Check.True(rig.Sim.HeartbeatPaths.All(p => p == "/api/v1/device/heartbeat?recording=visible-lesson"), "yozuvchi bor: heartbeat ?recording=visible-lesson bilan");
         Check.True(sink.Last is { SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600 } start && start.LessonId == Checks.Lesson && start.LeaseMs is > 15_000 and <= 19_000, "yo'riqnoma maydonlari va qolgan ruxsat muddati sinkka berildi");
         await Checks.Eventually(() => rig.Ui.Statuses.Last().Recording == "on", "holat: recording on");
-        await Task.Delay(200);
+        await Checks.Eventually(() => sink.Renews.Count >= 3, "har heartbeat ruxsatni sinkka yetkazadi (UI muddati yangilanadi)");
+        Check.True(sink.Renews.All(ms => ms is > 15_000 and <= 19_000), "yangilangan muddat hub ruxsatidan (<= 20 s)");
         Check.Eq(sink.Starts, 1, "ishlab turgan yozuv har heartbeat'da qayta boshlanmaydi");
 
         // Ruxsat yo'q: dars bor, lease yo'q. Yozuv boshlanmaydi (yozuv faqat ruxsatli darsda).

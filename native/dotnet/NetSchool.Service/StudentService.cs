@@ -40,6 +40,10 @@ internal sealed class StudentService : BackgroundService
     private readonly Func<IStudentUi, (Agent Agent, IDisposable Owned)?> _createAgent;
     private readonly IClock _clock;
     private readonly ILogger _log;
+    // Ekran yozuvi saqlash muddati tozalagichi (eski Companion arxivlarini ham qamraydi): faqat eski stek yo'q bo'lganda ishlaydi va profil
+    // (agent) holatiga bog'liq emas. Papkalar tayyorlanmasa null: yozuvsiz davom etadi.
+    private readonly Func<IDisposable?>? _startMaintenance;
+    private IDisposable? _maintenance;
     private readonly PipeStudentUi _ui = new();
     private IUiSession? _uiSession;
     private (Agent Agent, IDisposable Owned)? _agent;
@@ -53,9 +57,9 @@ internal sealed class StudentService : BackgroundService
     private long _uiSeenMs = long.MinValue;
 
     public StudentService(ILegacyStack legacy, ISessionHost host, Func<IStudentUi, (Agent Agent, IDisposable Owned)?> createAgent, IClock clock,
-        StudentServiceOptions? options = null, ILogger? log = null)
+        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null)
     {
-        (_legacy, _host, _createAgent, _clock) = (legacy, host, createAgent, clock);
+        (_legacy, _host, _createAgent, _clock, _startMaintenance) = (legacy, host, createAgent, clock, startMaintenance);
         Options = options ?? new StudentServiceOptions();
         _log = log ?? NullLogger.Instance;
         Supervisor = new Supervisor(StartUi, clock);
@@ -107,6 +111,9 @@ internal sealed class StudentService : BackgroundService
             if (present != _legacyPresent)
                 _log.LogWarning(present ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
             _legacyPresent = present;
+            // Saqlash muddati tozalagichi agentdan oldin va undan mustaqil: profil buzilgan bo'lsa ham ishlaydi, eski stek turganda esa yo'q
+            // (eski Companion o'z spool'ini o'zi yuboradi, xizmat uni olib qo'ymaydi). Papkalar tayyorlanmasa har tekshiruvda qayta uriniladi.
+            if (!present) _maintenance ??= StartMaintenance();
             if (!present && _agent == null)
             {
                 _agent = _createAgent(_ui);
@@ -156,8 +163,20 @@ internal sealed class StudentService : BackgroundService
         _helpTarget?.ReportUi(down);
     }
 
+    private IDisposable? StartMaintenance()
+    {
+        try { return _startMaintenance?.Invoke(); }
+        catch (Exception e)
+        {
+            _log.LogWarning("Yozuv papkalari tayyorlanmadi, yozuv va tozalash ishlamaydi: {Error}", e.GetType().Name);
+            return null;
+        }
+    }
+
     internal async Task ShutdownAsync()
     {
+        _maintenance?.Dispose();
+        _maintenance = null;
         if (_agent is { } running)
         {
             _agent = null;

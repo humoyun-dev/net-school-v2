@@ -8,6 +8,8 @@ internal sealed class UiRecordingSink(PipeStudentUi ui) : IRecordingSink
 {
     public Task StartAsync(RecordingStart start, CancellationToken ct) => ui.StartRecordingAsync(start, RecordingLimits.StartTimeout, ct);
 
+    public void Renew(int leaseMs) => ui.RenewRecording(leaseMs);
+
     public void OnFailed(Action<string> callback) => ui.RecordingFailed = callback;
 
     // UI oxirgi bo'lakni berib yopilishi uchun StopWait gacha kutiladi; osilgan UI to'xtatishni ushlab turmaydi.

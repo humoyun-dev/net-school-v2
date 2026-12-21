@@ -13,6 +13,11 @@ if (args is ["--recording"])
     await RecordingChecks.RunAsync();
     return 0;
 }
+if (args is ["--mp4-sample", var samplePath])
+{
+    Mp4Checks.WriteSample(samplePath);
+    return 0;
+}
 if (args is not ["--portable"])
 {
     Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording");

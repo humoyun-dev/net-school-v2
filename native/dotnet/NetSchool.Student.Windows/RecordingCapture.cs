@@ -29,6 +29,8 @@ internal interface IRecordingHost
 {
     void Start(RecordingStartMessage message);
     void Stop(long gen);
+    // Xizmat ruxsatni yangiladi: muddat shu paytdan `leaseMs` ga suriladi.
+    void Renew(long gen, int leaseMs);
     // Quvur uzildi yoki UI yopilmoqda: hech narsa yuborilmaydi, kadr olish va ko'rsatkich darhol to'xtaydi.
     void Abort();
 }
@@ -59,6 +61,9 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
         public CancellationTokenSource Cancel { get; } = new();
         public ManualResetEventSlim Signal { get; } = new(false);
         public volatile bool StopRequested, Dead;
+        // Ruxsat muddati: `Clock` buyruq kelgan paytdan boshlanadi, `DeadlineMs` har yangilanishda suriladi (xizmat o'lsa muddat tugab, UI to'xtaydi).
+        public System.Diagnostics.Stopwatch Clock { get; } = System.Diagnostics.Stopwatch.StartNew();
+        public long DeadlineMs = message.LeaseMs;
         public IRecordingIndicator? Indicator { get; set; }
 
         // Tinchlantirmasdan o'ldirish (quvur uzildi, yangi sessiya): hech narsa yuborilmaydi.
@@ -103,6 +108,13 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
         run.StopRequested = true;
         run.Signal.Set();
         run.Cancel.Cancel();
+    }
+
+    public void Renew(long gen, int leaseMs)
+    {
+        Run? run;
+        lock (_gate) run = _run is { } r && r.Message.Gen == gen ? r : null;
+        if (run != null && !run.Dead && leaseMs > 0) Interlocked.Exchange(ref run.DeadlineMs, run.Clock.ElapsedMilliseconds + leaseMs);
     }
 
     public void Abort()
@@ -185,7 +197,7 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                 var wait = next - monoOf();
                 if (wait > 0) run.Signal.Wait((int)wait);
                 if (run.StopRequested || run.Dead) break;
-                if (monoOf() >= message.LeaseMs) { failure = "lease_expired"; break; }
+                if (run.Clock.ElapsedMilliseconds >= Interlocked.Read(ref run.DeadlineMs)) { failure = "lease_expired"; break; }
                 // Har kadrdan oldin: ko'rsatkich ko'rinmasa olish yo'q.
                 if (!run.Indicator!.IsShownNow()) { failure = "indicator_hidden"; break; }
                 var result = grabber.Grab((bgra, stride) =>

@@ -43,6 +43,8 @@ public sealed record RecordingStart(Guid LessonId, int SegmentSeconds, int Fps, 
 public interface IRecordingSink
 {
     Task StartAsync(RecordingStart start, CancellationToken ct);
+    // Ishlab turgan yozuvga ruxsat yangilandi: `leaseMs` hozirdan qolgan muddat. Bloklamaydi, xato bermaydi.
+    void Renew(int leaseMs);
     void OnFailed(Action<string> callback);
     Task StopAsync();
 }
@@ -94,14 +96,22 @@ public sealed partial class Recorder
     public async Task StartAsync(RecordingStart start)
     {
         Task? stopping = null;
+        var renew = false;
         lock (_gate)
         {
+            // Har heartbeat ruxsatni yangilaydi: ishlab turgan yozuv muddati sinkka yetkaziladi (UI uni o'z soatida sanaydi).
+            renew = _running && !_retrying && start.LessonId == _lesson;
             if (_running && start.LessonId != _lesson) stopping = StopLocked();
             else if (_unsupported && (start.LessonId != _lesson || _clock.MonotonicMs >= _retryAt))
             {
                 _retrying = start.LessonId == _lesson;
                 _unsupported = false;
             }
+        }
+        if (renew)
+        {
+            try { _sink.Renew(start.LeaseMs); }
+            catch (Exception) { }
         }
         if (stopping != null)
         {

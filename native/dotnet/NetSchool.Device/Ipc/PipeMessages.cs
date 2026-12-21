@@ -20,6 +20,7 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(ThumbnailNoneMessage), "thumbnailNone")]
 [JsonDerivedType(typeof(RecordingStartMessage), "recording")]
 [JsonDerivedType(typeof(RecordingStopMessage), "recordingStop")]
+[JsonDerivedType(typeof(RecordingLeaseMessage), "recordingLease")]
 [JsonDerivedType(typeof(RecordingStartedMessage), "recordingStarted")]
 [JsonDerivedType(typeof(RecordingSegmentMessage), "recordingSegment")]
 [JsonDerivedType(typeof(RecordingFailedMessage), "recordingFailed")]
@@ -118,6 +119,14 @@ public sealed record RecordingStartMessage : PipeMessage
     public required int Fps { get; init; }
     public required int MaxWidth { get; init; }
     public required int BitrateKbps { get; init; }
+    public required int LeaseMs { get; init; }
+}
+
+// Xizmat -> UI: ruxsat yangilandi (hub har heartbeat'da ko'pi bilan 20 s beradi). UI muddatini shu xabar kelgan paytdan `LeaseMs` ga suradi;
+// yangilanish kelmasa (xizmat yoki quvur o'ldi) muddat tugagach UI o'zi to'xtaydi.
+public sealed record RecordingLeaseMessage : PipeMessage
+{
+    public required long Gen { get; init; }
     public required int LeaseMs { get; init; }
 }
 

@@ -22,6 +22,72 @@ internal static class RecordingPipeChecks
         await Rejections();
         await Endings();
         await DirsAsync();
+        await MaintenanceGate();
+    }
+
+    private sealed class Probe(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
+
+    // Saqlash muddati tozalagichi eski stek yo'q bo'lganda ishlaydi, profil (agent) holatiga bog'liq emas va papkalar tayyorlanmasa xizmat yiqilmaydi.
+    private static async Task MaintenanceGate()
+    {
+        var clock = new FakeClock();
+        var legacy = new FakeLegacy();
+        var started = 0;
+        var disposed = 0;
+        var agents = 0;
+        var fail = false;
+        var service = new StudentService(legacy, new FakeHost { Current = null }, _ =>
+        {
+            agents++;
+            return null; // profil buzilgan: agent ishga tushmaydi
+        }, clock, startMaintenance: () =>
+        {
+            started++;
+            return fail ? throw new IOException("papka") : new Probe(() => disposed++);
+        });
+        var tick = (long)service.Options.Tick.TotalMilliseconds;
+        async Task For(long ms)
+        {
+            for (long t = 0; t < ms; t += tick)
+            {
+                await service.TickAsync();
+                clock.Advance(tick);
+            }
+        }
+        await For(130_000);
+        Check.True(started == 0 && agents == 0, "eski stek turganda saqlash muddati tozalagichi ham, agent ham ishga tushmaydi (Electron spool'i olib qo'yilmaydi)");
+        legacy.Value = false;
+        await For(61_000);
+        Check.True(started == 1 && agents >= 1, "eski stek ketgach tozalagich ishga tushdi, agent profil yo'qligidan null qaytarsa ham");
+        await For(130_000);
+        Check.True(started == 1 && agents >= 2, "tozalagich bir marta ishga tushadi, agent har tekshiruvda qayta uriniladi");
+        legacy.Value = true;
+        await For(61_000);
+        Check.True(disposed == 1, "eski stek qaytsa tozalagich to'xtatiladi");
+        legacy.Value = false;
+        await For(61_000);
+        Check.True(started == 2, "eski stek yana ketsa tozalagich qayta ishga tushadi");
+        await service.ShutdownAsync();
+        Check.True(disposed == 2, "xizmat to'xtaganda tozalagich to'xtatiladi");
+
+        // Papkalar tayyorlanmadi (ProgramData ishonchsiz): xizmat yiqilmaydi, agent yozuvsiz ishlaydi, har tekshiruvda qayta uriniladi.
+        fail = true;
+        started = 0;
+        agents = 0;
+        var broken = new StudentService(new FakeLegacy { Value = false }, new FakeHost { Current = null }, _ =>
+        {
+            agents++;
+            return null;
+        }, clock, startMaintenance: () => started++ >= 0 ? throw new IOException("papka") : null);
+        for (long t = 0; t < 130_000; t += tick)
+        {
+            await broken.TickAsync();
+            clock.Advance(tick);
+        }
+        Check.True(started >= 2 && agents >= 2, "papkalar tayyorlanmasa xizmat yiqilmaydi: agent ishga tushirilaveradi, tozalagich qayta uriniladi");
     }
 
     private static async Task Lifecycle()
@@ -36,8 +102,10 @@ internal static class RecordingPipeChecks
         await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
         await PipeChecks.Connected(ui);
 
+        ui.RenewRecording(5_000); // sessiya yo'q: UI ga hech narsa ketmaydi (keyingi xabar `recording` bo'lishi shart)
         var starting = ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(10), CancellationToken.None);
         var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        ui.RenewRecording(5_000); // UI hali tasdiqlamagan: yangilash yuborilmaydi
         Check.True(ask is { SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: 19_000 }, "UI ga yo'riqnoma va ruxsat muddati boradi (dars identifikatori yo'q)");
         await Task.Delay(100);
         Check.True(!starting.IsCompleted, "belgi chizilishi tasdiqlanmaguncha start tugamaydi");
@@ -47,6 +115,11 @@ internal static class RecordingPipeChecks
         await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
         await starting.WaitAsync(TimeSpan.FromSeconds(5));
         Check.True(true, "UI belgi chizilganini tasdiqlagach start tugadi");
+
+        // Ruxsat yangilanishi UI ga shu gen bilan boradi (sessiya boshlanmaguncha yoki tugagach emas).
+        ui.RenewRecording(15_000);
+        var lease = await PipeChecks.Next<RecordingLeaseMessage>(client);
+        Check.True(lease.Gen == ask.Gen && lease.LeaseMs == 15_000, "ishlab turgan yozuvga recordingLease shu gen va muddat bilan boradi");
 
         var t0 = Now;
         await Segment(client, ask.Gen, t0, 1_000, Mp4);

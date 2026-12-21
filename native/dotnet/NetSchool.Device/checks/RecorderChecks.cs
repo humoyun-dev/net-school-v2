@@ -9,6 +9,9 @@ internal sealed class FakeSink : IRecordingSink
     private TaskCompletionSource? _startGate;
 
     public List<string> Events { get { lock (_gate) return [.. _events]; } }
+    public List<int> Renews { get { lock (_gate) return [.. _renews]; } }
+    private readonly List<int> _renews = [];
+    public void Renew(int leaseMs) { lock (_gate) _renews.Add(leaseMs); }
     public Func<RecordingStart, Exception?> StartResult { get; set; } = _ => null;
     public int Starts => Events.Count(e => e.StartsWith("start", StringComparison.Ordinal));
     public int Stops => Events.Count(e => e == "stop");
@@ -64,12 +67,16 @@ internal static class RecorderChecks
         Check.True(recorder.State == RecorderState.On && sink.Last?.LessonId == Checks.Lesson && sink.Last?.LeaseMs == 19_000, "start darsni sinkka beradi, holat on");
         await recorder.StartAsync(Start(Checks.Lesson));
         Check.Eq(sink.Starts, 1, "ishlab turgan yozuvda start takrorlanmaydi");
+        await recorder.StartAsync(Start(Checks.Lesson) with { LeaseMs = 12_000 });
+        Check.True(sink.Starts == 1 && sink.Renews.SequenceEqual([19_000, 12_000]), "ishlab turgan yozuvda har heartbeat ruxsatni sinkka yangilaydi (UI muddati uzayadi)");
         await recorder.StopAsync();
         Check.True(recorder.State == RecorderState.Off && sink.Stops == 1, "stop faqat sinkni to'xtatadi");
         await recorder.StartAsync(Start(Checks.Lesson));
         Check.Eq(sink.Starts, 2, "stopdan keyin qayta ishga tushadi");
 
+        var renewed = sink.Renews.Count;
         await recorder.StartAsync(Start(Checks.OtherLesson));
+        Check.Eq(sink.Renews.Count, renewed, "dars almashganda yangilash emas, qayta ishga tushirish");
         Check.True(sink.Events.TakeLast(2).SequenceEqual(["stop", "start 1c2d"]) && recorder.State == RecorderState.On, "dars almashsa sink yangi dars bilan qayta ishga tushadi");
         await recorder.StopAsync();
 
@@ -92,6 +99,7 @@ internal static class RecorderChecks
         var started = waiting.StartAsync(Start(Checks.Lesson));
         await Checks.Eventually(() => pending.Starts == 1, "start sinkka yetdi");
         await waiting.StopAsync();
+        Check.True(await Task.WhenAny(started, Task.Delay(1_000)) == started, "stop kutilayotgan start'ni bekor qiladi (sink uni kutib osilib qolmaydi)");
         hold.SetResult();
         await started;
         Check.True(waiting.State == RecorderState.Off && pending.Stops >= 1, "start kutilayotganda stop: holat off, sink to'xtatilgan");

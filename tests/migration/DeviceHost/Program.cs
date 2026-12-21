@@ -275,6 +275,8 @@ internal sealed class SyntheticRecordingSink(RecordingSpool spool, Action<JsonOb
         return Task.CompletedTask;
     }
 
+    public void Renew(int leaseMs) { }
+
     public void OnFailed(Action<string> callback) { }
 
     public Task StopAsync()

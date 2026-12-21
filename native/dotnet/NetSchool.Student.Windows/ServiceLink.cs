@@ -139,6 +139,9 @@ internal sealed class ServiceLink : IAsyncDisposable
                 case RecordingStopMessage stop:
                     Post(() => Recording?.Stop(stop.Gen));
                     break;
+                case RecordingLeaseMessage lease:
+                    Post(() => Recording?.Renew(lease.Gen, lease.LeaseMs));
+                    break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:
                     throw new InvalidDataException($"xizmat {message.GetType().Name} yubora olmaydi");

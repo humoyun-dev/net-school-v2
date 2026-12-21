@@ -40,6 +40,16 @@ internal static class Mp4Checks
     private static Box Find(byte[] data, Box parent, string type, int skip = 0) =>
         Boxes(data, parent.Body + skip, parent.End).Single(b => b.Type == type);
 
+    // `--mp4-sample <fayl>`: tashqi (AVFoundation, `avmediainfo`) konteyner tekshiruvi uchun namunani diskka yozadi. Kadrlar sintetik
+    // (dekodlanmaydi), konteyner haqiqiy: SPS, PPS, IDR va P kadrlar, 1280x720.
+    public static void WriteSample(string path)
+    {
+        var writer = new Mp4SegmentWriter(1280, 720);
+        writer.Add(AnnexB([0x09, 0x10], Sps, Pps, Idr(300)), 0);
+        for (var i = 1; i < 6; i++) writer.Add(AnnexB(Slice(40 + i)), i * 500);
+        File.WriteAllBytes(path, writer.Finish(3_000));
+    }
+
     public static void Run()
     {
         var writer = new Mp4SegmentWriter(1280, 720);
