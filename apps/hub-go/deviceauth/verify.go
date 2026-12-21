@@ -63,7 +63,21 @@ func lookupError(err error) error {
 // Verify tananing HTTP dan o‘qilgan asl baytlarini kutadi. NestJS bilan bir xil
 // hisoblagich faqat imzo tasdiqlangandan so‘ng atomik yangilanadi.
 func Verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
-	if singleHeader(r.Header, "X-Ns-Signer", "companion") != "companion" || r.RequestURI == "" ||
+	return verify(ctx, db, r, body, now, false)
+}
+
+// VerifyHelper Nest `HelperAuthGuard`: faqat `X-Ns-Signer: helper`, qurilmaning helper kaliti va o‘z hisoblagichi
+// (`helper_last_signed_ts`). Companion imzosi bu yerda o‘tmaydi va aksincha.
+func VerifyHelper(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
+	return verify(ctx, db, r, body, now, true)
+}
+
+func verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time, helper bool) (Device, error) {
+	signer := "companion"
+	if helper {
+		signer = "helper"
+	}
+	if singleHeader(r.Header, "X-Ns-Signer", "companion") != signer || r.RequestURI == "" ||
 		(r.ContentLength > 0 && r.ContentLength != int64(len(body))) {
 		return Device{}, ErrUnauthenticated
 	}
@@ -85,6 +99,22 @@ func Verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now t
 		return Device{}, ErrUnauthenticated
 	}
 
+	if helper {
+		// Helper kaliti matn (kanonik base64url SPKI DER); kalitsiz qurilmada helper imzosi qabul qilinmaydi.
+		var stored sql.NullString
+		err = db.QueryRowContext(ctx, `SELECT helper_public_key FROM devices WHERE id = $1 AND retired_at IS NULL`, id).Scan(&stored)
+		if err != nil {
+			return Device{}, lookupError(err)
+		}
+		if !stored.Valid || !validSignature(DecodeBase64URL(stored.String), r.Method, r.RequestURI, stamp, body, signature) {
+			return Device{}, ErrUnauthenticated
+		}
+		return acceptRow(db.QueryRowContext(ctx, `
+			UPDATE devices SET helper_last_signed_ts = $3
+			WHERE id = $1 AND helper_public_key = $2 AND retired_at IS NULL
+			  AND (helper_last_signed_ts IS NULL OR helper_last_signed_ts < $3)
+			RETURNING id, organization_id, site_id, key_fingerprint`, id, stored.String, ms))
+	}
 	var der []byte
 	err = db.QueryRowContext(ctx, `SELECT public_key FROM devices WHERE id = $1 AND retired_at IS NULL`, id).Scan(&der)
 	if err != nil {
@@ -96,16 +126,31 @@ func Verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now t
 	return acceptTimestamp(ctx, db, id, der, ms)
 }
 
+// DecodeBase64URL Node `Buffer.from(s, 'base64url')`: bitta ortiqcha belgi (uzunlik % 4 == 1) e’tiborsiz, oxirgi bitlar
+// tekshirilmaydi. Kirish sxema (`^[A-Za-z0-9_-]+$`) yoki bazadagi kanonik qiymat bilan cheklangan; yaroqsiz bo‘lsa nil.
+func DecodeBase64URL(s string) []byte {
+	if len(s)%4 == 1 {
+		s = s[:len(s)-1]
+	}
+	out, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 // Tekshiruv vaqtida qurilma chiqarilgan yoki kaliti almashtirilgan bo‘lishi mumkin.
 func acceptTimestamp(ctx context.Context, db *sql.DB, id string, der []byte, ms int64) (Device, error) {
-	var device Device
-	err := db.QueryRowContext(ctx, `
+	return acceptRow(db.QueryRowContext(ctx, `
 		UPDATE devices SET last_signed_ts = $3
 		WHERE id = $1 AND public_key = $2 AND retired_at IS NULL
 		  AND (last_signed_ts IS NULL OR last_signed_ts < $3)
-		RETURNING id, organization_id, site_id, key_fingerprint`, id, der, ms).
-		Scan(&device.ID, &device.OrganizationID, &device.SiteID, &device.KeyFingerprint)
-	if err != nil {
+		RETURNING id, organization_id, site_id, key_fingerprint`, id, der, ms))
+}
+
+func acceptRow(row *sql.Row) (Device, error) {
+	var device Device
+	if err := row.Scan(&device.ID, &device.OrganizationID, &device.SiteID, &device.KeyFingerprint); err != nil {
 		return Device{}, lookupError(err)
 	}
 	return device, nil

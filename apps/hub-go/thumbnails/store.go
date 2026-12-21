@@ -137,7 +137,7 @@ func (s *Store) Clear() {
 }
 
 // Watch admin xona oqimi qurilmalarni «kuzatilmoqda» qiladi (ulanish soni bilan): kuzatilmasa qurilma rasm yubormaydi.
-// Faqat jarayon xotirasida. Heartbeat (Task 11) IsWatched orqali darssiz qurilmaga yo‘riqnoma beradi.
+// Faqat jarayon xotirasida. Heartbeat IsWatched orqali darssiz qurilmaga yo‘riqnoma beradi (devices.Presence).
 type Watch struct {
 	mu     sync.Mutex
 	counts map[string]int

@@ -1,4 +1,4 @@
-// Package helprequests yordam so‘rovlari (apps/api/src/modules/help-requests). Hozircha faqat dars tugashidagi yopish.
+// Package helprequests yordam so‘rovlari (apps/api/src/modules/help-requests). Hozircha faqat dars tugashi va qurilma chiqishidagi yopish.
 package helprequests
 
 import (
@@ -17,10 +17,18 @@ type Cleared struct {
 
 // ClearOpen darsning ochiq so‘rovlarini id tartibida qulflab yopadi; voqea ham, uyg‘otish ham yo‘q (AnnounceCleared qiladi).
 // Qator lock’lari xona lock’idan oldin olinadi (ADR 0008): chaqiruvchi avval boshqa qator lock’larini oladi, keyin AnnounceCleared.
-// shortcut: qurilma chiqishi (`device_left`) ko‘lami Task 12 (yordam so‘rovlari) da keladi.
 func ClearOpen(ctx context.Context, tx *sql.Tx, lessonID, reason string, clearedBy *string, at time.Time) ([]Cleared, error) {
+	return clearOpen(ctx, tx, lessonID, nil, reason, clearedBy, at)
+}
+
+// ClearOpenOfDevice `clearOpen(tx, { lessonId, deviceId }, 'device_left', …)`: qurilma darsdan chiqqanda faqat uning so‘rovlari.
+func ClearOpenOfDevice(ctx context.Context, tx *sql.Tx, lessonID, deviceID, reason string, clearedBy *string, at time.Time) ([]Cleared, error) {
+	return clearOpen(ctx, tx, lessonID, &deviceID, reason, clearedBy, at)
+}
+
+func clearOpen(ctx context.Context, tx *sql.Tx, lessonID string, deviceID *string, reason string, clearedBy *string, at time.Time) ([]Cleared, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, organization_id, site_id, room_id, lesson_id, device_id FROM help_requests
-		WHERE lesson_id = $1 AND cleared_at IS NULL ORDER BY id FOR UPDATE`, lessonID)
+		WHERE lesson_id = $1 AND ($2::uuid IS NULL OR device_id = $2) AND cleared_at IS NULL ORDER BY id FOR UPDATE`, lessonID, deviceID)
 	if err != nil {
 		return nil, err
 	}

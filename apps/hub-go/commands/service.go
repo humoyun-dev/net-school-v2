@@ -169,9 +169,8 @@ func (s *Service) issue(ctx context.Context, tx *sql.Tx, a *access.Actor, corr s
 	// lesson_devices, so‘ng shu tranzaksiyada nishonlarni bekor qilish) shu buyruq commit bo‘lguncha kutadi va uning nishonlarini
 	// ham bekor qiladi; ko‘chirish oldinroq bo‘lsa, qator qayta tekshiriladi va chiqqan qurilma nishon bo‘lmaydi. FOR SHARE emas:
 	// ikki overlay buyrug‘i ikkalasi ham share olib, keyin applyOverlay UPDATE’ida bir-birini kutib deadlock (40P01) bo‘lardi;
-	// shu qulf bilan bir darsdagi buyruqlar navbatga turadi. Nest’da bu poyga ochiq (javob baytlari bir xil).
-	// shortcut: bekor qilish NestJS devices.service.ts da; Task 11 qurilmani ko‘chirish/retire’ni ko‘chirganda shu sweep
-	// (a’zolikni yopish + ochiq nishonlarni bekor qilish bitta tranzaksiyada) birga ko‘chishi shart.
+	// shu qulf bilan bir darsdagi buyruqlar navbatga turadi. Sweep Go’da devices.leaveLesson, Nest’da devices.service.ts
+	// `#leaveLesson`; Nest Issue ham a’zolarni xuddi shu tartibda qulflaydi.
 	members, err := members(ctx, tx, l.id, true)
 	if err != nil {
 		return nil, err

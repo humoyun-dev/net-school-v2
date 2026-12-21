@@ -916,7 +916,12 @@ run('an expired command is never delivered', async ({ hub }) => {
 // Xona chegarasi: buyruq berilgandan keyin boshqa xonaga ko‘chirilgan kompyuter (Nest PUT /devices/:id/room) Go long-poll’i
 // va WSS orqali hech narsa olmaydi. Poyga sinovlari: Issue a’zolikni FOR NO KEY UPDATE bilan qulflaydi, shuning uchun ko‘chirish qaysi
 // tartibda kelmasin, ko‘chgan qurilmada ochiq nishon qolmaydi («Boshqa xonaga yuborilgan buyruqlar 0 ta»).
-async function moveFixture(hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'ca'> }) {
+// mover: ko'chirish yoki retire qaysi server orqali (Task 11 dan boshlab Go ham `#leaveLesson` sweep'ini bajaradi).
+async function moveFixture(
+  hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'ca'> },
+  mover: 'nest' | 'go' = 'nest',
+  how: 'move' | 'retire' = 'move',
+) {
   const db = hub.nest.db.db;
   const c = await classroom(hub.nest);
   const moved = await pc(db, c.orgId, c.siteId, c.r1);
@@ -934,11 +939,23 @@ async function moveFixture(hub: { nest: TestApp; go: Endpoint & Pick<TestApp, 'c
       headers: { 'idempotency-key': key() },
     });
   const move = () =>
-    hub.nest.request('PUT', `/api/v1/devices/${moved.id}/room`, { cookie: c.cookies.admin, body: { roomId: c.r2 } });
+    how === 'move'
+      ? hub[mover].request('PUT', `/api/v1/devices/${moved.id}/room`, {
+          cookie: c.cookies.admin,
+          body: { roomId: c.r2 },
+        })
+      : hub[mover].request('DELETE', `/api/v1/devices/${moved.id}`, { cookie: c.cookies.admin });
   const targetsOf = async (deviceId: string) =>
     (await db.select().from(commandTargets).where(eq(commandTargets.deviceId, deviceId))).map((t) => t.status);
   // Ko‘chgan qurilma: long-poll bo‘sh, WSS kadr bermaydi.
   const nothingDelivered = async () => {
+    // Retire qilingan qurilma imzosi rad etiladi: yetkazish ham yo'q.
+    if (how === 'retire') {
+      expect(
+        (await deviceRequest(hub.go, moved.key, moved.id, 'GET', '/api/v1/device/commands', undefined, stamp())).status,
+      ).toBe(401);
+      return;
+    }
     const pulled = await deviceRequest(
       hub.go,
       moved.key,
@@ -1053,6 +1070,43 @@ run('an issue racing an uncommitted move does not target the departing device', 
   expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
   await f.nothingDelivered();
 });
+
+// Ko‘chirish va retire faqat Go orqali (Nest ishtirokisiz): Go `#leaveLesson` sweep’i Go Issue bilan qaysi tartibda kelmasin,
+// ketgan qurilmada ochiq nishon qolmaydi va deadlock yo‘q (lock tartibi devices/admin.go izohida).
+for (const how of ['move', 'retire'] as const) {
+  run(
+    `a ${how} through Go racing a Go issue that already read the lesson members cancels the new target`,
+    async ({ hub }) => {
+      const f = await moveFixture(hub, 'go', how);
+      const g = await f.gate('command_targets', 'BEFORE INSERT', 7431905);
+      const issuing = f.issue();
+      await g.reached();
+      const moving = f.move();
+      await f.lockWaiters(2);
+      await g.release();
+      const [issued, moved] = await Promise.all([issuing, moving]);
+      expect([issued.status, moved.status]).toEqual([202, how === 'move' ? 200 : 204]);
+      expect(await f.targetsOf(f.moved.id)).toEqual(['cancelled']);
+      expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
+      await f.nothingDelivered();
+    },
+  );
+
+  run(`a Go issue racing an uncommitted ${how} through Go does not target the departing device`, async ({ hub }) => {
+    const f = await moveFixture(hub, 'go', how);
+    const g = await f.gate('lesson_devices', 'AFTER UPDATE', 7431906);
+    const moving = f.move();
+    await g.reached();
+    const issuing = f.issue();
+    await f.lockWaiters(2);
+    await g.release();
+    const [moved, issued] = await Promise.all([moving, issuing]);
+    expect([moved.status, issued.status]).toEqual([how === 'move' ? 200 : 204, 202]);
+    expect(await f.targetsOf(f.moved.id)).toEqual([]);
+    expect(await f.targetsOf(f.stays.id)).toEqual(['pending']);
+    await f.nothingDelivered();
+  });
+}
 
 // Bir darsda bir vaqtda ikki overlay buyrug‘i (ikki marta bosish yoki o‘qituvchi + admin, har biri o‘z kaliti bilan):
 // a’zolik qulfi ularni navbatga qo‘yadi, deadlock (40P01 → 500) yo‘q, overlay holati keyingi seq bo‘yicha.

@@ -2,10 +2,13 @@ package httpx
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log"
 	"mime"
+	"net/http"
 	"strings"
 	"time"
 
@@ -16,6 +19,15 @@ import (
 // JSON parser o‘qimagan tana (JSON bo‘lmagan Content-Type yoki boshqa charset) imzoga kirmaydi: bunday so‘rov 401.
 // Qurilma yo‘llarida cookie va Origin tekshirilmaydi (Route.Device).
 func (c *Ctx) AuthenticateDevice() (deviceauth.Device, bool) {
+	return c.authenticateDevice(deviceauth.Verify)
+}
+
+// AuthenticateHelper Nest `HelperAuthGuard` (OS helper imzosi, `X-Ns-Signer: helper`); tana qoidasi AuthenticateDevice bilan bir xil.
+func (c *Ctx) AuthenticateHelper() (deviceauth.Device, bool) {
+	return c.authenticateDevice(deviceauth.VerifyHelper)
+}
+
+func (c *Ctx) authenticateDevice(verify func(context.Context, *sql.DB, *http.Request, []byte, time.Time) (deviceauth.Device, error)) (deviceauth.Device, bool) {
 	body := []byte{}
 	if c.R.ContentLength != 0 {
 		media, params, err := mime.ParseMediaType(c.R.Header.Get("Content-Type"))
@@ -32,7 +44,7 @@ func (c *Ctx) AuthenticateDevice() (deviceauth.Device, bool) {
 	}
 	ctx, cancel := Work(c)
 	defer cancel()
-	device, err := deviceauth.Verify(ctx, c.DB, c.R, body, time.Now())
+	device, err := verify(ctx, c.DB, c.R, body, time.Now())
 	switch {
 	case err == nil:
 		return device, true

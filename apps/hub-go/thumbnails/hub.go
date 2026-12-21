@@ -18,7 +18,7 @@ const (
 )
 
 // Deps thumbnails yo‘llari uchun bog‘liqliklar. Hub nil bo‘lsa Routes o‘zi yaratadi (sinovlar); ishlab chiqarishda
-// cmd/hub bitta Hub yaratib Start/Close qiladi va Heartbeat (Task 11) shu Hub.Watch ni o‘qiydi.
+// cmd/hub bitta Hub yaratib Start/Close qiladi va heartbeat (devices.Presence.Watched) shu Hub.Watch ni o‘qiydi.
 type Deps struct {
 	DB           *sql.DB
 	Now          func() time.Time

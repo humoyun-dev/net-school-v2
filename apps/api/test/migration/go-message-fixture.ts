@@ -18,7 +18,7 @@ type Hub = {
   // extraEnv: shu nusxaga qo'shimcha o'zgaruvchilar (masalan, ishchilarni keyinroq yoqish uchun HUB_WORKERS_OWNER).
   startGateway(extraEnv?: Record<string, string>): Promise<Gateway>;
   startIngress(backup: Gateway, executable: string): Promise<Gateway>;
-  // HTTP rejimli ingress (TLS ochiladi): thumbnail yo'llari doim `pinned` shlyuzga, qolgani ikkalasiga navbat bilan.
+  // HTTP rejimli ingress (TLS ochiladi): thumbnail yo'llari va heartbeat doim `pinned` shlyuzga, qolgani ikkalasiga navbat bilan.
   startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
 };
 
@@ -213,7 +213,7 @@ defaults
   timeout tunnel 1h
 frontend classroom
   bind 127.0.0.1:${port} ssl crt bundle.pem alpn http/1.1
-  acl pinned_path path_reg ^/api/v1/(device/thumbnails|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
+  acl pinned_path path_reg ^/api/v1/(device/(thumbnails|heartbeat)|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
   use_backend pinned if pinned_path
   default_backend shared
 backend pinned

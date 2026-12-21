@@ -22,29 +22,29 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
   const { siteId, admin } = await classroom(nest);
   const origin = nest.origin;
   await parity({ nest, go }, [
-    // Task 6 dan keyin /sites Go'da: proksi namunasi sifatida hali ko'chirilmagan qurilmalar va yozilish yo'llari ishlatiladi.
+    // Task 11 dan keyin qurilmalar va yozilish ham Go'da: proksi namunasi sifatida hali ko'chirilmagan quvvat va siyosat yo'llari.
     {
       name: 'authenticated read',
       method: 'GET',
-      path: `/api/v1/sites/${siteId}/devices`,
+      path: '/api/v1/power-schedules',
       cookie: admin,
       expectStatus: 200,
     },
-    { name: 'read without a session', method: 'GET', path: `/api/v1/sites/${siteId}/devices`, expectStatus: 401 },
+    { name: 'read without a session', method: 'GET', path: '/api/v1/power-schedules', expectStatus: 401 },
     { name: 'unknown route', method: 'GET', path: '/api/v1/no-such', expectStatus: 404 },
     {
       name: 'sub-resource',
       method: 'GET',
-      path: `/api/v1/sites/${siteId}/enrollments`,
+      path: `/api/v1/policies/baseline?siteId=${siteId}`,
       cookie: admin,
       expectStatus: 200,
     },
-    { name: 'mutation without a session', method: 'POST', path: '/api/v1/enrollments', origin, expectStatus: 401 },
+    { name: 'mutation without a session', method: 'POST', path: '/api/v1/power-actions', origin, expectStatus: 401 },
     // Tanani Go o'qimaydi: tekshiruvni NestJS o'zi bajaradi.
     {
       name: 'malformed JSON',
       method: 'POST',
-      path: '/api/v1/enrollments',
+      path: '/api/v1/power-actions',
       cookie: admin,
       origin,
       body: '{',
@@ -53,19 +53,19 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
     {
       name: 'oversized body',
       method: 'POST',
-      path: '/api/v1/enrollments',
+      path: '/api/v1/power-actions',
       cookie: admin,
       origin,
       body: 'a'.repeat(65_537),
       expectStatus: 413,
     },
-    { name: 'mutation without Origin', method: 'POST', path: '/api/v1/enrollments', origin: null, expectStatus: 403 },
+    { name: 'mutation without Origin', method: 'POST', path: '/api/v1/power-actions', origin: null, expectStatus: 403 },
   ]);
 });
 
 // Login Go'ning o'zida: cookie atributlari Nest'nikidek, Go bergan sessiya proksi qilingan yo'lda ham ishlaydi.
 run('a login answered by Go sets the same cookie and works on proxied routes', async ({ hub: { nest, go } }) => {
-  const { siteId } = await classroom(nest);
+  await classroom(nest);
   const login = (endpoint: Pick<TestApp, 'request'>) =>
     endpoint.request('POST', '/api/v1/auth/login', { body: { username: 'admin', password: PASSWORD } });
   const direct = await login(nest);
@@ -82,7 +82,7 @@ run('a login answered by Go sets the same cookie and works on proxied routes', a
   expect(viaGo.json).toEqual(direct.json);
   // Go bergan cookie Nest'ga uzatilgan yo'lda ham, Go'ning o'zi ko'chirgan /me yo'lida ham ishlaydi.
   const cookie = viaGo.headers.getSetCookie()[0]?.split(';')[0] ?? '';
-  expect((await asBrowser(go, nest).request('GET', `/api/v1/sites/${siteId}/devices`, { cookie })).status).toBe(200);
+  expect((await asBrowser(go, nest).request('GET', '/api/v1/power-schedules', { cookie })).status).toBe(200);
   expect((await go.request('GET', '/api/v1/me', { cookie })).status).toBe(200);
 });
 
@@ -147,13 +147,14 @@ run('a thumbnail WebSocket upgrade reaches Nest and works both ways', async ({ h
 run('a device request signed for the public path verifies through Go', async ({ hub: { nest, go } }) => {
   const { enroll, stamp } = await classroom(nest);
   const device = await enroll('fallback-signed');
-  const beat = await deviceRequest(go, device.key, device.id, 'POST', '/api/v1/device/heartbeat', {}, stamp());
-  expect(beat.status).toBe(200);
+  // Heartbeat Task 11 dan beri Go'da: imzo proksidan o'tishi hali ko'chirilmagan qurilma yo'lida tekshiriladi.
+  const policy = await deviceRequest(go, device.key, device.id, 'GET', '/api/v1/device/policy', undefined, stamp());
+  expect(policy.status).toBe(200);
 });
 
 run('Go answers 503 upstream_unavailable with the correlation id when Nest is down', async ({ hub: { nest, go } }) => {
   await nest.close();
-  const res = await go.request('GET', '/api/v1/sites/x/devices', {
+  const res = await go.request('GET', '/api/v1/power-schedules', {
     headers: { 'x-correlation-id': 'nest-down-check' },
   });
   expect(res.status).toBe(503);

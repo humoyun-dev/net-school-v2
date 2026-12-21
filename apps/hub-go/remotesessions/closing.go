@@ -15,10 +15,16 @@ import (
 // CloseByLesson closing.ts `closeRemoteSessions` ({ lessonId } ko‘lami): chaqiruvchining tranzaksiyasida darsning
 // yopilmagan sessiyalarini yopadi, lease’larni o‘chiradi, har xonali sessiya uchun voqea, `remote.revoke` outbox qatori
 // va audit yozadi. Lock tartibi: sessiya qatorlari, so‘ng xona lock’i; chaqiruvchi o‘z xona voqeasini shundan keyin yozadi.
-// shortcut: gateway soketlarini darhol uzish (Outbox.sessionsClosed) va boshqa ko‘lamlar (qurilma, hammasi)
+// shortcut: gateway soketlarini darhol uzish (Outbox.sessionsClosed) va `{ all }` ko‘lami
 // Task 15 (remotesessions + gateway) da keladi. `remote.revoke` qatorlarini ham Task 15 bajaradi (workers/outbox.go).
 func CloseByLesson(ctx context.Context, tx *sql.Tx, lessonID, reason string, at time.Time, closedBy *string, corr string) error {
 	_, err := closeWhere(ctx, tx, `lesson_id = $1`, lessonID, reason, at, closedBy, corr)
+	return err
+}
+
+// CloseByDevice `{ deviceId }` ko‘lami: qurilma xonadan chiqqanda yoki retire qilinganda uning yopilmagan sessiyalari.
+func CloseByDevice(ctx context.Context, tx *sql.Tx, deviceID, reason string, at time.Time, closedBy *string, corr string) error {
+	_, err := closeWhere(ctx, tx, `device_id = $1`, deviceID, reason, at, closedBy, corr)
 	return err
 }
 

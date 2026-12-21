@@ -1,0 +1,335 @@
+package devices
+
+import (
+	"context"
+	"database/sql"
+	"strconv"
+	"time"
+
+	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
+	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+)
+
+const (
+	// overlayLeaseSeconds presence.service.ts OVERLAY_LEASE_MS / 1000: lease yangilanmasa overlay o‘zi tushadi (spec §10).
+	overlayLeaseSeconds = 120
+	heartbeatSeconds    = 10 // domain HEARTBEAT_INTERVAL_MS / 1000
+	// showLeaseMS media/livekit.ts SHOW_LEASE_MS.
+	showLeaseMS = 30_000
+	// recordingLeaseMS contracts RECORDING_LEASE_MS.
+	recordingLeaseMS = 20_000
+)
+
+// thumbnailDirective domain THUMBNAIL_INTERVAL_MS va THUMBNAIL_MAX_WIDTH.
+var thumbnailDirective = Thumbnails{IntervalMs: 1_000, MaxWidth: 480}
+
+type Thumbnails struct {
+	IntervalMs int `json:"intervalMs"`
+	MaxWidth   int `json:"maxWidth"`
+}
+
+// Presence presence.service.ts: heartbeat, capability va helper hisobotlari, helper bloklash holati.
+// Watched admin darssiz kuzatayotgan qurilma (thumbnails.Watch.IsWatched); nil bo‘lsa hech kim kuzatmaydi.
+// AgentOnline MeshAgent holati (Nest AgentStatus); nil bo‘lsa `null` — hub bilmaydi.
+// shortcut: AgentOnline’ni MeshCentral adapteri (Task 15) beradi; ungacha lock-state `meshAgentOnline: null` (Nest’da MeshCentral’siz ham shunday).
+type Presence struct {
+	DB               *sql.DB
+	Now              func() time.Time
+	RecordingEnabled bool
+	Watched          func(deviceID string) bool
+	AgentOnline      func(ctx context.Context, deviceID string) *bool
+}
+
+func (p *Presence) now() time.Time {
+	if p.Now != nil {
+		return p.Now().UTC().Truncate(time.Millisecond)
+	}
+	return time.Now().UTC().Truncate(time.Millisecond)
+}
+
+type activeLesson struct {
+	lessonID string
+	locked   bool
+	sequence *string
+	show     *string
+}
+
+// activeLock `#activeLock`: qurilmaning faol darsi, overlay holati va jonli ko‘rsatuv (yo‘q bo‘lsa nil).
+func (p *Presence) activeLock(ctx context.Context, deviceID string, now time.Time) (*activeLesson, error) {
+	var a activeLesson
+	var seq sql.NullInt64
+	var showID sql.NullString
+	var seen sql.NullTime
+	err := p.DB.QueryRowContext(ctx, `SELECT ld.lesson_id, ld.overlay_locked, ld.overlay_seq, l.show_id, l.show_seen_at
+		FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
+		WHERE ld.device_id = $1 AND ld.released_at IS NULL AND l.status = 'active'`, deviceID).Scan(&a.lessonID, &a.locked, &seq, &showID, &seen)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if seq.Valid {
+		s := strconv.FormatInt(seq.Int64, 10)
+		a.sequence = &s
+	}
+	// liveShow: o‘qituvchi paneli lease’ni yangilab turgan ko‘rsatuv.
+	if showID.Valid && seen.Valid && now.UnixMilli()-seen.Time.UnixMilli() < showLeaseMS {
+		a.show = &showID.String
+	}
+	return &a, nil
+}
+
+type Overlay struct {
+	Locked         bool       `json:"locked"`
+	Sequence       *string    `json:"sequence"`
+	LeaseExpiresAt httpx.Time `json:"leaseExpiresAt"`
+	LeaseSeconds   int        `json:"leaseSeconds"`
+}
+
+// RecordingLease `{ ...RECORDING_DIRECTIVE, leaseMs, expiresAt }`.
+type RecordingLease struct {
+	SegmentSeconds int        `json:"segmentSeconds"`
+	FPS            int        `json:"fps"`
+	MaxWidth       int        `json:"maxWidth"`
+	BitrateKbps    int        `json:"bitrateKbps"`
+	LeaseMs        int64      `json:"leaseMs"`
+	ExpiresAt      httpx.Time `json:"expiresAt"`
+}
+
+type HelpRef struct {
+	ID       string     `json:"id"`
+	RaisedAt httpx.Time `json:"raisedAt"`
+}
+
+type HeartbeatLesson struct {
+	ID             string          `json:"id"`
+	Overlay        Overlay         `json:"overlay"`
+	Thumbnails     Thumbnails      `json:"thumbnails"`
+	RecordingLease *RecordingLease `json:"recordingLease,omitempty"`
+	HelpRequest    *HelpRef        `json:"helpRequest"`
+	Show           *string         `json:"show"`
+}
+
+// Heartbeat contracts `heartbeatResponseSchema`; maydon tartibi Nest javobidagidek.
+type Heartbeat struct {
+	HeartbeatIntervalSeconds int              `json:"heartbeatIntervalSeconds"`
+	Lesson                   *HeartbeatLesson `json:"lesson"`
+	Thumbnails               *Thumbnails      `json:"thumbnails,omitempty"`
+	Policy                   policy.Hint      `json:"policy"`
+}
+
+// Heartbeat POST /device/heartbeat: faol dars va overlay lease’i. Darsda miniatura yo‘riqnomasi `lesson.thumbnails` da,
+// darssiz faqat admin kuzatayotgan qurilmaga. visibleRecorder: `?recording=visible-lesson` (indikatorli Companion).
+func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visibleRecorder bool) (*Heartbeat, error) {
+	now := p.now()
+	if _, err := p.DB.ExecContext(ctx, `UPDATE devices SET last_heartbeat_at = $2 WHERE id = $1`, device.ID, now); err != nil {
+		return nil, err
+	}
+	joined, err := p.activeLock(ctx, device.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	out := &Heartbeat{HeartbeatIntervalSeconds: heartbeatSeconds}
+	var lessonID *string
+	if joined != nil {
+		lessonID = &joined.lessonID
+		lesson := &HeartbeatLesson{ID: joined.lessonID, Thumbnails: thumbnailDirective, Show: joined.show,
+			Overlay: Overlay{Locked: joined.locked, Sequence: joined.sequence, LeaseExpiresAt: httpx.Time(now.Add(overlayLeaseSeconds * time.Second)),
+				LeaseSeconds: overlayLeaseSeconds}}
+		if visibleRecorder && p.RecordingEnabled {
+			if lesson.RecordingLease, err = p.grantRecording(ctx, device.ID, joined.lessonID, now); err != nil {
+				return nil, err
+			}
+		}
+		var help HelpRef
+		var raised time.Time
+		err := p.DB.QueryRowContext(ctx, `SELECT id, raised_at FROM help_requests WHERE lesson_id = $1 AND device_id = $2 AND cleared_at IS NULL`,
+			joined.lessonID, device.ID).Scan(&help.ID, &raised)
+		switch {
+		case err == nil:
+			help.RaisedAt = httpx.Time(raised)
+			lesson.HelpRequest = &help
+		case err != sql.ErrNoRows:
+			return nil, err
+		}
+		out.Lesson = lesson
+	} else if p.Watched != nil && p.Watched(device.ID) {
+		out.Thumbnails = &thumbnailDirective
+	}
+	if out.Policy, err = policy.HintOf(ctx, p.DB, device.OrganizationID, device.SiteID, lessonID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// grantRecording `#grantRecording`: faqat tutash ruxsatlar uzaytiriladi, oflayn bo‘shliq bitta ruxsatga qo‘shilib ketmaydi.
+func (p *Presence) grantRecording(ctx context.Context, deviceID, lessonID string, now time.Time) (*RecordingLease, error) {
+	tx, err := p.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var org, site string
+	var end time.Time
+	err = tx.QueryRowContext(ctx, `SELECT l.organization_id, l.site_id, l.scheduled_end_at FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
+		WHERE ld.device_id = $1 AND l.id = $2 AND ld.released_at IS NULL AND l.status = 'active' AND l.recording_authorized
+		FOR UPDATE OF ld`, deviceID, lessonID).Scan(&org, &site, &end)
+	if err == sql.ErrNoRows || err == nil && end.UnixMilli() <= now.UnixMilli() {
+		return nil, tx.Commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	expires := min(now.UnixMilli()+recordingLeaseMS, end.UnixMilli())
+	expiresAt := time.UnixMilli(expires).UTC()
+	var lastStart, lastExpiry time.Time
+	err = tx.QueryRowContext(ctx, `SELECT starts_at, expires_at FROM lesson_recording_grants WHERE lesson_id = $1 AND device_id = $2
+		ORDER BY starts_at DESC LIMIT 1`, lessonID, deviceID).Scan(&lastStart, &lastExpiry)
+	found := err == nil
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	switch {
+	case found && !lastStart.After(now) && !lastExpiry.Before(now):
+		_, err = tx.ExecContext(ctx, `UPDATE lesson_recording_grants SET expires_at = $4 WHERE lesson_id = $1 AND device_id = $2 AND starts_at = $3`,
+			lessonID, deviceID, lastStart, expiresAt)
+	case found && lastStart.After(now):
+		// Hub soati orqaga sakrasa ruxsatlar muddati chalkashmasligi uchun kutamiz.
+		return nil, tx.Commit()
+	default:
+		_, err = tx.ExecContext(ctx, `INSERT INTO lesson_recording_grants (organization_id, site_id, lesson_id, device_id, starts_at, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, org, site, lessonID, deviceID, now, expiresAt)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// RECORDING_DIRECTIVE: ekran o‘z o‘lchamida, 1080p qutisigacha.
+	lease := &RecordingLease{SegmentSeconds: 60, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: expires - now.UnixMilli(), ExpiresAt: httpx.Time(expiresAt)}
+	return lease, tx.Commit()
+}
+
+// ReportCapabilities PUT /device/capabilities: har hisobot saqlanadi, audit faqat haqiqiy o‘zgarishda.
+func (p *Presence) ReportCapabilities(ctx context.Context, device deviceauth.Device, report *jsonord.Obj, corr string) error {
+	now := p.now()
+	tx, err := p.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var stored sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT report::text FROM device_capabilities WHERE device_id = $1 FOR UPDATE`, device.ID).Scan(&stored)
+	existing := err == nil
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	var before *jsonord.Obj
+	if stored.Valid {
+		parsed, err := jsonord.Parse([]byte(stored.String))
+		if err != nil {
+			return err
+		}
+		before, _ = parsed.(*jsonord.Obj)
+	}
+	changed, err := changedKeys(before, report)
+	if err != nil {
+		return err
+	}
+	if existing && len(changed) == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE device_capabilities SET reported_at = $2 WHERE device_id = $1`, device.ID, now); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	raw, err := jsonord.Marshal(report)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO device_capabilities (device_id, organization_id, report, reported_at) VALUES ($1, $2, $3::jsonb, $4)
+		ON CONFLICT (device_id) DO UPDATE SET report = EXCLUDED.report, reported_at = EXCLUDED.reported_at`, device.ID, device.OrganizationID, string(raw), now); err != nil {
+		return err
+	}
+	if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &device.OrganizationID, SiteID: &device.SiteID, Action: "device.capabilities_changed",
+		TargetType: "device", TargetID: device.ID, Result: "succeeded", Details: map[string]any{"changed": changed}}, corr); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ReportHelperStatus PUT /device/helper/status: faqat oxirgisi (qabul vaqti bilan) saqlanadi, audit yozilmaydi.
+func (p *Presence) ReportHelperStatus(ctx context.Context, device deviceauth.Device, status *jsonord.Obj) error {
+	raw, err := jsonord.Marshal(status)
+	if err != nil {
+		return err
+	}
+	_, err = p.DB.ExecContext(ctx, `UPDATE devices SET helper_status = $2::jsonb, helper_status_at = $3 WHERE id = $1 AND retired_at IS NULL`,
+		device.ID, string(raw), p.now())
+	return err
+}
+
+// LockState contracts `helperLockStateSchema`; maydon tartibi Nest `lockStateOf` dagidek.
+type LockState struct {
+	Locked             bool                   `json:"locked"`
+	Sequence           *string                `json:"sequence"`
+	LeaseSeconds       int                    `json:"leaseSeconds"`
+	Baseline           policy.Revision        `json:"baseline"`
+	Lesson             *policy.LessonRevision `json:"lesson"`
+	AccountAction      *string                `json:"accountAction"`
+	SoftwareAction     *string                `json:"softwareAction"`
+	AppBlockSuspension *string                `json:"appBlockSuspension"`
+	MeshAgentOnline    *bool                  `json:"meshAgentOnline"`
+}
+
+// LockStateOf GET /device/helper/lock-state: faol dars overlay’ining ko‘zgusi, dars yo‘q bo‘lsa ochiq. Holat yaratmaydi va
+// presence’ni yangilamaydi.
+// shortcut: hisob, dastur amali va dastur taqiqi istisnosi yo‘llari Task 12/13 da; bu yerda faqat ularning eng eski kutilayotgan id’si.
+func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*LockState, error) {
+	now := p.now()
+	active, err := p.activeLock(ctx, device.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	out := &LockState{LeaseSeconds: overlayLeaseSeconds}
+	var lessonID *string
+	if active != nil {
+		out.Locked, out.Sequence, lessonID = active.locked, active.sequence, &active.lessonID
+	}
+	hint, err := policy.HintOf(ctx, p.DB, device.OrganizationID, device.SiteID, lessonID)
+	if err != nil {
+		return nil, err
+	}
+	out.Baseline, out.Lesson = hint.Baseline, hint.Lesson
+	pending := func(query string, args ...any) (*string, error) {
+		var id string
+		err := p.DB.QueryRowContext(ctx, query, args...).Scan(&id)
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return &id, err
+	}
+	// accounts.service.ts `pendingAccountActionOf`.
+	if out.AccountAction, err = pending(`SELECT a.id FROM account_action_targets t JOIN account_actions a ON a.id = t.action_id
+		WHERE t.device_id = $1 AND t.status = 'pending' AND a.expires_at > $2 ORDER BY a.created_at, a.id LIMIT 1`, device.ID, now); err != nil {
+		return nil, err
+	}
+	// rollout.service.ts `pendingSoftwareOf`: yangilanish Companion’ni qayta ishga tushiradi, a’zolik tugaguncha berilmaydi.
+	if out.SoftwareAction, err = pending(`SELECT a.id FROM software_action_targets t JOIN software_actions a ON a.id = t.action_id
+		JOIN software_packages p ON p.id = a.package_id
+		WHERE t.device_id = $1 AND t.status = 'pending'
+		  AND NOT (a.type = 'update' AND EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL))
+		ORDER BY a.created_at, a.id LIMIT 1`, device.ID); err != nil {
+		return nil, err
+	}
+	// suspension.service.ts `suspensionsOf`: eng kech tugaydigan faol istisno (Map’ga o‘sish tartibida yoziladi, oxirgisi qoladi).
+	if out.AppBlockSuspension, err = pending(`SELECT s.id FROM app_block_suspension_devices d JOIN app_block_suspensions s ON s.id = d.suspension_id
+		WHERE d.device_id = $1 AND s.cancelled_at IS NULL AND s.ends_at > $2 ORDER BY s.ends_at DESC, s.id DESC LIMIT 1`, device.ID, now); err != nil {
+		return nil, err
+	}
+	if p.AgentOnline != nil {
+		out.MeshAgentOnline = p.AgentOnline(ctx, device.ID)
+	}
+	return out, nil
+}

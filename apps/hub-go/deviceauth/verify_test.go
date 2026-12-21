@@ -2,7 +2,9 @@ package deviceauth
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +184,91 @@ func TestVerifyPostgres(t *testing.T) {
 	cancel()
 	if _, err := Verify(ctx, db, r, body, now); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SQL konteksti: %v", err)
+	}
+}
+
+func TestDecodeBase64URL(t *testing.T) {
+	// Node Buffer.from(…, 'base64url') bilan solishtirilgan qiymatlar.
+	for in, want := range map[string]string{"QQ": "41", "QR": "41", "QQA": "4100", "Q": "", "QQQQQ": "410410"} {
+		if got := fmt.Sprintf("%x", DecodeBase64URL(in)); got != want {
+			t.Errorf("%q: %s, kutilgan %s", in, got, want)
+		}
+	}
+}
+
+// Helper imzosi: faqat `X-Ns-Signer: helper`, helper kaliti (base64url matn) va alohida hisoblagich; Companion imzosi o‘tmaydi.
+func TestVerifyHelperPostgres(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("PostgreSQL sinovi uchun TEST_DATABASE_URL kerak")
+	}
+	db, err := sql.Open("postgres", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TEMP TABLE devices(id uuid PRIMARY KEY, organization_id uuid NOT NULL, site_id uuid NOT NULL,
+		public_key bytea NOT NULL, key_fingerprint text NOT NULL, retired_at timestamptz, last_signed_ts bigint,
+		helper_public_key text, helper_last_signed_ts bigint)`)
+	companionPub, companionKey, _ := ed25519.GenerateKey(nil)
+	helperPub, helperKey, _ := ed25519.GenerateKey(nil)
+	der := func(pub ed25519.PublicKey) []byte {
+		b, err := x509.MarshalPKIXPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	exec(`INSERT INTO pg_temp.devices(id, organization_id, site_id, public_key, key_fingerprint) VALUES ($1, $2, $2, $3, 'fp')`,
+		testID, "11111111-0000-4000-8000-000000000001", der(companionPub))
+	now := time.UnixMilli(testMS)
+	stamp := testMS
+	signed := func(key ed25519.PrivateKey, signer string) *http.Request {
+		stamp++
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/device/helper/lock-state", nil)
+		ts := strconv.FormatInt(int64(stamp), 10)
+		input := fmt.Sprintf("NSDEV1\nGET\n/api/v1/device/helper/lock-state\n%s\n%x", ts, sha256.Sum256(nil))
+		r.Header.Set("X-Ns-Device-Id", testID)
+		r.Header.Set("X-Ns-Timestamp", ts)
+		r.Header.Set("X-Ns-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(input))))
+		if signer != "" {
+			r.Header.Set("X-Ns-Signer", signer)
+		}
+		return r
+	}
+	denied := func(r *http.Request) {
+		t.Helper()
+		if _, err := VerifyHelper(t.Context(), db, r, nil, now); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("rad etilishi kerak: %v", err)
+		}
+	}
+	// Helper kaliti yo‘q qurilma.
+	denied(signed(helperKey, "helper"))
+	exec(`UPDATE pg_temp.devices SET helper_public_key = $1`, base64.RawURLEncoding.EncodeToString(der(helperPub)))
+	denied(signed(helperKey, ""))
+	denied(signed(companionKey, "helper"))
+	r := signed(helperKey, "helper")
+	if d, err := VerifyHelper(t.Context(), db, r, nil, now); err != nil || d.ID != testID {
+		t.Fatalf("helper: %v %v", d, err)
+	}
+	denied(r) // takror
+	// Companion yo‘li helper imzosini qabul qilmaydi; hisoblagichlar alohida.
+	if _, err := Verify(t.Context(), db, signed(helperKey, "helper"), nil, now); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("companion yo‘li: %v", err)
+	}
+	if _, err := Verify(t.Context(), db, signed(companionKey, ""), nil, now); err != nil {
+		t.Fatalf("companion: %v", err)
+	}
+	var companionTS, helperTS int64
+	if err := db.QueryRow(`SELECT last_signed_ts, helper_last_signed_ts FROM pg_temp.devices`).Scan(&companionTS, &helperTS); err != nil ||
+		companionTS != int64(stamp) || helperTS != int64(stamp-2) {
+		t.Fatalf("hisoblagichlar: %d %d %v", companionTS, helperTS, err)
 	}
 }

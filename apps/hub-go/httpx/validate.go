@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"unicode/utf8"
 )
@@ -53,6 +54,16 @@ func (b Body) Bool(key string) (value, ok bool) {
 		return string(raw) == "true", true
 	}
 	return false, false
+}
+
+// Int `z.int()`: JSON soni (satr, null emas), butun va JS xavfsiz oralig‘ida (|n| ≤ 2^53−1). `5.0` va `5e0` ham 5.
+func Int(raw json.RawMessage) (int64, bool) {
+	var f float64
+	if len(raw) == 0 || raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') || json.Unmarshal(raw, &f) != nil ||
+		f != math.Trunc(f) || math.Abs(f) > 1<<53-1 {
+		return 0, false
+	}
+	return int64(f), true
 }
 
 // JSTrim `String.prototype.trim`: ECMAScript WhiteSpace va LineTerminator (U+FEFF kiradi, Go’ning U+0085 si kirmaydi).

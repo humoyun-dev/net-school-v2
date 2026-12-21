@@ -20,6 +20,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
+	"github.com/humoyun-dev/net-school/apps/hub-go/enrollments"
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
 	"github.com/humoyun-dev/net-school/apps/hub-go/eventsapi"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
@@ -88,7 +89,8 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	}
 	list = append(list, identity.Routes(identity.Deps{DB: db})...)
 	list = append(list, organization.Routes(organization.Deps{DB: db})...)
-	list = append(list, devices.Routes(devices.Deps{DB: db})...)
+	list = append(list, devices.Routes(devices.Deps{DB: db, Watched: svc.thumbs.Watch.IsWatched, RecordingEnabled: cfg.RecordingsEnabled})...)
+	list = append(list, enrollments.Routes(enrollments.Deps{DB: db})...)
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
 	list = append(list, policy.Routes(policy.Deps{DB: db})...)

@@ -15,7 +15,7 @@ import {
   users,
 } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
-import { type DeviceKey, signingInput } from '../support/device.ts';
+import { type DeviceKey, deviceRequest, signingInput } from '../support/device.ts';
 import { endLesson, issueCommand, startLesson } from '../support/lesson.ts';
 import { binary, classroom, type MediaConfig, migration } from './go-message-fixture.ts';
 import { parity } from './parity.ts';
@@ -555,8 +555,43 @@ noPoll.skipIf(!binary)(
   },
 );
 
-test.todo(
-  'Task 11: heartbeat tells an unwatched device outside a lesson to send thumbnails when the Go ThumbnailWatch has a viewer',
+// Darssiz qurilma faqat admin xona oqimini kuzatayotganda rasm yuboradi: Go heartbeat'i Go kuzatuvini (Hub.Watch) o'qiydi.
+// Kuzatuv jarayonga xos: Nest o'z (bo'sh) kuzatuvini o'qiydi va yo'riqnoma bermaydi.
+migration.skipIf(!binary)(
+  'Go heartbeat tells a device outside a lesson to send thumbnails while an admin watches its room on the Go stream',
+  async ({ hub }) => {
+    const c = await classroom(hub.nest);
+    const device = await c.enroll('pc-watched');
+    const beat = async (app: Endpoint) => {
+      const res = await deviceRequest(app, device.key, device.id, 'POST', '/api/v1/device/heartbeat', {}, c.stamp());
+      expect(res.status).toBe(200);
+      return res.json;
+    };
+    expect((await beat(hub.go)).thumbnails).toBeUndefined();
+    const viewer = connect(hub.go, `/api/v1/rooms/${c.room}/thumbnails/stream`, {
+      cookie: c.admin,
+      origin: hub.go.origin,
+    });
+    try {
+      await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
+      await expect
+        .poll(async () => (await beat(hub.go)).thumbnails, { timeout: 5000, interval: 50 })
+        .toEqual({ intervalMs: 1000, maxWidth: 480 });
+      expect((await beat(hub.nest)).thumbnails).toBeUndefined();
+      // Darsda yo'riqnoma `lesson.thumbnails` da, yuqori darajada emas.
+      const lesson = await startLesson(hub.nest, c.teacher, c.room);
+      expect(lesson.status).toBe(201);
+      const inLesson = await beat(hub.go);
+      expect([inLesson.thumbnails, inLesson.lesson.thumbnails]).toEqual([
+        undefined,
+        { intervalMs: 1000, maxWidth: 480 },
+      ]);
+      expect((await endLesson(hub.nest, c.teacher, lesson.json.id)).status).toBe(200);
+    } finally {
+      viewer.ws.terminate();
+    }
+    await expect.poll(async () => (await beat(hub.go)).thumbnails, { timeout: 5000, interval: 50 }).toBeUndefined();
+  },
 );
 test.todo(
   'Task 15: ending a lesson drops the thumbnail stream and /rtc sockets of its remote sessions with the gateway',
