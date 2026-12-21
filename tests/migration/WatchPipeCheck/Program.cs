@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using NetSchool.Media.Windows;
@@ -8,15 +9,29 @@ internal static class Program
 {
     private static readonly byte[] Watch = """{"role":"watch"}"""u8.ToArray();
 
-    private static async Task Main()
+    private static async Task<int> Main()
+    {
+        try { await Run(); return 0; }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+
+    private static async Task Run()
     {
         if (OperatingSystem.IsWindows())
         {
             switch (Path.GetFileName(Environment.ProcessPath))
             {
                 case "NetSchool.Watch.exe":
-                    Write(Console.OpenStandardOutput(), Watch);
-                    Console.OpenStandardInput().ReadByte();
+                    var output = Console.OpenStandardOutput();
+                    Write(output, Watch);
+                    var closed = Task.Run(Console.OpenStandardInput().ReadByte);
+                    while (await Task.WhenAny(closed, Task.Delay(TimeSpan.FromSeconds(5))) != closed)
+                        Write(output, "active"u8.ToArray());
+                    await closed;
                     return;
                 case "NetSchool.Media.exe":
                     var hello = await StudentWatchSession.ReadBlockAsync(Console.OpenStandardInput(), 16 << 10, default);
@@ -63,10 +78,17 @@ internal static class Program
     private static void SendVideo()
     {
         var stream = Console.OpenStandardOutput();
-        using var encoder = new H264Encoder(1280, 720, 15);
-        var image = new byte[1280 * 720 * 4];
-        for (int i = 1; i < image.Length; i += 4) image[i] = 220;
-        for (int i = 0; i < 40; i++) encoder.Encode(image, 1280 * 4, unit => Write(stream, unit));
+        SendProfile(stream, 1280, 720, 15, 0xff00dc00);
+        SendProfile(stream, 1920, 1080, 30, 0xffdc0000);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void SendProfile(Stream stream, int width, int height, int fps, uint color)
+    {
+        using var encoder = new H264Encoder(width, height, fps);
+        var image = new byte[width * height * 4];
+        MemoryMarshal.Cast<byte, uint>(image.AsSpan()).Fill(color);
+        for (int i = 0; i < 20; i++) encoder.Encode(image, width * 4, unit => Write(stream, unit));
         encoder.Drain(unit => Write(stream, unit));
     }
 
@@ -85,13 +107,17 @@ internal static class Program
                 paths.Add(path);
             }
             var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool sawGreen = false;
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             var session = StudentWatchSession.RunAsync((width, height, pixels) =>
             {
-                if (width != 1280 || height != 720 || pixels.Length != width * height * 4 ||
-                    pixels[1] < 160 || pixels[0] > 50 || pixels[2] > 50)
-                    throw new InvalidDataException("Dekodlangan yashil sinov kadri mos kelmadi.");
-                received.TrySetResult();
+                if (pixels.Length != width * height * 4 || pixels[0] > 50 || pixels[3] != 255)
+                    throw new InvalidDataException("Dekodlangan BGRA sinov kadri mos kelmadi.");
+                if ((width, height) == (1280, 720) && pixels[1] >= 160 && pixels[2] <= 50 && !received.Task.IsCompleted)
+                    sawGreen = true;
+                else if ((width, height) == (1920, 1080) && pixels[2] >= 160 && pixels[1] <= 50 && sawGreen)
+                    received.TrySetResult();
+                else throw new InvalidDataException("720p yashil va 1080p qizil kadrlarning tartibi yoki rangi xato.");
             }, stop.Token);
             try
             {
@@ -105,7 +131,7 @@ internal static class Program
                 catch (IOException) when (received.Task.IsCompletedSuccessfully) { }
                 catch (OperationCanceledException) when (received.Task.IsCompletedSuccessfully) { }
             }
-            Console.WriteLine("Windows kanali orqali sun’iy kadr dekodlandi va tomosha jarayonlari yopildi.");
+            Console.WriteLine("Windows kanalida 720p yashil va 1080p qizil kadrlar dekodlandi, tomosha jarayonlari yopildi.");
         }
         finally { foreach (string path in paths) File.Delete(path); }
     }
