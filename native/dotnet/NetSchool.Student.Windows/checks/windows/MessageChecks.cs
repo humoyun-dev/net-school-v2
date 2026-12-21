@@ -40,6 +40,27 @@ internal static class MessageChecks
         window.Close();
         await CheckKit.Until(() => Windows().Count == 0, "oyna yopildi");
 
+        await PaintGate();
+
+        // Sig'maydigan matn aylantiriladi (kesilgan matn uchun ok:true yuborilmaydi).
+        var longText = string.Join("\n", Enumerable.Range(1, 18).Select(i => $"{i:00}. Uzun xabar satri"));
+        await service.SendAsync(new ShowMessage { CommandId = id = Guid.NewGuid(), Text = longText, TtlMs = 20_000 });
+        rendered = await service.NextAsync<RenderedMessage>("uzun xabar");
+        window = Windows().Single();
+        await CheckKit.Until(() => window.Body.Height > window.Scroller.ClientSize.Height && window.Scroller.VerticalScroll.Visible,
+            "uzun matn sig'maydi va aylantirish chizig'i bor");
+        CheckKit.Require(rendered.Ok && window.Body.Text == longText, "uzun xabar to'liq (aylantiriladigan) chizildi");
+        window.Close();
+        await CheckKit.Until(() => Windows().Count == 0, "uzun xabar oynasi yopildi");
+
+        // Contract chegarasi: 500 belgidan ortig'i UI da kesiladi.
+        await service.SendAsync(new ShowMessage { CommandId = id = Guid.NewGuid(), Text = new string('Ж', 399) + string.Concat(Enumerable.Repeat("😀", 150)), TtlMs = 20_000 });
+        rendered = await service.NextAsync<RenderedMessage>("500 belgidan uzun xabar");
+        window = Windows().Single();
+        CheckKit.Require(rendered.Ok && window.Body.Text.Length <= 500 && !char.IsHighSurrogate(window.Body.Text[^1]), $"500 belgidan ortiq matn kesildi ({window.Body.Text.Length} UTF-16 birligi, surrogat o'rtasida emas)");
+        window.Close();
+        await CheckKit.Until(() => Windows().Count == 0, "kesilgan xabar oynasi yopildi");
+
         // TTL tugagan: tasdiq kelmaydi.
         await service.SendAsync(new ShowMessage { CommandId = id = Guid.NewGuid(), Text = "eski", TtlMs = 0 });
         rendered = await service.NextAsync<RenderedMessage>("TTL tugagan xabar");
@@ -137,6 +158,39 @@ internal static class MessageChecks
         rendered = await service.NextAsync<RenderedMessage>("qayta ulangandan keyingi xabar");
         CheckKit.Require(rendered.Ok && rendered.CommandId == id, "qayta ulangandan keyin xabar chiziladi");
         foreach (var open in Windows()) open.Close();
+
+        // Qayta ulanish kutishi: xizmat hello dan keyin darhol uzib tursa, kutish 0,25 s da qolmaydi, o'sadi.
+        service.Flap = 4;
+        service.Drop();
+        var baseline = service.Connections;
+        await CheckKit.Until(() => service.Connections >= baseline + 5, "xizmat 4 marta uzgach UI baribir ulandi", seconds: 30);
+        var times = service.AcceptTimes;
+        var gaps = Enumerable.Range(times.Length - 5, 4).Select(i => times[i + 1] - times[i]).ToArray();
+        Console.WriteLine($"qayta ulanish oraliqlari (ms): {string.Join(", ", gaps)}");
+        CheckKit.Require(gaps[0] >= 450 && gaps[1] >= 900 && gaps[2] >= 1800, "uzilgan ulanishdan keyin kutish 0,5 / 1 / 2 s ga o'sadi (hello dan keyin tiklanmaydi)");
+        await service.NextAsync<HelloMessage>("barqaror ulanish hello");
+    }
+
+    // `await painted.Task` darvozasi: o'zining Paint hodisasini bermaydigan yorliq tasdiqlanmaydi (TTL da ok:false), oddiy yorliq tasdiqlanadi.
+    private sealed class SilentLabel : Label
+    {
+        protected override void OnPaint(PaintEventArgs e) { }
+    }
+
+    private static async Task PaintGate()
+    {
+        foreach (var silent in new[] { true, false })
+        {
+            using var form = new Form { ClientSize = new Size(200, 100), StartPosition = FormStartPosition.CenterScreen, TopMost = true, ShowInTaskbar = false };
+            Label label = silent ? new SilentLabel { Text = "jim" } : new Label { Text = "ovozli" };
+            form.Controls.Add(label);
+            form.Show();
+            var started = Stopwatch.GetTimestamp();
+            var ok = await RenderConfirm.WaitAsync(form, label, TimeSpan.FromMilliseconds(800), CancellationToken.None);
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (silent) CheckKit.Require(!ok && elapsed >= 700, $"Paint kelmasa tasdiq TTL (0,8 s) gacha kutadi va ok:false ({elapsed:F0} ms)");
+            else CheckKit.Require(ok && elapsed < 700, $"Paint kelsa tasdiq beriladi ({elapsed:F0} ms)");
+        }
     }
 
     private static async Task WithFlush(Func<CancellationToken, Task>? flush, Func<Task> body)

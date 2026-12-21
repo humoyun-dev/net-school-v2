@@ -23,6 +23,9 @@ internal sealed class StatusWindow : Form
     private AgentStatus? status;
     private bool linked;
     private string notice = "";
+    // Doimiy izoh (band Ctrl+Alt+Y): yordam tugmasi va holat o'zgarishlari uni o'chirmaydi.
+    private string hint = "";
+    private EnrollmentIssue? enrollment;
     // Yuborilgan, lekin holatda hali ko'rinmagan yordam amali.
     private HelpAction? pending;
     private bool closing;
@@ -59,7 +62,10 @@ internal sealed class StatusWindow : Form
     // Xizmatdan holat keldi (UI oqimida).
     internal void Apply(AgentStatus next)
     {
+        // Yordam holati o'zgarsa eski "yuborib bo'lmadi" xatosi eskirgan.
+        if (status != null && (status.Help != null) != (next.Help != null) && notice == strings["helpFailed"]) notice = "";
         status = next;
+        enrollment = null;
         if (pending is { } action && (next.Help != null) == (action == HelpAction.Raise))
         {
             pending = null;
@@ -76,6 +82,7 @@ internal sealed class StatusWindow : Form
         if (!up)
         {
             status = null;
+            enrollment = null;
             pending = null;
             helpTimer.Stop();
         }
@@ -85,6 +92,20 @@ internal sealed class StatusWindow : Form
     internal void SetNotice(string text)
     {
         notice = text;
+        Render();
+    }
+
+    internal void SetHint(string text)
+    {
+        hint = text;
+        Render();
+    }
+
+    // Agent ishga tushmadi: holat kelmaguncha shu sabab ko'rsatiladi.
+    internal void SetEnrollment(EnrollmentIssue issue)
+    {
+        if (status != null) return;
+        enrollment = issue;
         Render();
     }
 
@@ -162,10 +183,15 @@ internal sealed class StatusWindow : Form
         if (!linked)
             AddHub(HubState.Connecting, strings["hubConnecting"]);
         else if (status is not { } s)
-            Add(Wrap(Theme.Label(strings["notEnrolled"])));
+        {
+            // Birinchi holat (yoki xizmatning "agent yo'q" sababi) kelguncha ro'yxatdan o'tgan kompyuter ham "ulanmoqda" ko'radi.
+            if (enrollment == null) AddHub(HubState.Connecting, strings["hubConnecting"]);
+            else Add(Wrap(Theme.Label(strings[enrollment == EnrollmentIssue.Broken ? "enrollmentBroken" : "notEnrolled"])));
+        }
         else
             AddStatus(s);
         if (notice != "") Add(Wrap(Theme.Label(notice, muted: true, size: 8.5f)));
+        if (hint != "") Add(Wrap(Theme.Label(hint, muted: true, size: 8.5f)));
         column.ResumeLayout(true);
         ResumeLayout(true);
     }

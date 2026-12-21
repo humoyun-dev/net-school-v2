@@ -3,6 +3,7 @@ using System.Security.Principal;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging.EventLog;
 using NetSchool.Device;
+using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
 bool selfCheck = args is ["--self-check"];
@@ -104,7 +105,7 @@ internal static class StudentHost
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
-            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, log), new DeviceClock(), log: log);
+            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log);
         });
         using var host = builder.Build();
         // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
@@ -121,25 +122,38 @@ internal static class StudentHost
 
     // Profil (`companion`) faqat o'qiladi va faqat ishonchli katalogdan: o'quvchi soxta device.json/device.key qo'ya olmasin.
     // Holat fayllari (`outcomes.json`, `overlay.json`) xizmatning himoyalangan katalogida.
-    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, ILogger log)
+    // `report`: agent ishga tushmasa, sababi UI holat oynasi uchun (yo'q: ro'yxatdan o'tmagan, ishonchsiz/buzilgan: buzilgan).
+    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, ILogger log, Action<EnrollmentIssue?> report)
     {
         DeviceProfile? profile;
         try
         {
+            if (!Directory.Exists(companion))
+            {
+                report(EnrollmentIssue.NotEnrolled);
+                return null;
+            }
             if (!DataDir.IsTrusted(companion))
             {
-                log.LogWarning("Profil katalogi yo'q yoki ishonchsiz: {Dir}", companion);
+                log.LogWarning("Profil katalogi ishonchsiz: {Dir}", companion);
+                report(EnrollmentIssue.Broken);
                 return null;
             }
             profile = DeviceProfile.Load(companion);
-            if (profile == null) return null;
+            if (profile == null)
+            {
+                report(EnrollmentIssue.NotEnrolled);
+                return null;
+            }
             if (DataDir.EnsureProtected(state) is { } aside) log.LogWarning("Ishonchsiz holat katalogi chetga olindi: {Dir}", aside);
         }
         catch (Exception e)
         {
             log.LogWarning("Agent ishga tushmadi: {Error}", e.Message);
+            report(EnrollmentIssue.Broken);
             return null;
         }
+        report(null);
         var clock = new DeviceClock();
         var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
         var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);

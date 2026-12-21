@@ -449,17 +449,19 @@ internal static class LegacyGateChecks
         }
         var downloads = Path.Combine(Path.GetTempPath(), $"ns-downloads-{Guid.NewGuid():N}");
         var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool", "companion");
+        // Haqiqiy Companion o'rnatilgan kompyuterda `Present()` shundoq true: Downloads'dagi manfiy nazorat ham ma'nosiz,
+        // shuning uchun bu qo'riqchi ikkala nazoratdan oldin turadi.
+        if (!StagedTree.CanStage(installed))
+        {
+            Console.WriteLine($"SKIP soxta Companion nazoratlari: {installed} allaqachon bor (eski Companion o'rnatilgan; unga tegilmaydi)");
+            return;
+        }
         System.Diagnostics.Process? fake = null, real = null;
         try
         {
             fake = System.Diagnostics.Process.Start(Stage(downloads), "--child-sleep");
             Until(() => System.Diagnostics.Process.GetProcessesByName("NetSchool Companion").Length > 0, "soxta Companion jarayoni ishlamoqda");
             Check.True(!new LegacyStack().Present(), "Downloads'dagi shu nomli exe darvozani yopmaydi");
-            if (!StagedTree.CanStage(installed))
-            {
-                Console.WriteLine($"SKIP Program Files'dagi Companion ijobiy nazorati: {installed} allaqachon bor (eski Companion o'rnatilgan; unga tegilmaydi)");
-                return;
-            }
             real = System.Diagnostics.Process.Start(Stage(installed), "--child-sleep");
             Until(() => new LegacyStack().Present(), "Program Files'dagi Companion darvozani yopadi (ijobiy nazorat)");
         }

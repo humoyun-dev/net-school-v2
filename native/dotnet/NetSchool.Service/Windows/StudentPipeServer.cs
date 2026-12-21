@@ -28,6 +28,8 @@ internal sealed class PipeStudentUi : IStudentUi
     private Channel<PipeMessage?>? _out;
 
     private int _helpBusy;
+    // Agent ishga tushmagan sabab (profil yo'q/buzilgan). Holat kelgach bekor bo'ladi.
+    private EnrollmentIssue? _enrollment;
 
     public Func<HelpAction, Task>? Help { get; set; }
 
@@ -59,6 +61,7 @@ internal sealed class PipeStudentUi : IStudentUi
             {
                 _out = outbox;
                 _statusQueued = _status != null && outbox.Writer.TryWrite(null);
+                if (_enrollment is { } issue) outbox.Writer.TryWrite(new EnrollmentMessage { Issue = issue });
             }
             writer = WriteLoopAsync(link, outbox.Reader, stop);
             while (true)
@@ -168,7 +171,19 @@ internal sealed class PipeStudentUi : IStudentUi
         lock (_gate)
         {
             _status = status;
+            _enrollment = null;
             if (_out != null && !_statusQueued) _statusQueued = _out.Writer.TryWrite(null);
+        }
+    }
+
+    // Agent ishga tushmadi (null: tushdi, holat keladi). O'zgarsagina UI ga boradi; UI ulanganda oxirgisi yuboriladi.
+    public void Enrollment(EnrollmentIssue? issue)
+    {
+        lock (_gate)
+        {
+            if (_enrollment == issue) return;
+            _enrollment = issue;
+            if (issue is { } value) _out?.Writer.TryWrite(new EnrollmentMessage { Issue = value });
         }
     }
 

@@ -8,6 +8,8 @@ internal interface IStudentSurface
 {
     void LinkChanged(bool up);
     void StatusChanged(AgentStatus status);
+    // Agent ishga tushmadi (holat kelmaydi): profil yo'q yoki buzilgan.
+    void EnrollmentChanged(EnrollmentIssue issue);
     // Chizilgani tasdiqlangach `true`; muddat, yopilish yoki bekor qilishda `false`.
     Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct);
     void Notice(NoticeMessage notice);
@@ -23,6 +25,8 @@ internal sealed class ServiceLink : IAsyncDisposable
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan MaxRetry = TimeSpan.FromSeconds(3);
+    // Contract (`commands.ts`): xabar matni 1..500 belgi. UI ham chegaralaydi (xizmat yoki hub xatosiga qarshi).
+    internal const int MaxMessageChars = 500;
 
     private readonly Connector connect;
     private readonly Control ui;
@@ -65,8 +69,9 @@ internal sealed class ServiceLink : IAsyncDisposable
                 current = stream;
                 up = true;
                 Post(() => surface.LinkChanged(true));
-                delay = FirstRetry;
-                await ReadAsync(stream, connection.Token);
+                // Kutish hello dan emas, xizmatdan kelgan birinchi yaroqli kadrdan keyin qisqaradi: ulanib-uzilib turgan
+                // xizmatga yoki begona serverga har 0,25 s da urilmaslik uchun.
+                await ReadAsync(stream, connection.Token, () => delay = FirstRetry);
             }
             catch (Exception) when (!stop.IsCancellationRequested)
             {
@@ -89,13 +94,22 @@ internal sealed class ServiceLink : IAsyncDisposable
         }
     }
 
-    private async Task ReadAsync(Stream stream, CancellationToken connection)
+    private async Task ReadAsync(Stream stream, CancellationToken connection, Action firstValid)
     {
+        var first = true;
         while (true)
         {
             var (message, _) = await PipeFrame.ReadAsync(stream, connection);
+            if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage)
+            {
+                first = false;
+                firstValid();
+            }
             switch (message)
             {
+                case EnrollmentMessage e:
+                    Post(() => surface.EnrollmentChanged(e.Issue));
+                    break;
                 case StatusMessage s:
                     Post(() => surface.StatusChanged(s.Status));
                     break;
@@ -117,10 +131,19 @@ internal sealed class ServiceLink : IAsyncDisposable
         var ok = false;
         try
         {
-            ok = await surface.ShowMessageAsync(show.CommandId, show.Text, TimeSpan.FromMilliseconds(Math.Max(show.TtlMs, 0)), connection);
+            ok = await surface.ShowMessageAsync(show.CommandId, Capped(show.Text), TimeSpan.FromMilliseconds(Math.Max(show.TtlMs, 0)), connection);
         }
         catch (Exception) { }
         await SendAsync(stream, new RenderedMessage { CommandId = show.CommandId, Ok = ok });
+    }
+
+    // Eng ko'pi MaxMessageChars belgi, belgi (rune) chegarasida.
+    internal static string Capped(string text)
+    {
+        if (text.Length <= MaxMessageChars) return text;
+        var end = MaxMessageChars;
+        if (char.IsHighSurrogate(text[end - 1])) end--;
+        return text[..end];
     }
 
     // Bir oqimga bir vaqtda bitta yozuvchi. Yozib bo'lmasa yoki 5 s o'tsa ulanish yopiladi (o'qish ham tugaydi).

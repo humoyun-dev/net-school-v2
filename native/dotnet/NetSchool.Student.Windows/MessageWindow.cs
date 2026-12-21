@@ -21,9 +21,11 @@ internal sealed class MessageWindow : Form
         BackColor = Theme.Back;
         ForeColor = Theme.Fore;
         var title = Theme.Label(strings["messageTitle"], size: 12f, bold: true);
+        // Matn sig'masa aylantiriladi: kesilgan matn uchun `rendered{ok:true}` yuborilmasin.
         Body = Theme.Label(text, size: 13f);
-        Body.AutoSize = false;
-        Body.Dock = DockStyle.Fill;
+        Body.MaximumSize = new Size(420, 0);
+        Scroller = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Back };
+        Scroller.Controls.Add(Body);
         var ok = Theme.PushButton(strings["messageOk"], primary: true);
         ok.Anchor = AnchorStyles.Right;
         ok.Click += (_, _) => Close();
@@ -36,7 +38,7 @@ internal sealed class MessageWindow : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.Controls.Add(title, 0, 0);
-        layout.Controls.Add(Body, 0, 1);
+        layout.Controls.Add(Scroller, 0, 1);
         layout.Controls.Add(ok, 0, 2);
         Controls.Add(layout);
         closer.Tick += (_, _) => Close();
@@ -44,6 +46,8 @@ internal sealed class MessageWindow : Form
 
     // Tasdiqlanadigan matn yorlig'i.
     internal Label Body { get; }
+
+    internal Panel Scroller { get; }
 
     protected override bool ShowWithoutActivation => true;
 

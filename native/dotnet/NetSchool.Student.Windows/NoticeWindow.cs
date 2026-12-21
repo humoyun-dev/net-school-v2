@@ -66,13 +66,17 @@ internal sealed class NoticeWindow : Form
 
     internal static string DisplayName(string? name)
     {
+        // Belgi (rune) bo'yicha: surrogat juftligi o'rtasidan kesilmaydi.
         var clean = new StringBuilder();
+        var count = 0;
         foreach (var rune in (name ?? "").EnumerateRunes())
-            if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
-                or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate))
-                clean.Append(rune.ToString());
-        var text = clean.ToString();
-        return text.Length <= MaxName ? text : text[..MaxName] + "…";
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate) continue;
+            if (count++ == MaxName) return clean + "…";
+            clean.Append(rune.ToString());
+        }
+        return clean.ToString();
     }
 
     // Eng ko'pi MaxOpen ta: eskisi yopiladi. Har biri oldingisining tepasida.

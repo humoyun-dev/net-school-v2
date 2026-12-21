@@ -26,6 +26,7 @@ internal static class PipeChecks
         Schema();
         Security();
         await Session();
+        await EnrollmentSession();
     }
 
     // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
@@ -59,6 +60,7 @@ internal static class PipeChecks
         Check.Eq(await Echo(new NoticeMessage { Kind = NoticeKind.FileReceived, Name = "dars.pdf" }),
             new NoticeMessage { Kind = NoticeKind.FileReceived, Name = "dars.pdf" }, "notice round trip (nom bilan)");
         Check.Eq(await Echo(new NoticeMessage { Kind = NoticeKind.DiskFull }), new NoticeMessage { Kind = NoticeKind.DiskFull }, "notice round trip (nomsiz)");
+        Check.Eq(await Echo(new EnrollmentMessage { Issue = EnrollmentIssue.Broken }), new EnrollmentMessage { Issue = EnrollmentIssue.Broken }, "enrollment round trip");
         Check.Eq(await Echo(new HelloMessage { Version = "0.2.0" }), new HelloMessage { Version = "0.2.0" }, "hello round trip");
         Check.Eq(await Echo(new RenderedMessage { CommandId = Command, Ok = true }), new RenderedMessage { CommandId = Command, Ok = true }, "rendered round trip");
         Check.Eq(await Echo(new HelpMessage { Action = HelpAction.Withdraw }), new HelpMessage { Action = HelpAction.Withdraw }, "help round trip");
@@ -136,7 +138,7 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 6 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 7 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
         Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RenderedMessage", "UI faqat hello, rendered va help yuboradi");
@@ -191,6 +193,36 @@ internal static class PipeChecks
     {
         var (header, _) = await PipeFrame.ReadAsync(s).WaitAsync(TimeSpan.FromSeconds(5));
         return header as T ?? throw new InvalidOperationException($"YIQILDI: {typeof(T).Name} kutilgan, {header.GetType().Name} keldi");
+    }
+
+    // Agent ishga tushmagan sabab UI ga boradi: ulanganda oxirgisi, o'zgarsa yangisi, takrori emas, holat kelsa bekor.
+    private static async Task EnrollmentSession()
+    {
+        var ui = new PipeStudentUi();
+        ui.Enrollment(EnrollmentIssue.NotEnrolled);
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        Check.Eq((await Next<EnrollmentMessage>(client)).Issue, EnrollmentIssue.NotEnrolled, "hello'dan keyin ro'yxatdan o'tmaganlik sababi yuboriladi");
+        ui.Enrollment(EnrollmentIssue.Broken);
+        Check.Eq((await Next<EnrollmentMessage>(client)).Issue, EnrollmentIssue.Broken, "sabab o'zgarsa UI ga boradi");
+        ui.Enrollment(EnrollmentIssue.Broken);
+        ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+        Check.True(await Next<PipeMessage>(client) is NoticeMessage, "bir xil sabab qayta yuborilmaydi");
+        ui.Publish(Status);
+        await Next<StatusMessage>(client);
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        var (server2, client2) = await Pair();
+        var run2 = ui.RunAsync(server2, CancellationToken.None);
+        await Send(client2, new HelloMessage { Version = "0.2.0" });
+        await Next<StatusMessage>(client2);
+        ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+        Check.True(await Next<PipeMessage>(client2) is NoticeMessage, "holat kelgach eski sabab qayta yuborilmaydi");
+        await client2.DisposeAsync();
+        await run2.WaitAsync(TimeSpan.FromSeconds(5));
+        await server2.DisposeAsync();
     }
 
     private static async Task Session()

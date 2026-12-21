@@ -43,21 +43,45 @@ internal static class StatusChecks
         }
         else
         {
-            CheckKit.Require(window.Visible && window.Texts.Contains(s["hotkeyTaken"]), "Ctrl+Alt+Y ro'yxatdan o'tmadi: oyna ochildi, sabab notice qatorida");
+            CheckKit.Require(window.Visible && window.Texts.Contains(s["hotkeyTaken"]), "Ctrl+Alt+Y ro'yxatdan o'tmadi: oyna ochildi, sabab izoh qatorida");
         }
 
-        // Band hotkey: ikkinchi nusxa o'sha tugmani ro'yxatdan o'tkaza olmaydi, oyna darhol ochiladi.
-        if (app.HotkeyRegistered)
+        // Band hotkey: ikkinchi nusxa o'sha tugmani ro'yxatdan o'tkaza olmaydi, oyna darhol ochiladi; sabab doimiy izohda.
+        // Yopilgach faqat dars boshlanganda va `ReopenEvery` o'tgandan keyin qayta ochiladi.
+        StudentApp.ReopenEvery = TimeSpan.FromMilliseconds(1500);
+        using (var second = app.HotkeyRegistered ? new StudentApp(service.Connector, s) : null)
         {
-            using var second = new StudentApp(service.Connector, s);
-            CheckKit.Require(!second.HotkeyRegistered, "band Ctrl+Alt+Y ikkinchi nusxada ro'yxatdan o'tmadi");
-            CheckKit.Require(second.Status.Visible && second.Status.Texts.Contains(s["hotkeyTaken"]), "band hotkey: holat oynasi ochiladi va notice qatorida sabab bor");
+            var busy = second ?? app;
+            CheckKit.Require(!busy.HotkeyRegistered, "band Ctrl+Alt+Y ro'yxatdan o'tmadi");
+            CheckKit.Require(busy.Status.Visible && busy.Status.Texts.Contains(s["hotkeyTaken"]), "band hotkey: holat oynasi ochiladi va izoh qatorida sabab bor");
+            busy.Status.Close();
+            busy.StatusChanged(Status(HubState.Online, Lesson));
+            CheckKit.Require(!busy.Status.Visible, "dars boshlandi, lekin ReopenEvery o'tmagan: oyna qayta ochilmadi");
+            busy.StatusChanged(Status(HubState.Online));
+            await Task.Delay(1600);
+            busy.StatusChanged(Status(HubState.Online, Lesson));
+            CheckKit.Require(busy.Status.Visible, "ReopenEvery o'tgach dars boshlanganda oyna qayta ochildi");
+            // Doimiy izoh yordam xatosi bilan yo'qolmaydi.
+            using var probe = new StatusWindow(s, _ => Task.FromResult(false));
+            probe.SetLinked(true);
+            probe.SetHint(s["hotkeyTaken"]);
+            probe.Apply(Status(HubState.Online, Lesson));
+            probe.Show();
+            probe.ActionButton!.PerformClick();
+            await CheckKit.Until(() => probe.Texts.Contains(s["helpFailed"]), "yordam yuborilmadi: xato ko'rinadi");
+            CheckKit.Require(probe.Texts.Contains(s["hotkeyTaken"]), "yordam xatosi doimiy izohni o'chirmadi");
+            probe.Close();
         }
-        else CheckKit.Ok("SKIP band hotkey ikkinchi nusxa: birinchi nusxa ham ro'yxatdan o'tmagan (Wine)");
         app.ShowStatus();
 
-        // Holat hali kelmagan: kompyuter ro'yxatdan o'tmagan.
-        await CheckKit.Until(() => window.Texts.Contains(s["notEnrolled"]), "holat kelmaguncha ro'yxatdan o'tmagan matni");
+        // Holat hali kelmagan: ro'yxatdan o'tgan kompyuter ham "ro'yxatdan o'tmagan" ko'rmasin, "Ulanmoqda…" turadi.
+        await CheckKit.Until(() => window.Texts.Contains(s["hubConnecting"]), "ulangandan keyin holat kelguncha 'Ulanmoqda…'");
+        await Task.Delay(300);
+        CheckKit.Require(!window.Texts.Contains(s["notEnrolled"]) && !window.Texts.Contains(s["enrollmentBroken"]), "holat kelmaguncha 'ro'yxatdan o'tmagan' ko'rsatilmaydi");
+        await service.SendAsync(new EnrollmentMessage { Issue = EnrollmentIssue.NotEnrolled });
+        await CheckKit.Until(() => window.Texts.Contains(s["notEnrolled"]), "xizmat: ro'yxatdan o'tmagan");
+        await service.SendAsync(new EnrollmentMessage { Issue = EnrollmentIssue.Broken });
+        await CheckKit.Until(() => window.Texts.Contains(s["enrollmentBroken"]) && !window.Texts.Contains(s["notEnrolled"]), "xizmat: profil buzilgan");
 
         // Hub holatlari.
         foreach (var (hub, key) in new[] { (HubState.Online, "hubOnline"), (HubState.Connecting, "hubConnecting"), (HubState.Offline, "hubOffline"),
@@ -99,6 +123,15 @@ internal static class StatusChecks
         await CheckKit.Until(() => window.Texts.Contains(s["helpFailed"]), "tashlangan withdraw: 'Yordam so'rovini yuborib bo'lmadi'");
         CheckKit.Require(window.ActionButton!.Text == s["helpWithdraw"] && window.ActionButton.Enabled && window.Texts.Contains(s["helpSent"]),
             "yordam hamon yuborilgan ko'rinadi (xizmat holati), tugma qayta bosiladi");
+        // O'qituvchi yordamni o'zi yopdi: eski xato eskirdi.
+        await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson) });
+        await CheckKit.Until(() => window.ActionButton?.Text == s["helpRaise"] && !window.Texts.Contains(s["helpFailed"]), "yordam holati o'zgargach eski 'yuborib bo'lmadi' xatosi o'chdi");
+        await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson, help: true) });
+        await CheckKit.Until(() => window.ActionButton?.Text == s["helpWithdraw"], "yordam yana yuborilgan");
+        service.Drain();
+        window.ActionButton!.PerformClick();
+        await service.NextAsync<HelpMessage>("qayta withdraw (xato eskirgandan keyin)");
+        await CheckKit.Until(() => window.Texts.Contains(s["helpFailed"]), "yana tashlangan withdraw: xato qayta ko'rinadi");
         window.ActionButton.PerformClick();
         CheckKit.Equal((await service.NextAsync<HelpMessage>("qayta withdraw")).Action, HelpAction.Withdraw, "qayta urinish help{withdraw} yubordi");
         await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson) });
@@ -108,7 +141,7 @@ internal static class StatusChecks
         service.Drop();
         await CheckKit.Until(() => window.Texts.Contains(s["hubConnecting"]) && window.ActionButton == null, "ulanish uzildi: faqat 'Ulanmoqda…', eski holat yashirildi");
         await service.NextAsync<HelloMessage>("qayta ulanishdagi hello");
-        await CheckKit.Until(() => window.Texts.Contains(s["notEnrolled"]), "qayta ulandi, holat hali yo'q");
+        await CheckKit.Until(() => window.Texts.Contains(s["hubConnecting"]) && !window.Texts.Contains(s["enrollmentBroken"]), "qayta ulandi, holat hali yo'q: eski sabab o'chdi, 'Ulanmoqda…'");
         await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson) });
         await CheckKit.Until(() => window.ActionButton?.Text == s["helpRaise"], "qayta ulangach xizmat holati tiklandi");
 

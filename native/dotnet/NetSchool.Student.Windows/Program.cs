@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using NetSchool.Device;
@@ -11,18 +12,21 @@ namespace NetSchool.Student.Windows;
 internal static class Program
 {
     [STAThread]
-    private static int Main(string[] args)
+    private static int Main(string[] args) => Run(args, ServiceLink.Production);
+
+    // `connector`: quvur nomidan ulanish. Ishlab chiqarishda SCM'dagi xizmat PID i tekshiriladi; sinov (Wine'da xizmat yo'q) o'zinikini beradi.
+    internal static int Run(string[] args, Func<string, ServiceLink.Connector> connector)
     {
         // Noto'g'ri yoki yo'q quvur nomi: ulanadigan joy yo'q. Xizmat UI ni o'zi, to'g'ri nom bilan ochadi.
         if (args is not ["--pipe", var pipe] || !StudentPipeClient.IsValidName(pipe)) return 2;
-        // Sessiyada bitta nusxa. Xizmat quvurni bitta UI PID'iga bog'laydi, shuning uchun bu faqat qo'lda ikkinchi ishga tushirishdan saqlaydi.
-        using var single = new Mutex(true, @"Local\NetSchool.Student", out var first);
-        if (!first) return 3;
+        // Bitta nusxa mutex bilan emas: `Local\...` nomini sessiyadagi har qanday jarayon oldindan egallab, UI ni ochilishdan
+        // to'sa olardi. Xizmat har ishga tushirishda tasodifiy quvur nomi beradi va quvur faqat o'zi ochgan UI PID'ini qabul
+        // qiladi, shuning uchun ikkinchi nusxa holat olmaydi (kod 3 bilan chiqmaydi, shunchaki ulana olmaydi).
         // O'quvchiga "Unhandled exception" muloqot oynasi chiqmaydi: jarayon tushadi, xizmat uni qayta ochadi.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         AppDomain.CurrentDomain.UnhandledException += (_, _) => Environment.Exit(1);
         ApplicationConfiguration.Initialize();
-        Application.Run(new StudentApp(ServiceLink.Production(pipe), Strings.For(CultureInfo.CurrentUICulture)));
+        Application.Run(new StudentApp(connector(pipe), Strings.For(CultureInfo.CurrentUICulture)));
         return 0;
     }
 }
@@ -34,6 +38,11 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly StatusWindow status;
     private readonly HotkeyWindow hotkey;
     private readonly ServiceLink link;
+    // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
+    // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
+    private bool hotkeyBusy;
+    private long reopened;
+    private Guid? lesson;
 
     internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true)
     {
@@ -45,8 +54,10 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         // Ctrl+Alt+Y band bo'lsa o'quvchida holat oynasiga yo'l qolmaydi: oyna darhol ochiladi va sabab uning notice qatorida.
         if (registerHotkey && !hotkey.Register())
         {
-            status.SetNotice(strings["hotkeyTaken"]);
+            hotkeyBusy = true;
+            status.SetHint(strings["hotkeyTaken"]);
             ShowStatus();
+            reopened = Stopwatch.GetTimestamp();
         }
         link.Start();
     }
@@ -63,7 +74,21 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     public void LinkChanged(bool up) => status.SetLinked(up);
 
-    public void StatusChanged(AgentStatus next) => status.Apply(next);
+    internal static TimeSpan ReopenEvery { get; set; } = TimeSpan.FromMinutes(10);
+
+    public void StatusChanged(AgentStatus next)
+    {
+        var started = lesson == null && next.LessonId != null;
+        lesson = next.LessonId;
+        status.Apply(next);
+        if (hotkeyBusy && started && !status.Visible && Stopwatch.GetElapsedTime(reopened) >= ReopenEvery)
+        {
+            reopened = Stopwatch.GetTimestamp();
+            ShowStatus();
+        }
+    }
+
+    public void EnrollmentChanged(EnrollmentIssue issue) => status.SetEnrollment(issue);
 
     public Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct) =>
         MessageWindow.PresentAsync(strings, text, ttl, ct);

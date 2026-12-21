@@ -4,14 +4,14 @@
 
 | Fayl | Vazifasi |
 | --- | --- |
-| `Program.cs` | `--pipe` tekshiruvi, `Local\NetSchool.Student` mutexi (bitta nusxa), `StudentApp`, `Ctrl+Alt+Y` (`RegisterHotKey`) |
+| `Program.cs` | `--pipe` tekshiruvi, `StudentApp`, `Ctrl+Alt+Y` (`RegisterHotKey`) |
 | `ServiceLink.cs` | Quvur mijozi: `status`, `message`, `notice` ni UI oqimiga uzatadi, `rendered` va `help` yuboradi |
 | `StatusWindow.cs` | Holat oynasi: 5 ta hub holati, ro‘yxatdan o‘tmagan, dars, overlay darajasi, miniatura, yozuv, yordam |
 | `MessageWindow.cs`, `RenderConfirm.cs` | Har xabar alohida eng ustki oynada. Tasdiq: matnli yorliqning birinchi `Paint` i, ikki `DwmFlush`, oyna ko‘rinib turgani va kichraytirilmagani, so‘ng `rendered{ok:true}`. 10 s, TTL, yopilish yoki kichrayish `ok:false` |
 | `NoticeWindow.cs` | Fayl keldi / diskda joy yo‘q bildirishnomasi: fokus olmaydi, 8 s. Fayl nomidan boshqaruv va yo‘nalish belgilari olib tashlanadi |
 | `Strings.cs` | `uz`/`ru`/`en`; `Strings.For(CurrentUICulture)` faqat `ru` va `en` ni tanlaydi, qolgani `uz`. Kalitlar `i18n.ts` bilan bir xil + 4 ta qo‘shimcha (yozuv holati, band hotkey) |
 
-**Holat xizmatniki.** Oyna oxirgi `status` kadrini ko‘rsatadi. Yordam tugmasi holatni o‘zi o‘zgartirmaydi: `help{raise|withdraw}` yuboradi va tugma xizmat holati kelguncha o‘chiq turadi. Xizmat `help` kadrini tashlasa (oldingi so‘rov hubda tugamagan), 15 s dan keyin «Yordam so‘rovini yuborib bo‘lmadi» chiqadi va tugma qayta bosiladi. Holat kelmagan bo‘lsa «Kompyuter ro‘yxatdan o‘tmagan» ko‘rsatiladi (xizmat profil topilmaganda holat yubormaydi), xizmatga ulanish yo‘q paytda «Ulanmoqda…». `Ctrl+Alt+Y` band bo‘lsa, holat oynasi darhol ochiladi va sabab uning pastki qatorida yoziladi. Oyna yopilganda yashiriladi.
+**Holat xizmatniki.** Oyna oxirgi `status` kadrini ko‘rsatadi. Yordam tugmasi holatni o‘zi o‘zgartirmaydi: `help{raise|withdraw}` yuboradi va tugma xizmat holati kelguncha o‘chiq turadi. Xizmat `help` kadrini tashlasa (oldingi so‘rov hubda tugamagan), 15 s dan keyin «Yordam so‘rovini yuborib bo‘lmadi» chiqadi va tugma qayta bosiladi. Birinchi holat kelguncha (ro‘yxatdan o‘tgan kompyuter ham) «Ulanmoqda…» ko‘rinadi. Agent ishga tushmasa, xizmat `enrollment` kadrini yuboradi: profil katalogi yo‘q yoki `device.json` yo‘q bo‘lsa «Kompyuter ro‘yxatdan o‘tmagan», katalog ishonchsiz yoki fayllar buzilgan bo‘lsa «sozlamalar buzilgan». Holat kelishi uni bekor qiladi. `Ctrl+Alt+Y` band bo‘lsa, holat oynasi darhol ochiladi, sabab doimiy izohda (yordam xatosi uni o‘chirmaydi) va yopilgach dars boshlanganda qayta ochiladi (10 minutda ko‘pi bilan bir marta). Bitta nusxani mutex emas, xizmat ta’minlaydi: u bitta UI ni tasodifiy quvur nomi bilan ochadi va faqat uning PID ini qabul qiladi (`Local\...` nomini o‘quvchi oldindan egallab UI ni to‘sa olmasligi uchun). Xabar matni 500 belgi bilan cheklanadi (contract), sig‘masa aylantiriladi. Oyna yopilganda yashiriladi.
 
 Xabar va bildirishnomalar fokusni olmaydi (o‘quvchi yozayotganda tasodifiy Enter xabarni yopib yubormasin). Hubdan kelgan matn faqat `Label.Text` ga beriladi, `UseMnemonic=false`.
 
@@ -25,9 +25,10 @@ dotnet publish native/dotnet/NetSchool.Student.Windows/checks/windows/WindowChec
 nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --message
 nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --status
 nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --references
+nswine native/dotnet/NetSchool.Student.Windows/checks/windows/bin/wine/WindowCheck.exe --mutex
 ```
 
-`--message` xabar tasdig‘ini (matn piksellari, TTL, yopilgan va kichraytirilgan oyna), 64 namunada p50/p95 ni, bildirishnomani va uzilishdan keyingi qayta ulanishni tekshiradi. `--status` hub holatlarini, `Ctrl+Alt+Y` ni, yordam tugmasi va tashlangan `withdraw` ni tekshiradi. `--references` `NetSchool.Student.dll` havolalarida `System.Net.Http` va `System.Net.WebSockets` yo‘qligini tasdiqlaydi. Argumentsiz `WindowCheck` va `--repaint` B02 ko‘ruvchi oynasini tekshiradi. «uzilish» va «jimlik» sabablari asosiy oyna bilan birga ketdi, ular Task 9 da ko‘ruvchi sessiyasi xizmatga o‘tganda qaytadi.
+`--message` xabar tasdig‘ini (matn piksellari, TTL, yopilgan va kichraytirilgan oyna), 64 namunada p50/p95 ni, bildirishnomani va uzilishdan keyingi qayta ulanishni tekshiradi. `--status` hub holatlarini, `Ctrl+Alt+Y` ni, yordam tugmasi va tashlangan `withdraw` ni tekshiradi. `--mutex` boshqa jarayon `Local\NetSchool.Student` ni egallagan holda `Program.Run` ni alohida jarayonda ishga tushiradi: UI baribir ulanadi va xabarni chizadi. `--references` `NetSchool.Student.dll` havolalarida `System.Net.Http` va `System.Net.WebSockets` yo‘qligini tasdiqlaydi. Argumentsiz `WindowCheck` va `--repaint` B02 ko‘ruvchi oynasini tekshiradi. «uzilish» va «jimlik» sabablari asosiy oyna bilan birga ketdi, ular Task 9 da ko‘ruvchi sessiyasi xizmatga o‘tganda qaytadi.
 
 **Fizik Windows (oxirgi qo‘shma sessiya):** o‘qituvchi tugmani bosgandan hubda `succeeded` paydo bo‘lguncha va kamerada matn ko‘ringuncha 30 ta PC da vaqt o‘lchanadi. `Ctrl+Alt+Y` standart o‘quvchida ishlaydi. ru/uz tizim tilida to‘g‘ri matn chiqadi. Xabar tasdig‘i (`DwmFlush`) real DWM da, RDP da va kompozitsiya o‘chiq mashinada tekshiriladi.
 

@@ -65,6 +65,8 @@ internal sealed class FakeService : IAsyncDisposable
     private readonly Task accept;
     private volatile NamedPipeServerStream? current;
     private int connections;
+    private readonly List<long> accepts = [];
+    private int flap;
 
     internal FakeService()
     {
@@ -76,9 +78,16 @@ internal sealed class FakeService : IAsyncDisposable
 
     internal int Connections => Volatile.Read(ref connections);
 
-    internal ServiceLink.Connector Connector => ct => Task.Run<Stream>(async () =>
+    // Keyingi `n` ulanish hello dan keyin darhol uziladi (xizmat yiqilib turgan holat).
+    internal int Flap { set => Volatile.Write(ref flap, value); }
+
+    internal long[] AcceptTimes { get { lock (accepts) return [.. accepts]; } }
+
+    internal ServiceLink.Connector Connector => ConnectorFor(Name);
+
+    internal static ServiceLink.Connector ConnectorFor(string name) => ct => Task.Run<Stream>(async () =>
     {
-        var client = new NamedPipeClientStream(".", Name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         try
         {
             await client.ConnectAsync(2000, ct);
@@ -100,11 +109,14 @@ internal sealed class FakeService : IAsyncDisposable
             {
                 await pipe.WaitForConnectionAsync(stop.Token);
                 current = pipe;
+                lock (accepts) accepts.Add(Environment.TickCount64);
                 Interlocked.Increment(ref connections);
                 while (true)
                 {
                     var (message, _) = await PipeFrame.ReadAsync(pipe, stop.Token);
                     fromUi.Writer.TryWrite(message);
+                    if (message is HelloMessage && Interlocked.Decrement(ref flap) >= 0) break;
+                    Interlocked.CompareExchange(ref flap, 0, -1);
                 }
             }
             catch (Exception) when (!stop.IsCancellationRequested) { }

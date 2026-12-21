@@ -15,6 +15,9 @@ internal static class WindowCheck
             ["--repaint"] => RepaintCheck(),
             ["--message"] => MessageChecks.Run(),
             ["--status"] => StatusChecks.Run(),
+            ["--mutex"] => MutexChecks.RunAsync().GetAwaiter().GetResult(),
+            // MutexChecks ishga tushiradigan "UI": ishlab chiqarishdagi `Program.Main` aynan shu buyruq qatori bilan.
+            ["--student-main", var pipe] => NetSchool.Student.Windows.Program.Run(["--pipe", pipe], FakeService.ConnectorFor),
             ["--references"] => ReferenceChecks.Run(typeof(StudentApp).Assembly.Location),
             ["--references", var path] => ReferenceChecks.Run(path),
             _ => 2,

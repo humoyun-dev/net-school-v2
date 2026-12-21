@@ -14,6 +14,7 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(HelloMessage), "hello")]
 [JsonDerivedType(typeof(RenderedMessage), "rendered")]
 [JsonDerivedType(typeof(HelpMessage), "help")]
+[JsonDerivedType(typeof(EnrollmentMessage), "enrollment")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -40,6 +41,16 @@ public sealed record NoticeMessage : PipeMessage
     public required NoticeKind Kind { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; init; }
+}
+
+public enum EnrollmentIssue { NotEnrolled, Broken }
+
+// Xizmat → UI: agent ishga tushmadi (holat yo'q). `NotEnrolled`: profil yo'q (kompyuter ro'yxatdan o'tmagan), `Broken`:
+// profil katalogi ishonchsiz yoki fayllar buzilgan/o'qib bo'lmaydi. Agent ishga tushgach holat (`status`) keladi va bu
+// xabarni bekor qiladi. Qayta ulanganda oxirgisi qayta yuboriladi.
+public sealed record EnrollmentMessage : PipeMessage
+{
+    public required EnrollmentIssue Issue { get; init; }
 }
 
 // UI → xizmat: ulanishdagi birinchi xabar.
@@ -86,6 +97,6 @@ internal sealed class StrictEnum<T>() : JsonStringEnumConverter<T>(null, allowIn
     RespectRequiredConstructorParameters = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     AllowDuplicateProperties = false,
-    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>)])]
+    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>), typeof(StrictEnum<EnrollmentIssue>)])]
 [JsonSerializable(typeof(PipeMessage))]
 internal sealed partial class PipeJson : JsonSerializerContext;
