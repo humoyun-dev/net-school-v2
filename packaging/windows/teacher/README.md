@@ -2,20 +2,22 @@
 
 `NetSchool-Teacher.msi` WPF o‘qituvchi ilovasi, media jarayoni va self-contained .NET kutubxonalarini o‘rnatadi. [NetSchool.Setup](../../../native/dotnet/NetSchool.Setup/NetSchool.Setup.csproj) C# dasturidan tashqi `NetSchool-Teacher-Setup.exe` yig‘iladi. O‘rnatgich MSI ni o‘z ichidan oladi. `0.1.1` dagi NSIS o‘rami tarixiy laboratoriya namunasi; yangi relizlarda C# o‘rnatgichi ishlatiladi.
 
+Mahalliy Windows x64 talqini `out/0.1.10/` ichida. `0.1.9` bilan solishtirilganda 414 fayldan faqat `NetSchool.Media.exe` o‘zgardi. Katta tayanch kadrlar yuborilganda paketlar vaqt bo‘yicha taqsimlanadi. Oflayn Wine 10 sinovida 0.1.9 dan yangilash, bevosita quyi versiyani rad etish va 0.1.10 ni o‘chirib asl 0.1.9 MSI bilan tiklash tekshirildi. Ikkala paket ham imzosiz. [Media sinovi](../../../native/media/README.md#kech-qoshilgan-talabaga-katta-kadr-yuborish)
+
 ## Oddiy laboratoriya yig‘ilishi
 
 Repo ildizidan bajaring. .NET 10 SDK, Go (versiya `native/media/go.mod` ichida), Docker va Python 3.11+ kerak. Teacher publish katalogi tayyor bo‘lsa, birinchi publish buyrug‘ini o‘tkazib yuboring. Build asboblari va win-x64 runtime paketlarini olishda tarmoq kerak bo‘lishi mumkin.
 
 ```sh
 recipe="$PWD/packaging/windows/teacher"
-lab="$recipe/out/lab-0.1.9"
+lab="$recipe/out/lab-0.1.10"
 payload="$PWD/native/dotnet/NetSchool.Teacher/bin/publish"
 dotnet publish native/dotnet/NetSchool.Teacher -c Release -r win-x64 --self-contained true -o "$payload"
 mkdir -p "$lab"
 docker build -t netschool-teacher-pack:b04 "$recipe"
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$recipe:/recipe:ro" -v "$payload:/input:ro" -v "$lab:/out" \
-  netschool-teacher-pack:b04 sh -ec 'python3 /recipe/build.py /input 0.1.9 /out/msi && python3 /recipe/verify.py /input /out/msi'
+  netschool-teacher-pack:b04 sh -ec 'python3 /recipe/build.py /input 0.1.10 /out/msi && python3 /recipe/verify.py /input /out/msi'
 dotnet publish native/dotnet/NetSchool.Setup -c Release -r win-x64 --self-contained true \
   -p:TeacherPackageDir="$lab/msi" -o "$lab/bootstrap" -warnaserror
 python3 "$recipe/check-bundle.py" "$lab/msi" "$lab/bootstrap"

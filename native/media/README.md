@@ -183,3 +183,15 @@ Go sinovi Pion bilan paketlab, 2 097 152 baytli kadrni baytma-bayt tekshiradi. S
 Har bir LiveKit yurishida sinov boshidagi va oxiridagi kichik tayanch kadr yetib keldi. Yangi oluvchidagi muvaffaqiyatli yurishda 6 220 800 piksel manba videosining mustaqil dekodi bilan solishtirildi. Har rang kanali bo‘yicha eng katta farq 1/255 bo‘ldi, alfa har pikselda 255 chiqdi. Birinchi muvaffaqiyatsiz yurishda yo‘qotishning qaysi tarmoq bo‘g‘inida sodir bo‘lgani aniqlanmagan.
 
 Kech qo‘shilish alohida tekshirildi. Avvaldan ulangan talaba katta kadrni ochdi. Kech qo‘shilgan talaba tayanch kadr so‘raganda eski nashriyotchi to‘rt javob yubordi. Talabaga har javobning 1 770 paketidan 1 289–1 591 tasi yetdi. Har safar oxirgi paket kelganiga qaramay, oluvchi chala kadrni dekoderga bermadi.
+
+### Kech qo‘shilgan talabaga katta kadr yuborish
+
+O‘qituvchining Go jarayoni H.264 trekidagi RTP paketlarini 24 Mbit/s gacha tezlikda yuboradi. Kanal bo‘sh turganda dastlabki 15 000 bayt darhol o‘tadi. Katta kadr uchun ayni yozuvchi kutadi. Alohida paket navbati yaratilmaydi. Dars namoyishi to‘xtatilsa yoki ulanish yopilsa, kutayotgan yozuv bekor qilinadi. Enkoderning 720p va 1080p uchun o‘rtacha bitreytlari 3 va 6 Mbit/s bo‘lib qoladi.
+
+Mahalliy LiveKit sinovida bitta talaba namoyishni avvaldan ko‘rayotgan paytda ikkinchisi qo‘shildi. Sinov o‘qituvchisi birinchi tayanch kadr so‘rovini ushlab turdi va keyingi haqiqiy so‘rovga katta IDR bilan javob berdi. Yangi nashriyotchi bilan ikkita mustaqil o‘lchovda 1 770 paketning hammasi keldi. Birinchi paketdan oxirgisigacha 702 va 698 ms o‘tdi. Hisoblagichsiz ikki yurishda ham kech qo‘shilgan talaba tayanch kadrni va undan keyingi ikkita kadrni oldi. So‘rovdan uchinchi kadrgacha 1 429 va 1 466 ms o‘tdi. Bu tiklanish vaqti. Davom etayotgan namoyishning monitordagi p95 kechikishi [kamera sinovida](../../docs/poc/migration-display-latency.md) o‘lchanadi.
+
+```sh
+bash native/media/test-interop.sh --large-au
+```
+
+Bu buyruq videoni joyida yaratadi. 2 096 554 baytli tayanch kadrda 2 095 940 bayt kodlangan tasvir bor. Sinov uchala kadrning piksel xeshlarini manba dekodi bilan solishtiradi. Yangilangan dastur bilan uchala kadr 8 soniyalik qabul oynasida keldi. Eski yuboruvchi bilan ikki javobdan keyin ham uchta kadrdan birortasi kelmadi.

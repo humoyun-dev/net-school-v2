@@ -327,6 +327,10 @@ Rosetta barcha holatlarni bitta jarayonda bajarganda keyingi dekoderni ochishda 
 
 Student `0.1.5` da katta tayanch kadrni qayta yig‘ish tuzatildi. 2 096 624 baytli 1080p kadrning RTP sarlavhalari oldin 2 MiB limitiga noto‘g‘ri qo‘shilardi. Tuzatilgan Go oluvchisi barcha bo‘laklar kelganda kadrni va keyingi ikki tasvirni dekoderga yetkazdi. Eski o‘qituvchi bilan uchta LiveKit yurishidan ikkitasida barcha kadrlar yetdi. [Katta kadr sinovi va chegaralari](../../../native/media/README.md#katta-1080p-tayanch-kadri)
 
+Kech qo‘shilgan talaba 2 MiB ga yaqin 1080p tayanch kadrni so‘raganda eski o‘qituvchi paketlarni birdan jo‘natardi. Yangi Go nashriyotchisi yuborishni vaqt bo‘yicha taqsimlaydi. Mahalliy LiveKit sinovida ikkita alohida ulanishning har birida talaba 1 770 paketning hammasini oldi va keyingi ikki kadr bilan tasvirni tikladi. [Tiklanish vaqti va takrorlash buyrug‘i](../../../native/media/README.md#kech-qoshilgan-talabaga-katta-kadr-yuborish)
+
+Teacher `0.1.10` va Student `0.1.5` uchun Windows x64 paketlari mahalliy yig‘ildi. Avvalgi versiyalar bilan solishtirilganda har ikkala paketda faqat media jarayoni o‘zgardi. Ruxsatli Nest namoyishida kanal bo‘yicha p95 720p/15 da 44 ms, 1080p/30 da 64 ms bo‘ldi. Har profilda 29 ta kech qo‘shilgan oluvchi birinchi tayanch kadr va keyingi beshta kadrni ochdi. Fizik monitordagi kechikish B06 da o‘lchanadi. [Teacher paketini yig‘ish va tekshirish](../../../packaging/windows/teacher/README.md)
+
 ## B02. Apparat enkoderini tanlash
 
 O‘qituvchi dasturi 720p/15 va 1080p/30 uchun avval Windows apparat H.264 enkoderini ochadi. U ishlamasa dasturiy kodek hali yuborilmagan kadrlar bilan davom etadi. Almashgandan keyingi birinchi tasvir mustaqil ochilishi kerak. O‘qituvchi oynasida ishlayotgan enkoder ko‘rinadi. Navbat, kodek almashishi va rozilik qaytarilishi mahalliy sinovda tekshirildi. [Enkoder va Windows diagnostikasi](../../../native/dotnet/NetSchool.Media.Windows/README.md#tekshiruv)

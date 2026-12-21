@@ -218,7 +218,6 @@ func receive(src subscribedTrack, w io.Writer, progress chan<- struct{}) error {
 
 func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	cb := lk.NewRoomCallback()
 	cb.OnDisconnected, cb.OnReconnecting = cancel, cancel
 	var ready atomic.Bool
@@ -252,10 +251,16 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 		go func() { var b [1]byte; in.Read(b[:]); cancel() }()
 	}
 	room := lk.NewRoom(cb)
-	if err := room.JoinWithContextAndToken(ctx, h.URL, h.Token, lk.WithAutoSubscribe(false), lk.WithDisableRegionDiscovery(), lk.WithConnectTimeout(10*time.Second)); err != nil {
+	opts := []lk.ConnectOption{lk.WithAutoSubscribe(false), lk.WithDisableRegionDiscovery(), lk.WithConnectTimeout(10 * time.Second)}
+	if h.Role == "publish" {
+		opts = append(opts, publisherPacing(ctx)...)
+	}
+	if err := room.JoinWithContextAndToken(ctx, h.URL, h.Token, opts...); err != nil {
+		cancel()
 		return errors.New("LiveKit ulanishi rad etildi")
 	}
 	defer room.Disconnect()
+	defer cancel()
 	if ctx.Err() != nil || room.Name() != h.Room {
 		return invalid
 	}

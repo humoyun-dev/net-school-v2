@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 mode=${1:-}
-if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --nest && "$mode" != --classroom ) ]]; then echo "test-interop.sh [--nest|--classroom]" >&2; exit 2; fi
+if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --nest && "$mode" != --classroom && "$mode" != --large-au ) ]]; then echo "test-interop.sh [--nest|--classroom|--large-au]" >&2; exit 2; fi
 mounts=(-v "$PWD:/src:ro")
 repo=$(cd ../.. && pwd)
 if [[ "$mode" == --nest ]]; then mounts+=(-v /repo); fi
@@ -13,7 +13,7 @@ if [[ "$mode" == --nest ]]; then mounts+=(-v /repo); fi
 lifetime=infinity
 tags=
 sfuShell=(-c)
-if [[ "$mode" == --classroom ]]; then
+if [[ "$mode" == --classroom || "$mode" == --large-au ]]; then
   lifetime=480
   tags=classroom
   sfuShell=(-c 'exec timeout 120 /bin/sh -c "$1"' sh)
@@ -21,7 +21,7 @@ fi
 launch() {
   local action=$1
   shift
-  if [[ "$mode" == --classroom ]]; then
+  if [[ "$mode" == --classroom || "$mode" == --large-au ]]; then
     docker "$action" --cpus=4 --memory=3g --memory-swap=3g --pids-limit=768 "$@"
   else
     docker "$action" "$@"
@@ -33,10 +33,17 @@ client=
 server=
 encoder=
 cleanup() {
+  local status=$? cleanup_failed=0 container
   for container in "$server" "$client" "$encoder"; do
-    if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
+    if [[ -n "$container" ]]; then
+      docker rm -fv "$container" >/dev/null || cleanup_failed=1
+    fi
   done
-  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
+  if [[ -n "$network" ]]; then
+    docker network rm "$network" >/dev/null || cleanup_failed=1
+  fi
+  if [[ "$status" -eq 0 ]]; then status=$cleanup_failed; fi
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -111,11 +118,17 @@ logging:
 YAML
   touch /dev/shm/ready
 '
-if [[ "$mode" == --classroom ]]; then
-  docker exec -e B02_TEST_CLASSROOM=1 -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
+if [[ "$mode" == --classroom || "$mode" == --large-au ]]; then
+  guard=B02_TEST_CLASSROOM=1
+  selector='^TestClassroom(LateJoin)?$'
+  if [[ "$mode" == --large-au ]]; then
+    guard=B02_TEST_LARGE_AU=1
+    selector='^TestLargeAURecovery$'
+  fi
+  docker exec -e "$guard" -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
     curl --silent --fail --max-time 2 --retry-connrefused --retry 6 --retry-max-time 10 http://b02-sfu:7880 >/dev/null
-    exec /tmp/b02-tests -test.run "^TestClassroom(LateJoin)?$" -test.v -test.timeout 100s
-  '
+    exec /tmp/b02-tests -test.run "$1" -test.v -test.timeout 100s
+  ' sh "$selector"
   exit
 fi
 docker exec -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
