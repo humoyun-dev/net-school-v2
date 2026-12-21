@@ -6,6 +6,8 @@
 
 ### Sinalgan mahalliy fayllar
 
+`out/0.1.4/` ichida yangi talaba oynasi bilan yig‘ilgan imzosiz Setup.exe, MSI va manifest bor. MSI dan chiqarilgan 507 ta fayl Windows x64 publish bilan mos keldi. Ikki mustaqil yig‘ishda MSI va manifest bir xil chiqdi. [Talaba oynasining chizish sinovi](../../../native/dotnet/NetSchool.Student.Windows/README.md#sinov)
+
 `out/0.1.3/` ichida `NetSchool-Student-Setup.exe`, `NetSchool-Student.msi` va `manifest.json` bor. 505 faylli imzosiz mahalliy paket o‘qituvchining `0.1.4` talqini bilan kech qo‘shilgan talaba uchun yangilangan qabul qiluvchini ishlatadi. [Sinf sinovi](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)
 
 #### 0.1.1 o‘rnatish sinovi

@@ -14,7 +14,7 @@ internal sealed class WatchFrames : IAsyncDisposable
     private Task cancellation = Task.CompletedTask;
     private long receivedAt;
     private WatchFrame? latest;
-    private bool dirty;
+    private Repaint? repaint;
 
     internal WatchFrames(TimeProvider? clock = null)
     {
@@ -42,21 +42,46 @@ internal sealed class WatchFrames : IAsyncDisposable
             {
                 latest = new(width, height, pixels);
                 receivedAt = now;
-                dirty = true;
             }
         }
+        Volatile.Read(ref repaint)?.Request();
     }
 
     internal WatchFrame? Latest { get { lock (gate) return latest; } }
 
-    internal bool TakeRepaint()
+    // Oynaga faqat uyg'otish xabari yuboriladi. Chizish paytida u Latest'dan eng yangi kadrni oladi.
+    internal IDisposable SubscribeRepaint(Action<Action> post, Action invalidate)
     {
+        var subscription = new Repaint(this, post, invalidate);
+        bool changed;
         lock (gate)
         {
-            bool changed = dirty;
-            dirty = false;
-            return changed;
+            if (repaint is not null) throw new InvalidOperationException("Namoyish oynasi allaqachon ulangan.");
+            Volatile.Write(ref repaint, subscription);
+            changed = latest is not null || Ended.IsCompleted;
         }
+        if (changed) subscription.Request();
+        return subscription;
+    }
+
+    private sealed class Repaint(WatchFrames owner, Action<Action> post, Action invalidate) : IDisposable
+    {
+        private int pending;
+
+        internal void Request()
+        {
+            if (Interlocked.Exchange(ref pending, 1) != 0) return;
+            try { post(Dispatch); }
+            catch (InvalidOperationException) { Volatile.Write(ref pending, 0); } // UI oqimi yopilmoqda.
+        }
+
+        private void Dispatch()
+        {
+            Volatile.Write(ref pending, 0);
+            if (Volatile.Read(ref owner.repaint) == this) invalidate();
+        }
+
+        public void Dispose() => Interlocked.CompareExchange(ref owner.repaint, null, this);
     }
 
     private void CheckSilence()
@@ -65,21 +90,29 @@ internal sealed class WatchFrames : IAsyncDisposable
         {
             if (Ended.IsCompleted) return;
             var remaining = MaxSilence - clock.GetElapsedTime(receivedAt);
-            if (remaining <= TimeSpan.Zero) EndLocked("20 soniya davomida kadr kelmadi.");
-            else watchdog.Change(remaining, Timeout.InfiniteTimeSpan);
+            if (remaining > TimeSpan.Zero)
+            {
+                watchdog.Change(remaining, Timeout.InfiniteTimeSpan);
+                return;
+            }
+            EndLocked("20 soniya davomida kadr kelmadi.");
         }
+        Volatile.Read(ref repaint)?.Request();
     }
 
     internal void Stop(string reason)
     {
-        lock (gate) EndLocked(reason);
+        lock (gate)
+        {
+            if (Ended.IsCompleted) return;
+            EndLocked(reason);
+        }
+        Volatile.Read(ref repaint)?.Request();
     }
 
     private void EndLocked(string reason)
     {
-        if (Ended.IsCompleted) return;
         latest = null;
-        dirty = true;
         watchdog.Dispose();
         cancellation = lifetime.CancelAsync();
         ended.SetResult(reason);

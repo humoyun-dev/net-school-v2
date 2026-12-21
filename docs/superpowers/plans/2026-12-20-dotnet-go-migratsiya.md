@@ -233,6 +233,23 @@ B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli 
 - **Bitta sinf.** Alohida LiveKit va sinov WSS proksisida bir nashriyotchi va 30 ta mustaqil tomoshabin ishga tushdi. 720p/15 oqimida har biriga 90 kadrdan 76 tasi yetdi. Dastlabki 14 kadrdan keyin takror, tartib buzilishi yoki yo‘qotish kuzatilmadi. Birinchi kadrgacha p95 1 267 ms, 30 tomoshabin orasida eng katta kanal → kanal p95 70 ms. Oxirida 31 jarayon yopildi va xonada ishtirokchi qolmadi. [Har bir oluvchining natijasi](../../../native/media/README.md)
 - **Regressiya.** PostgreSQL 17 da 191 faylda 2 430 ta unit test o‘tdi, bittasi o‘tkazib yuborildi. Hubning media testlari PGlite’da ham o‘tdi. [Jismoniy kechikish sinovi](../../poc/migration-display-latency.md) ikkala monitordagi bir xil raqamni bitta kamera soati bilan o‘lchaydi. Bu sinov bo‘yicha kampus o‘lchovi hali yo‘q.
 
+### Talaba oynasida yangi kadr
+
+Student 0.1.3 oynasi yangi kadrni 33 ms taymer orqali tekshirardi. 0.1.4 da dekoder oynaga yangi kadr kelganini bildiradi. Oyna band bo‘lganda bitta bildirishnoma navbatda qoladi. Oyna bo‘shagach, darhol eng yangi kadrni chizish so‘raladi. 64 kadr ketma-ket topshirilganda birinchi chizilgan kadr oxirgisi bo‘ldi. 20 soniya kadr kelmasa, sessiya avvalgidek tugaydi. [Oyna va sinov buyrug‘i](../../../native/dotnet/NetSchool.Student.Windows/README.md#sinov)
+
+0.1.3 va 0.1.4 MSI fayllaridan olingan kutubxonalar bilan tayyor BGRA kadrini topshirishdan oynaning markazida kutilgan rang ko‘ringuncha vaqt o‘lchandi. Har bir profil uchun 4 ta qizdirish kadridan keyin 64 ta namuna olindi. Muhit Wine 10 x64, Rosetta, Xvfb va ikkita vCPU edi. Dastlabki 1080p yurishda Rosetta standart .NET sozlamalarida `SIGTRAP` bilan to‘xtadi. Quyidagi ikki yurishda ham `DOTNET_gcConcurrent=0` va `DOTNET_TieredCompilation=0` ishlatildi.
+
+Ikkala paket teskari tartibda ham sinab ko‘rildi. Jadvalda kadr topshirilishidan chizilishigacha p95 millisekundda berilgan. [512 ta o‘lchov](../../poc/results/b02-talaba-oynasi-2026-12-21.csv)
+
+| Paketlar tartibi | Kadr o‘lchami | 0.1.3, ms | 0.1.4, ms |
+| --- | --- | ---: | ---: |
+| Avval 0.1.3 | 1280 × 720 | 78,433 | 49,982 |
+| Avval 0.1.3 | 1920 × 1080 | 53,867 | 26,856 |
+| Avval 0.1.4 | 1280 × 720 | 72,051 | 53,411 |
+| Avval 0.1.4 | 1920 × 1080 | 55,764 | 27,198 |
+
+Alohida Xvfb sinovida har bir MSI dagi `NetSchool.Student.exe` ikki marta namoyish ochdi. Ikkita sinov jarayoni Watch va Media kanallari orqali sintetik video berdi. Haqiqiy dekoder bilan oynaning uch nuqtasida avval yashil 720p, keyin qizil 1080p tasvir ko‘rindi. Har safar Esc ko‘ruvchini yopdi va ikkala jarayon tugadi. Kampusdagi o‘qituvchi monitoridan talaba monitorigacha bo‘lgan 150 ms mezoni kamera bilan alohida tekshiriladi. [Fizik qabul tartibi](../../poc/migration-display-latency.md)
+
 ## B02. Namoyishga kech qo‘shilish
 
 O‘qituvchi ulashishni tasdiqlashdan oldin 720p/15 yoki 1080p/30 ni tanlaydi. Standart profil 720p/15. Go transporti faol trek uchun yangi tayanch kadr so‘rovini C# jarayoniga qaytaradi. O‘qituvchi ilovasi uni keyingi ruxsatli kadrni kodlashdan oldin Media Foundation enkoderiga uzatadi. Kodek so‘rovni rad etsa odatdagi kodlash davom etadi.

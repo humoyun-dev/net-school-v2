@@ -6,7 +6,7 @@ namespace NetSchool.Student.Windows;
 internal sealed class VideoSurface : Control
 {
     private readonly WatchFrames frames;
-    private readonly System.Windows.Forms.Timer refresh = new() { Interval = 33 };
+    private IDisposable? repaint;
 
     internal VideoSurface(WatchFrames frames)
     {
@@ -14,18 +14,30 @@ internal sealed class VideoSurface : Control
         BackColor = Color.Black;
         DoubleBuffered = true;
         ResizeRedraw = true;
-        refresh.Tick += (_, _) => { if (frames.TakeRepaint()) Invalidate(); };
-        refresh.Start();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (repaint is null)
+        {
+            // UI oqimining xabar oynasi sirtning HWND'i qayta yaratilganda ham ishlaydi.
+            var ui = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
+            repaint = frames.SubscribeRepaint(action => ui.Post(static a => ((Action)a!).Invoke(), action),
+                () => { if (IsHandleCreated && !Disposing && !IsDisposed) Invalidate(); });
+        }
+        else Invalidate(); // HWND yo'q paytda kelgan oxirgi kadr ham chiziladi.
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (frames.Latest is not { } frame)
+        var frame = frames.Latest;
+        if (Disposing || IsDisposed || frames.Token.IsCancellationRequested) return;
+        if (frame is null)
         {
-            if (!frames.Token.IsCancellationRequested)
-                TextRenderer.DrawText(e.Graphics, "Birinchi kadr kutilmoqda…", Font, ClientRectangle, Color.White,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(e.Graphics, "Birinchi kadr kutilmoqda…", Font, ClientRectangle, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
         if (ClientSize.Width == 0 || ClientSize.Height == 0) return;
@@ -45,7 +57,7 @@ internal sealed class VideoSurface : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) refresh.Dispose();
+        if (disposing) repaint?.Dispose();
         base.Dispose(disposing);
     }
 }
