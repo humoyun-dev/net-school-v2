@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -23,6 +24,7 @@ type scenario struct {
 	Requests      []struct {
 		Path, Cookie string
 		Lifecycle    *lessonMutation
+		Help         string
 	}
 }
 
@@ -33,7 +35,20 @@ type lessonMutation struct {
 	DurationMinutes *int
 }
 
-func requestFor(origin, path string, mutation *lessonMutation) (*http.Request, error) {
+var clearHelpPath = regexp.MustCompile("^/api/v1/help-requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+func requestFor(origin, path string, mutation *lessonMutation, help string) (*http.Request, error) {
+	if help != "" {
+		if help != "clear" || mutation != nil || !clearHelpPath.MatchString(path) {
+			return nil, fmt.Errorf("yordam so‘rovi manzili yoki amali yaroqsiz")
+		}
+		req, err := http.NewRequest(http.MethodDelete, origin+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Origin", origin)
+		return req, nil
+	}
 	if mutation == nil {
 		return http.NewRequest(http.MethodGet, origin+path, nil)
 	}
@@ -91,7 +106,7 @@ func run() error {
 	defer client.CloseIdleConnections()
 	var results []result
 	for _, item := range input.Requests {
-		req, err := requestFor(input.Origin, item.Path, item.Lifecycle)
+		req, err := requestFor(input.Origin, item.Path, item.Lifecycle, item.Help)
 		if err != nil {
 			return err
 		}
@@ -111,9 +126,19 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		media, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" || res.Header.Get("x-correlation-id") != input.CorrelationID {
+		if res.Header.Get("x-correlation-id") != input.CorrelationID {
 			return fmt.Errorf("v1 javob sarlavhalari mos kelmadi: %s", item.Path)
+		}
+		if item.Help == "clear" && res.StatusCode == http.StatusNoContent {
+			if len(body) != 0 {
+				return fmt.Errorf("204 javobi bo‘sh bo‘lishi kerak")
+			}
+			results = append(results, result{HTTP: res.StatusCode})
+			continue
+		}
+		media, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" {
+			return fmt.Errorf("v1 javobi JSON bo‘lishi kerak: %s", item.Path)
 		}
 		results = append(results, result{HTTP: res.StatusCode, Body: body})
 	}

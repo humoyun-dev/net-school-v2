@@ -100,7 +100,6 @@ public sealed partial class ClassroomClient
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(MessageRequest))]
 [JsonSerializable(typeof(ClassroomCommand))]
-[JsonSerializable(typeof(RoomEventsPage))]
 [JsonSerializable(typeof(TeacherShow))]
 [JsonSerializable(typeof(MediaAvailability))]
 internal partial class ClassroomJson : JsonSerializerContext;

@@ -6,6 +6,7 @@ export interface ProbeRequest {
   cookie?: string;
   lifecycle?: { action: 'start' | 'end'; requestId: string; title?: string; durationMinutes?: number };
   message?: { text: string; requestId: string };
+  help?: 'clear';
   show?: 'start' | 'renew' | 'stop';
 }
 

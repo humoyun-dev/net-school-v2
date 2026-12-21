@@ -69,6 +69,23 @@
                         </StackPanel>
                         <Button x:Name="EndLesson" Content="Darsni yakunlash" Click="EndLesson_Click" Visibility="Collapsed" Margin="0,8,0,0"/>
                         <TextBlock x:Name="LessonActionStatus" TextWrapping="Wrap" Margin="0,4" AutomationProperties.LiveSetting="Polite"/>
+                        <StackPanel x:Name="HelpPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                            <Label Content="_Yordam so‘rovlari" Target="{Binding ElementName=HelpList}"/>
+                            <TextBlock x:Name="HelpStatus" AutomationProperties.LiveSetting="Polite"/>
+                            <ListBox x:Name="HelpList" SelectionMode="Single" IsSynchronizedWithCurrentItem="False"
+                                     SelectionChanged="Help_Changed" MaxHeight="160" Margin="0,4">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding DeviceId, StringFormat='Qurilma: {0:D}'}"/>
+                                            <TextBlock Text="{Binding RaisedAt.LocalDateTime, StringFormat='So‘ralgan vaqt: {0:g}'}"/>
+                                            <TextBlock Text="{Binding Id, StringFormat='So‘rov: {0:D}'}" FontSize="12"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <Button x:Name="ClearHelp" Content="Tanlangan so‘rovni yopish" Click="ClearHelp_Click"/>
+                        </StackPanel>
                         <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
                                Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>
                         <TextBox x:Name="Message" IsUndoEnabled="False" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="500"

@@ -29,7 +29,15 @@ foreach (var item in root.GetProperty("requests").EnumerateArray())
     {
         JsonNode? body;
         var http = 200;
-        if (path == "/api/v1/me")
+        if (item.TryGetProperty("help", out var help))
+        {
+            if (help.GetString() != "clear" || path.Split('/') is not ["", "api", "v1", "help-requests", var helpId])
+                throw new InvalidDataException("Yordam so‘rovini yopish manzili xato.");
+            await client.ClearHelpRequestAsync(Guid.Parse(helpId));
+            http = 204;
+            body = null;
+        }
+        else if (path == "/api/v1/me")
             body = JsonSerializer.SerializeToNode(await client.GetSessionAsync(), ProbeJson.Default.SessionProfile);
         else if (path == "/api/v1/sites")
             body = SitesBody(await client.GetSitesAsync());
@@ -119,6 +127,7 @@ if (results.Select(row => row?["body"]).FirstOrDefault(body => body?["lesson"] !
 }
 await CheckDirectoryAsync();
 await CheckLessonWritesAsync();
+await CheckHelpAsync();
 if (root.GetProperty("requests").EnumerateArray().Any(r => r.TryGetProperty("show", out _)))
 {
     foreach (var (url, role) in new[] {
@@ -229,6 +238,65 @@ static async Task CheckLessonWritesAsync()
     try { await End(new ClassroomClient(denied)); }
     catch (HubRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden && ex.Code == "scope_denied" && ex.CorrelationId == "qa-end") { return; }
     throw new InvalidOperationException("Darsni yopishdagi ruxsat xatosi saqlanmadi.");
+}
+
+static async Task CheckHelpAsync()
+{
+    var room = Guid.NewGuid();
+    var device = Guid.NewGuid();
+    var other = Guid.NewGuid();
+    var now = DateTimeOffset.Parse("2026-12-01T10:00:00+05:00");
+    var lesson = new Lesson(Guid.NewGuid(), Guid.NewGuid(), room, Guid.NewGuid(), null, "active",
+        now, now.AddHours(1), null, null, [device, other]);
+    var help = new ClassroomHelpRequest(Guid.NewGuid(), lesson.Id, device, now.AddMinutes(2), null, null);
+    var second = help with { Id = Guid.NewGuid(), DeviceId = other, RaisedAt = now.AddMinutes(3) };
+    static JsonObject Page(Lesson? current, params ClassroomHelpRequest[] open) =>
+        JsonSerializer.SerializeToNode(new RoomEventsPage("7", true, [], new(current, [], [], open)),
+            ProbeJson.Default.RoomEventsPage)!.AsObject();
+    Task<RoomEventsPage> Read(ClassroomClient c) => c.GetRoomEventsAsync(room);
+    using (var hub = FixtureHub(Page(lesson, help, second).ToJsonString()))
+    {
+        var page = await Read(new ClassroomClient(hub));
+        if (page.Snapshot == null || !page.Snapshot.HelpRequests.SequenceEqual([help, second]))
+            throw new InvalidOperationException("Ochiq yordam so‘rovlari to‘liq yoki asl tartibda qaytmadi.");
+    }
+    var duplicateField = Page(lesson, help).ToJsonString().Replace("\"clearReason\":null",
+        "\"clearReason\":\"teacher\",\"clearReason\":null", StringComparison.Ordinal);
+    await RejectSaved<JsonException>(duplicateField, Read);
+    foreach (var bad in new[] { Page(null, help), Page(lesson with { RoomId = Guid.NewGuid() }, help),
+        Page(lesson with { Status = "ended" }, help), Page(lesson with { DeviceIds = [device, device] }, help),
+        Page(lesson with { DeviceIds = [device, Guid.Empty] }, help), Page(lesson, help with { LessonId = Guid.NewGuid() }),
+        Page(lesson, help with { Id = Guid.Empty }), Page(lesson, help with { LessonId = Guid.Empty }),
+        Page(lesson, help with { DeviceId = Guid.Empty }), Page(lesson, help with { DeviceId = Guid.NewGuid() }),
+        Page(lesson, help with { ClearedAt = now }), Page(lesson, help with { ClearReason = "teacher" }),
+        Page(lesson, help, second with { Id = help.Id }), Page(lesson, help, second with { DeviceId = device }) })
+        await RejectSaved<InvalidDataException>(bad.ToJsonString(), Read);
+
+    var malformed = Page(lesson, help);
+    var entry = malformed["snapshot"]!["helpRequests"]![0]!.AsObject();
+    foreach (var stamp in new[] { "xato", "2026-12-01", "2026-12-01T10:02:00", "2026-12-01T10:02:00+05" })
+    {
+        entry["raisedAt"] = stamp;
+        await RejectSaved<JsonException>(malformed.ToJsonString(), Read);
+    }
+    entry["raisedAt"] = help.RaisedAt;
+    entry.Remove("clearedAt");
+    await RejectSaved<JsonException>(malformed.ToJsonString(), Read);
+    malformed["snapshot"]!["helpRequests"]![0] = null;
+    await RejectSaved<InvalidDataException>(malformed.ToJsonString(), Read);
+
+    var handler = new SavedResponse("", HttpStatusCode.NoContent, (request, _) =>
+    {
+        if (request.Method != HttpMethod.Delete || request.RequestUri != new Uri($"https://hub.test/api/v1/help-requests/{help.Id:D}") ||
+            request.Headers.GetValues("Origin").Single() != "https://hub.test" || request.Content != null ||
+            request.Headers.Contains("Idempotency-Key"))
+            throw new InvalidDataException("Yordam so‘rovini yopish usuli, manzili, sarlavhasi yoki tanasi xato.");
+        return Task.CompletedTask;
+    });
+    using (var hub = new HttpClient(handler) { BaseAddress = new Uri("https://hub.test") })
+        await new ClassroomClient(hub).ClearHelpRequestAsync(help.Id);
+    await RejectSaved<ArgumentException>("", c => c.ClearHelpRequestAsync(Guid.Empty));
+    await RejectSaved<InvalidDataException>("{}", c => c.ClearHelpRequestAsync(help.Id));
 }
 
 static async Task RejectSaved<TError>(string body, Func<ClassroomClient, Task> read, HttpStatusCode status = HttpStatusCode.OK) where TError : Exception

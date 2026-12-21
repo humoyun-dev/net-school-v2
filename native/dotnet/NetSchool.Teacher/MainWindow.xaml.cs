@@ -145,30 +145,17 @@ public partial class MainWindow : Window
     private async Task LoadLessonAsync(CancellationToken cancellation)
     {
         if (Rooms.SelectedItem is not AssignedRoom selected || session is not { } hub || profile is not { } account) return;
-        bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub;
+        bool IsCurrent() => ReferenceEquals(Rooms.SelectedItem, selected) && session == hub &&
+            profile?.OrganizationId == account.OrganizationId && profile.User.Id == account.User.Id;
         lessonVerified = false;
+        ResetHelp();
         LessonDetails.Text = "Faol dars tekshirilmoqda…";
         try
         {
-            var fresh = await LessonChange.ReadAccountAsync(hub.Classroom, account.OrganizationId, account.User.Id,
-                selected.Id, selected.SiteId, cancellation);
-            var current = await hub.Classroom.GetActiveLessonAsync(selected.Id, cancellation);
-            if (!IsCurrent()) return;
-            if (current != null && !selected.Matches(fresh, current))
-                throw new InvalidDataException("Dars tanlangan xona yoki o‘qituvchining filialiga mos kelmadi.");
-            if (current?.Id != lesson?.Id || current?.SiteId != lesson?.SiteId || current?.TeacherUserId != lesson?.TeacherUserId)
-                ClearLesson();
-            profile = fresh;
-            lesson = current;
-            lessonVerified = true;
-            LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
-                $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
-                $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
-            if (!CanPreview || (current != null && preview?.AcceptsRecipients(current) == false)) StopPreview("Dars ruxsati tugadi.");
-            if (current == null && selected.SiteId == null)
-                Notice.Text = "Dars boshlash uchun xonaning filiali katalogda tasdiqlanishi kerak.";
-            if (current != null && !CanSend)
-                Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
+            var (fresh, snapshot) = await HelpRequestSelection.ReadRoomAsync(hub.Classroom, account.OrganizationId,
+                account.User.Id, selected, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (IsCurrent()) ShowRoom(selected, fresh, snapshot);
         }
         finally
         {
@@ -180,11 +167,31 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ShowRoom(AssignedRoom selected, SessionProfile fresh, RoomSnapshot snapshot)
+    {
+        var current = snapshot.Lesson;
+        if (current?.Id != lesson?.Id || current?.SiteId != lesson?.SiteId || current?.TeacherUserId != lesson?.TeacherUserId)
+            ClearLesson();
+        profile = fresh;
+        lesson = current;
+        lessonVerified = true;
+        LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
+            $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
+            $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";
+        if (!CanPreview || (current != null && preview?.AcceptsRecipients(current) == false)) StopPreview("Dars ruxsati tugadi.");
+        if (current == null && selected.SiteId == null)
+            Notice.Text = "Dars boshlash uchun xonaning filiali katalogda tasdiqlanishi kerak.";
+        if (current != null && !CanSend)
+            Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
+        if (current != null) ShowHelp(snapshot.HelpRequests);
+    }
+
     private void ClearLesson()
     {
         StopPreview("Dars yoki xona o‘zgardi.");
         lesson = null;
         lessonVerified = false;
+        ResetHelp();
         pendingMessage = null;
         pendingChange = null;
         LessonTitle.Clear();
@@ -261,6 +268,7 @@ public partial class MainWindow : Window
     {
         UpdatePreviewControls();
         UpdateLessonControls();
+        UpdateHelpButton();
         RefreshLesson.IsEnabled = Rooms.SelectedItem is AssignedRoom;
         Message.IsEnabled = CanSend;
         Message.IsReadOnly = pendingMessage != null;
@@ -330,6 +338,7 @@ public partial class MainWindow : Window
         {
             loadingRooms?.Cancel();
             changingLesson?.Cancel();
+            checkingHelp?.Cancel();
             Notice.Text = "Joriy so‘rov tugagach oynani yopishingiz mumkin.";
             return;
         }

@@ -61,6 +61,7 @@ public partial class MainWindow
         using var request = new CancellationTokenSource();
         changingLesson = request;
         lessonVerified = false;
+        ResetHelp();
         LessonActionStatus.Text = "";
         Lesson? reply = null;
         string status;

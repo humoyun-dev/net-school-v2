@@ -8,14 +8,14 @@ Repo ildizidan bajaring. .NET 10 SDK, Go (versiya `native/media/go.mod` ichida),
 
 ```sh
 recipe="$PWD/packaging/windows/teacher"
-lab="$recipe/out/lab-0.1.7"
+lab="$recipe/out/lab-0.1.8"
 payload="$PWD/native/dotnet/NetSchool.Teacher/bin/publish"
 dotnet publish native/dotnet/NetSchool.Teacher -c Release -r win-x64 --self-contained true -o "$payload"
 mkdir -p "$lab"
 docker build -t netschool-teacher-pack:b04 "$recipe"
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$recipe:/recipe:ro" -v "$payload:/input:ro" -v "$lab:/out" \
-  netschool-teacher-pack:b04 sh -ec 'python3 /recipe/build.py /input 0.1.7 /out/msi && python3 /recipe/verify.py /input /out/msi'
+  netschool-teacher-pack:b04 sh -ec 'python3 /recipe/build.py /input 0.1.8 /out/msi && python3 /recipe/verify.py /input /out/msi'
 dotnet publish native/dotnet/NetSchool.Setup -c Release -r win-x64 --self-contained true \
   -p:TeacherPackageDir="$lab/msi" -o "$lab/bootstrap" -warnaserror
 python3 "$recipe/check-bundle.py" "$lab/msi" "$lab/bootstrap"

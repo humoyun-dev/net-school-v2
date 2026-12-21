@@ -85,6 +85,26 @@ Go WSS sinovida .NET mijozi ro‘yxatdan o‘tgan bitta qurilma bilan dars ochdi
 
 Teacher 0.1.7 oynasida biriktirilgan bo‘sh xonada dars ochish va o‘qituvchining o‘z darsini tasdiq bilan yakunlash tugmalari bor. Uzilishdan keyingi urinish avvalgi kalitni saqlaydi. Oyna holatni hubdan qayta o‘qiydi. Ekransiz sinovlarda qurilmasiz dars, yo‘qolgan javob, xona yoki hisob almashishi va kompyuter soati hub soatidan oldinda bo‘lishi tekshirildi. TLS orqali PostgreSQL bilan 20 ta migratsiya testi va 2 430 ta unit test o‘tdi. Bitta unit test o‘tkazib yuborildi. [O‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md)
 
+## A04. Talaba yordami
+
+Teacher 0.1.8 da «Darsni yangilash» tanlangan xonadagi ochiq yordam so‘rovlarini ko‘rsatadi. So‘rovni faqat darsni ochgan o‘qituvchi yopadi. Yopishdan avval ilova hisob, xona, dars va tanlangan so‘rovni qayta tekshiradi. Talaba eski so‘rovini qaytarib olib yangisini yuborsa, yangi so‘rov ochiq qoladi. [O‘qituvchi oynasi](../../../native/dotnet/NetSchool.Teacher/README.md)
+
+Uchta NestJS talqini (`dbb4a09`, `9e9137c`, `e5d4a31`) PGlite va TLS orqali PostgreSQL 17.12 bilan sinaldi. Har bir muhitda bevosita HTTPS, Go va .NET mijozlarining 17 tadan javobi tekshirildi. Jami 306 javob mos keldi. Sinovga begona xona, bekor qilingan sessiya, eskirgan hodisa kursori va bir so‘rovni takror yopish ham kirdi. [API moslik sinovi](../../../apps/api/test/migration/help-requests.e2e.ts)
+
+Pilot (`9e9137c`) va migratsiya shoxida alohida Linux Xvfb ekrani bilan bir xil sinov bajarildi. Talaba Electron oynasidan yordam so‘radi, uni qaytarib oldi va yangi so‘rov yubordi. 0.1.8 MSI ichidan chiqarilgan .NET mijoz kutubxonasi eski so‘rovni takror yopganda yangi ID saqlanib qoldi. Yangi so‘rov yopilgach, talaba oynasida yordam so‘rash tugmasi yana paydo bo‘ldi. MSI ichidagi 414 fayl asl publish bilan mos keldi. Ikki marta yig‘ilgan MSI va manifest baytma-bayt bir xil chiqdi. [Talaba oynasi sinovi](../../../apps/companion/e2e/native-help.load.ts) · [Windows paketini yig‘ish](../../../packaging/windows/teacher/README.md)
+
+Paketdagi .NET mijoz bilan joriy hubda migratsiyaning 21 ta sinovi o‘tdi, shu jumladan Go shlyuzlari orasida HAProxy orqali qayta ulanish ham. Unit to‘plamida 2 473 ta test o‘tdi. Dastlab o‘tkazib yuborilgan macOS paket sinovi mahalliy yordamchi dastur bilan alohida o‘tkazildi va muvaffaqiyatli yakunlandi.
+
+Wine 10 x64 da paketdagi WPF kirish oynasi o‘zbekcha ko‘rindi. Kirish vaqtida Wine/Rosetta TLS ulanishini yakunlay olmadi. Sinov hubiga HTTP so‘rov yetib bormadi. Fizik Windows x64 da tizimga kirish, talabaning so‘rovini ro‘yxatdan tanlash va yopish ochiq qabul sinovi bo‘lib qoladi.
+
+Go va .NET 10 SDK bilan API sinovini ishga tushiring. Talaba oynasi uchun alohida Linux Xvfb muhiti va oddiy foydalanuvchi kerak.
+
+```sh
+pnpm exec vitest run --project migration apps/api/test/migration/help-requests.e2e.ts
+NETSCHOOL_COMPANION_TEST_BUILD=1 pnpm --filter @netschool/companion build
+NETSCHOOL_A03_XVFB=1 NETSCHOOL_A04_NATIVE_HELP=1 xvfb-run -a pnpm exec vitest run --project classroom-lab apps/companion/e2e/native-help.load.ts
+```
+
 ## A01 va A03. Inventar va amaldagi tezlik
 
 [Inventar hisoboti](../../poc/migration-inventory.md) faqat o‘qish tranzaksiyasida ishlaydi. 2026-12-21 kuni Mac pilot hubida bitta bino va bitta sinov xonasida ikkita Windows qurilmasi ro‘yxatda edi. Birining heartbeat’i yangi, ikkinchisiniki eski edi. Jismoniy joylashuv, o‘qituvchi ish joylari va tarmoq topologiyasi kampusda tekshiriladi.

@@ -9,7 +9,7 @@ public sealed record CommandTarget(Guid DeviceId, string Status, string? Reason,
 public sealed record ClassroomCommand(Guid Id, Guid LessonId, string Type, string Sequence, DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt, CommandTarget[] Targets, Dictionary<string, int> Summary);
 public sealed record RoomEvent(string Seq, string Type, DateTimeOffset At, Guid? LessonId, Dictionary<string, JsonElement> Data);
-public sealed record RoomSnapshot(Lesson? Lesson, ClassroomCommand[] Commands, JsonElement[] RemoteSessions, JsonElement[] HelpRequests);
+public sealed record RoomSnapshot(Lesson? Lesson, ClassroomCommand[] Commands, JsonElement[] RemoteSessions, ClassroomHelpRequest[] HelpRequests);
 public sealed record RoomEventsPage(string Cursor, bool Resync, RoomEvent[] Events,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoomSnapshot? Snapshot = null);
 
@@ -48,6 +48,7 @@ public sealed partial class ClassroomClient
 
     public async Task<RoomEventsPage> GetRoomEventsAsync(Guid roomId, string? after = null, CancellationToken cancellation = default)
     {
+        if (roomId == Guid.Empty) throw new ArgumentException("Xona identifikatori kerak.", nameof(roomId));
         var path = $"/api/v1/events?roomId={roomId:D}";
         if (after != null)
         {
@@ -55,9 +56,15 @@ public sealed partial class ClassroomClient
                 throw new ArgumentException("Hodisalar kursori raqamlardan iborat bo‘lishi kerak.", nameof(after));
             path += $"&after={after}";
         }
-        var page = await ReadAsync(path, ClassroomJson.Default.RoomEventsPage, cancellation);
-        if (page.Resync != (page.Snapshot != null) || (page.Snapshot?.Lesson is { } lesson && lesson.RoomId != roomId))
+        var page = await ReadAsync(path, RoomEventsJson.Default.RoomEventsPage, cancellation);
+        if (page.Resync != (page.Snapshot != null))
             throw new InvalidDataException("Xona hodisalari va to‘liq holat mos kelmadi.");
+        if (page.Snapshot is { } snapshot) ValidateSnapshot(roomId, snapshot);
         return page;
     }
 }
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, RespectNullableAnnotations = true,
+    RespectRequiredConstructorParameters = true, AllowDuplicateProperties = false, Converters = [typeof(RoomTimestampConverter)])]
+[JsonSerializable(typeof(RoomEventsPage))]
+internal partial class RoomEventsJson : JsonSerializerContext;
