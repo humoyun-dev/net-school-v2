@@ -7,7 +7,9 @@ using NetSchool.Student.Windows;
 
 internal static class Program
 {
-    private static readonly byte[] Watch = """{"role":"watch"}"""u8.ToArray();
+    private static readonly byte[] Block = """{"x":1}"""u8.ToArray();
+    private static readonly MediaGrant Grant = new(Guid.Parse("a0000000-0000-4000-8000-00000000000a"), "watch", "https://hub.school.lan:8443",
+        "wss://hub.school.lan:8443", "pipe-token-123");
 
     private static async Task<int> Main()
     {
@@ -25,38 +27,46 @@ internal static class Program
         {
             switch (Path.GetFileName(Environment.ProcessPath))
             {
-                case "NetSchool.Watch.exe":
-                    var output = Console.OpenStandardOutput();
-                    Write(output, Watch);
-                    var closed = Task.Run(Console.OpenStandardInput().ReadByte);
-                    while (await Task.WhenAny(closed, Task.Delay(TimeSpan.FromSeconds(5))) != closed)
-                        Write(output, "active"u8.ToArray());
-                    await closed;
-                    return;
                 case "NetSchool.Media.exe":
                     var hello = await StudentWatchSession.ReadBlockAsync(Console.OpenStandardInput(), 16 << 10, default);
-                    if (!hello.SequenceEqual(Watch)) throw new InvalidDataException();
+                    // Ruxsat aynan quvurdan kelgan qiymatlar bilan, qat'iy maydonlar to'plami bilan keladi.
+                    if (!hello.SequenceEqual(StudentWatchSession.Hello(Grant))) throw new InvalidDataException("Media.exe birinchi bloki kutilganga mos kelmadi.");
                     await Task.Factory.StartNew(SendVideo, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     Console.OpenStandardInput().ReadByte();
                     return;
             }
         }
 
-        StudentWatchSession.RequireWatch(Watch);
-        await Reject<InvalidDataException>(() => Task.Run(() => StudentWatchSession.RequireWatch("""{"role":"publish"}"""u8.ToArray())));
-        await Reject<JsonException>(() => Task.Run(() => StudentWatchSession.RequireWatch("""{"role":"publish","role":"watch"}"""u8.ToArray())));
-        await Reject<InvalidDataException>(() => Task.Run(() => StudentWatchSession.RequireWatch("""{"role":"watch","Role":"publish"}"""u8.ToArray())));
+        var sent = StudentWatchSession.Hello(Grant);
+        using (var json = JsonDocument.Parse(sent, new JsonDocumentOptions { AllowDuplicateProperties = false }))
+        {
+            var fields = json.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
+            if (!fields.SequenceEqual(["fps", "origin", "role", "room", "token", "url"]))
+                throw new InvalidDataException("Media.exe birinchi bloki maydonlari README bilan mos kelmadi: " + string.Join(',', fields));
+            if (json.RootElement.GetProperty("room").GetString() != "a0000000-0000-4000-8000-00000000000a" || json.RootElement.GetProperty("role").GetString() != "watch")
+                throw new InvalidDataException("Media.exe xona yoki rol noto'g'ri.");
+        }
+        using (var json = JsonDocument.Parse(StudentWatchSession.Hello(Grant with { Role = "publish" }, keyframeFeedback: true)))
+            if (!json.RootElement.GetProperty("keyframeFeedback").GetBoolean()) throw new InvalidDataException("keyframeFeedback yuborilmadi.");
+        if (Grant.ToString().Contains("pipe-token")) throw new InvalidDataException("MediaGrant.ToString tokenni chiqardi.");
+        await Reject<InvalidDataException>(() => Task.Run(() => StudentWatchSession.Hello(Grant with { Token = new string('x', 17_000) })));
+        if (OperatingSystem.IsWindows()) await RejectPublish();
         foreach (byte[] bytes in new byte[][] { [0, 0, 0, 0], [255, 255, 255, 255], [0, 0, 0, 32] })
             await Reject<InvalidDataException>(() => StudentWatchSession.ReadBlockAsync(new MemoryStream(bytes), 16, default));
         await Reject<EndOfStreamException>(() => StudentWatchSession.ReadBlockAsync(new MemoryStream([0,0,0,4,1,2]), 16, default));
         using var fragments = new MemoryStream();
-        Write(fragments, Watch);
+        Write(fragments, Block);
         fragments.Position = 0;
-        if (!(await StudentWatchSession.ReadBlockAsync(fragments, Watch.Length, default)).SequenceEqual(Watch))
+        if (!(await StudentWatchSession.ReadBlockAsync(fragments, Block.Length, default)).SequenceEqual(Block))
             throw new InvalidDataException("Kanal bloki o‘qilmadi.");
         Console.WriteLine("Tomosha ruxsati va kanal chegaralari tekshirildi.");
         if (OperatingSystem.IsWindows()) await WindowsPipe();
     }
+
+    // Tomosha oynasi `publish` ruxsati bilan media jarayonini ishga tushirmaydi.
+    [SupportedOSPlatform("windows")]
+    private static Task RejectPublish() =>
+        Reject<InvalidDataException>(() => StudentWatchSession.RunAsync(Grant with { Role = "publish" }, (_, _, _) => { }, default, () => throw new IOException("ishga tushmasligi kerak")));
 
     private static async Task Reject<T>(Func<Task> action) where T : Exception
     {
@@ -100,7 +110,8 @@ internal static class Program
         var paths = new List<string>();
         try
         {
-            foreach (var name in new[] { "NetSchool.Watch.exe", "NetSchool.Media.exe" })
+            // Faqat Media.exe: ruxsatni xizmat quvurdan beradi, Go brokeri (`NetSchool.Watch.exe`) yo'q.
+            foreach (var name in new[] { "NetSchool.Media.exe" })
             {
                 var path = Path.Combine(AppContext.BaseDirectory, name);
                 File.Copy(self, path, overwrite: false);
@@ -109,7 +120,7 @@ internal static class Program
             var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             bool sawGreen = false;
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            var session = StudentWatchSession.RunAsync((width, height, pixels) =>
+            var session = StudentWatchSession.RunAsync(Grant, (width, height, pixels) =>
             {
                 if (pixels.Length != width * height * 4 || pixels[0] > 50 || pixels[3] != 255)
                     throw new InvalidDataException("Dekodlangan BGRA sinov kadri mos kelmadi.");
@@ -131,7 +142,7 @@ internal static class Program
                 catch (IOException) when (received.Task.IsCompletedSuccessfully) { }
                 catch (OperationCanceledException) when (received.Task.IsCompletedSuccessfully) { }
             }
-            Console.WriteLine("Windows kanalida 720p yashil va 1080p qizil kadrlar dekodlandi, tomosha jarayonlari yopildi.");
+            Console.WriteLine("Windows kanalida quvur ruxsati Media.exe ga yetdi, 720p yashil va 1080p qizil kadrlar dekodlandi, media jarayoni yopildi.");
         }
         finally { foreach (string path in paths) File.Delete(path); }
     }

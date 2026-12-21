@@ -15,6 +15,9 @@ using NetSchool.Device;
 //       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
 //       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
 //       `{"type":"recording","event":"start"|"segment"|"stop"}` qatorlari yozuvchi hayotini ko'rsatadi (bo'lak baytlari hech qachon).
+//       `--show 1`: o'qituvchi ekrani va o'quvchi taqdimoti (`ShowController`); oyna o'rniga stdout:
+//       `{"type":"show","event":"open"|"close"|"confirm","showId":...,"role":"watch"|"publish","room":<token xonasi>,"canPublish":bool,"origin":...,"url":...}`.
+//       Token hech qachon chiqarilmaydi (faqat xona nomi va rol). stdin: `show failed <showId>` (UI muvaffaqiyatsizligi), `show gone` (UI uzildi).
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
@@ -110,7 +113,8 @@ static async Task<int> RunAsync(string[] rest)
         maintenance.RunOnce();
         maintenance.Start();
     }
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs }, new AgentOptions
+    var show = options.ContainsKey("--show") ? new ShowController(new HubShowApi(hub), new HostShow(ui), profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs) : null;
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs, Show = show }, new AgentOptions
     {
         Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
         PollWaitSeconds = Number("--poll-wait", 25),
@@ -135,6 +139,8 @@ static async Task<int> RunAsync(string[] rest)
                 case ["rendered", var id] when Guid.TryParse(id, out var commandId): ui.Rendered(commandId); break;
                 case ["help", "raise"]: _ = Guarded(agent.RaiseHelpAsync); break;
                 case ["help", "withdraw"]: _ = Guarded(agent.WithdrawHelpAsync); break;
+                case ["show", var rest] when show != null && rest.StartsWith("failed ", StringComparison.Ordinal) && Guid.TryParse(rest["failed ".Length..], out var failed): show.ViewerFailed(failed); break;
+                case ["show", "gone"] when show != null: show.ViewerGone(); break;
                 case ["quit"]: quit.TrySetResult(); return;
             }
         }
@@ -150,6 +156,39 @@ static async Task<int> RunAsync(string[] rest)
     {
         try { await action(); }
         catch (HubException e) { Console.Error.WriteLine($"help: {e.Message}"); }
+    }
+}
+
+// Oyna o'rniga stdout qatorlari: ruxsat tokeni chiqarilmaydi, faqat uning xonasi, `canPublish` va `hidden` (e2e tokenning aynan shu ko'rsatuvga
+// va shu rolga berilganini tekshiradi).
+internal sealed class HostShow(HostUi ui) : IShowChannel
+{
+    public bool Open(ShowGrant grant)
+    {
+        var video = Video(grant.Token);
+        ui.Write(new JsonObject
+        {
+            ["type"] = "show", ["event"] = "open", ["showId"] = grant.ShowId.ToString(), ["role"] = grant.Role == NetSchool.Device.Ipc.ShowRole.Publish ? "publish" : "watch",
+            ["room"] = video?["room"]?.GetValue<string>(), ["canPublish"] = video?["canPublish"]?.GetValue<bool>(), ["hidden"] = video?["hidden"]?.GetValue<bool>(),
+            ["origin"] = grant.Origin, ["url"] = grant.Url,
+        });
+        return true;
+    }
+
+    public void Close(Guid showId) => ui.Write(new JsonObject { ["type"] = "show", ["event"] = "close", ["showId"] = showId.ToString() });
+
+    public void Confirm(Guid showId) => ui.Write(new JsonObject { ["type"] = "show", ["event"] = "confirm", ["showId"] = showId.ToString() });
+
+    // JWT yuklamasidagi `video` bo'limi (imzo hub/SFU tomonida tekshiriladi; bu yerda faqat ko'rsatish uchun).
+    private static JsonNode? Video(string token)
+    {
+        try
+        {
+            var payload = token.Split('.')[1].Replace('-', '+').Replace('_', '/');
+            payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+            return JsonNode.Parse(Convert.FromBase64String(payload))?["video"];
+        }
+        catch (Exception e) when (e is FormatException or IndexOutOfRangeException or JsonException) { return null; }
     }
 }
 

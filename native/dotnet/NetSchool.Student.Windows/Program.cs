@@ -40,6 +40,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly ServiceLink link;
     private readonly OverlayWindows overlay;
     private readonly RecordingCapture recording;
+    private readonly ShowViewer show;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -49,7 +50,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
     // `recordingPorts`: sinov soxta kadr oluvchi va kodlovchi beradi (ko'rsatkich haqiqiy).
     internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null,
-        Func<ServiceLink, RecordingPorts>? recordingPorts = null)
+        Func<ServiceLink, RecordingPorts>? recordingPorts = null, Func<ServiceLink, ShowPorts>? showPorts = null)
     {
         this.strings = strings;
         _ = ui.Handle;
@@ -61,6 +62,13 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             link.SendCurrentAsync,
             () => SystemInformation.PrimaryMonitorSize.Width));
         link.Recording = recording;
+        show = new ShowViewer(ui, showPorts?.Invoke(link) ?? new ShowPorts(
+            frames => new WatchWindow(frames),
+            () => new PresentIndicator(strings),
+            (grant, present, token) => StudentWatchSession.RunAsync(grant, present, token),
+            (grant, indicator, token) => PresentSession.RunAsync(grant, indicator, PresentPorts.Production, token),
+            link.SendCurrentAsync));
+        link.Show = show;
         status = new StatusWindow(strings, link.SendHelpAsync);
         overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);
@@ -97,6 +105,9 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         lesson = next.LessonId;
         status.Apply(next);
         overlay.Apply(next);
+        // Bloklangan ekranni o'qituvchi ekrani yoki taqdimot qoplamaydi (xizmat ham yopadi; bu holat kechikishidan himoya).
+        if (next.Overlay.Locked) show.Locked();
+        else show.Unlocked();
         if (hotkeyBusy && started && !status.Visible && Stopwatch.GetElapsedTime(reopened) >= ReopenEvery)
         {
             reopened = Stopwatch.GetTimestamp();
@@ -120,6 +131,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         if (disposing)
         {
             recording.Abort();
+            show.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
             hotkey.Dispose();
             overlay.Dispose();

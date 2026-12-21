@@ -57,5 +57,7 @@ internal sealed class H264VideoEncoder(RecordingProfile profile) : IVideoEncoder
 
     public void Drain(Action<byte[]> emit) => _encoder.Drain(emit);
 
+    public bool TryRequestKeyFrame() => _encoder.TryRequestKeyFrame();
+
     public void Dispose() => _encoder.Dispose();
 }

@@ -54,6 +54,9 @@ internal sealed class ServiceLink : IAsyncDisposable
     // Ekran yozuvi (xizmat `recording`/`recordingStop` yuboradi); UI oqimida chaqiriladi. Quvur uzilsa `Abort`: yozuv va ko'rsatkich to'xtaydi.
     internal IRecordingHost? Recording { get; set; }
 
+    // O'qituvchi ekrani va o'quvchi taqdimoti (xizmat `show`/`showClose`/`showConfirm` yuboradi); UI oqimida chaqiriladi. Quvur uzilsa `Abort`.
+    internal IShowHost? Show { get; set; }
+
     // Joriy ulanishga yozadi (yozuv: `recordingStarted`, `recordingSegment` baytlari bilan, `recordingFailed`, `recordingStopped`). false: yetmadi.
     internal Task<bool> SendCurrentAsync(PipeMessage message, byte[]? bytes) => SendAsync(current, message, bytes ?? ReadOnlyMemory<byte>.Empty);
 
@@ -98,6 +101,8 @@ internal sealed class ServiceLink : IAsyncDisposable
                 if (up) Post(() => surface.LinkChanged(false));
                 // Xizmat bilan aloqa uzildi: yozuv ruxsati endi yangilanmaydi, yozuv va ko'rsatkich darhol to'xtaydi.
                 Post(() => Recording?.Abort());
+                // Xizmat bilan aloqa yo'q: ko'rsatuv ijarasi yangilanmaydi, oyna va uzatish darhol yopiladi (o'quvchi to'silib qolmasin).
+                Post(() => Show?.Abort());
             }
             try { await Task.Delay(delay, stop.Token); }
             catch (OperationCanceledException) { return; }
@@ -141,6 +146,15 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case RecordingLeaseMessage lease:
                     Post(() => Recording?.Renew(lease.Gen, lease.LeaseMs));
+                    break;
+                case ShowOpenMessage open:
+                    Post(() => Show?.Open(open));
+                    break;
+                case ShowCloseMessage close:
+                    Post(() => Show?.Close(close.ShowId));
+                    break;
+                case ShowConfirmMessage confirm:
+                    Post(() => Show?.Confirm(confirm.ShowId));
                     break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:

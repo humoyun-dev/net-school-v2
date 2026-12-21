@@ -27,7 +27,7 @@ mkdir "$stage" "$work/src"
 # Oldingi bin/obj natijalarini olmasdan loyiha havolalari va Go modullari joylashuvini saqlaymiz.
 tar -C "$root" --exclude=bin --exclude=obj --exclude=dist -cf "$work/source.tar" \
     native/dotnet/NetSchool.Student.Windows native/dotnet/NetSchool.Media.Windows \
-    native/dotnet/NetSchool.Service native/dotnet/NetSchool.Device native/helper native/media
+    native/dotnet/NetSchool.Service native/dotnet/NetSchool.Device native/media
 tar -C "$work/src" -xf "$work/source.tar"
 cd "$work/src/native/dotnet"
 dotnet publish NetSchool.Student.Windows/NetSchool.Student.Windows.csproj \
@@ -35,7 +35,7 @@ dotnet publish NetSchool.Student.Windows/NetSchool.Student.Windows.csproj \
 dotnet publish NetSchool.Service/NetSchool.Service.csproj \
     -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" -o "$stage/Service"
 
-for file in NetSchool.Student.exe NetSchool.Student.dll NetSchool.Watch.exe NetSchool.Media.exe \
+for file in NetSchool.Student.exe NetSchool.Student.dll NetSchool.Media.exe \
             NetSchool.Media.Windows.dll NetSchool.Student.runtimeconfig.json coreclr.dll hostpolicy.dll \
             Service/NetSchool.Service.exe Service/NetSchool.Service.dll Service/NetSchool.Service.runtimeconfig.json \
             Service/coreclr.dll Service/hostpolicy.dll; do

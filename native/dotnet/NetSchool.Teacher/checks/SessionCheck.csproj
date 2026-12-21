@@ -7,7 +7,7 @@
   <ItemGroup>
     <Compile Include="../MainWindow.BroadcastRun.cs" />
     <Compile Include="../EncoderBackendStatus.cs" />
-    <Compile Include="../PublisherFeedback.cs" />
+    <Compile Include="../../NetSchool.Media.Windows/PublisherFeedback.cs" Link="PublisherFeedback.cs" />
     <Compile Include="../PreviewLease.cs" />
     <Compile Include="../BroadcastProfile.cs" />
     <Compile Include="../HelpRequestSelection.cs" />

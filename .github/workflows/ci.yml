@@ -223,7 +223,7 @@ jobs:
       - run: dotnet run -c Release --project native/dotnet/NetSchool.Media.Windows/checks/EncoderCheck.csproj
       - run: dotnet publish -c Release --self-contained true -o "$env:RUNNER_TEMP/student" native/dotnet/NetSchool.Student.Windows/NetSchool.Student.Windows.csproj
       - run: |
-          foreach ($exe in 'NetSchool.Student.exe', 'NetSchool.Media.exe', 'NetSchool.Watch.exe') {
+          foreach ($exe in 'NetSchool.Student.exe', 'NetSchool.Media.exe') {
             if (!(Test-Path "$env:RUNNER_TEMP/student/$exe")) { throw "Paketda $exe topilmadi." }
           }
       - run: dotnet run -c Release --project tests/migration/WatchPipeCheck/WatchPipeCheck.csproj

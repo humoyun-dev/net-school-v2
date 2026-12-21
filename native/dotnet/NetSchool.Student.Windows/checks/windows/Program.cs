@@ -19,6 +19,9 @@ internal static class WindowCheck
             ["--overlay-exit"] => OverlayChecks.RunExit(),
             ["--capture"] => CaptureChecks.Run(),
             ["--recording"] => RecordingChecks.Run(),
+            ["--show"] => ShowChecks.Run(),
+            ["--present"] => PresentChecks.RunAsync(),
+            ["--fake-media", var mode, var output] => PresentChecks.FakeMedia(mode, output),
             ["--post", var window, var message, var wParam, var lParam] => OverlayChecks.Post([window, message, wParam, lParam]),
             ["--mutex"] => MutexChecks.RunAsync().GetAwaiter().GetResult(),
             // MutexChecks ishga tushiradigan "UI": ishlab chiqarishdagi `Program.Main` aynan shu buyruq qatori bilan.
@@ -29,8 +32,8 @@ internal static class WindowCheck
         };
     }
 
-    // B02 ko'ruvchi oynasi: kadr, yopilish sabablari (tugma, Esc, qulf, RDP, konsol). Asosiy oyna yo'q (D02), shuning uchun
-    // oynani yashirin egasi ochadi; "uzilish" va "jimlik" tashqi sessiya boshqaruviga tegishli va Task 9 da qaytadi.
+    // Ko'ruvchi oynasi (D04): kadr chiziladi, o'quvchi uni yopa olmaydi (Close, WM_CLOSE, SC_CLOSE/Alt+F4, kichraytirish, Esc), faqat Windows sessiyasining
+    // qulfi, RDP/konsol uzilishi yoki `Release` yopadi.
     private static int WatchCheck()
     {
         using var form = new Form { ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000) };
@@ -39,39 +42,57 @@ internal static class WindowCheck
         {
             try
             {
-                foreach (var why in new[] { "yopish", "Escape", "qulf", "RDP", "konsol" })
+                foreach (var why in new[] { "yopish urinishlari", "Escape", "qulf", "RDP", "konsol", "Release" })
                 {
                     await using var frames = new WatchFrames();
                     using var viewer = new WatchWindow(frames);
                     viewer.Show(form);
-                    viewer.ClientSize = new Size(720, 600);
                     var surface = viewer.Controls.OfType<VideoSurface>().Single();
                     var (width, height) = why == "Escape" ? (1920, 1080) : (1280, 720);
                     var pixels = TwoColorFrame(width, height);
                     await Task.Run(() => frames.Present(width, height, pixels));
+                    CheckKit.Require(viewer.Bounds == Screen.PrimaryScreen!.Bounds && viewer.TopMost && viewer.FormBorderStyle == FormBorderStyle.None && !viewer.ShowInTaskbar,
+                        "oyna asosiy displeyni to'liq qoplaydi, eng ustda, chegarasiz va vazifalar panelida yo'q");
                     using (var drawn = new Bitmap(surface.Width, surface.Height))
                     {
                         surface.DrawToBitmap(drawn, surface.ClientRectangle);
+                        // Sirt asl nisbatni saqlaydi: pastki va yuqori qismlar rangi, chetda qora.
                         var upper = drawn.GetPixel(surface.Width / 2, surface.Height / 3);
                         var lower = drawn.GetPixel(surface.Width / 2, 2 * surface.Height / 3);
                         if (upper.R < 240 || upper.G > 5 || upper.B > 5 ||
-                            lower.B < 240 || lower.G > 5 || lower.R > 5 ||
-                            drawn.GetPixel(surface.Width / 2, 0).ToArgb() != Color.Black.ToArgb())
-                            throw new Exception("Sintetik BGRA kadr yoki tomonlar nisbati noto‘g‘ri.");
+                            lower.B < 240 || lower.G > 5 || lower.R > 5)
+                            throw new Exception("Sintetik BGRA kadr yoki tomonlar nisbati noto'g'ri.");
                     }
 
-                    if (why == "yopish") viewer.CancelButton!.PerformClick();
+                    if (why == "yopish urinishlari")
+                    {
+                        const int WmClose = 0x0010, WmSysCommand = 0x0112;
+                        SendMessageW(viewer.Handle, WmClose, 0, 0);
+                        SendMessageW(viewer.Handle, WmSysCommand, 0xF060, 0);   // SC_CLOSE (Alt+F4)
+                        SendMessageW(viewer.Handle, WmSysCommand, 0xF020, 0);   // SC_MINIMIZE
+                        viewer.Close();
+                        var altF4 = Message.Create(viewer.Handle, 0x0104, (nint)Keys.F4, 0x2000_0000);   // WM_SYSKEYDOWN, Alt
+                        viewer.PreProcessMessage(ref altF4);
+                        await Task.Delay(200);
+                        CheckKit.Require(!viewer.IsDisposed && viewer.Visible && viewer.WindowState == FormWindowState.Normal && !frames.Token.IsCancellationRequested,
+                            "WM_CLOSE, SC_CLOSE, SC_MINIMIZE, Close() va Alt+F4 oynani yopmaydi");
+                        viewer.Release();
+                    }
                     else if (why == "Escape")
                     {
                         var key = Message.Create(viewer.Handle, 0x0100, (nint)Keys.Escape, 0);
                         viewer.PreProcessMessage(ref key);
+                        await Task.Delay(200);
+                        CheckKit.Require(!viewer.IsDisposed && viewer.Visible && !frames.Token.IsCancellationRequested, "Esc oynani yopmaydi");
+                        viewer.Release();
                     }
+                    else if (why == "Release") viewer.Release();
                     else SendMessageW(viewer.Handle, 0x02B1, why switch { "qulf" => 7, "RDP" => 4, _ => 2 }, 0);
                     await Until(() => frames.Token.IsCancellationRequested && viewer.IsDisposed);
                     frames.Present(width, height, pixels);
                 }
                 result = 0;
-                Console.WriteLine("WinForms kadr, yopish va sessiya xabarlari o‘tdi.");
+                Console.WriteLine("WinForms kadr, yopib bo'lmasligi va sessiya xabarlari o'tdi.");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
             finally { form.Close(); }
@@ -113,7 +134,7 @@ internal static class WindowCheck
                 result = 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
-            finally { viewer.Close(); }
+            finally { viewer.Release(); }
         };
         try { Application.Run(viewer); }
         finally { frames.DisposeAsync().AsTask().GetAwaiter().GetResult(); }

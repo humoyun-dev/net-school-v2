@@ -22,6 +22,8 @@ internal interface IVideoEncoder : IDisposable
 {
     void Encode(ReadOnlySpan<byte> bgra, int stride, Action<byte[]> emit);
     void Drain(Action<byte[]> emit);
+    // Keyingi ruxsatli kadrni tayanch (IDR) qilishni so'raydi (yozuvda kerak emas; taqdimot kech ulangan tomoshabin uchun ishlatadi).
+    bool TryRequestKeyFrame() => false;
 }
 
 // ServiceLink'ning yozuv qismi: xizmatdan kelgan buyruqlar UI oqimida chaqiriladi.

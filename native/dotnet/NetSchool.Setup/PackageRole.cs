@@ -13,7 +13,7 @@ internal static class PackageRole
     internal static string InstallRoot => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Product);
     internal static readonly string[] RequiredFiles =
-        ["NetSchool.Student.exe", "NetSchool.Watch.exe", "NetSchool.Media.exe", "Service/NetSchool.Service.exe"];
+        ["NetSchool.Student.exe", "NetSchool.Media.exe", "Service/NetSchool.Service.exe"];
 #else
     internal const string Name = "Teacher";
     internal const string Family = "{AE87A798-D48C-4A9F-8721-3439D59AFE59}";

@@ -132,6 +132,46 @@ async function run() {
     }
     await app.get<OutboxWorker>(OutboxWorker).tick(Date.now());
     assert.equal((await deviceRequest(app, key, device, 'GET', '/api/v1/device/show')).status, 409);
+
+    // D04: o'quvchi taqdimoti. O'qituvchi faqat ko'radi, taqdimotchi qurilma parametrsiz yo'ldan `publish` ruxsatini oladi (holat yo'li
+    // taqdimotda 409). Taqdimotchining sintetik nashrini o'qituvchi obunachisi haqiqiy SFU orqali oladi.
+    const presented = await app.request('POST', path, { cookie, body: { deviceId: device } });
+    assert.equal(presented.status, 200);
+    const { showId: presentId, ...teacherView } = presented.json;
+    assert.equal(teacherView.role, 'watch');
+    // Imzo vaqti har so'rovda o'sib boradi.
+    let tick = Date.now() + 1;
+    await deviceRequest(app, key, device, 'POST', '/api/v1/device/heartbeat', {}, tick++);
+    assert.equal(
+      (await deviceRequest(app, key, device, 'GET', '/api/v1/device/show/status', undefined, tick++)).status,
+      409,
+    );
+    assert.equal(
+      (await deviceRequest(app, key, device, 'GET', `/api/v1/device/show?showId=${presentId}`, undefined, tick++))
+        .status,
+      409,
+    );
+    const presenter = await deviceRequest(app, key, device, 'GET', '/api/v1/device/show', undefined, tick++);
+    assert.equal(presenter.status, 200);
+    assert.equal(presenter.json.role, 'publish');
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn('/tmp/b02-tests', ['-test.run=^TestNestMedia$', '-test.v', '-test.timeout=40s'], {
+        stdio: ['pipe', 'inherit', 'inherit'],
+      });
+      child.once('error', reject);
+      child.once('close', (code) =>
+        code === 0 ? resolve() : reject(new Error('Taqdimot: Go media sinovi o\u2018tmadi')),
+      );
+      child.stdin.on('error', reject);
+      child.stdin.end(
+        JSON.stringify({
+          publish: { ...presenter.json, ...config, room: presentId },
+          watch: { ...teacherView, ...config, room: presentId },
+        }),
+      );
+    });
+    assert.equal((await app.request('DELETE', `${path}?showId=${presentId}`, { cookie })).status, 204);
+    console.log('Nest: o\u2018quvchi taqdimoti (publish) o\u2018qituvchi obunachisiga yetdi.');
     console.log('Nest: o‘qituvchi namoyishi, imzolangan qurilma, /rtc (yaroqsiz imzo 401), to‘xtatish tekshirildi.');
   } finally {
     await app.close();

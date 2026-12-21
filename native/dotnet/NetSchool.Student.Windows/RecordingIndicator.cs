@@ -15,10 +15,10 @@ internal interface IRecordingIndicator
     void Close();
 }
 
-internal sealed class RecordingIndicator : Form, IRecordingIndicator
+internal class RecordingIndicator : Form, IRecordingIndicator
 {
     private const int WmNchittest = 0x0084, Httransparent = -1;
-    private const int WsExToolwindow = 0x80, WsExNoactivate = 0x0800_0000;
+    private const int WsExToolwindow = 0x80, WsExNoactivate = 0x0800_0000, WsExTransparent = 0x20;
     internal static readonly TimeSpan PaintTimeout = TimeSpan.FromSeconds(5);
 
     private readonly Label text;
@@ -27,7 +27,10 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
     private readonly Lock boundsGate = new();
     private Rectangle bounds;
 
-    internal RecordingIndicator(Strings strings, Rectangle? area = null)
+    internal RecordingIndicator(Strings strings, Rectangle? area = null) : this(strings, area, "recordingOn") { }
+
+    // `key`: belgi matni (`PresentIndicator` "showPresenting" beradi); oyna xatti-harakati bir xil.
+    protected RecordingIndicator(Strings strings, Rectangle? area, string key)
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -36,10 +39,11 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
         Size = new Size(300, 46);
         BackColor = Theme.Back;
         ForeColor = Theme.Fore;
+        Opacity = 0.99;
         // Yuqori o'ng burchak (Companion: ish maydonining yuqori o'ngi).
         var work = area ?? Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
         Location = new Point(work.Right - Width, work.Top);
-        text = Theme.Label("● " + strings["recordingOn"], size: 10.5f, bold: true);
+        text = Theme.Label("● " + strings[key], size: 10.5f, bold: true);
         text.ForeColor = Theme.Bad;
         text.Dock = DockStyle.Fill;
         text.TextAlign = ContentAlignment.MiddleCenter;
@@ -67,7 +71,9 @@ internal sealed class RecordingIndicator : Form, IRecordingIndicator
         get
         {
             var p = base.CreateParams;
-            p.ExStyle |= WsExToolwindow | WsExNoactivate;
+            // WS_EX_TRANSPARENT + qatlamli oyna (Opacity): sichqoncha boshqa jarayon oynalariga ham o'tadi. Faqat WM_NCHITTEST HTTRANSPARENT
+            // boshqa jarayon oynasiga o'tkazmaydi (u faqat shu ipdagi oynalarga).
+            p.ExStyle |= WsExToolwindow | WsExNoactivate | WsExTransparent;
             return p;
         }
     }
