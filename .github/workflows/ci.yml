@@ -65,6 +65,9 @@ jobs:
       # Migratsiya mezonlari va darvozalar indeksi (lab dalili `passed` bo'la olmaydi).
       - run: node scripts/poc/criteria.mjs
       - run: python3 tests/migration/test_evidence.py
+      # E01: audit jadvali, e01-bands.json va test nomlari mos (holatni vitest natijasi belgilaydi).
+      - run: python3 tests/migration/test_e01_audit.py
+      - run: python3 scripts/migration/e01_audit.py check
 
   contract:
     runs-on: ubuntu-latest
