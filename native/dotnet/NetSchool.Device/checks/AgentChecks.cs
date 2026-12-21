@@ -18,6 +18,12 @@ internal sealed class HubSim
         return $$$"""{"heartbeatIntervalSeconds":10,"lesson":{"id":"{{{Checks.Lesson}}}","overlay":{{{overlay}}},"thumbnails":{"intervalMs":1000,"maxWidth":480},"helpRequest":{{{help}}}}}""";
     }
 
+    // Hub `sent` buyruqlarni har so'rovda darhol qayta beradi (kvitansiya qabul qilinmaguncha).
+    public ConcurrentQueue<string> Redeliver { get; } = new();
+    // Kvitansiyaga beriladigan status (null: 204).
+    public Func<int?> ReceiptStatus { get; set; } = () => null;
+    // Hub `wait` ni e'tiborsiz qoldirib bo'sh javobni darhol qaytaradi.
+    public bool InstantEmpty { get; set; }
     public Func<TestReply> Heartbeat { get; set; } = () => TestReply.Json(200, NoLesson);
     public ConcurrentQueue<string> Commands { get; } = new();
 
@@ -41,11 +47,11 @@ internal sealed class HubSim
         {
             case ("POST", "/api/v1/device/heartbeat"): return Heartbeat();
             case ("GET", "/api/v1/device/commands"):
-                var batch = new List<string>();
+                var batch = new List<string>(Redeliver);
                 while (Commands.TryDequeue(out var text)) batch.Add(text);
                 var body = TestReply.Json(200, $$"""{"commands":[{{string.Join(',', batch)}}]}""");
                 // Long-poll: bo'sh javob biroz kechikadi.
-                return batch.Count == 0 ? body with { DelayMs = 150 } : body;
+                return batch.Count == 0 && !InstantEmpty ? body with { DelayMs = 400 } : body;
             case ("PUT", "/api/v1/device/capabilities"):
                 lock (_gate) _capabilities.Add(Encoding.UTF8.GetString(r.Body));
                 return new TestReply(204, []);
@@ -56,6 +62,7 @@ internal sealed class HubSim
         var parts = path.Split('/');
         if (r.Method == "POST" && parts is ["", "api", "v1", "device", "commands", var id, "receipt"])
         {
+            if (ReceiptStatus() is { } refused) return TestReply.Json(refused, """{"error":{"code":"conflict","message":"x"}}""");
             using var body = JsonDocument.Parse(r.Body);
             var status = body.RootElement.GetProperty("status").GetString()!;
             lock (_gate) _receipts.Add((Guid.Parse(id), status == "failed" ? $"failed:{body.RootElement.GetProperty("reason").GetString()}" : status));
@@ -139,6 +146,7 @@ internal static class AgentChecks
         await Tls();
         await OfflineLease();
         await FailingUi();
+        await FleetSafety();
         await Help();
         await Shutdown();
     }
@@ -217,6 +225,7 @@ internal static class AgentChecks
         await using var second = AgentRig.Create(dir: dir, clock: clock);
         second.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson) with { DelayMs = 500 };
         second.Agent.Start();
+        await Checks.Eventually(() => second.Ui.Statuses.Count > 0, "birinchi holat yetkaziladi");
         Check.True(second.Ui.Statuses[0] is { Hub: HubState.Connecting, Overlay: { Locked: true, Message: "Diqqat" } }, "qayta ishga tushgan agent saqlangan lock'ni birinchi holatda ko'rsatadi");
     }
 
@@ -320,6 +329,81 @@ internal static class AgentChecks
         await Checks.Eventually(() => rig.Ui.Statuses.Last() is { Overlay.Locked: false }, "xato beruvchi UI: ijara tugagach overlay tushadi");
     }
 
+    // Minglab kompyuter hubni o'zi urib qo'ymasligi kerak: rad etilgan ack, 5xx kvitansiya, wait e'tiborsiz, uzoq TLS xatosi.
+    private static async Task FleetSafety()
+    {
+        var slow = AgentRig.Fast with { BackoffMin = TimeSpan.FromMilliseconds(100), BackoffMax = TimeSpan.FromMilliseconds(400) };
+        var redelivered = Rig.Command("overlay.lock", "1").GetRawText();
+
+        await using (var refused = AgentRig.Create(slow))
+        {
+            refused.Sim.ReceiptStatus = () => 409;
+            refused.Sim.Redeliver.Enqueue(redelivered);
+            refused.Agent.Start();
+            await Checks.Eventually(() => refused.Last == HubState.Online, "rad etilgan ack: online");
+            await Task.Delay(1_500);
+            var gets = refused.Sim.Count("GET /api/v1/device/commands");
+            Check.True(gets is >= 1 and <= 25, $"ack doim 409: poll aylanmaydi (1,5 s da {gets} ta GET)");
+            Check.True(!refused.Overlay.View.Locked, "rad etilgan ack: buyruq bajarilmaydi");
+        }
+
+        await using (var failing = AgentRig.Create(slow))
+        {
+            failing.Sim.ReceiptStatus = () => 503;
+            failing.Sim.Redeliver.Enqueue(redelivered);
+            failing.Agent.Start();
+            await Checks.Eventually(() => failing.Last == HubState.Online, "5xx kvitansiya: online");
+            await Task.Delay(1_500);
+            var gets = failing.Sim.Count("GET /api/v1/device/commands");
+            Check.True(gets is >= 1 and <= 25, $"kvitansiya endpoint'i 5xx: backoff o'sadi (1,5 s da {gets} ta GET)");
+        }
+
+        await using (var instant = AgentRig.Create(slow))
+        {
+            instant.Sim.InstantEmpty = true;
+            instant.Agent.Start();
+            await Checks.Eventually(() => instant.Last == HubState.Online, "wait e'tiborsiz: online");
+            await Task.Delay(1_500);
+            var gets = instant.Sim.Count("GET /api/v1/device/commands");
+            Check.True(gets is >= 1 and <= 25, $"hub wait'ni e'tiborsiz qoldirsa poll aylanmaydi (1,5 s da {gets} ta GET)");
+        }
+
+        // Sog'lom hub: ack qabul qilinsa kutish yo'q, kelgan buyruq darhol bajariladi (backoff ish bermaydi).
+        await using (var healthy = AgentRig.Create(slow))
+        {
+            healthy.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, "0"));
+            healthy.Agent.Start();
+            await Checks.Eventually(() => healthy.Last == HubState.Online, "sog'lom hub: online");
+            var future = DateTimeOffset.UtcNow.AddMinutes(10).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+            var commands = Enumerable.Range(1, 3).Select(i => Retime(Rig.Command("overlay.lock", i.ToString()), future)).ToList();
+            foreach (var c in commands) healthy.Sim.Commands.Enqueue(c);
+            await Checks.Eventually(() => healthy.Overlay.View.Locked, "sog'lom hub: buyruqlar bajariladi");
+        }
+
+        // Uzoq TLS xatosi: dastlabki urinishlar tez, keyin sekin backoff (1-30 s) ga o'tadi.
+        await using (var tls = AgentRig.Create(slow with { BackoffMin = TimeSpan.FromMilliseconds(300), BackoffMax = TimeSpan.FromMilliseconds(600), CapabilityCheck = TimeSpan.FromMilliseconds(600) }, pinned: TestCa.Create("Begona CA")))
+        {
+            tls.Agent.Start();
+            await Checks.Eventually(() => tls.Hub.Accepted >= 4, "TLS xatosi: dastlabki urinishlar tez");
+            await Task.Delay(1_500);
+            Check.True(tls.Hub.Accepted <= 25, $"TLS xatosi uzoq davom etsa urinishlar sekinlashadi (1,6 s da {tls.Hub.Accepted} ta ulanish)");
+            Check.Eq(tls.Last, (HubState?)HubState.TlsError, "uzoq TLS xatosi: holat tls_error");
+        }
+
+        // Sekin UI quvuri heartbeat va poll'ni to'xtatmaydi.
+        await using (var pipe = AgentRig.Create())
+        {
+            using var release = new ManualResetEventSlim();
+            pipe.Ui.PublishGate = release;
+            pipe.Agent.Start();
+            await Checks.Eventually(() => pipe.Sim.Count("POST /api/v1/device/heartbeat 200") >= 6, "sekin UI: heartbeat davom etadi");
+            Check.Eq(pipe.Agent.LessonId, (Guid?)null, "sekin UI: holat o'qiladi");
+            await Checks.Eventually(() => pipe.Sim.Count("GET /api/v1/device/commands") >= 2, "sekin UI: poll davom etadi");
+            release.Set();
+            await Checks.Eventually(() => pipe.Last == HubState.Online, "sekin UI: bo'shagach eng so'nggi holat yetkaziladi");
+        }
+    }
+
     private static async Task Help()
     {
         await using var rig = AgentRig.Create();
@@ -327,10 +411,10 @@ internal static class AgentChecks
         rig.Agent.Start();
         await Checks.Eventually(() => rig.Last == HubState.Online, "yordam: online");
         await rig.Agent.RaiseHelpAsync();
-        Check.True(rig.Ui.Statuses.Last().Help is { Id: var id } && id == Guid.Parse("00000000-0000-4000-8000-0000000000aa"), "yordam so'rovi holatda ko'rinadi");
+        await Checks.Eventually(() => rig.Ui.Statuses.Last().Help is { Id: var id } && id == Guid.Parse("00000000-0000-4000-8000-0000000000aa"), "yordam so'rovi holatda ko'rinadi");
         Check.True(rig.Sim.Log.Contains("POST /api/v1/device/help-request 200"), "yordam POST bilan yuboriladi");
         await rig.Agent.WithdrawHelpAsync();
-        Check.True(rig.Ui.Statuses.Last().Help is null && rig.Sim.Log.Contains("DELETE /api/v1/device/help-request 204"), "qaytarib olingan yordam so'rovi tozalanadi");
+        await Checks.Eventually(() => rig.Ui.Statuses.Last().Help is null && rig.Sim.Log.Contains("DELETE /api/v1/device/help-request 204"), "qaytarib olingan yordam so'rovi tozalanadi");
 
         var raised = """{"id":"00000000-0000-4000-8000-0000000000bb","raisedAt":"2026-11-02T08:00:00.000Z"}""";
         rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, "1", help: raised));

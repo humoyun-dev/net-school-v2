@@ -27,6 +27,8 @@ internal sealed class FakeUi : IStudentUi
     // Berilmasa chizish darhol tasdiqlanadi.
     public Func<Guid, string, TimeSpan, CancellationToken, Task<bool>>? Show { get; set; }
     public bool ThrowOnPublish { get; set; }
+    // Berilsa Publish shu belgi o'rnatilguncha bloklanadi (sekin quvur).
+    public ManualResetEventSlim? PublishGate { get; set; }
     public List<string> Messages { get { lock (_gate) return [.. _messages]; } }
     public List<AgentStatus> Statuses { get { lock (_gate) return [.. _statuses]; } }
     public List<StudentNotice> Notices { get { lock (_gate) return [.. _notices]; } }
@@ -39,6 +41,7 @@ internal sealed class FakeUi : IStudentUi
 
     public void Publish(AgentStatus status)
     {
+        PublishGate?.Wait();
         lock (_gate) _statuses.Add(status);
         if (ThrowOnPublish) throw new InvalidOperationException("UI yopilgan");
     }
@@ -341,9 +344,9 @@ internal static class CommandChecks
     {
         await using var rig = Rig.Create();
         var cmd = Rig.Command("message.show", "5", """{"text":"Salom"}""");
-        await rig.Processor.HandleBatchAsync([cmd], CancellationToken.None);
+        Check.True(await rig.Processor.HandleBatchAsync([cmd], CancellationToken.None), "yangi xabar: paket ish bilan qaytadi");
         await rig.Processor.DrainAsync();
-        await rig.Processor.HandleBatchAsync([cmd], CancellationToken.None);
+        Check.True(!await rig.Processor.HandleBatchAsync([cmd], CancellationToken.None), "qayta yetkazilgan buyruq: paket ta'sirsiz");
         await rig.Processor.DrainAsync();
         Check.True(rig.Ui.Messages.SequenceEqual(["Salom"]), "qayta yetkazilgan buyruq ikki marta bajarilmaydi");
         Check.True(rig.Statuses(Rig.IdOf(cmd)).SequenceEqual(["acknowledged", "succeeded", "succeeded"]), "qayta yetkazishda faqat yakuniy kvitansiya yuboriladi");
@@ -423,7 +426,7 @@ internal static class CommandChecks
         await using var refused = Rig.Create();
         refused.Fail = (_, _) => 409;
         var cancelled = Rig.Command("message.show", "5", """{"text":"Bekor qilingan"}""");
-        await refused.Processor.HandleBatchAsync([cancelled], CancellationToken.None);
+        Check.True(!await refused.Processor.HandleBatchAsync([cancelled], CancellationToken.None), "rad etilgan ack: paket ta'sirsiz deb qaytadi");
         await refused.Processor.DrainAsync();
         Check.True(refused.Ui.Messages.Count == 0 && refused.Outcomes.Get(Rig.IdOf(cancelled)) is null, "ack rad etilgan buyruq bajarilmaydi");
         Check.Eq(refused.Attempts(Rig.IdOf(cancelled)), 1, "4xx qayta urinilmaydi");
@@ -431,7 +434,7 @@ internal static class CommandChecks
         await using var lost = Rig.Create();
         lost.Fail = (label, attempt) => label == "succeeded" && attempt <= 2 ? 503 : null;
         var cmd = Rig.Command("message.show", "5", """{"text":"Salom"}""");
-        await lost.Processor.HandleBatchAsync([cmd], CancellationToken.None);
+        Check.True(await lost.Processor.HandleBatchAsync([cmd], CancellationToken.None), "yangi buyruq qabul qilindi: paket ish bilan qaytadi");
         await lost.Processor.DrainAsync();
         Check.True(lost.Ui.Messages.SequenceEqual(["Salom"]), "yo'qolgan kvitansiya: buyruq bir marta bajariladi");
         Check.True(lost.Statuses(Rig.IdOf(cmd)).SequenceEqual(AckOk), "yo'qolgan yakuniy kvitansiya qayta yuboriladi");
@@ -486,6 +489,29 @@ internal static class CommandChecks
         await transient.Processor.DrainAsync();
         Check.Eq(calls, 2, "vaqtinchalik xato: qayta yetkazishda yuklash takrorlanadi");
         Check.Eq(transient.Statuses(Rig.IdOf(again)).Last(), "succeeded", "takroriy yuklash succeeded");
+
+        foreach (var kind in new[] { HubErrorKind.Network, HubErrorKind.Timeout })
+        {
+            var raw = 0;
+            await using var hubFailure = Rig.Create(new ScriptedDelivery(_ => ++raw == 1 ? throw new HubException(kind, null, null, null) : Task.FromResult("b.txt")));
+            var cmdRaw = Rig.Command("file.deliver", "1", """{"fileId":"x"}""");
+            await hubFailure.Processor.HandleBatchAsync([cmdRaw], CancellationToken.None);
+            await hubFailure.Processor.DrainAsync();
+            Check.True(hubFailure.Statuses(Rig.IdOf(cmdRaw)).SequenceEqual(["acknowledged"]) && hubFailure.Outcomes.Get(Rig.IdOf(cmdRaw)) is null, $"yuklashda xom HubException ({kind}): natija yozilmaydi");
+            await hubFailure.Processor.HandleBatchAsync([cmdRaw], CancellationToken.None);
+            await hubFailure.Processor.DrainAsync();
+            Check.True(raw == 2 && hubFailure.Statuses(Rig.IdOf(cmdRaw)).Last() == "succeeded", $"yuklashda xom HubException ({kind}): qayta yetkazishda takrorlanadi");
+        }
+        await using var http503 = Rig.Create(new ScriptedDelivery(_ => throw new HubException(HubErrorKind.Http, 503, null, null)));
+        var cmd503 = Rig.Command("file.deliver", "1", """{"fileId":"x"}""");
+        await http503.Processor.HandleBatchAsync([cmd503], CancellationToken.None);
+        await http503.Processor.DrainAsync();
+        Check.True(http503.Outcomes.Get(Rig.IdOf(cmd503)) is null, "yuklashda hub 5xx: natija yozilmaydi (qayta yetkaziladi)");
+        await using var http404 = Rig.Create(new ScriptedDelivery(_ => throw new HubException(HubErrorKind.Http, 404, "not_found", null)));
+        var cmd404 = Rig.Command("file.deliver", "1", """{"fileId":"x"}""");
+        await http404.Processor.HandleBatchAsync([cmd404], CancellationToken.None);
+        await http404.Processor.DrainAsync();
+        Check.True(http404.Statuses(Rig.IdOf(cmd404)).SequenceEqual(AckError), "yuklashda hub 404 (doimiy): failed/error");
 
         await using var full = Rig.Create(new ScriptedDelivery(_ => throw new IOException("disk full", unchecked((int)0x80070070))));
         var big = Rig.Command("file.deliver", "1", """{"fileId":"x"}""");

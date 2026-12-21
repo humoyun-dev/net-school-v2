@@ -31,17 +31,21 @@ public sealed class CommandProcessor(
     private enum Sent { Ok, Refused }
 
     // `sequence` bo'yicha o'sish tartibida (son sifatida: '9' < '10'). Tarmoq xatosi qolganlarini to'xtatadi: ular qayta yetkaziladi.
-    public async Task HandleBatchAsync(IReadOnlyList<JsonElement> raw, CancellationToken ct)
+    // `true`: paketdagi har buyruq yangi qabul qilindi va bajarishga o'tdi. `false`: kamida bittasi ta'sirsiz qoldi (hub ack'ni rad etdi,
+    // allaqachon ishlanmoqda, natijasi qayta yuborildi yoki taniy olinmadi): hub uni darhol qayta beradi, chaqiruvchi kutib turishi kerak.
+    public async Task<bool> HandleBatchAsync(IReadOnlyList<JsonElement> raw, CancellationToken ct)
     {
         var commands = raw.Select(DeviceCommand.TryParse).OfType<DeviceCommand>().OrderBy(c => c.SequenceNumber).ToList();
+        var effective = commands.Count == raw.Count;
         // Shu paketdagi keyingi unlock bekor qilgan lock qo'llanmaydi: aks holda ular orasidagi kvitansiyalar davomida
         // eskirgan lock ekranga chiqardi (qayta ulanishda buyruqlar birinchi heartbeat'dan oldin kelishi mumkin).
         var lastUnlock = commands.FindLastIndex(c => c.Type == "overlay.unlock" && IsEmptyObject(c.Payload));
         for (var index = 0; index < commands.Count; index++)
         {
-            if (ct.IsCancellationRequested) return;
-            await HandleAsync(commands[index], index < lastUnlock, ct);
+            if (ct.IsCancellationRequested) return false;
+            effective &= await HandleAsync(commands[index], index < lastUnlock, ct);
         }
+        return effective;
     }
 
     public async Task FlushReceiptsAsync(CancellationToken ct)
@@ -71,16 +75,16 @@ public sealed class CommandProcessor(
         outcomes.Settle(id, _now());
     }
 
-    private async Task HandleAsync(DeviceCommand command, bool unlockedLater, CancellationToken ct)
+    private async Task<bool> HandleAsync(DeviceCommand command, bool unlockedLater, CancellationToken ct)
     {
         var id = command.CommandId;
-        if (_presenting.ContainsKey(id)) return;
+        if (_presenting.ContainsKey(id)) return false;
         if (outcomes.Get(id) is { } stored)
         {
             await SendFinalAsync(id, stored, ct);
-            return;
+            return false;
         }
-        if (_downloading.ContainsKey(id)) return;
+        if (_downloading.ContainsKey(id)) return false;
         // Ack avval: hub qabul qilmasa (masalan bekor qilingan) buyruq bajarilmaydi.
         var ack = SendAsync(id, new ReceiptRequest("acknowledged"), ct);
         if (command.Type == "message.show")
@@ -91,21 +95,21 @@ public sealed class CommandProcessor(
             _presenting[id] = PresentAfterAckAsync(command, ack, start.Task, ct);
             start.SetResult();
             // Ack xatosi shu yerdan qaytadi; yakuniy kvitansiya saqlangan natijadan qayta yuboriladi.
-            await ack;
-            return;
+            return await ack == Sent.Ok;
         }
-        if (await ack == Sent.Refused) return;
+        if (await ack == Sent.Refused) return false;
         if (command.Type == "file.deliver" && files != null)
         {
             // Fonda: katta fayl yuklanayotganda keyingi buyruqlar (bloklash) kutmaydi.
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _downloading[id] = DeliverAsync(command, files, start.Task, ct);
             start.SetResult();
-            return;
+            return true;
         }
         var outcome = Execute(command, unlockedLater);
         outcomes.Record(id, outcome, _now());
         await SendFinalAsync(id, outcome, ct);
+        return true;
     }
 
     private async Task PresentAfterAckAsync(DeviceCommand command, Task<Sent> ack, Task start, CancellationToken ct)
@@ -154,8 +158,8 @@ public sealed class CommandProcessor(
                 var name = await delivery.ReceiveAsync(command.CommandId, command.Payload, ct);
                 Notice(new StudentNotice(NoticeKind.FileReceived, name));
             }
-            // Agent to'xtadi yoki yuklash vaqtincha uzildi: natija yozilmaydi, hub buyruqni qayta beradi.
-            catch (Exception e) when ((e is OperationCanceledException && ct.IsCancellationRequested) || e is TransientDeliveryException)
+            // Agent to'xtadi yoki yuklash vaqtincha uzildi (tarmoq, hub 5xx; Companion `transient()` kabi): natija yozilmaydi, hub buyruqni qayta beradi.
+            catch (Exception e) when ((e is OperationCanceledException && ct.IsCancellationRequested) || e is TransientDeliveryException or HubException { IsTransient: true })
             {
                 return;
             }

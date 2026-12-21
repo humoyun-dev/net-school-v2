@@ -30,6 +30,9 @@ public sealed record AgentOptions
     // Heartbeat tez qayta uriniladi (Task 10): u hub holatining yagona egasi, uzilish qisqa bo'lsa darhol tiklanishi kerak.
     public TimeSpan HeartbeatBackoffMin { get; init; } = TimeSpan.FromMilliseconds(250);
     public TimeSpan HeartbeatBackoffMax { get; init; } = TimeSpan.FromMilliseconds(1500);
+    // Shuncha ketma-ket heartbeat xatosidan keyin (hub uzoq o'chgan yoki TLS noto'g'ri sozlangan) tez qayta urinish `BackoffMin`-`BackoffMax`
+    // ga o'tadi: minglab kompyuter hubni sekundiga minglab handshake bilan urmasin. Birinchi muvaffaqiyatda tez tartibga qaytadi.
+    public int HeartbeatFastRetries { get; init; } = 3;
     public TimeSpan BackoffMin { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan BackoffMax { get; init; } = TimeSpan.FromSeconds(30);
     // Rad etilgan qurilma shuncha oralig'ida heartbeat bilan tekshiriladi (qayta ro'yxatdan o'tgan bo'lishi mumkin).
@@ -64,6 +67,9 @@ public sealed class Agent
     private CancellationTokenSource? _stop;
     private Task[] _loops = [];
     private AgentStatus? _lastEmitted;
+    private AgentStatus? _toPublish;
+    private bool _publishing;
+    private Task _pump = Task.CompletedTask;
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
     public Agent(AgentDeps deps, AgentOptions? options = null)
@@ -100,6 +106,10 @@ public sealed class Agent
         await stop.CancelAsync();
         await Task.WhenAll(_loops);
         await deps.Commands.DrainAsync();
+        // Sekin UI to'xtatishni cheksiz ushlab turmasin.
+        Task pump;
+        lock (_gate) pump = _pump;
+        await Task.WhenAny(pump, Task.Delay(TimeSpan.FromSeconds(2)));
         _loops = [];
         _stop = null;
         stop.Dispose();
@@ -128,8 +138,10 @@ public sealed class Agent
 
     private async Task HeartbeatLoopAsync(CancellationToken ct)
     {
-        var backoff = new Backoff(_opts.HeartbeatBackoffMin, _opts.HeartbeatBackoffMax, _opts.Rng);
+        var fast = new Backoff(_opts.HeartbeatBackoffMin, _opts.HeartbeatBackoffMax, _opts.Rng);
+        var slow = new Backoff(_opts.BackoffMin, _opts.BackoffMax, _opts.Rng);
         var unauthorized = 0;
+        var failures = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -138,7 +150,9 @@ public sealed class Agent
                     DeviceJson.Default.HeartbeatResponse, HubCall.Default, ct)
                     ?? throw new HubException(HubErrorKind.Http, 200, "invalid_response", null, "hub answered with an empty body");
                 unauthorized = 0;
-                backoff.Reset();
+                failures = 0;
+                fast.Reset();
+                slow.Reset();
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
                 var help = hb.Lesson?.HelpRequest;
@@ -156,7 +170,8 @@ public sealed class Agent
                 if (ct.IsCancellationRequested) return;
                 var hub = Classify(e, ref unauthorized);
                 Emit(s => s with { Hub = hub });
-                await Sleep(hub == HubState.Rejected ? _opts.RejectedProbe : backoff.Next(), ct);
+                failures++;
+                await Sleep(hub == HubState.Rejected ? _opts.RejectedProbe : failures > _opts.HeartbeatFastRetries ? slow.Next() : fast.Next(), ct);
             }
         }
     }
@@ -182,6 +197,7 @@ public sealed class Agent
     {
         var backoff = new Backoff(_opts.BackoffMin, _opts.BackoffMax, _opts.Rng);
         var source = deps.Source ?? new LongPollSource(deps.Hub, _opts.PollWaitSeconds);
+        var quick = TimeSpan.FromMilliseconds(_opts.PollWaitSeconds * 250.0);
         while (!ct.IsCancellationRequested)
         {
             try
@@ -192,13 +208,18 @@ public sealed class Agent
                     await Sleep(PollGate, ct);
                 }
                 await deps.Commands.FlushReceiptsAsync(ct);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var batch = await source.NextAsync(ct);
-                backoff.Reset();
+                // Hub `wait` ga rioya qilsa bo'sh javob uzoq kechikadi; darhol qaytgan bo'sh javob (wait e'tiborsiz) ham ish emas.
+                var progress = batch.Count > 0 || System.Diagnostics.Stopwatch.GetElapsedTime(started) >= quick;
                 if (batch.Count > 0)
                 {
-                    await deps.Commands.HandleBatchAsync(batch, ct);
+                    // Ta'sirsiz qolgan paket (masalan, rad etilgan ack): hub uni darhol qayta beradi, shuning uchun kutamiz.
+                    progress = await deps.Commands.HandleBatchAsync(batch, ct);
                     Emit(s => s);
                 }
+                if (progress) backoff.Reset();
+                else await Sleep(backoff.Next(), ct);
             }
             catch (Exception)
             {
@@ -253,7 +274,9 @@ public sealed class Agent
     }
 
     // O'zgarish va overlay ko'rinishi bir qulf ostida o'qiladi: eski ko'rinish yangisidan keyin chiqmaydi.
-    // Ishga tushish tartibi: agent qulfi → overlay qulfi (overlay `onChange`ni o'z qulfisiz chaqiradi, shuning uchun halqa yo'q).
+    // Ishga tushish tartibi: agent qulfi -> overlay qulfi (overlay `onChange`ni o'z qulfisiz chaqiradi, shuning uchun halqa yo'q).
+    // UI'ga berish qulfdan tashqarida va alohida vazifada: sekin quvur heartbeat va poll'ni to'xtatmaydi; kutayotgan holatlar
+    // birlashtiriladi (UI doim eng so'nggisini oladi, tartib buzilmaydi).
     private void Emit(Func<AgentStatus, AgentStatus> change)
     {
         lock (_gate)
@@ -266,8 +289,30 @@ public sealed class Agent
             };
             if (_status == _lastEmitted) return;
             _lastEmitted = _status;
+            _toPublish = _status;
+            if (_publishing) return;
+            _publishing = true;
+            _pump = Task.Run(Pump);
+        }
+    }
+
+    private void Pump()
+    {
+        for (;;)
+        {
+            AgentStatus next;
+            lock (_gate)
+            {
+                if (_toPublish is not { } pending)
+                {
+                    _publishing = false;
+                    return;
+                }
+                next = pending;
+                _toPublish = null;
+            }
             // UI xatosi agentni to'xtatmasin.
-            try { deps.Ui.Publish(_status); }
+            try { deps.Ui.Publish(next); }
             catch (Exception) { }
         }
     }
