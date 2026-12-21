@@ -67,9 +67,9 @@ run('restore-check passes a faithful restore and fails when one row is missing',
     // Nusxadan bitta qator yo‘qolsa (rol biriktirmasi) solishtirish 1 qaytaradi va qaysi jadval farq qilganini ko‘rsatadi.
     const copy = new pg.Client({ connectionString: target.url });
     await copy.connect();
+    const [row] = await source.db.select().from(roleAssignments).where(eq(roleAssignments.siteId, siteId)).limit(1);
+    expect(row).toBeDefined();
     try {
-      const [row] = await source.db.select().from(roleAssignments).where(eq(roleAssignments.siteId, siteId)).limit(1);
-      expect(row).toBeDefined();
       await copy.query('delete from role_assignments where id = $1', [row?.id]);
     } finally {
       await copy.end();
@@ -78,6 +78,27 @@ run('restore-check passes a faithful restore and fails when one row is missing',
     expect(diff.status, diff.stderr).toBe(1);
     expect(diff.stderr).toContain('role_assignments');
     noSecrets(diff);
+    // Chiqishda faqat nomlar, sonlar va md5 xeshlar bor: kalit yoki qator matni (foydalanuvchi nomi, UUID) yo‘q.
+    const hash = '(?:[0-9a-f]{32})?';
+    const allowed = new RegExp(
+      `^(?:restore-check: .*|\\d+(?:,\\d+)?[acd]\\d+(?:,\\d+)?|---|[<>] (?:jadval [\\w.]+\\|\\d+\\|${hash}\\|${hash}\\|[0-9a-f]{32}|fk [^|]+\\|\\d+|indekslar\\|\\d+))$`,
+    );
+    const lines = diff.stderr.split('\n').filter(Boolean);
+    expect(lines.length).toBeGreaterThan(2);
+    for (const line of lines) expect(line, 'qator mazmuni chiqmasligi kerak').toMatch(allowed);
+    expect(diff.stderr).not.toContain('teacher');
+    expect(diff.stderr).not.toContain(row?.id as string);
+
+    // Vosita xatosi: stderr uzatilmaydi, faqat qat'iy xabar (2).
+    const missing = new URL(target.url);
+    missing.pathname = `${missing.pathname}_yoq`;
+    const broken = spawnSync('bash', [script, tools.url(source.databaseUrl as string), tools.url(missing.toString())], {
+      encoding: 'utf8',
+      env: { ...process.env, ...tools.env },
+    });
+    expect(broken.status).toBe(2);
+    expect(broken.stderr).toMatch(/^restore-check: [^\n]*\n$/);
+    expect(broken.stderr).not.toMatch(/does not exist|FATAL|DETAIL/i);
   } finally {
     await source.close();
     await target.drop();

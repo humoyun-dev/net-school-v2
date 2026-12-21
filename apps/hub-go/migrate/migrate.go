@@ -54,18 +54,31 @@ func read(dir string) ([]migration, error) {
 	return out, nil
 }
 
+// lockKey Go nusxalarini bir-biriga ketma-ket qilish uchun advisory qulf kaliti (workers qulflari nomga asoslangan, to‘qnashmaydi).
+const lockKey int64 = 0x4e53_4d49_4752_0001
+
 // Up hali qo‘llanmagan migratsiyalarni bitta tranzaksiyada qo‘llaydi (pg-core/dialect.js migrate()):
-// jurnal jadvali tranzaksiyadan oldin yaratiladi, oxirgi created_at bir marta o‘qiladi va faqat undan yangi `when` qo‘llanadi.
-// Ikki jarayon bir vaqtda ishga tushsa (drizzle kabi qulf yo‘q) ikkinchisi duplikat obyekt xatosi bilan qaytariladi va hech narsa yozmaydi.
+// oxirgi created_at o‘qiladi va faqat undan yangi `when` qo‘llanadi, har biri jurnalga yoziladi.
+// drizzledan farqi: sxema, jurnal jadvali va o‘qish tranzaksiya ichida, `pg_advisory_xact_lock` dan keyin, shuning uchun
+// bir vaqtda ishga tushgan ikki Go nusxasi ketma-ket bajariladi (ikkinchisi hech narsa qilmaydi). NestJS migratorida qulf yo‘q,
+// u bilan bir vaqtda migratsiya qilmang.
 func Up(ctx context.Context, db *sql.DB, dir string) error {
 	migrations, err := read(dir)
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS "drizzle"`); err != nil {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `select pg_advisory_xact_lock($1)`, lockKey); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS "drizzle"`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
 				id SERIAL PRIMARY KEY,
 				hash text NOT NULL,
 				created_at bigint
@@ -75,18 +88,13 @@ func Up(ctx context.Context, db *sql.DB, dir string) error {
 	// `Number(null) < x` JavaScript’da true: NULL created_at bo‘sh jurnal kabi.
 	var last sql.NullInt64
 	var found bool
-	err = db.QueryRowContext(ctx, `select created_at from "drizzle"."__drizzle_migrations" order by created_at desc limit 1`).Scan(&last)
+	err = tx.QueryRowContext(ctx, `select created_at from "drizzle"."__drizzle_migrations" order by created_at desc limit 1`).Scan(&last)
 	switch {
 	case err == nil:
 		found = true
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	for _, m := range migrations {
 		if found && last.Int64 >= m.millis {
 			continue

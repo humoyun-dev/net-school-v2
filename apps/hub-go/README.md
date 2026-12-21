@@ -56,7 +56,7 @@ Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance,
 | `HUB_MIGRATE` | `1` bo‘lsa hub tinglashdan oldin migratsiyalarni qo‘llaydi, xato bo‘lsa ishga tushmaydi. Standart o‘chiq: hozircha NestJS ishga tushishda migratsiya qiladi. |
 | `HUB_MIGRATIONS_DIR` | `apps/api/drizzle` katalogi. `HUB_MIGRATE=1` bilan birga majburiy. |
 
-Ikki jarayon bir vaqtda migratsiya qilsa (drizzle kabi qulf yo‘q), ikkinchisi duplikat obyekt xatosi bilan to‘xtaydi va hech narsa yozmaydi. Shuning uchun bir vaqtda faqat bitta server migratsiya qilsin. Zaxirani tiklash tekshiruvi: [migration-restore.md](../../docs/poc/migration-restore.md).
+Sxema, jurnal jadvali va oxirgi `created_at` ni o‘qish tranzaksiya ichida, `pg_advisory_xact_lock` dan keyin bajariladi. Shuning uchun `HUB_MIGRATE=1` bilan bir vaqtda ishga tushgan ikki Go nusxasi ketma-ket migratsiya qiladi, ikkinchisi hech narsa qilmaydi. Drizzle/NestJS migratorida qulf yo‘q: Go va NestJS bir vaqtda migratsiya qilsa, ikkinchisi duplikat obyekt xatosi bilan to‘xtaydi va hech narsa yozmaydi. Shuning uchun NestJS bilan Go ni bir vaqtda ishga tushirmang. Zaxirani tiklash tekshiruvi: [migration-restore.md](../../docs/poc/migration-restore.md).
 
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 

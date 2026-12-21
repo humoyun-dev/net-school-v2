@@ -169,8 +169,45 @@ func TestUpIsAtomic(t *testing.T) {
 	if err := migrate.Up(t.Context(), db, dir); err == nil {
 		t.Fatal("xato kutilgan edi")
 	}
-	if tableExists(t, db, "a") || tableExists(t, db, "b") || len(journalRows(t, db)) != 0 {
+	var journal bool
+	if err := db.QueryRow(`select to_regclass('drizzle.__drizzle_migrations') is not null`).Scan(&journal); err != nil {
+		t.Fatal(err)
+	}
+	if tableExists(t, db, "a") || tableExists(t, db, "b") || journal {
 		t.Fatal("qisman qo‘llangan")
+	}
+}
+
+// Fayl oxiridagi "--> statement-breakpoint" bo‘sh oxirgi bo‘lak beradi (drizzle uni ham bajaradi): xato bo‘lmasligi kerak.
+func TestUpToleratesTrailingBreakpoint(t *testing.T) {
+	db := testdb.Empty(t)
+	if err := migrate.Up(t.Context(), db, fixture(t, "CREATE TABLE a (id int);--> statement-breakpoint\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !tableExists(t, db, "a") || len(journalRows(t, db)) != 1 {
+		t.Fatal("migratsiya qo‘llanmadi")
+	}
+}
+
+// Bir vaqtda ikki Go nusxasi (HUB_MIGRATE=1): ikkalasi nil qaytaradi, har migratsiya jurnalda bir martadan.
+func TestUpConcurrentCallsSerialise(t *testing.T) {
+	db := testdb.Empty(t)
+	dir := testdb.DrizzleDir(t)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- migrate.Up(t.Context(), db, dir) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows, distinct int
+	if err := db.QueryRow(`select count(*), count(distinct created_at) from drizzle.__drizzle_migrations`).Scan(&rows, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if rows < 40 || rows != distinct {
+		t.Fatalf("jurnal: %d qator, %d noyob", rows, distinct)
 	}
 }
 

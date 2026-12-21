@@ -1,18 +1,18 @@
 # C02 · Zaxirani tiklash tekshiruvi
 
-`scripts/migration/restore-check.sh` baza zaxirasi haqiqatan tiklanishini isbotlaydi: manba bazadan `pg_dump -Fc` oladi, bo‘sh bazaga `pg_restore` qiladi va ikkala bazani `scripts/migration/restore-check.sql` bilan solishtiradi. Skript zaxirani diskka yozmaydi (`pg_dump | pg_restore` quvuri) va faqat sonlar hamda xeshlarni chiqaradi. Qator mazmuni, DSN va parol hech qachon chiqmaydi.
+`scripts/migration/restore-check.sh` baza zaxirasi haqiqatan tiklanishini isbotlaydi: manba bazadan `pg_dump -Fc` oladi, bo‘sh bazaga `pg_restore` qiladi va ikkala bazani `scripts/migration/restore-check.sql` bilan solishtiradi. Skript zaxirani diskka yozmaydi (`pg_dump | pg_restore` quvuri). Chiqishda faqat jadval va FK nomlari, qatorlar soni, md5 xeshlar (kalitning eng kichik va eng katta qiymati hamda kalitlar to‘plami) va FK yetimlari soni bor. Kalit qiymati, qator matni, DSN va parol chiqmaydi. `pg_dump`, `pg_restore` va `psql` ning stderr'i uzatilmaydi (u `DETAIL: Key (...)=(...)` kabi qator mazmunini o‘z ichiga olishi mumkin): xatoda skript qat'iy xabar va chiqish kodini beradi. Xatoning sababini bilish uchun vositani qo‘lda, o‘sha hub kompyuterida ishga tushiring.
 
 **Zaxirani hub kompyuteridan tashqariga chiqarmang.** Tekshiruv hub kompyuterining o‘zida bajariladi, ko‘chirib olinadigan narsa faqat skript chiqishidagi son va xeshlar. O‘quvchi va o‘qituvchi ma’lumotlari bor baza nusxasi noutbuk, bulut yoki chatga tushmasligi kerak.
 
 ## Nimani solishtiradi
 
-Har jadval (`public` va `drizzle` sxemalari) uchun: qatorlar soni, kalitning `min` va `max` qiymati, kalitlar to‘plamining `md5` xeshi. Kalit: birlamchi kalit ustunlari (`id` bor jadvalda `id`), birlamchi kalit bo‘lmasa butun qator matni. Tartib `COLLATE "C"` bilan, shuning uchun ikki bazaning locale'i farq qilsa ham xesh bir xil. Undan keyin har tashqi kalit uchun yetim qatorlar soni (0 bo‘lishi shart) va indekslar soni. Farq bo‘lsa, chiqish kodi `1` va farq qilgan satrlar `diff` bilan `stderr` ga chiqadi.
+Har jadval (`public` va `drizzle` sxemalari) uchun: qatorlar soni, kalitning `min` va `max` qiymatlarining `md5` xeshi, kalitlar to‘plamining `md5` xeshi. Kalit: birlamchi kalit ustunlari (`id` bor jadvalda `id`), birlamchi kalit bo‘lmasa butun qator matni. Tartib `COLLATE "C"` bilan, shuning uchun ikki bazaning locale'i farq qilsa ham xesh bir xil. Undan keyin har tashqi kalit uchun yetim qatorlar soni (0 bo‘lishi shart) va indekslar soni. Farq bo‘lsa, chiqish kodi `1` va farq qilgan satrlar `diff` bilan `stderr` ga chiqadi.
 
 | Kod | Ma’nosi |
 | --- | --- |
 | 0 | Hammasi mos |
 | 1 | Qator, kalit yoki yetim FK farqi |
-| 2 | Tayyorgarlik yoki vosita xatosi (nusxa bo‘sh emas, ulanmadi, `pg_dump` yoki `pg_restore` yiqildi) |
+| 2 | Tayyorgarlik yoki vosita xatosi (nusxa bo‘sh emas, ulanmadi, `pg_dump` yoki `pg_restore` yiqildi; xabarda faqat vosita nomi va chiqish kodi) |
 
 Nusxa bazasi bo‘sh emas bo‘lsa, skript tiklashni boshlamaydi (kod 2). Shu bilan manbaga tasodifan yozib yuborish ham yo‘qoladi.
 

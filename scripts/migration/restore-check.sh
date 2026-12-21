@@ -8,6 +8,7 @@
 # RESTORE_CHECK_DOCKER_NETWORK=net  pg_dump/pg_restore/psql ni `docker run --network <net> postgres:17` ichida yuritadi
 #                                   (masalan container:netschool-postgres-1); host vositalari server major versiyasidan eski bo‘lsa.
 # RESTORE_CHECK_PG_IMAGE=image      docker rejimidagi tasvir (standart postgres:17). PGSSLROOTCERT fayl sifatida ulanadi, PGPASSWORD uzatiladi.
+# stderr uzatilmaydi, faqat qat'iy xabar. Chiqishda faqat jadval/FK nomlari, sonlar va md5 xeshlar bor.
 # Parolni DSN'ga yozmang (ps ko‘rsatadi): PGPASSWORD yoki ~/.pgpass ishlating.
 set -euo pipefail
 
@@ -30,17 +31,22 @@ pg() {
     ${PGSSLMODE:+-e "PGSSLMODE=$PGSSLMODE"} ${PGPASSWORD:+-e PGPASSWORD} "${RESTORE_CHECK_PG_IMAGE:-postgres:17}" "$tool" "$@"
 }
 
+# Vositalarning stderr'i hech qachon uzatilmaydi: pg_restore xatosi "DETAIL: Key (...)=(...)" kabi qator mazmunini o‘z ichiga olishi mumkin.
+# O‘rniga qat'iy xabar, vosita nomi va chiqish kodi beriladi.
+hint="vosita versiyasi server bilan mosligini va ulanishni tekshiring (RESTORE_CHECK_DOCKER_NETWORK)"
+
 if [ "${RESTORE_CHECK_VERIFY_ONLY:-}" != 1 ]; then
-  tables=$(pg psql -X -At -v ON_ERROR_STOP=1 "$dst" -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema')") \
-    || fail "nusxa bazasiga ulanib bo‘lmadi"
+  tables=$(pg psql -X -At -v ON_ERROR_STOP=1 "$dst" -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema')" 2>/dev/null) \
+    || fail "nusxa bazasiga ulanib bo‘lmadi (psql); $hint"
   [ "$tables" = 0 ] || fail "nusxa bazasi bo‘sh emas ($tables jadval); tiklash bekor qilindi"
-  pg pg_dump -Fc --no-owner --no-privileges "$src" </dev/null | pg pg_restore --no-owner --no-privileges --exit-on-error -d "$dst" \
-    || fail "pg_dump | pg_restore xato bilan tugadi"
+  codes=0
+  pg pg_dump -Fc --no-owner --no-privileges "$src" </dev/null 2>/dev/null | pg pg_restore --no-owner --no-privileges --exit-on-error -d "$dst" 2>/dev/null || codes=$?
+  [ "$codes" = 0 ] || fail "tiklash yiqildi: pg_dump yoki pg_restore chiqish kodi $codes (to‘liq xato matni chiqarilmaydi); $hint"
 fi
 
-fingerprint() { pg psql -X -At -F '|' -v ON_ERROR_STOP=1 "$1" <"$here/restore-check.sql"; }
-a=$(fingerprint "$src") || fail "manba bazasini o‘qib bo‘lmadi"
-b=$(fingerprint "$dst") || fail "nusxa bazasini o‘qib bo‘lmadi"
+fingerprint() { pg psql -X -At -F '|' -v ON_ERROR_STOP=1 "$1" <"$here/restore-check.sql" 2>/dev/null; }
+a=$(fingerprint "$src") || fail "manba bazasini o‘qib bo‘lmadi (psql chiqish kodi $?)"
+b=$(fingerprint "$dst") || fail "nusxa bazasini o‘qib bo‘lmadi (psql chiqish kodi $?)"
 # Tiklangan FK ham, manbadagi FK ham yetim qator bermasligi kerak (fk qatorlari "<nom>|<son>").
 orphans=$(grep -c '^fk .*|[1-9][0-9]*$' <<<"$b" || true)
 
