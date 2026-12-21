@@ -38,6 +38,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly StatusWindow status;
     private readonly HotkeyWindow hotkey;
     private readonly ServiceLink link;
+    private readonly OverlayWindows overlay;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -50,6 +51,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         _ = ui.Handle;
         link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0");
         status = new StatusWindow(strings, link.SendHelpAsync);
+        overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);
         // Ctrl+Alt+Y band bo'lsa o'quvchida holat oynasiga yo'l qolmaydi: oyna darhol ochiladi va sabab uning notice qatorida.
         if (registerHotkey && !hotkey.Register())
@@ -66,6 +68,8 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     internal ServiceLink Link => link;
 
+    internal OverlayWindows Overlay => overlay;
+
     internal nint HotkeyHandle => hotkey.Handle;
 
     internal bool HotkeyRegistered => hotkey.Registered;
@@ -81,6 +85,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         var started = lesson == null && next.LessonId != null;
         lesson = next.LessonId;
         status.Apply(next);
+        overlay.Apply(next);
         if (hotkeyBusy && started && !status.Visible && Stopwatch.GetElapsedTime(reopened) >= ReopenEvery)
         {
             reopened = Stopwatch.GetTimestamp();
@@ -105,6 +110,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         {
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
             hotkey.Dispose();
+            overlay.Dispose();
             status.Quit();
             ui.Dispose();
         }

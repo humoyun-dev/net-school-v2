@@ -137,11 +137,11 @@ internal sealed class ServiceLink : IAsyncDisposable
         await SendAsync(stream, new RenderedMessage { CommandId = show.CommandId, Ok = ok });
     }
 
-    // Eng ko'pi MaxMessageChars belgi, belgi (rune) chegarasida.
-    internal static string Capped(string text)
+    // Eng ko'pi `max` belgi, belgi (rune) chegarasida.
+    internal static string Capped(string text, int max = MaxMessageChars)
     {
-        if (text.Length <= MaxMessageChars) return text;
-        var end = MaxMessageChars;
+        if (text.Length <= max) return text;
+        var end = max;
         if (char.IsHighSurrogate(text[end - 1])) end--;
         return text[..end];
     }
