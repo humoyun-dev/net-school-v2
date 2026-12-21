@@ -15,7 +15,8 @@ type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void> };
 type Hub = {
   nest: TestApp;
   go: Gateway;
-  startGateway(): Promise<Gateway>;
+  // extraEnv: shu nusxaga qo'shimcha o'zgaruvchilar (masalan, ishchilarni keyinroq yoqish uchun HUB_WORKERS_OWNER).
+  startGateway(extraEnv?: Record<string, string>): Promise<Gateway>;
   startIngress(backup: Gateway, executable: string): Promise<Gateway>;
   // HTTP rejimli ingress (TLS ochiladi): thumbnail yo'llari doim `pinned` shlyuzga, qolgani ikkalasiga navbat bilan.
   startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
@@ -135,7 +136,7 @@ export const migration = test.extend<{
           const key = join(dir, 'key.pem');
           await writeFile(cert, tls.cert, { mode: 0o600 });
           await writeFile(key, tls.key, { mode: 0o600 });
-          const startGateway = () =>
+          const startGateway = (extraEnv: Record<string, string> = {}) =>
             startEndpoint(tls.cert, stops, (port) =>
               spawn(resolve(binary), [], {
                 cwd: dir,
@@ -154,8 +155,9 @@ export const migration = test.extend<{
                   ...(media
                     ? { LIVEKIT_URL: media.url, LIVEKIT_API_KEY: media.apiKey, LIVEKIT_API_SECRET: media.apiSecret }
                     : {}),
-                  ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
+                  ...(recordings ? { RECORDINGS_ENABLED: 'true', RECORDINGS_DIR: recordingsDir as string } : {}),
                   ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
+                  ...extraEnv,
                 },
               }),
             );

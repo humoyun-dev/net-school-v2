@@ -97,9 +97,10 @@ func AccessToken(c Config, identity string, video any, now time.Time) string {
 // jwtHeader `{"alg":"HS256","typ":"JWT"}` (JSON.stringify tartibi).
 var jwtHeader = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 
-// RoomService LiveKit Twirp RoomService: faqat xona yaratish (o‘chirish outbox ishchisida, Task 10).
+// RoomService LiveKit Twirp RoomService: xona yaratish (ko‘rsatuv boshlanishida) va o‘chirish (outbox `media.close`).
 type RoomService interface {
 	CreateRoom(ctx context.Context, name string, emptyTimeoutSeconds int, now time.Time) error
+	DeleteRoom(ctx context.Context, name string, now time.Time) error
 }
 
 // HTTPRooms RoomService’ning Twirp/HTTP amalga oshirilishi (5 soniya vaqt chegarasi).
@@ -109,16 +110,27 @@ type HTTPRooms struct {
 }
 
 func (h *HTTPRooms) CreateRoom(ctx context.Context, name string, emptyTimeoutSeconds int, now time.Time) error {
-	body, err := jsonord.Marshal(struct {
+	return h.call(ctx, "CreateRoom", struct {
 		Name         string `json:"name"`
 		EmptyTimeout int    `json:"emptyTimeout"`
-	}{name, emptyTimeoutSeconds})
+	}{name, emptyTimeoutSeconds}, now, false)
+}
+
+// DeleteRoom allaqachon yo‘q xonani o‘chirish (404) maqsadga yetilgan hisoblanadi.
+func (h *HTTPRooms) DeleteRoom(ctx context.Context, name string, now time.Time) error {
+	return h.call(ctx, "DeleteRoom", struct {
+		Room string `json:"room"`
+	}{name}, now, true)
+}
+
+func (h *HTTPRooms) call(ctx context.Context, method string, payload any, now time.Time, missingOK bool) error {
+	body, err := jsonord.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.Config.URL+"/twirp/livekit.RoomService/CreateRoom", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.Config.URL+"/twirp/livekit.RoomService/"+method, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -133,7 +145,7 @@ func (h *HTTPRooms) CreateRoom(ctx context.Context, name string, emptyTimeoutSec
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode > 299 {
+	if (res.StatusCode < 200 || res.StatusCode > 299) && !(missingOK && res.StatusCode == http.StatusNotFound) {
 		return fmt.Errorf("media server answered %d", res.StatusCode)
 	}
 	return nil

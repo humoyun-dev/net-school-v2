@@ -1,8 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, test } from 'vitest';
-import { outbox } from '../src/db/schema.ts';
+import { lessons, outbox } from '../src/db/schema.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
-import { seedOrg } from './support/seed.ts';
+import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
 let app: TestApp | undefined;
 afterEach(async () => {
@@ -43,5 +43,44 @@ describe('HUB_WORKERS_OWNER', () => {
     await new Promise((r) => setTimeout(r, 1_200));
     const [row] = await app.db.db.select().from(outbox).where(eq(outbox.id, id));
     expect(row).toMatchObject({ processedAt: null, attempts: 0 });
+  });
+});
+
+// Maintenance ishchisi ham egaga bo'ysunadi: muddati o'tgan darsni nest egasi (1 s davr) yopadi, go egasi tegmaydi.
+async function overdueLesson(a: TestApp) {
+  const { orgId, siteId } = await seedOrg(a.db.db);
+  const roomId = await seedRoom(a.db.db, orgId, siteId, '101');
+  const teacher = await seedUser(a.db.db, orgId, 'teacher1', [{ role: 'teacher', siteId }], { roomIds: [roomId] });
+  const [row] = await a.db.db
+    .insert(lessons)
+    .values({
+      organizationId: orgId,
+      siteId,
+      roomId,
+      teacherUserId: teacher,
+      startedAt: new Date(Date.now() - 3_600_000),
+      scheduledEndAt: new Date(Date.now() - 60_000),
+    })
+    .returning({ id: lessons.id });
+  if (!row) throw new Error('lesson');
+  return row.id;
+}
+
+const statusOf = async (a: TestApp, id: string) =>
+  (await a.db.db.select().from(lessons).where(eq(lessons.id, id)))[0]?.status;
+
+describe('HUB_WORKERS_OWNER maintenance', () => {
+  test('nest owner ends an overdue lesson', async () => {
+    app = await startTestApp({ workers: true, workersOwner: 'nest' });
+    const id = await overdueLesson(app);
+    await expect.poll(() => statusOf(app as TestApp, id), { timeout: 4_000, interval: 100 }).toBe('ended');
+  });
+
+  test('go owner leaves an overdue lesson active', async () => {
+    app = await startTestApp({ workers: true, workersOwner: 'go' });
+    const id = await overdueLesson(app);
+    // 1 s davr: ikki yarim sekundda nest egasi darsni yopgan bo'lardi.
+    await new Promise((r) => setTimeout(r, 2_500));
+    expect(await statusOf(app, id)).toBe('active');
   });
 });

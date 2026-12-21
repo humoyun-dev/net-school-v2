@@ -189,3 +189,40 @@ func TestRunStartupDatabaseChecks(t *testing.T) {
 		})
 	}
 }
+
+// config.ts `files` va `recordings`: standartlar, tozalash chegaralari va yaroqsiz qiymatlar (`number` qoidasi).
+func TestLoadSettingsArchive(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	base := map[string]string{"PUBLIC_ORIGIN": "https://hub"}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	s, err := loadSettings(env(base))
+	if err != nil || s.FilesDir != "" || s.FilesRetentionDays != 30 || s.RecordingsDir != "/var/lib/netschool/recordings" ||
+		s.RecordingsRetentionDays != 7 || s.RecordingsQuotaBytes != 1<<40 {
+		t.Fatalf("standart: %+v %v", s, err)
+	}
+	s, err = loadSettings(env(with(map[string]string{"FILES_DIR": "/data/files", "FILES_RETENTION_DAYS": "3650", "RECORDINGS_DIR": "/data/rec",
+		"RECORDINGS_RETENTION_DAYS": "1", "RECORDINGS_QUOTA_BYTES": "9007199254740991"})))
+	if err != nil || s.FilesDir != "/data/files" || s.FilesRetentionDays != 3650 || s.RecordingsDir != "/data/rec" ||
+		s.RecordingsRetentionDays != 1 || s.RecordingsQuotaBytes != 1<<53-1 {
+		t.Fatalf("berilgan: %+v %v", s, err)
+	}
+	for name, bad := range map[string]string{"FILES_RETENTION_DAYS": "0", "RECORDINGS_RETENTION_DAYS": "3651", "RECORDINGS_QUOTA_BYTES": "1.5"} {
+		if _, err := loadSettings(env(with(map[string]string{name: bad}))); err == nil || err.Error() != name+" must be a positive integer" {
+			t.Errorf("%s=%s: %v", name, bad, err)
+		}
+	}
+	for _, bad := range []string{"abc", "-1", "9007199254740992"} {
+		if _, err := loadSettings(env(with(map[string]string{"RECORDINGS_QUOTA_BYTES": bad}))); err == nil {
+			t.Errorf("RECORDINGS_QUOTA_BYTES=%s qabul qilindi", bad)
+		}
+	}
+}

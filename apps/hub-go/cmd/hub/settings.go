@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -20,6 +21,12 @@ type settings struct {
 	RecordingsEnabled bool
 	// Media: LiveKit; nil bo‘lsa ekran uzatish o‘chiq.
 	Media *media.Config
+	// Fayllar va yozuvlar arxivi (maintenance tozalashi): config.ts `files` va `recordings`. FilesDir bo‘sh — dars fayllari o‘chiq.
+	FilesDir                string
+	FilesRetentionDays      int
+	RecordingsDir           string
+	RecordingsRetentionDays int
+	RecordingsQuotaBytes    int64
 	// WorkersGo: HUB_WORKERS_OWNER=go (NestJS bilan bir xil o‘zgaruvchi): fon ishchilarini Go nusxalari bajaradi.
 	WorkersGo bool
 	// EventsPoll: HUB_EVENTS_POLL_MS. Markaziy so‘rovchi /events kutuvchilari bor xonalarni shu oraliqda bitta so‘rov bilan
@@ -63,6 +70,31 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	default:
 		return s, errors.New("RECORDINGS_ENABLED must be true or false")
 	}
+	if s.FilesDir, err = readEnv(getenv, "FILES_DIR"); err != nil {
+		return s, err
+	}
+	if s.RecordingsDir, err = readEnv(getenv, "RECORDINGS_DIR"); err != nil {
+		return s, err
+	}
+	if s.RecordingsDir == "" {
+		s.RecordingsDir = "/var/lib/netschool/recordings"
+	}
+	for _, field := range []struct {
+		name     string
+		fallback float64
+		max      float64
+		dst      func(int64)
+	}{
+		{"FILES_RETENTION_DAYS", 30, 3650, func(n int64) { s.FilesRetentionDays = int(n) }},
+		{"RECORDINGS_RETENTION_DAYS", 7, 3650, func(n int64) { s.RecordingsRetentionDays = int(n) }},
+		{"RECORDINGS_QUOTA_BYTES", 1 << 40, 1<<53 - 1, func(n int64) { s.RecordingsQuotaBytes = n }},
+	} {
+		n, err := positiveInt(getenv(field.name), field.fallback, field.max)
+		if err != nil {
+			return s, errors.New(field.name + " must be a positive integer")
+		}
+		field.dst(n)
+	}
 	switch getenv("HUB_WORKERS_OWNER") {
 	case "", "nest":
 	case "go":
@@ -89,6 +121,22 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	}
 	s.Media, err = media.ParseConfig(url, key, secret)
 	return s, err
+}
+
+// positiveInt config.ts `number`: `Number(env || fallback)` butun, 0 dan katta va max dan oshmaydigan son.
+// shortcut: JS `Number` ning o‘n oltilik (`0x10`) va ikkilik yozuvi qabul qilinmaydi; amalda faqat o‘nlik butun sonlar beriladi.
+func positiveInt(raw string, fallback, max float64) (int64, error) {
+	value := fallback
+	if raw != "" {
+		var err error
+		if value, err = strconv.ParseFloat(strings.TrimSpace(raw), 64); err != nil {
+			return 0, err
+		}
+	}
+	if value != math.Trunc(value) || value <= 0 || value > max {
+		return 0, errors.New("out of range")
+	}
+	return int64(value), nil
 }
 
 // isHTTPSOrigin config.ts `originSchema`: `z.url({ protocol: /^https$/ })` va `new URL(v).origin === v`, ya’ni qiymat o‘zining

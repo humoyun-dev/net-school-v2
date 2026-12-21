@@ -35,7 +35,6 @@ type StartedShow struct {
 
 // Service media.service.ts. Har ko‘rsatuvning o‘z xonasi (nomi — yangi id): qayta boshlash eskisi bilan aralashmaydi.
 // Config nil bo‘lsa ekran uzatish o‘chiq (`capability_unavailable`). Now nil bo‘lsa soat vaqti.
-// shortcut: yangilanmay qolgan ko‘rsatuvlarni tugatish (expireShows) va `media.close` ni LiveKit’da bajarish Task 10 (ishchilar) da.
 type Service struct {
 	DB           *sql.DB
 	Now          func() time.Time
@@ -229,6 +228,50 @@ func (s *Service) Stop(ctx context.Context, a *access.Actor, corr, lessonID, sho
 	}
 	if err := s.audit(ctx, tx, a, corr, lesson, "lesson.show_stop", nil); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+// ExpireShows Nest `expireShows` (maintenance): yangilanmay qolgan (lease 30 s) yoki taqdim etuvchi kompyuteri yo‘qolgan
+// (yurak urishi yo‘q yoki 60 s dan eski) ko‘rsatuvlarni tugatadi va media xonasini `media.close` bilan yopishga qo‘yadi.
+// Ekran uzatish o‘chiq bo‘lsa hech narsa qilmaydi.
+func (s *Service) ExpireShows(ctx context.Context, now time.Time) error {
+	if s.Config == nil {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id, show_id, organization_id FROM lessons
+		WHERE show_id IS NOT NULL AND (show_seen_at <= $1 OR EXISTS (SELECT 1 FROM devices d WHERE d.id = lessons.show_device_id
+			AND (d.last_heartbeat_at IS NULL OR d.last_heartbeat_at <= $2)))
+		FOR UPDATE`, now.Add(-showLease), now.Add(-2*staleAfter))
+	if err != nil {
+		return err
+	}
+	type stale struct{ id, show, org string }
+	var found []stale
+	for rows.Next() {
+		var l stale
+		if err := rows.Scan(&l.id, &l.show, &l.org); err != nil {
+			rows.Close()
+			return err
+		}
+		found = append(found, l)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, l := range found {
+		if _, err := tx.ExecContext(ctx, `UPDATE lessons SET show_id = NULL, show_seen_at = NULL, show_device_id = NULL WHERE id = $1`, l.id); err != nil {
+			return err
+		}
+		if err := events.Enqueue(ctx, tx, l.org, "media.close", map[string]any{"roomName": l.show}, now); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

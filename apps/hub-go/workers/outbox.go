@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/lib/pq"
 )
 
@@ -52,8 +54,8 @@ type Handler func(ctx context.Context, p Payload) error
 // olinadi, handler’lar tranzaksiyasiz ishlaydi. Jarayon claim’dan keyin o‘lsa qator lease tugagach qayta olinadi.
 // Har claim urinish hisoblanadi: har safar yiqiladigan qator ham 10 urinishdan keyin to‘xtaydi (parked).
 // Faqat ro‘yxatdagi mavzular olinadi.
-// shortcut: Go hozircha faqat notify.devices va notify.rooms ni bajaradi; media.close (Task 10) va remote.revoke (Task 15)
-// qatorlarini olmaydi, ular o‘z handler’i ko‘chguncha kutib turadi (HUB_WORKERS_OWNER=go da hech kim bajarmaydi).
+// shortcut: remote.revoke (Task 15, MeshCentral adapteri va shlyuz) qatorlarini Go olmaydi: handler’i ko‘chguncha kutib turadi
+// (HUB_WORKERS_OWNER=go da hech kim bajarmaydi, shuning uchun Task 15 dan oldin egasi `go` ga o‘tkazilmaydi).
 type Outbox struct {
 	DB       *sql.DB
 	Now      func() time.Time
@@ -61,13 +63,25 @@ type Outbox struct {
 	kick     chan struct{}
 }
 
-// NewOutbox notify.* handler’lari bilan.
+// NewOutbox notify.* va media.close handler’lari bilan.
 // notify.rooms ishorasini (ns_notify_rooms) Go /events long-poll’i (eventsapi) tinglaydi; boshqa nusxadagi kutuvchi ham uyg‘onadi.
-func NewOutbox(db *sql.DB) *Outbox {
-	return &Outbox{DB: db, kick: make(chan struct{}, 1), Handlers: map[string]Handler{
+// rooms nil bo‘lsa ekran uzatish o‘chiq: media.close muvaffaqiyatli no‘l amal (Nest `closeRoom`: `if (config.media)`).
+func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
+	o := &Outbox{DB: db, kick: make(chan struct{}, 1)}
+	o.Handlers = map[string]Handler{
 		"notify.devices": func(ctx context.Context, p Payload) error { return notify(ctx, db, DevicesChannel, p.DeviceIDs) },
 		"notify.rooms":   func(ctx context.Context, p Payload) error { return notify(ctx, db, RoomsChannel, p.RoomIDs) },
-	}}
+		"media.close": func(ctx context.Context, p Payload) error {
+			if p.RoomName == "" {
+				return errors.New("media.close without roomName")
+			}
+			if rooms == nil {
+				return nil
+			}
+			return rooms.DeleteRoom(ctx, p.RoomName, o.now())
+		},
+	}
+	return o
 }
 
 func notify(ctx context.Context, db *sql.DB, channel string, ids []string) error {

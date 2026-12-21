@@ -864,7 +864,7 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
       await delay(500);
       expect(seen.filter((id) => first.includes(id) || after.includes(id)).sort()).toEqual([...first, ...after].sort());
       expect(await second.request('GET', '/api/v1/healthz')).toMatchObject({ status: 200 });
-      // Go o‘zi bajarmaydigan mavzularni olmaydi (media.close Task 10, remote.revoke Task 15).
+      // Go o‘zi bajarmaydigan mavzuni (remote.revoke, Task 15) olmaydi; media.close endi Go’da bajariladi (media o‘chiq: no‘l amal).
       expect(
         (
           await db
@@ -876,9 +876,10 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
                 parked.map((r) => r.id),
               ),
             )
+            .orderBy(outbox.id)
         ).map((r) => [r.topic, r.attempts, r.processedAt]),
       ).toEqual([
-        ['media.close', 0, null],
+        ['media.close', 1, expect.any(Date)],
         ['remote.revoke', 0, null],
       ]);
     } finally {

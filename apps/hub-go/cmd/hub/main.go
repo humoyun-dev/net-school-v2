@@ -99,6 +99,20 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
 }
 
+// newMaintenance maintenance ishchisi: dars va ko‘rsatuv servislari HTTP yo‘llari bilan bir xil sozlamada.
+func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.Maintenance {
+	m := &workers.Maintenance{
+		DB:         db,
+		Lessons:    &lessons.Service{DB: db, RecordingEnabled: cfg.RecordingsEnabled},
+		Media:      &media.Service{DB: db, Config: cfg.Media, Rooms: rooms, PublicOrigin: cfg.PublicOrigin},
+		Recordings: &workers.RecordingsStore{Dir: cfg.RecordingsDir, RetentionDays: cfg.RecordingsRetentionDays, QuotaBytes: cfg.RecordingsQuotaBytes},
+	}
+	if cfg.FilesDir != "" {
+		m.Files = &workers.FilesStore{Dir: cfg.FilesDir, RetentionDays: cfg.FilesRetentionDays}
+	}
+	return m
+}
+
 // nestFallback HUB_NEST_UPSTREAM berilsa ko‘chirilmagan yo‘llarni uzatuvchi ishlovchi qaytaradi; bo‘sh bo‘lsa nil (404).
 // Upstream berilib, CA berilmasa hub ishga tushmaydi: TLS tekshiruvi hech qachon o‘chirilmaydi.
 func nestFallback(upstream, caFile string) (http.Handler, error) {
@@ -186,11 +200,17 @@ func run(ctx context.Context) error {
 	defer stopPolling()
 	var outbox *workers.Outbox
 	if cfg.WorkersGo {
-		outbox = workers.NewOutbox(db)
+		var rooms media.RoomService // nil: ekran uzatish o‘chiq, media.close no‘l amal
+		if cfg.Media != nil {
+			rooms = &media.HTTPRooms{Config: *cfg.Media}
+		}
+		outbox = workers.NewOutbox(db, rooms)
+		maintenance := newMaintenance(db, cfg, rooms)
 		workerCtx, stopWorkers := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() { defer close(done); outbox.Run(workerCtx) }()
-		defer func() { stopWorkers(); <-done }() // qulf ulanishi yopilgach baza yopiladi
+		done := make(chan struct{}, 2)
+		go func() { defer func() { done <- struct{}{} }(); outbox.Run(workerCtx) }()
+		go func() { defer func() { done <- struct{}{} }(); maintenance.Run(workerCtx) }()
+		defer func() { stopWorkers(); <-done; <-done }() // qulf ulanishi yopilgach baza yopiladi
 	}
 	go func() {
 		for n := range listener.Notify {

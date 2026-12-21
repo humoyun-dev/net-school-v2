@@ -1048,11 +1048,6 @@ profileMigration.skipIf(!binary)(
 );
 
 // shortcut: quyidagilar hali ko'chirilmagan quyi tizimga tayanadi; har biri o'z vazifasida to'ldiriladi.
-test.todo(
-  'Task 10: the Go outbox worker runs media.close (LiveKit DeleteRoom) and the notify.* rows written by lessons and show',
-);
-test.todo(
-  'Task 10: unrenewed shows expire (expireShows) and the maintenance worker ends an overdue lesson through EndLesson',
-);
+// Task 10 (media.close, expireShows, muddati o'tgan darsni yopish) go-workers.e2e.ts da jonli sinaladi.
 test.todo('Task 15: ending a lesson drops the gateway sockets of its remote sessions (Outbox.sessionsClosed)');
 test.todo('Task 14: policy.lesson_changed carries centralActor when a campus action changes the policy');

@@ -77,7 +77,8 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 	media := f.enqueue("media.close", `{"roomName":"x"}`)
 	revoke := f.enqueue("remote.revoke", `{"sessionId":"00000000-0000-4000-8000-000000000001"}`)
 	f.enqueue("notify.devices", `{"deviceIds":[]}`)
-	o := NewOutbox(f.db)
+	rooms := &fakeRooms{}
+	o := NewOutbox(f.db, rooms)
 	var wg sync.WaitGroup
 	var processed atomic.Int32
 	for range 3 {
@@ -90,19 +91,24 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if processed.Load() != int32(len(ids)+1) {
-		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+1)
+	// notify.* qatorlari, bo‘sh notify.devices va media.close bajariladi; remote.revoke (Task 15) olinmaydi.
+	if processed.Load() != int32(len(ids)+2) {
+		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+2)
+	}
+	if s := f.row(media); s.attempts != 1 || !s.processed {
+		t.Fatalf("media.close: %+v", s)
+	}
+	if len(rooms.deleted) != 1 || rooms.deleted[0] != "x" {
+		t.Fatalf("DeleteRoom chaqiruvlari: %v", rooms.deleted)
 	}
 	for _, id := range ids {
 		if s := f.row(id); s.attempts != 1 || !s.processed {
 			t.Fatalf("qator %d: %+v", id, s)
 		}
 	}
-	// Go bajarmaydigan mavzular olinmaydi: urinish sarflanmaydi va parked bo‘lmaydi.
-	for _, id := range []int64{media, revoke} {
-		if s := f.row(id); s.attempts != 0 || s.processed {
-			t.Fatalf("begona mavzu olindi: %+v", s)
-		}
+	// Go bajarmaydigan mavzu (remote.revoke, Task 15) olinmaydi: urinish sarflanmaydi va parked bo‘lmaydi.
+	if s := f.row(revoke); s.attempts != 0 || s.processed {
+		t.Fatalf("begona mavzu olindi: %+v", s)
 	}
 	var got []string
 	timeout := time.After(5 * time.Second)
@@ -131,7 +137,7 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 // Xato qayta urinish bilan (1 s, 2 s, ... ≤ 60 s), 10 urinishdan keyin to‘xtaydi; kechikkan xato yangi claim’ni qisqartirmaydi.
 func TestOutboxBackoffParkingAndLease(t *testing.T) {
 	f := newOutboxFixture(t)
-	o := NewOutbox(f.db)
+	o := NewOutbox(f.db, nil)
 	boom := errors.New("boom")
 	o.Handlers["test.fail"] = func(context.Context, Payload) error { return boom }
 	id := f.enqueue("test.fail", `{}`)
@@ -186,7 +192,7 @@ func TestOutboxBackoffParkingAndLease(t *testing.T) {
 // Bitta batch’da ko‘pi bilan 16 handler bir vaqtda; kick intervalni kutmasdan tick beradi.
 func TestOutboxConcurrencyAndKick(t *testing.T) {
 	f := newOutboxFixture(t)
-	o := NewOutbox(f.db)
+	o := NewOutbox(f.db, nil)
 	var active, peak atomic.Int32
 	o.Handlers["test.slow"] = func(context.Context, Payload) error {
 		n := active.Add(1)
@@ -226,4 +232,43 @@ func TestOutboxConcurrencyAndKick(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// media.close: LiveKit DeleteRoom (Nest closeRoom). Media o‘chiq bo‘lsa muvaffaqiyatli no-op, roomName’siz qator xato;
+// media server xatosi qayta urinish bilan, 404 esa muvaffaqiyat (media/livekit_test.go).
+func TestOutboxMediaClose(t *testing.T) {
+	f := newOutboxFixture(t)
+	disabled := f.enqueue("media.close", `{"roomName":"a"}`)
+	if n, err := NewOutbox(f.db, nil).Tick(t.Context(), f.now); err != nil || n != 1 || !f.row(disabled).processed {
+		t.Fatalf("media o‘chiq: %d %v", n, err)
+	}
+	rooms := &failingRooms{fail: true}
+	o := NewOutbox(f.db, rooms)
+	nameless := f.enqueue("media.close", `{}`)
+	flaky := f.enqueue("media.close", `{"roomName":"b"}`)
+	if n, err := o.Tick(t.Context(), f.now); err != nil || n != 0 {
+		t.Fatalf("xatolar: %d %v", n, err)
+	}
+	if s := f.row(nameless); s.lastError.String != "media.close without roomName" || s.processed || !s.next.Equal(f.now.Add(time.Second)) {
+		t.Fatalf("roomName yo‘q: %+v", s)
+	}
+	if s := f.row(flaky); s.lastError.String != "media server down" || s.attempts != 1 {
+		t.Fatalf("media server xatosi: %+v", s)
+	}
+	rooms.fail = false
+	if n, err := o.Tick(t.Context(), f.now.Add(time.Second)); err != nil || n != 1 || !f.row(flaky).processed || f.row(nameless).processed {
+		t.Fatalf("qayta urinish: %d %v", n, err)
+	}
+}
+
+type failingRooms struct {
+	fakeRooms
+	fail bool
+}
+
+func (r *failingRooms) DeleteRoom(ctx context.Context, name string, now time.Time) error {
+	if r.fail {
+		return errors.New("media server down")
+	}
+	return r.fakeRooms.DeleteRoom(ctx, name, now)
 }

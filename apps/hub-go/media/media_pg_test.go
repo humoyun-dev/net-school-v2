@@ -91,6 +91,8 @@ func (f *fakeRooms) CreateRoom(_ context.Context, name string, _ int, _ time.Tim
 	return f.err
 }
 
+func (f *fakeRooms) DeleteRoom(context.Context, string, time.Time) error { return f.err }
+
 type fixture struct {
 	*testdb.Classroom
 	svc    *Service
