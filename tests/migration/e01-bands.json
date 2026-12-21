@@ -1,0 +1,287 @@
+{
+  "schema": "netschool-e01-bands/1",
+  "audit": "docs/superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md",
+  "files": ["apps/api/test/migration/e01-audit.e2e.ts", "apps/api/test/migration/e01-device.e2e.ts"],
+  "bands": [
+    {
+      "band": "01",
+      "priority": "P1",
+      "closer": "C13 go-admin-actions.e2e.ts, apps/web/test/power-page.test.tsx",
+      "closerFiles": ["apps/api/test/migration/go-admin-actions.e2e.ts", "apps/web/test/power-page.test.tsx"],
+      "cases": [],
+      "physical": "Go hub panelida soni teng ikki xona, tanlov almashganda qayta tasdiq",
+      "p2": "—",
+      "needs": "Go hubida `POST /api/v1/power-actions` yo'q (C13)",
+      "rerun": "C13 shoxi (feat/dotnet-go-migration)"
+    },
+    {
+      "band": "02",
+      "priority": "P1",
+      "closer": "C7 go-lessons.e2e.ts",
+      "closerFiles": ["apps/api/test/migration/go-lessons.e2e.ts"],
+      "cases": ["band 02 › the forced restart second stage of lesson A does not leave the queue after B starts"],
+      "physical": "PC va MeshAgent bilan A→B, ikkinchi bosqich yo'q",
+      "p2": "—",
+      "needs": "Go quvvat ishchisi va MeshCentral porti yo'q (C13, feat/go-meshcentral)",
+      "rerun": "C13 + feat/go-meshcentral"
+    },
+    {
+      "band": "03",
+      "priority": "P2",
+      "closer": "C13 power worker",
+      "closerFiles": [],
+      "cases": ["band 03 › 50 unanswered devices and 1 healthy one: the second building is served in the second turn"],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "Go quvvat ishchisi yo'q (C13)",
+      "rerun": "C13 shoxi"
+    },
+    {
+      "band": "04",
+      "priority": "P1",
+      "closer": "C12 go-content.e2e.ts, D11",
+      "closerFiles": ["apps/api/test/migration/go-content.e2e.ts"],
+      "cases": [],
+      "physical": ".NET fayl tanlash oynasi: A→B, yuklash paytida dars tugashi",
+      "p2": "—",
+      "needs": "Go hubida dars fayllari yo'li yo'q (C12)",
+      "rerun": "C12 + D11"
+    },
+    {
+      "band": "05",
+      "priority": "P2",
+      "closer": "C12, D11",
+      "closerFiles": [],
+      "cases": [
+        "band 05 › two cuts and a lost reply leave one file and one audit row; a cancelled upload frees its place"
+      ],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "Go hubida `POST /api/v1/device/files` yo'q (C12)",
+      "rerun": "C12 + D11"
+    },
+    {
+      "band": "06",
+      "priority": "P2",
+      "closer": "D11 (to'la disk portable)",
+      "closerFiles": [],
+      "cases": ["band 06 › a cut after the headers is retried and the file is stored once"],
+      "physical": "to'la D: diskida sabab ko'rinadi",
+      "p2": "tuzatish",
+      "needs": "Go hubida `GET /api/v1/device/files/:fileId` yo'q (C12)",
+      "rerun": "C12 + D11"
+    },
+    {
+      "band": "07",
+      "priority": "P2",
+      "closer": "C9 go-events.e2e.ts",
+      "closerFiles": ["apps/api/test/migration/go-events.e2e.ts"],
+      "cases": [
+        "band 07 › an empty room gets one snapshot, <=3 idle responses in 60 s, and its first event is not lost"
+      ],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "",
+      "rerun": ""
+    },
+    {
+      "band": "08",
+      "priority": "P2",
+      "closer": "room-page.test.tsx, C16 web-e2e Go hubda",
+      "closerFiles": ["apps/web/test/room-page.test.tsx"],
+      "cases": [],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "C16 web-e2e Go hubida bu daraxtda yo'q",
+      "rerun": "C16"
+    },
+    {
+      "band": "09",
+      "priority": "P2",
+      "closer": "C7 show.e2e.ts (Go), D9",
+      "closerFiles": ["apps/api/test/migration/show.e2e.ts"],
+      "cases": [],
+      "physical": "ikki o'qituvchi oynasi, LiveKit va PC",
+      "p2": "tuzatish",
+      "needs": "D9 (.NET o'qituvchi) bu daraxtda yo'q",
+      "rerun": "D9 shoxi (feat/dotnet-teacher)"
+    },
+    {
+      "band": "10",
+      "priority": "P1",
+      "closer": "scripts/auto-update/test/cycle.test.ts (o'zgarmaydi), C17 obrazi",
+      "closerFiles": ["scripts/auto-update/test/cycle.test.ts"],
+      "cases": [
+        "band 10 › the Go hub meets the ADR 0032 readiness condition only when API and database are healthy",
+        "band 10 › the Go hub and PostgreSQL in nsmig-e01 accept only a healthy release and stay ready after the rollback (C17 image)"
+      ],
+      "physical": "S3: hub kompyuterida qo'lda reliz sikli",
+      "p2": "—",
+      "needs": "Compose ichidagi Go obrazi yo'q (C17): tayyorlik sharti Go binarida tekshirildi, konteyner mashqi emas",
+      "rerun": "C17"
+    },
+    {
+      "band": "11",
+      "priority": "P1",
+      "closer": "cycle.test.ts",
+      "closerFiles": ["scripts/auto-update/test/cycle.test.ts"],
+      "cases": ["band 11 › the Go hub image carries org.opencontainers.image.revision (C17)"],
+      "physical": "auto-update solishtiruvi `prep/f07-rollout` da. Qo'llanmaguncha band ochiq",
+      "p2": "—",
+      "needs": "`apps/hub-go/Dockerfile` yo'q (C17)",
+      "rerun": "C17"
+    },
+    {
+      "band": "12",
+      "priority": "P2",
+      "closer": "cycle.test.ts",
+      "closerFiles": ["scripts/auto-update/test/cycle.test.ts"],
+      "cases": [],
+      "scriptCase": {
+        "step": "E01.12",
+        "glob": "e01-band12-*.json",
+        "script": "scripts/migration/e01-band12.sh"
+      },
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "",
+      "rerun": ""
+    },
+    {
+      "band": "13",
+      "priority": "P1",
+      "closer": "C13 self-update",
+      "closerFiles": [],
+      "cases": ["band 13 › a Windows x64 rollout leaves the active Linux and the paused macOS rollouts untouched"],
+      "physical": "—",
+      "p2": "—",
+      "needs": "Go hubida `POST /api/v1/software/actions` yo'q (C13)",
+      "rerun": "C13 shoxi"
+    },
+    {
+      "band": "14",
+      "priority": "P2",
+      "closer": "C13",
+      "closerFiles": [],
+      "cases": ["band 14 › the mixed OS/arch preview count equals the created targets"],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "Go hubida `POST /api/v1/software/actions/preview` yo'q (C13)",
+      "rerun": "C13 shoxi"
+    },
+    {
+      "band": "15",
+      "priority": "P1",
+      "closer": "D16, D18",
+      "closerFiles": [],
+      "cases": [],
+      "physical": "haqiqiy o'rnatuvchi: muvaffaqiyat va `rolled_back` holatida versiya, helper hisoboti va panel mos",
+      "p2": "—",
+      "needs": "D16/D18 bu daraxtda yo'q",
+      "rerun": "D shoxi (feat/dotnet-clients)"
+    },
+    {
+      "band": "16",
+      "priority": "P1",
+      "closer": "C14 go-campus.e2e.ts",
+      "closerFiles": ["apps/api/test/migration/go-campus.e2e.ts"],
+      "cases": [],
+      "physical": "—",
+      "p2": "—",
+      "needs": "Go kampus yo'llari yo'q (C14); tashqi PG17 bilan qayta yurgiziladi",
+      "rerun": "C14 shoxi"
+    },
+    {
+      "band": "17",
+      "priority": "P2",
+      "closer": "C14",
+      "closerFiles": [],
+      "cases": [],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "Go kampus yo'llari yo'q (C14)",
+      "rerun": "C14 shoxi"
+    },
+    {
+      "band": "18",
+      "priority": "P2",
+      "closer": "D2",
+      "closerFiles": [],
+      "cases": ["band 18 › three lost final receipts, host reopens, the fourth succeeds, the message shows once"],
+      "physical": "—",
+      "p2": "tuzatish",
+      "needs": "",
+      "rerun": ""
+    },
+    {
+      "band": "19",
+      "priority": "P2",
+      "closer": "D16",
+      "closerFiles": [],
+      "cases": [],
+      "physical": "o'rnatish oxirida xizmatni qayta boshlash, paket bir marta o'rnatiladi",
+      "p2": "Windows tuzatiladi, Unix cheklanadi",
+      "needs": "D16 bu daraxtda yo'q",
+      "rerun": "D shoxi"
+    },
+    {
+      "band": "20",
+      "priority": "P2",
+      "closer": "Go unix_test.go",
+      "closerFiles": ["native/helper/internal/software/unix_test.go"],
+      "cases": [],
+      "physical": "—",
+      "p2": "cheklash: Unix PC yo'q",
+      "needs": "`packaging/linux/student` konteynerlari bilan uch xil natija mashqi bajarilmagan",
+      "rerun": "B05 tekshiruvlari"
+    },
+    {
+      "band": "21",
+      "priority": "P2",
+      "closer": "extensions/chromeos sinovi",
+      "closerFiles": ["extensions/chromeos/test/policy.test.ts"],
+      "cases": [],
+      "physical": "—",
+      "p2": "cheklash: ChromeOS kampus doirasida emas",
+      "needs": "E01 lokal qo'shimchasi yo'q",
+      "rerun": ""
+    },
+    {
+      "band": "22",
+      "priority": "P1",
+      "closer": "D7",
+      "closerFiles": [],
+      "cases": [],
+      "physical": "A05: belgi faqat ruxsatli darsda. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yo'q",
+      "p2": "—",
+      "needs": "D7 bu daraxtda yo'q",
+      "rerun": "D shoxi"
+    },
+    {
+      "band": "23",
+      "priority": "P1",
+      "closer": "C10, C12",
+      "closerFiles": [],
+      "cases": [
+        "band 23 › recordings disabled, archive mounted: the expired file and row are purged and the last purge time is logged"
+      ],
+      "physical": "—",
+      "p2": "—",
+      "needs": "",
+      "rerun": ""
+    },
+    {
+      "band": "24",
+      "priority": "P1",
+      "closer": "C10, C12",
+      "closerFiles": [],
+      "cases": [
+        "band 24 › an unreadable archive keeps the row in deleting with count 0; after recovery and a Go restart file and row go, count 1"
+      ],
+      "physical": "—",
+      "p2": "—",
+      "needs": "",
+      "rerun": ""
+    }
+  ]
+}

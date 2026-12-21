@@ -1,0 +1,95 @@
+# E bosqichi runbook: reliz va ko'chirish
+
+Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir faqat **E01** bo'limi bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
+
+## E01 · Funksiyalar va audit kamchiliklari
+
+24 band ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): 11 ta P1 va 13 ta P2. Jadvalning «.NET/Go dalili» va «Holat» ustunlari `scripts/migration/e01_audit.py` natijasidan yoziladi, qo'lda tahrirlanmaydi.
+
+### Holat qoidalari
+
+| Holat | Ma'nosi |
+| --- | --- |
+| `ochiq` | E01 lokal holatlari o'tmagan yoki yo'q. Sabab va qayta yurgizish shoxi jadvalda |
+| `lab (dalil)` | Lokal holatlar Mac'da o'tdi. Bu **mashq**: kod ham, dalil ham fizik emas |
+| `yopiq (dalil)` | Faqat S1 da: `windows-pc` bayonnomasi va dalil fayli bilan. Yig'uvchi bu holatni yozmaydi |
+| `cheklangan (qaror)` | Faqat P2. Egasi qarorni tasdiqlagan bo'lsa |
+
+P1 band hech qachon Mac yurishi bilan yopilmaydi. Barcha 11 P1 `yopiq (dalil)` bo'lgach `E07.p1` darvoza qatori to'ldiriladi ([darvozalar](migration-gates.md)).
+
+### Lokal yurgizish (Mac)
+
+```sh
+source ~/.netschool/migration-lab/env.sh
+# Sinalayotgan daraxt uchun Go binari (REPO va noyob nom shart):
+REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh <nom>
+export MIGRATION_GO_HUB=~/.netschool/migration-lab/bin/hub-<nom>
+export MIGRATION_DEVICE_HOST=<.NET DeviceHost binari>   # band 18 uchun, bo'lmasa o'tkazilmaydi (ochiq)
+REPO=<daraxt> python3 scripts/migration/e01_audit.py run --apply
+scripts/migration/e01-band12.sh                         # band 12 (docker, nsmig-e01), run'dan oldin
+python3 scripts/migration/e01_audit.py check            # hujjat va test nomlari mosligi
+```
+
+- `REPO`: vitest va yopuvchi fayllar qaysi daraxtda tekshirilishi. E01 test fayllari (`apps/api/test/migration/e01-*.e2e.ts`) u yerda bo'lishi shart.
+- Yo'li hali yo'q bandlar (`power-actions`, dars fayllari, `software/actions`, kampus) **yiqiladi**. O'tkazib yuborilgan test ham `ochiq` o'qiladi. Yo'l paydo bo'lgach ssenariy yozilmaguncha ham yiqiladi.
+- Lab dalili `~/.netschool/migration-lab/evidence/e01-*.json` ga yoziladi (`environment: lab`, holat har doim `partial`). `docs/poc/results/` ga tushmaydi.
+- Compose mashqlari faqat `scripts/migration/nsmig-compose.sh nsmig-e01 <compose argumentlari>` orqali. Jonli `netschool` loyihasi, `~/.netschool/hub-ca.key` va 172.31.250.0/24 tarmog'i ishlatilmaydi.
+- Band 12: `e01-band12.sh` `nsmig-e01` ichida 256 MiB dan katta haqiqiy `pg_dump` oqimini yozadi, alohida bazaga tiklaydi va `restore-check.sh` ni yuritadi. Skript o'zgarsa, eski lab dalili hisobga olinmaydi.
+- Qayta yurgizish: yo'llar C shoxidan (C12, C13, C14, C17) va D shoxidan kelgach shu buyruqlar o'sha daraxtda `REPO=<daraxt>` bilan takrorlanadi.
+
+### Fizik qadamlar (S1)
+
+Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e01-<band>-manual.md` ga, to'ldiriladi (reliz, qurilma ID si, imzo roli). Dalil JSON `scripts/migration/evidence.py` bilan `environment: windows-pc` da yoziladi. Qurilma ID si va hostname yoziladi, o'quvchi ismi yoziladi.
+
+**Band 02 (P1) · eski darsning majburiy qayta yuklashi**
+1. Windows PC'da talaba ilovasi va MeshAgent ishlayotgan bo'lsin. Xonada A darsini boshlang: «Darsni boshlash».
+2. «Darsni tugatish» → «Tugatish va qayta yuklash». Qayta yuklash vaqti ko'rinadi.
+3. Qayta yuklashdan oldin xonada B darsini boshlang.
+4. Kuting: A uchun belgilangan vaqt o'tadi. PC qayta yuklanmaydi, ikkinchi (majburiy) bosqich bajarilmaydi.
+5. Yozing: PC ID, A va B vaqtlari, quvvat navbatida A buyrug'i yo'qligi.
+
+**Band 04 (P1) · talaba ishi boshqa darsga tushadi**
+1. .NET talaba ilovasida fayl tanlash oynasini A darsida oching, fayl tanlamang.
+2. O'qituvchi A ni tugatib, B ni boshlaydi.
+3. Oynada faylni yuboring: hub rad etadi, fayl B o'qituvchisiga ko'rinmaydi.
+4. Boshqa yuklashni boshlang va yuklash paytida darsni tugating: tayyor fayl qolmaydi.
+5. Yozing: PC ID, ikkala dars, B o'qituvchisi ro'yxatida A ishi yo'qligi.
+
+**Band 06 (P2) · yuklab olishdagi uzilish**
+1. PC'da `D:` diskini to'ldiring (faqat sinov uchun ajratilgan bo'lim).
+2. O'qituvchi faylni yuboradi. PC'da to'la disk sababi ko'rinadi, yuklash takrorlanmaydi.
+3. Joy bo'shating, tarmoqni yuklash o'rtasida uzing va qayta ulang: fayl to'liq va bir marta saqlanadi.
+
+**Band 09 (P2) · eski oyna yangi taqdimotni to'xtatadi**
+1. Bitta o'qituvchi ikki brauzer oynasida panelni ochadi (LiveKit va PC ulangan).
+2. Birinchi oynada taqdimotni boshlang, ikkinchisida yangisini boshlang.
+3. Eski (birinchi) oynani yoping: PC'da yangi taqdimot ko'rinishda qoladi.
+
+**Band 15 (P1) · eski versiyaga qaytilsa ham panel muvaffaqiyat ko'rsatadi**
+1. Haqiqiy o'rnatuvchi bilan muvaffaqiyatli yangilash: ishlayotgan versiya, helper hisoboti va panel natijasi mos.
+2. Yangilashni muvaffaqiyatsiz qiling (tasdiq fayliga yozishni to'sing). O'rnatuvchi `rolled_back` deydi.
+3. Panel ham `rolled_back` ko'rsatadi, versiya eskisida.
+
+**Band 19 (P2) · xizmat qayta boshlanganda o'rnatish takrorlanadi**
+1. Dastur o'rnatishni boshlang. O'rnatish oxirida Windows xizmatini qayta boshlang.
+2. Paket bir marta o'rnatiladi, natija hubga yetadi. Unix qismi cheklanadi (Unix PC yo'q).
+
+**Band 22 (P1) · ruxsatsiz yozuv (A05)**
+1. Ruxsatli darsda: ekranda belgi va xabarnoma ko'rinadi, video yoziladi.
+2. Darsdan tashqarida, oflayn kirishda, qayta ishga tushganda va ruxsat tugagach: yangi video yaratilmaydi.
+3. Yozing: PC ID, har holat uchun `D:` dagi yangi fayllar soni (0 bo'lishi shart).
+
+**Boshqa bandlar** (qisqa): 01 Go hub panelida soni teng ikki xona, tanlov almashganda qayta tasdiq so'raladi. 10 va 11 S3 da hub kompyuterida qo'lda reliz sikli (11 `prep/f07-rollout` qo'llangunicha ochiq).
+
+### P2 qarorlari
+
+Quyidagilar **tavsiya**, egasi tasdiqlamagan. `cheklangan (qaror)` faqat tasdiqdan keyin yoziladi.
+
+- Tuzatish: 03, 05, 06, 07, 08, 09, 12, 14, 17, 18.
+- 19: Windows tuzatiladi, Unix cheklanadi. 20: Unix PC yo'q (2026-12-14 qaror: laboratoriyada faqat Windows), cheklash. 21: ChromeOS kampus doirasida emas, cheklash.
+
+### Ma'lum bo'shliqlar (C va D uchun topilmalar)
+
+- **Band 07** `60 s da ≤ 3 so'rov` o'lchovi: kutish chegarasi 25 s, shuning uchun 60 s ichida kutilmaydigan 3 ta javob (nusxa va ikki bo'sh kutish) hisoblanadi, 4-so'rov yo'lda bo'ladi. Test shu ma'noda yozilgan.
+- **Band 23/24** oxirgi tozalash vaqti va hisob Go jurnalida (`checkedAt=… removed=N`), HTTP yoki bazada emas. O'qib bo'lmaydigan arxivda tozalash o'tishi xato bilan tugaydi (`maintenance ishchisi tick xatosi`) va `checkedAt` yozilmaydi. Panelda ko'rinishi uchun C shoxida alohida ish kerak. E01 mahsulot kodini yozmaydi.
+- **Band 18** lab `DeviceHost` binari manbasi (D commiti) noma'lum: dalilda `sourceCommit: noma'lum` yozilgan. S1 da D relizi bilan qayta yuriting.

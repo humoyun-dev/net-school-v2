@@ -239,7 +239,9 @@ class MandatoryScenariosDriftTest(unittest.TestCase):
     def test_list_matches_the_repository(self):
         listed = {line.strip() for line in (ROOT / "tests/migration/mandatory-scenarios.txt").read_text().splitlines()
                   if line.strip() and not line.startswith("#")}
-        found = {str(p.relative_to(ROOT)) for g in self.GLOBS for p in ROOT.glob(g) if "node_modules" not in p.parts}
+        # e01-*.e2e.ts audit kamchiliklari tekshiruvi: ataylab ochiq bandlar uchun yiqiladi, M17 ga kirmaydi (txt sarlavhasiga qarang).
+        found = {str(p.relative_to(ROOT)) for g in self.GLOBS for p in ROOT.glob(g)
+                 if "node_modules" not in p.parts and not p.name.startswith("e01-")}
         self.assertEqual(sorted(found - listed), [], "ro'yxatda yo'q e2e fayllar")
         self.assertEqual(sorted(listed - found), [], "ro'yxatda bor, lekin repoda yo'q fayllar")
 

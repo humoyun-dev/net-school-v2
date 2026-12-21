@@ -2,6 +2,7 @@
 # Ro'yxatda bor, lekin vitest natijasida yo'q fayl yiqilgan hisoblanadi; ro'yxat bo'sh bo'lsa evidence.py 2 kodi bilan chiqadi.
 # Ro'yxat repodagi e2e fayllar bilan mos turishi test_evidence.py da tekshiriladi.
 # apps/companion/e2e va apps/desktop/e2e ataylab kiritilmagan: ular eski Electron to'plami, H02 da olib tashlanadi.
+# apps/api/test/migration/e01-*.e2e.ts ham kiritilmagan: ular audit bandlari (E01) uchun, yo'li hali yo'q bandlarda ataylab yiqiladi va M17 ni emas, audit jadvalini to'ldiradi.
 
 # Migration loyihasi
 apps/api/test/migration/classroom.e2e.ts
