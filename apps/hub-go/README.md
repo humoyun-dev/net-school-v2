@@ -47,6 +47,17 @@ Login cheklovi (IP bo‘yicha 60 soniyada 30 urinish) jarayon xotirasida, Nest�
 
 Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i Go’ga ko‘chmaguncha NestJS’da qoladi. Go ishchilari ko‘chirilmaguncha bu qiymatni `go` qilmang: outbox qatorlarini hech kim bajarmaydi.
 
+## Baza migratsiyalari
+
+`migrate.Up(ctx, db, dir)` `apps/api/drizzle` fayllarini NestJS’dagi drizzle-orm 0.45.4 migratori kabi qo‘llaydi: `meta/_journal.json` tartibida, `drizzle.__drizzle_migrations(id, hash, created_at)` jadvali bilan (`hash` fayl matnining sha256 qiymati, `created_at` jurnaldagi `when`), `--> statement-breakpoint` bo‘yicha bo‘lib, hammasi bitta tranzaksiyada. Faqat jurnaldagi oxirgi `created_at` dan yangi `when` qo‘llanadi, shuning uchun NestJS bilan Go bir bazani navbat bilan migratsiya qila oladi va ikkinchisi hech narsa qilmaydi. Go o‘zi DDL yozmaydi: sxema `apps/api/src/db/schema.ts` va drizzle-kit orqali o‘zgaradi.
+
+| O‘zgaruvchi | Ma’nosi |
+| --- | --- |
+| `HUB_MIGRATE` | `1` bo‘lsa hub tinglashdan oldin migratsiyalarni qo‘llaydi, xato bo‘lsa ishga tushmaydi. Standart o‘chiq: hozircha NestJS ishga tushishda migratsiya qiladi. |
+| `HUB_MIGRATIONS_DIR` | `apps/api/drizzle` katalogi. `HUB_MIGRATE=1` bilan birga majburiy. |
+
+Ikki jarayon bir vaqtda migratsiya qilsa (drizzle kabi qulf yo‘q), ikkinchisi duplikat obyekt xatosi bilan to‘xtaydi va hech narsa yozmaydi. Shuning uchun bir vaqtda faqat bitta server migratsiya qilsin. Zaxirani tiklash tekshiruvi: [migration-restore.md](../../docs/poc/migration-restore.md).
+
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 
 ## B01. Dars xabarini yetkazish

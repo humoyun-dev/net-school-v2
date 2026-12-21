@@ -20,6 +20,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/lib/pq"
 )
@@ -86,6 +87,16 @@ func run(ctx context.Context) error {
 		return errors.New("DATABASE_URL yaroqsiz")
 	}
 	defer db.Close()
+	// Standart o‘chiq: hozircha NestJS ishga tushishda migratsiya qiladi. Ikkala migrator bir xil jurnalni yuritadi.
+	if os.Getenv("HUB_MIGRATE") == "1" {
+		dir := os.Getenv("HUB_MIGRATIONS_DIR")
+		if dir == "" {
+			return errors.New("HUB_MIGRATE=1 uchun HUB_MIGRATIONS_DIR (apps/api/drizzle) kerak")
+		}
+		if err := migrate.Up(ctx, db, dir); err != nil {
+			return fmt.Errorf("migratsiya: %w", err)
+		}
+	}
 
 	addr := os.Getenv("HUB_ADDR")
 	if addr == "" {

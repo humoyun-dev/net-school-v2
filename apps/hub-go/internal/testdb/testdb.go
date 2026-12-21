@@ -9,12 +9,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/lib/pq"
 )
 
-// New TEST_DATABASE_URL serverida yangi baza ochadi, apps/api/drizzle migratsiyalarini qo‘llaydi va sinov oxirida bazani o‘chiradi.
-// TEST_DATABASE_URL bo‘lmasa sinov o‘tkazib yuboriladi.
+// New bo‘sh baza ochib, unga apps/api/drizzle migratsiyalarini migrate.Up bilan (NestJS migratori kabi) qo‘llaydi.
 func New(t *testing.T) *sql.DB {
+	t.Helper()
+	db := Empty(t)
+	if err := migrate.Up(t.Context(), db, DrizzleDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// Empty TEST_DATABASE_URL serverida bo‘sh baza ochadi va sinov oxirida o‘chiradi.
+// TEST_DATABASE_URL bo‘lmasa sinov o‘tkazib yuboriladi.
+func Empty(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -44,24 +55,11 @@ func New(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	files, err := filepath.Glob(filepath.Join(drizzleDir(t), "[0-9]*.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatal("API migratsiyalari topilmadi")
-	}
-	for _, file := range files {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", filepath.Base(file), err)
-		}
-	}
 	return db
 }
 
-// drizzleDir sinov katalogidan yuqoriga chiqib apps/api/drizzle ni topadi.
-func drizzleDir(t *testing.T) string {
+// DrizzleDir sinov katalogidan yuqoriga chiqib apps/api/drizzle ni topadi.
+func DrizzleDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
