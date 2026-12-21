@@ -129,3 +129,35 @@ test('runbook keeps owners, per-wave rollback, observation day, mixed state and 
     expect(TEMPLATE_MD, needle).toContain(needle);
   }
 });
+
+test('cancel wording matches the rollout code: a cancelled row may still install', () => {
+  const rollout = readFileSync(
+    fileURLToPath(new URL('../../../apps/api/src/modules/software/rollout.service.ts', import.meta.url)),
+    'utf8',
+  );
+  expect(rollout).toMatch(/inArray\(softwareActionTargets\.status, \['queued', 'pending'\]\)/); // fetched-but-pending ham bekor bo'ladi
+  for (const text of [RUNBOOK, TEMPLATE_MD]) {
+    expect(text).toContain('«Bekor qilindi» qatori keyin «Bajarildi» ga');
+    expect(text).toContain('PC N−1 da qolganini isbotlamaydi');
+    expect(text).toContain('since the cancel');
+    expect(text).toContain("haqiqatan o'rnatilgan");
+  }
+});
+
+test('auto-update checks point at the real log and the read-only dry run', () => {
+  const script = readFileSync(fileURLToPath(new URL('../../auto-update/auto-update.mjs', import.meta.url)), 'utf8');
+  expect(script).toContain("join(stateDir, 'auto-update.log')");
+  expect(script).toContain("includes('--dry-run')");
+  expect(RUNBOOK).toContain('~/.netschool/auto-update/auto-update.log');
+  expect(RUNBOOK).toContain('node scripts/auto-update/auto-update.mjs --dry-run');
+});
+
+test('pre-G01 checklist does not depend on a later gate or on work after G01', () => {
+  const pre = RUNBOOK.slice(RUNBOOK.indexOf('## 1. Oldindan shartlar'), RUNBOOK.indexOf('### G02 oldidan'));
+  const boxes = pre.split('\n').filter((l) => l.startsWith('- [ ]'));
+  expect(boxes.length).toBeGreaterThan(5);
+  for (const box of boxes) expect(box).not.toMatch(/criteria\.mjs gate G0|G0[2-5] oldidan|§4\.5|Qaytish mashqi/);
+  const later = RUNBOOK.slice(RUNBOOK.indexOf('### G02 oldidan'), RUNBOOK.indexOf('## 2. '));
+  expect(later).toContain('Qaytish mashqi');
+  expect(TEMPLATE_MD).toMatch(/## G02 oldidan[\s\S]*qaytish mashqi[\s\S]*## Kun jadvali/i);
+});

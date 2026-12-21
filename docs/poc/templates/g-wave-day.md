@@ -20,7 +20,6 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'y
 - [ ] PC avto-tarqatish o'chiqligi tasdiqlangan (runbook §1: `grep`, `launchctl print`, log; sana va kim: `…`)
 - [ ] O'qituvchilar sinov xabarlari, kabel sinovi va tarmoq o'lchovlaridan xabardor qilingan
 - [ ] Oraliq hisobotlar rejasi (dars bloklari): `…`
-- [ ] G02 uchun: G01 qaytish mashqi bajarilgan (runbook §4.5)
 - [ ] Imzolangan N−1 va N panel katalogida
 - [ ] Qaytaruvchi reliz tayyor, versiyasi `…`, hali tarqatilmagan
 - [ ] O'rnatish darsdan tashqari vaqtda bajarilgan
@@ -29,6 +28,11 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'y
 - [ ] G04 va G05: `sample_host.py record` (`proc` va `pg`) ishga tushgan
 - [ ] Soat: eng katta `chrony` farqi `… ms`, hostlar `…`
 - [ ] Yig'uvchi `--help` chiqishi runbook bilan solishtirilgan (birinchi to'lqinda)
+
+## G02 oldidan (faqat G02 uchun, G01 dan keyin)
+
+- [ ] `node scripts/poc/criteria.mjs gate G01` kod 0
+- [ ] G01 xonasida qaytish mashqi bajarilgan (runbook §4.5), sanasi `…`
 
 ## Kun jadvali
 
@@ -89,7 +93,8 @@ Shartlar (har bajarilmagani qiymatni 1 ga oshiradi):
 - To'xtatishni talab qilgan (rol) va panelda bajargan (Operator, vaqti):
 - Xona va qurilma ID si:
 - Tarqatish to'xtatildi (vaqti): `…`
-- Aralash holat: to'xtatishdan keyin 3 daqiqa kutildi (vaqti `…`); xona bo'yicha qurilma ID si va versiya (N yoki N−1):
+- Bekor qilish vaqti `…`; undan boshlab (since the cancel) 3 daqiqa kutildi (tugash vaqti `…`). «Bekor qilindi» qatori keyin «Bajarildi» ga o'tgan bo'lishi mumkin va PC N−1 da qolganini isbotlamaydi
+- Aralash holat: xona bo'yicha qurilma ID si va **haqiqatan o'rnatilgan** versiya (N yoki N−1), PC'ning o'zidan yoki hozirgi helper hisobotidan, panel qatoridan emas:
 - «Davom ettirish» bosilmadi (tasdiq, rol):
 - Aralash xonada «Mos qurilmalar» farqi va uning izohi (qurilma ID si bilan):
 - Qaytarilgan xonalar va usul (E05 3-yo'li), qaytaruvchi reliz versiyasi, xabar tasdig'i:

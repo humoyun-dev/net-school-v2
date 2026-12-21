@@ -8,17 +8,18 @@ Tarqatish 1 → 10 → 30 → 60 → 100 xona bo'yicha, har kengayishdan keyin k
 
 ## 1. Oldindan shartlar
 
-Hammasi bajarilmaguncha G01 boshlanmaydi. Har biri uchun javobgar odam va dalil ko'rsatiladi.
+Quyidagilar hammasi bajarilmaguncha G01 boshlanmaydi. Bu ro'yxatdagi hech bir band keyingi darvozaga yoki G01 dan keyin bo'ladigan ishga tayanmaydi. Har biri uchun javobgar odam va dalil ko'rsatiladi.
 
-- [ ] `node scripts/poc/criteria.mjs gate F07` kod 0 qaytaradi (egasi tekshiradi). Har keyingi to'lqin oldidan: `node scripts/poc/criteria.mjs gate G0(n−1)` kod 0 (G02 uchun `gate G01` va hokazo). Kod 0 bo'lmasa to'lqin boshlanmaydi.
+- [ ] `node scripts/poc/criteria.mjs gate F07` kod 0 qaytaradi (egasi tekshiradi). Kod 0 bo'lmasa G01 boshlanmaydi.
 - [ ] Hub Go'da ishlaydi, yo'li F07 qarorida (`F07.reja`) yozilgan. Hub ishlayotgan reliz raqami bayonnomaga yoziladi.
 - [ ] **`main` muzlatilgan.** Birinchi G01 o'rnatishidan `gate G05` yopilguncha `main` ga hech narsa merge qilinmaydi (ADR 0032: `main` ga merge = deploy: hub va kompyuterlar avtomatik yangilanadi). Muzlatish faqat §6 dagi to'xtatish qarori bilan bekor bo'ladi: tarqatish to'xtatiladi, egasi tuzatishni darsdan tashqari vaqtda merge qiladi, to'lqin kuni qayta o'tkaziladi.
 - [ ] `prep/f07-rollout` F07 qaroriga muvofiq qo'llangan. Uni qo'llash ham merge, ya'ni hub deploy: u G01 o'rnatishidan **oldin**, darsdan tashqari vaqtda, to'lqin kuni bo'lmagan kunda, egasi bilan bajariladi. Keyin hub `/api/v1/healthz` 200 (`status=ok`, `db=ok`) berishi tekshiriladi.
 - [ ] **PC avto-tarqatish o'chiqligi tasdiqlangan. Har to'lqin oldidan, egasi.** Sabab: hozirgi avtomatik yangilash `apps/companion/`, `native/helper/` kabi yo'llar o'zgarsa `pnpm release` bilan `.nsu` yig'adi va butun tashkilotga tarqatadi (ADR 0032), ya'ni Electron Companion paketi .NET PC'larga yetsa, Electron qayta o'rnatilish xavfi bor. Tekshiruv:
   1. Hub kompyuteridagi avtomatik yangilash joyida (`launchd` shabloni `scripts/auto-update/uz.netschool.auto-update.plist`dagi `__REPO__`): `grep -n "pcReleaseEnabled" scripts/auto-update/lib.mjs scripts/auto-update/auto-update.mjs`. Natija bo'sh bo'lsa `prep/f07-rollout` qo'llanmagan, to'lqin boshlanmaydi.
   2. `launchctl print gui/$(id -u)/uz.netschool.auto-update`: `environment` blokida PC relizini yoqadigan o'zgaruvchi yo'qligi (yoki o'chiq qiymatda ekani) ko'riladi. Shablon plist'da faqat `PATH` va `COMPOSE_FILE` bor.
-  3. Oxirgi tsikl log'ida (`~/.netschool/auto-update/launchd.out.log`) PC relizi yig'ilgani yoki yuklangani haqida yozuv yo'q.
-  **Ochiq tekshiruv:** reja Task 15 `pcReleaseEnabled(env)` va `NETSCHOOL_AUTO_UPDATE_PC` (standart `false`) nomlarini beradi, lekin ular faqat lokal `prep/f07-rollout` shoxida bo'lishi kerak. Bu shoxda (`scripts/auto-update/`) ular yo'q. Nomlar va yoqadigan qiymat birinchi to'lqin oldidan prep shoxining `lib.mjs` matnidan o'qib tasdiqlanadi, bu hujjatga taxmin bilan yozilmaydi. Tasdiq bayonnomaga yoziladi: sana, kim, 1–3 natijalari.
+  3. Oxirgi tsikl log'ida PC relizi yig'ilgani yoki yuklangani haqida yozuv yo'q. Reliz qatorlari `auto-update.mjs` ning `log()` funksiyasi bilan holat katalogidagi **`~/.netschool/auto-update/auto-update.log`** ga yoziladi (katalog `NETSCHOOL_AUTO_UPDATE_DIR` bilan almashtirilgan bo'lsa o'sha). Ikkinchi darajali: `~/.netschool/auto-update/launchd.out.log` ga faqat `console.log` qarori chiqadi, reliz qatorlari u yerda bo'lmaydi.
+  4. Qo'shimcha faqat o'qiydigan tekshiruv: `node scripts/auto-update/auto-update.mjs --dry-run`. U qarorni (`deploy`, `wait` yoki hech narsa) chiqaradi va deploy qilmaydi. Kutish sababi yangi bo'lsa log'ga bir qator yozishi mumkin.
+  **Ochiq tekshiruv:** reja Task 15 `pcReleaseEnabled(env)` va `NETSCHOOL_AUTO_UPDATE_PC` (standart `false`) nomlarini beradi, lekin ular faqat lokal `prep/f07-rollout` shoxida bo'lishi kerak. Bu shoxda (`scripts/auto-update/`) ular yo'q. Nomlar va yoqadigan qiymat birinchi to'lqin oldidan prep shoxining `lib.mjs` matnidan o'qib tasdiqlanadi, bu hujjatga taxmin bilan yozilmaydi. Tasdiq bayonnomaga yoziladi: sana, kim, 1–4 natijalari.
 - [ ] Ikkita imzolangan .NET relizi panelda: «Dasturlar» → «Katalog» da N−1 va N (student). Imzo tashkilot sertifikati bilan, vaqt tamg'asi bilan (`--release`, egasi token bilan). Lab imzosi yoki TSA'siz reliz katalogga qo'yilmaydi.
 - [ ] Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan): [E05](migration-e-release.md) 3-yo'li. Joriy eng yuqori versiyadan katta versiya bilan, N−1 manbasidan yig'iladi va imzolanadi:
   `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev>`, so'ng `sign`, `stage`, `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
@@ -28,8 +29,14 @@ Hammasi bajarilmaguncha G01 boshlanmaydi. Har biri uchun javobgar odam va dalil 
 - [ ] Xonalar ro'yxati (`rooms-file`, har qatorda bitta xona, `reconnect_watch.py --rooms` bilan bir xil format) tuzilgan. U kumulyativ: shu to'lqingacha o'tgan hamma xona, ya'ni G02 da 10 xona, G03 da 30 xona. Eski xonalar ham har kuni qayta tekshiriladi.
 - [ ] Yig'uvchilar o'z `--help` chiqishi bilan shu runbook buyruqlariga solishtirilgan (bir marta, G01 oldidan). Farq topilsa runbook tuzatiladi, yig'uvchi emas. **Talab `wave-day.sh` ga (Task 17, boshqa oqim):** muhit (`environment`) aniq kirish bo'lishi shart, standart qiymati yo'q. `lab` bo'lsa u faqat repodan tashqari lab katalogiga yozadi va `docs/poc/results/` ga hech qachon yozmaydi. Checker tomonidagi himoya (`results/` ichida `lab` belgisi) Task 22 ga qoldirilgan.
 - [ ] Mashq: `wave-day.sh` Task 9 mashq bazasida `lab` bilan bir marta yurgizilgan. Mashq natijasi lab katalogida (`~/.netschool/migration-lab/evidence/`), `results/` ga tushmaydi. Mashq faqat `scripts/migration/nsmig-compose.sh` orqali (loyiha nomi `nsmig-`): jonli `netschool-*` konteynerlariga va to'g'ridan-to'g'ri compose chaqiruviga tegilmaydi (u jonli loyihaga tushadi). `sample_host.py --source pg` (`pg-sampler.sql`) faqat o'qiydi, yozmaydi: birinchi ishga tushirishdan oldin skript matnida tekshiriladi.
-- [ ] Qaytish mashqi: G02 oldidan G01 xonasida bajarilgan (§4.5).
 - [ ] Soat: fanout mashinasi, hub, shlyuzlar va baza hostlarida `chrony` ishlaydi. Eng katta farq to'lqin kunida o'lchanadi va dalilga yoziladi (K02, K03, K05, K06 uchun ≤ 1 ms, aks holda mezon yopilmaydi).
+
+### G02 oldidan (G01 dan keyin)
+
+G01 boshlanishi uchun shart emas. G02 oldidan quyidagilar bajarilgan bo'lishi kerak:
+
+- [ ] `node scripts/poc/criteria.mjs gate G01` kod 0. Shunday har keyingi to'lqin oldidan: `gate G0(n−1)` kod 0 (G03 uchun `gate G02` va hokazo). Kod 0 bo'lmasa to'lqin boshlanmaydi.
+- [ ] Qaytish mashqi G01 xonasida bajarilgan (§4.5).
 
 ## 2. Kim nima qiladi
 
@@ -152,9 +159,9 @@ Qadamlar:
 
 1. Keyingi to'lqin boshlanmaydi. `gate G0n` ochiq qoladi. Muzlatilgan `main` (§1) o'zgarmaydi, tuzatish merge qilinsa faqat egasi tomonidan, darsdan tashqari vaqtda.
 2. Panelda davom etayotgan tarqatishlarni to'xtating: «Dasturlar» → «Tarqatishlar» → «Davom etmoqda» (yoki «To'xtatilgan») tarqatishni oching → «Tarqatishni bekor qilish». Panelda alohida «pauza» tugmasi yo'q.
-3. **Aralash holat.** Bekor qilish faqat navbatdagi va hali yuklab olmagan qurilmalarni to'xtatadi. Allaqachon yuklab olganlar o'rnatishni tugatadi va natijani yuboradi. Bekor qilingan tarqatish qayta davom etmaydi. Shuning uchun xona aralash holatda qolishi mumkin: bir PC N da, boshqasi N−1 da. Tartib:
-   - Hech narsa qaytarilishidan oldin kuting: «Tarqatishlar» da hamma qurilma yakuniy holatda («Bajarildi», «Yiqildi», «Bekor qilindi», «Muddati o'tdi») va kamida 3 daqiqa o'tgan bo'lsin (D18 qaytish oynasi, `rolled_back`).
-   - Keyin xona bo'yicha ro'yxat tuzing: har PC qurilma ID si bilan N yoki N−1 da ekani (panelning qurilma ma'lumoti yoki IT joyida). Ro'yxat voqea bayonnomasiga yoziladi.
+3. **Aralash holat.** Bekor qilish tarqatishni to'xtatadi, lekin o'rnatishni to'xtatmaydi. Hub «Navbatda» va «Kutilmoqda» qatorlarini «Bekor qilindi» deb belgilaydi. Paketni allaqachon yuklab olib o'rnatayotgan PC ham «Kutilmoqda» da turadi, ya'ni u ham «Bekor qilindi» bo'ladi. Helper o'rnatishni davom ettiradi, kech kelgan natija hub tomonidan qabul qilinadi va qatorni «Bajarildi» yoki «Yiqildi» ga o'zgartiradi. Demak «Bekor qilindi» qatori keyin «Bajarildi» ga o'tishi mumkin va **«Bekor qilindi» PC N−1 da qolganini isbotlamaydi**. Bekor qilingan tarqatish qayta davom etmaydi. Xona aralash holatda qolishi mumkin: bir PC N da, boshqasi N−1 da. Tartib:
+   - Hech narsa qaytarilishidan oldin kuting: bekor qilish bosilgan paytdan **boshlab** (since the cancel) kamida 3 daqiqa o'tsin (D18 qaytish oynasi, `rolled_back`). Hisob bekor qilish vaqtidan boshlanadi, oxirgi qatorning holati o'zgargan vaqtdan emas.
+   - Keyin xona bo'yicha ro'yxat tuzing: har PC qurilma ID si bilan va u yerda **haqiqatan o'rnatilgan versiya** (N yoki N−1). Versiya paneldagi «Tarqatishlar» qatoridan olinmaydi: u noto'g'ri bo'lishi mumkin. Manba: har PC'ning o'zi (IT joyida) yoki hubga yetgan hozirgi helper hisoboti. Ro'yxat voqea bayonnomasiga yoziladi.
    - Qaror: aralash xona **butunlay N−1 ga qaytariladi**, qisman N holatida qoldirilmaydi. Nishon faqat oldingi .NET relizi, hech qachon Electron emas (§7).
    - **«Davom ettirish» tugmasini sabab topilmaguncha BOSMANG.** Bu qo'lda bekor qilinganlarga ham, panel yiqilgan partiyadan keyin o'zi qo'ygan «To'xtatilgan» holatiga ham tegishli: «Davom ettirish» yiqilayotgan tarqatishni davom ettiradi. Sabab topilgandan keyin ham tarqatish davom ettirilmaydi: to'lqin yangidan o'tkaziladi (6-band).
    - «Mos qurilmalar» = PC soni qoidasidan (§4.1) istisno: aralash xonada qaytaruvchi relizni tarqatishda son PC sonidan farq qilishi mumkin. Farqning har qurilmasi ID si bilan bayonnomaga yoziladi va Operator hamda egasi tasdiqlaydi. Tushuntirilmagan farq bilan tarqatilmaydi.
