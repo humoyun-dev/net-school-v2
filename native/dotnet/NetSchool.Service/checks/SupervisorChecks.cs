@@ -331,11 +331,61 @@ internal static class LegacyGateChecks
                      @"C:\Program Files\NetSchool\NetSchool Companion.exe", "", null })
             Check.True(!LegacyStack.IsCompanionImage(fake, files), $"boshqa joydagi shu nomli exe darvozani yopmaydi: {fake ?? "null"}");
 
+        StagedTreeChecks();
+
         (int, uint)[] ok = [(1, 1000), (1, 1000), (1, 5000)];
         Check.True(ProcessSecurity.RecoveryMatches(86_400, ok) && ProcessSecurity.RecoveryMatches(86_400, [.. ok, (1, 5000)]), "1/1/5 s recovery taniladi");
         Check.True(!ProcessSecurity.RecoveryMatches(0, ok) && !ProcessSecurity.RecoveryMatches(86_400, ok[..2]) &&
                    !ProcessSecurity.RecoveryMatches(86_400, [(0, 1000), (1, 1000), (1, 5000)]) && !ProcessSecurity.RecoveryMatches(86_400, [(1, 60_000), (1, 1000), (1, 5000)]),
             "recovery yo'q yoki boshqacha bo'lsa ogohlantiriladi");
+    }
+
+    // `FakeCompanion` haqiqiy Program Files'dagi o'rnatilgan Companion'ni bosib ketmasin va o'chirmasin.
+    private static void StagedTreeChecks()
+    {
+        var root = Directory.CreateTempSubdirectory("ns-staged-").FullName;
+        try
+        {
+            var installed = Path.Combine(root, "NetSchool", "companion");
+            Check.True(StagedTree.CanStage(installed), "yo'q katalog sinov uchun yaratilishi mumkin");
+            Directory.CreateDirectory(installed);
+            var realExe = Path.Combine(installed, "NetSchool Companion.exe");
+            File.WriteAllText(realExe, "REAL");
+            Check.True(!StagedTree.CanStage(installed), "mavjud o'rnatilgan katalog o'tkazib yuboriladi");
+            Check.True(!StagedTree.CanStage(realExe), "mavjud fayl o'tkazib yuboriladi");
+            using (var staged = new StagedTree())
+            {
+                var source = Path.Combine(root, "source.bin");
+                File.WriteAllText(source, "TEST");
+                Check.Throws<IOException>(() => staged.Copy(source, realExe), "mavjud faylni nusxa bosib ketmaydi");
+                Check.Eq(File.ReadAllText(realExe), "REAL", "begona exe o'zgarmadi");
+            }
+            Check.True(File.Exists(realExe) && Directory.Exists(installed), "yaratmagan narsani Dispose o'chirmaydi");
+
+            var fresh = Path.Combine(root, "x", "y", "companion");
+            var keep = Path.Combine(root, "x", "keep.txt");
+            Directory.CreateDirectory(Path.Combine(root, "x"));
+            File.WriteAllText(keep, "K");
+            var foreign = Path.Combine(fresh, "foreign.txt");
+            using (var staged = new StagedTree())
+            {
+                staged.Create(fresh);
+                var source = Path.Combine(root, "source.bin");
+                staged.Copy(source, Path.Combine(fresh, "a.exe"));
+                File.WriteAllText(foreign, "F");
+            }
+            Check.True(!File.Exists(Path.Combine(fresh, "a.exe")) && File.Exists(foreign) && File.Exists(keep),
+                "faqat o'zi yaratgan fayl o'chadi, begona fayl va ota katalog qoladi");
+            Directory.Delete(Path.Combine(root, "x", "y"), true);
+            using (var staged = new StagedTree())
+            {
+                staged.Create(fresh);
+                staged.Copy(Path.Combine(root, "source.bin"), Path.Combine(fresh, "b.exe"));
+            }
+            Check.True(!Directory.Exists(Path.Combine(root, "x", "y")) && Directory.Exists(Path.Combine(root, "x")) && File.Exists(keep),
+                "o'zi yaratgan bo'sh kataloglar olib tashlanadi, avvaldan bor katalog qoladi");
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     // Wine/Windows: fail-closed yo'llar (eski stek, SCM, holat katalogi) haqiqiy API bilan ishlaydi.
@@ -382,16 +432,19 @@ internal static class LegacyGateChecks
     }
 
     // O'quvchi Downloads'dan "NetSchool Companion.exe" ishga tushirsa darvoza ochiq qoladi; faqat Program Files'dagi exe yopadi.
+    // Haqiqiy `%ProgramFiles%\NetSchool\companion` (eski Companion o'rnatilgan laboratoriya kompyuteri) sinovga tegmaydi:
+    // u bor bo'lsa ijobiy nazorat o'tkazib yuboriladi; boshqa holda faqat sinov yaratgan fayl va kataloglar olib tashlanadi.
     [SupportedOSPlatform("windows")]
     private static void FakeCompanion()
     {
         var publish = AppContext.BaseDirectory;
+        using var staged = new StagedTree();
         string Stage(string dir)
         {
-            Directory.CreateDirectory(dir);
-            foreach (var file in Directory.GetFiles(publish)) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+            staged.Create(dir);
+            foreach (var file in Directory.GetFiles(publish)) staged.Copy(file, Path.Combine(dir, Path.GetFileName(file)));
             var exe = Path.Combine(dir, "NetSchool Companion.exe");
-            File.Copy(Environment.ProcessPath!, exe, true);
+            staged.Copy(Environment.ProcessPath!, exe);
             return exe;
         }
         var downloads = Path.Combine(Path.GetTempPath(), $"ns-downloads-{Guid.NewGuid():N}");
@@ -402,6 +455,11 @@ internal static class LegacyGateChecks
             fake = System.Diagnostics.Process.Start(Stage(downloads), "--child-sleep");
             Until(() => System.Diagnostics.Process.GetProcessesByName("NetSchool Companion").Length > 0, "soxta Companion jarayoni ishlamoqda");
             Check.True(!new LegacyStack().Present(), "Downloads'dagi shu nomli exe darvozani yopmaydi");
+            if (!StagedTree.CanStage(installed))
+            {
+                Console.WriteLine($"SKIP Program Files'dagi Companion ijobiy nazorati: {installed} allaqachon bor (eski Companion o'rnatilgan; unga tegilmaydi)");
+                return;
+            }
             real = System.Diagnostics.Process.Start(Stage(installed), "--child-sleep");
             Until(() => new LegacyStack().Present(), "Program Files'dagi Companion darvozani yopadi (ijobiy nazorat)");
         }
@@ -414,9 +472,7 @@ internal static class LegacyGateChecks
                     catch (Exception) { }
                     p.Dispose();
                 }
-            foreach (var dir in new[] { downloads, installed })
-                try { Directory.Delete(dir, true); }
-                catch (Exception) { }
+            // `staged` (using) faqat o'zi yaratganini o'chiradi.
         }
     }
 
@@ -497,6 +553,55 @@ internal static class LegacyGateChecks
         {
             await service.ShutdownAsync();
             Directory.Delete(dir, true);
+        }
+    }
+}
+
+// Sinov yaratgan fayl va kataloglar ro'yxati: Dispose faqat shularni, rekursivsiz o'chiradi (bor katalogga yoki boshqa fayllarga tegmaydi).
+internal sealed class StagedTree : IDisposable
+{
+    private readonly List<string> _files = [];
+    private readonly List<string> _dirs = [];
+
+    // Yo'l yo'q bo'lsagina sinov uni o'zlashtiradi (mavjud fayl, katalog yoki havola o'tkazib yuboriladi).
+    public static bool CanStage(string path) => !Directory.Exists(path) && !File.Exists(path);
+
+    public void Create(string dir)
+    {
+        var missing = new Stack<string>();
+        for (var d = dir; !string.IsNullOrEmpty(d) && !Directory.Exists(d); d = Path.GetDirectoryName(d)) missing.Push(d);
+        foreach (var d in missing)
+        {
+            Directory.CreateDirectory(d);
+            _dirs.Add(d);
+        }
+    }
+
+    // Mavjud faylni bosmaydi (IOException).
+    public void Copy(string source, string target)
+    {
+        File.Copy(source, target, overwrite: false);
+        _files.Add(target);
+    }
+
+    public void Dispose()
+    {
+        foreach (var file in _files) Retry(() => File.Delete(file));
+        // Ichida begona narsa bo'lsa katalog qoladi (rekursivsiz).
+        for (var i = _dirs.Count - 1; i >= 0; i--)
+        {
+            try { Directory.Delete(_dirs[i], recursive: false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // Jarayon endi tugagan exe'ni Windows bir lahza ushlab turishi mumkin.
+    private static void Retry(Action action)
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            try { action(); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
     }
 }
