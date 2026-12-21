@@ -1,0 +1,2693 @@
+{
+  "node": "node//abc",
+  "handles": {
+    "auth": [
+      [
+        "nsh_auth1",
+        "REALAUTH"
+      ],
+      [
+        "nsh_auth2",
+        "a&b=c d"
+      ]
+    ],
+    "relay": [
+      [
+        "nsh_relay1",
+        "REALRELAY"
+      ]
+    ]
+  },
+  "http": [
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/?gotonode=abc&viewmode=11&hide=31"
+      }
+    },
+    {
+      "method": "HEAD",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/?gotonode=abc&viewmode=11&hide=31"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=xyz&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_node"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=31&key=1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_query"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=7",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/?gotonode=abc&viewmode=11&hide=7"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=node%2F%2Fabc&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_node"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=1&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_viewmode"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=abc",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_hide"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=12345",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_hide"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&gotonode=abc&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "entry_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=a%62c&viewmode=11&hide=31",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/?gotonode=abc&viewmode=11&hide=31"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "query": "gotonode=abc&viewmode=11&hide=31&",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/?gotonode=abc&viewmode=11&hide=31"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/scripts/x.js"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/styles/a.css",
+      "query": "1a2b",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/styles/a.css?1a2b"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/images/a.png",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/images/a.png"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sounds/a.mp3",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/sounds/a.mp3"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/favicon.ico",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/favicon.ico"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/manifest.json",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/manifest.json"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/logo.png",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/logo.png"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/../meshcentral.db",
+      "query": "",
+      "normalized": true,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/%2e%2e/x",
+      "query": "",
+      "normalized": true,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/%2E%2e/x",
+      "query": "",
+      "normalized": true,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/..%2fx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "path"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a%5Cb",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "path"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a%5cb",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "path"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a%2Fb",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "path"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts//x",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "path"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/devicefile.ashx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/logout",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/webrelay/",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scriptsx/a.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/favicon.ico/x",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a.js",
+      "query": "foo=bar",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "static_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a.js",
+      "query": "x",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "static_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/favicon.ico",
+      "query": "zz",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "static_query"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a%00.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a%20b.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scripts/a@b~c_d-e.f.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/scripts/a@b~c_d-e.f.js"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "get",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "",
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "method"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/control.ashx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/meshrelay.ashx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    }
+  ],
+  "ws": [
+    {
+      "path": "/control.ashx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/control.ashx"
+      }
+    },
+    {
+      "path": "/control.ashx",
+      "query": "auth=x",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "control_query"
+      }
+    },
+    {
+      "path": "/control.ashx/",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "path": "/other.ashx",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "path": "/scripts/x.js",
+      "query": "",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "route"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/meshrelay.ashx?browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=REALAUTH"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=x1&auth=nsh_auth2",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/meshrelay.ashx?browser=1&p=2&nodeid=node%2F%2Fabc&id=x1&auth=a%26b%3Dc%20d"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fxyz&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_node"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1&tcpport=22",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1&udpport=53",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_unknown",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_auth"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=REALAUTH",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_auth"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_relay1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_auth"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=1&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_protocol"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=0&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_browser"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=ABC&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_id"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=aaaaaaaaaaaaaaaaa&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_id"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1&p=1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&p=1&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1&nodeid=node%2F%2Fxyz",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_query"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node//abc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/meshrelay.ashx?browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=REALAUTH"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1+&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": false,
+        "reason": "relay_browser"
+      }
+    },
+    {
+      "path": "/meshrelay.ashx",
+      "query": "browser=1&p=2&nodeid=node%2f%2fabc&id=abc123&auth=nsh_auth1",
+      "normalized": false,
+      "verdict": {
+        "ok": true,
+        "upstreamPath": "/meshrelay.ashx?browser=1&p=2&nodeid=node%2F%2Fabc&id=abc123&auth=REALAUTH"
+      }
+    }
+  ],
+  "controlUp": [
+    {
+      "mode": "view",
+      "text": "{\"action\":\"ping\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"ping\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"ping\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"ping\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"pong\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"pong\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"pong\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"pong\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"authcookie\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"authcookie\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"authcookie\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"authcookie\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"usergroups\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"usergroups\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"usergroups\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"usergroups\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"meshes\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"meshes\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"meshes\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"meshes\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"loginTokens\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"loginTokens\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"loginTokens\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"loginTokens\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"files\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"files\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"files\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"files\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"r1\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"responseid\":\"r1\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"r1\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"responseid\":\"r1\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"lastconnect\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"lastconnect\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"lastconnect\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"lastconnect\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//abc\",\"responseid\":\"x\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//abc\",\"responseid\":\"x\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//abc\",\"responseid\":\"x\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//abc\",\"responseid\":\"x\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getnetworkinfo\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getnetworkinfo\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getnetworkinfo\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getnetworkinfo\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"deviceShares\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"deviceShares\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"deviceShares\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"deviceShares\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getNotes\",\"id\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getNotes\",\"id\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getNotes\",\"id\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"getNotes\",\"id\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"id\":\"\",\"skip\":0,\"filter\":\"\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"id\":\"\",\"skip\":0,\"filter\":\"\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"id\":\"\",\"skip\":0,\"filter\":\"\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"id\":\"\",\"skip\":0,\"filter\":\"\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"id\":\"node//abc\",\"skip\":0,\"filter\":\"pc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"id\":\"node//abc\",\"skip\":0,\"filter\":\"pc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"id\":\"node//abc\",\"skip\":0,\"filter\":\"pc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"id\":\"node//abc\",\"skip\":0,\"filter\":\"pc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":5}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"skip\":5}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":5}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"skip\":5}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":0,\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"skip\":0,\"responseid\":\"r\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":0,\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"skip\":0,\"responseid\":\"r\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"id\":\"node//xyz\",\"skip\":0}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"id\":\"node//xyz\",\"skip\":0}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"id\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"id\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"id\":null}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"id\":null}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":-1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":-1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":1.5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":1.5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":\"0\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":\"0\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"filter\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"filter\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"filter\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"skip\":0,\"meshid\":\"mesh//x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"skip\":0,\"meshid\":\"mesh//x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//other\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//other\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"value\":\"x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"value\":\"x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:userSessions"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"pskill\",\"nodeid\":\"node//abc\",\"value\":\"x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"pskill\",\"nodeid\":\"node//abc\",\"value\":\"x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"console\",\"nodeid\":\"node//abc\",\"value\":\"x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"console\",\"nodeid\":\"node//abc\",\"value\":\"x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getcookie\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getcookie\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"createLoginToken\",\"name\":\"x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"createLoginToken\",\"name\":\"x\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"adduser\",\"username\":\"a\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"adduser\",\"username\":\"a\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"removedevices\",\"nodeids\":[\"node//abc\"]}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"removedevices\",\"nodeids\":[\"node//abc\"]}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:<other>"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//xyz\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getsysinfo"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getsysinfo\",\"nodeid\":\"node//xyz\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getsysinfo"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"powertimeline\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:powertimeline"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"powertimeline\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:powertimeline"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getNotes\",\"id\":\"node//xyz\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getNotes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getNotes\",\"id\":\"node//xyz\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getNotes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"getNotes\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getNotes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"getNotes\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:getNotes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"ping\",\"extra\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:ping"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"ping\",\"extra\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:ping"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"ping\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:ping"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"ping\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:ping"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\",\"extra\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:powertimeline"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"powertimeline\",\"nodeid\":\"node//abc\",\"extra\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:powertimeline"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"responseid\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"responseid\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:nodes"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"responseid\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{}",
+      "verdict": {
+        "ok": false,
+        "reason": "action:"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "[]",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "[]",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "null",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "null",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "\"ping\"",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "\"ping\"",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "not json",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "not json",
+      "verdict": {
+        "ok": false,
+        "reason": "not_object"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"ping\",\"action\":\"pong\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"ping\",\"action\":\"pong\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"ping\",\"action\":\"pong\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"ping\",\"action\":\"pong\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\",\"nodeid\":\"node//abc\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"userSessions\",\"nodeid\":\"node//abc\"}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node%2F%2Fabc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node%2F%2Fabc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node%2F%2Fabc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node%2F%2Fabc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?rauth=nsh_relay1&id=abc123&nodeid=node//abc&p=2\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?rauth=REALRELAY&id=abc123&nodeid=node//abc&p=2\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?rauth=nsh_relay1&id=abc123&nodeid=node//abc&p=2\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?rauth=REALRELAY&id=abc123&nodeid=node//abc&p=2\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":1}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":\"2\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":\"2\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2,\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2,\"responseid\":\"r\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//xyz\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//xyz\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_unknown\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_unknown\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_auth1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_auth1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&p=1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&p=1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&p=2\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&p=2\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&nodeid=node//xyz\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&nodeid=node//xyz\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&tcpport=22\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&tcpport=22\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&udpport=53\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&udpport=53\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=1&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=1&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//xyz&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//xyz&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1&\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?&p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?&p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1#x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1#x\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=ABC&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=ABC&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*//meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*//meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx\",\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&r%61uth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&r%61uth=nsh_relay1\",\"usage\":2}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":\"*/meshrelay.ashx?p=2&nodeid=node//abc&id=abc123&rauth=REALRELAY\",\"usage\":2}"
+      }
+    },
+    {
+      "mode": "view",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":5,\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    },
+    {
+      "mode": "control",
+      "text": "{\"action\":\"msg\",\"type\":\"tunnel\",\"nodeid\":\"node//abc\",\"value\":5,\"usage\":2}",
+      "verdict": {
+        "ok": false,
+        "reason": "msg:tunnel"
+      }
+    }
+  ],
+  "controlDown": [
+    {
+      "text": "{\"action\":\"serverinfo\",\"serverinfo\":{}}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"serverinfo\",\"serverinfo\":{}}"
+      }
+    },
+    {
+      "text": "{\"action\":\"nodes\",\"nodes\":{}}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"nodes\",\"nodes\":{}}"
+      }
+    },
+    {
+      "text": "{\"action\":\"event\",\"event\":{\"msg\":\"REALAUTH\"}}",
+      "verdict": {
+        "ok": false,
+        "reason": "credential_leak"
+      }
+    },
+    {
+      "text": "{\"action\":\"event\",\"x\":\"\\u0052EALAUTH\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "credential_leak"
+      }
+    },
+    {
+      "text": "{\"action\":\"event\",\"x\":\"\\u0052EALRELAY\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "credential_leak"
+      }
+    },
+    {
+      "text": "plain REALRELAY text",
+      "verdict": {
+        "ok": false,
+        "reason": "credential_leak"
+      }
+    },
+    {
+      "text": "not json",
+      "verdict": {
+        "ok": true,
+        "text": "not json"
+      }
+    },
+    {
+      "text": "{\"action\":\"authcookie\",\"cookie\":\"\"}",
+      "verdict": {
+        "ok": false,
+        "reason": "invalid_authcookie"
+      }
+    },
+    {
+      "text": "{\"action\":\"authcookie\",\"cookie\":5}",
+      "verdict": {
+        "ok": false,
+        "reason": "invalid_authcookie"
+      }
+    },
+    {
+      "text": "{\"action\":\"authcookie\",\"rcookie\":null}",
+      "verdict": {
+        "ok": false,
+        "reason": "invalid_authcookie"
+      }
+    },
+    {
+      "text": "{\"action\":\"other\",\"cookie\":\"x\"}",
+      "verdict": {
+        "ok": true,
+        "text": "{\"action\":\"other\",\"cookie\":\"x\"}"
+      }
+    }
+  ],
+  "relay": [
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "hex": "000100060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "hex": "000100060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "000200060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "000a00060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "000c00060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "005500060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "005700060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_input"
+          }
+        },
+        {
+          "hex": "000300060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000300060041"
+          }
+        },
+        {
+          "hex": "00060004",
+          "verdict": {
+            "ok": true,
+            "hex": "00060004"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "{\"type\":\"options\",\"autolock\":true,\"file\":\"x\"}",
+          "verdict": {
+            "ok": true,
+            "text": "{\"type\":\"options\",\"file\":\"x\"}"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"lock\"}",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        },
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"autolock\"}",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"unlock\"}",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        },
+        {
+          "text": "1",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": " 2",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": "{bad",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "text": "{bad",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        },
+        {
+          "text": "x",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "hex": "01000004",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "00010005",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "0001",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "anything",
+          "dir": "down",
+          "verdict": {
+            "ok": true,
+            "text": "anything"
+          }
+        },
+        {
+          "hex": "00ff",
+          "dir": "down",
+          "verdict": {
+            "ok": true,
+            "hex": "00ff"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "hex": "000100060041",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "hex": "000100060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000100060041"
+          }
+        },
+        {
+          "hex": "000200060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000200060041"
+          }
+        },
+        {
+          "hex": "000a00060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000a00060041"
+          }
+        },
+        {
+          "hex": "000c00060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000c00060041"
+          }
+        },
+        {
+          "hex": "005500060041",
+          "verdict": {
+            "ok": true,
+            "hex": "005500060041"
+          }
+        },
+        {
+          "hex": "005700060041",
+          "verdict": {
+            "ok": true,
+            "hex": "005700060041"
+          }
+        },
+        {
+          "hex": "000300060041",
+          "verdict": {
+            "ok": true,
+            "hex": "000300060041"
+          }
+        },
+        {
+          "hex": "00060004",
+          "verdict": {
+            "ok": true,
+            "hex": "00060004"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "{\"type\":\"options\",\"autolock\":true,\"file\":\"x\"}",
+          "verdict": {
+            "ok": true,
+            "text": "{\"type\":\"options\",\"autolock\":true,\"file\":\"x\"}"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "text": "2",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"lock\"}",
+          "verdict": {
+            "ok": true,
+            "text": "{\"ctrlChannel\":\"102938\",\"type\":\"lock\"}"
+          }
+        },
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"autolock\"}",
+          "verdict": {
+            "ok": true,
+            "text": "{\"ctrlChannel\":\"102938\",\"type\":\"autolock\"}"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "{\"ctrlChannel\":\"102938\",\"type\":\"unlock\"}",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        },
+        {
+          "text": "1",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": " 2",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "text": "{bad",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "text": "{bad",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_text"
+          }
+        },
+        {
+          "text": "x",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_protocol"
+          }
+        },
+        {
+          "hex": "01000004",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "00010005",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "0001",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "anything",
+          "dir": "down",
+          "verdict": {
+            "ok": true,
+            "text": "anything"
+          }
+        },
+        {
+          "hex": "00ff",
+          "dir": "down",
+          "verdict": {
+            "ok": true,
+            "hex": "00ff"
+          }
+        }
+      ]
+    }
+  ]
+}

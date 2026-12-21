@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, test } from 'vitest';
 import { lessons, outbox } from '../src/db/schema.ts';
+import { RECONCILER_ENABLED } from '../src/modules/remote-sessions/reconciler.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
@@ -82,5 +83,18 @@ describe('HUB_WORKERS_OWNER maintenance', () => {
     // 1 s davr: ikki yarim sekundda nest egasi darsni yopgan bo'lardi.
     await new Promise((r) => setTimeout(r, 2_500));
     expect(await statusOf(app, id)).toBe('active');
+  });
+});
+
+// Masofaviy sessiyalar shlyuzi Go'da: go egasida NestJS startda Go'ning tirik sessiyalarini `restart` bilan yopmaydi.
+describe('HUB_WORKERS_OWNER remote reconciler', () => {
+  test('nest owner runs the reconciler', async () => {
+    app = await startTestApp({ workers: true, workersOwner: 'nest' });
+    expect(app.get(RECONCILER_ENABLED)).toBe(true);
+  });
+
+  test('go owner leaves the reconciler to the Go hub', async () => {
+    app = await startTestApp({ workers: true, workersOwner: 'go' });
+    expect(app.get(RECONCILER_ENABLED)).toBe(false);
   });
 });

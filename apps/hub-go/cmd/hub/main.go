@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,15 +25,18 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/enrollments"
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
 	"github.com/humoyun-dev/net-school/apps/hub-go/eventsapi"
+	"github.com/humoyun-dev/net-school/apps/hub-go/gateway"
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
+	"github.com/humoyun-dev/net-school/apps/hub-go/meshcentral"
 	"github.com/humoyun-dev/net-school/apps/hub-go/migrate"
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
 	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
 	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
 	"github.com/lib/pq"
@@ -52,14 +57,55 @@ type services struct {
 	rooms  *events.Rooms   // /events kutuvchilari (ns_notify_rooms ishorasi uyg‘otadi)
 	thumbs *thumbnails.Hub // miniatura do‘koni, kuzatuv va soketlar
 	signal *media.Signal   // /rtc tunnellari (ekran uzatish yoqilgan bo‘lsa)
+	// MeshCentral (MESHCENTRAL_URL berilganda): control ulanishi, Port, shlyuz va MeshAgent manbai; aks holda nil.
+	client  *meshcentral.Client
+	mesh    *remotesessions.Mesh
+	gateway *gateway.Gateway
+	agents  devices.MeshAgentSource
+	remote  *remotesessions.Service
 }
 
-func newServices(db *sql.DB, cfg settings) *services {
-	svc := &services{rooms: &events.Rooms{}, thumbs: thumbnails.New(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin})}
+func newServices(db *sql.DB, cfg settings) (*services, error) {
+	svc := &services{rooms: &events.Rooms{}, thumbs: thumbnails.New(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin}),
+		mesh: &remotesessions.Mesh{}}
 	if cfg.Media != nil {
 		svc.signal = media.NewSignal(*cfg.Media)
 	}
-	return svc
+	svc.remote = &remotesessions.Service{DB: db, Mesh: svc.mesh}
+	if m := cfg.Mesh; m != nil {
+		opts := meshcentral.Options{URL: m.URL, Username: m.Username, Password: m.Password, CA: m.CA}
+		admin := opts
+		admin.RequestTimeout = 3 * time.Second
+		client, err := meshcentral.NewClient(admin)
+		if err != nil {
+			return nil, err
+		}
+		origin := meshcentral.HTTPSOrigin(m.URL)
+		svc.client, svc.agents = client, meshcentral.AgentSource{Options: opts}
+		svc.mesh.InstanceID = m.InstanceID
+		svc.mesh.Factory = func(sites map[string]meshcentral.SiteScope) meshcentral.Port {
+			return meshcentral.NewDeviceManagement(client, sites)
+		}
+		svc.gateway = gateway.New(gateway.Options{
+			// Viewer sahifasidagi host’lar brauzer ko‘radigan shlyuz host’iga almashtiriladi; viewer faqat panel ichida ochiladi.
+			Upstream: &meshcentral.ViewerUpstream{Admin: client, Endpoint: meshcentral.Endpoint{Origin: origin, TLS: client.TLSConfig()},
+				PublicHost: strings.TrimPrefix(m.GatewayOrigin, "https://"), PanelOrigin: cfg.PublicOrigin},
+			UpstreamOrigin: origin, UpstreamTLS: client.TLSConfig(), PublicOrigin: m.GatewayOrigin, FrameAncestor: cfg.PublicOrigin,
+		})
+		svc.remote.Gateway = svc.gateway
+		svc.gateway.OnSessionEnded(svc.remote.CloseEnded)
+	} else {
+		svc.mesh.InstanceID = "local"
+	}
+	return svc, nil
+}
+
+// meshConnected healthz `mesh`: nil — disabled.
+func (svc *services) meshConnected() func() bool {
+	if svc.client == nil {
+		return nil
+	}
+	return svc.client.Connected
 }
 
 func (svc *services) close() {
@@ -72,12 +118,13 @@ func (svc *services) close() {
 // routes sozlamasiz (yozuv va ekran uzatish o‘chiq) yig‘adi; sinovlar shuni ishlatadi.
 func routes(db *sql.DB, channels *commands.Channels, publicOrigin string, fallback http.Handler) http.Handler {
 	cfg := settings{PublicOrigin: publicOrigin}
-	return buildRoutes(db, channels, cfg, fallback, newServices(db, cfg))
+	svc, _ := newServices(db, cfg)
+	return buildRoutes(db, channels, cfg, fallback, svc)
 }
 
 // buildRoutes fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
 func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback http.Handler, svc *services) http.Handler {
-	check := health.Handler(db, nil, false, time.Now)
+	check := health.Handler(db, svc.meshConnected(), false, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
 			ctx, cancel := context.WithTimeout(c.R.Context(), 3*time.Second)
@@ -89,7 +136,8 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	}
 	list = append(list, identity.Routes(identity.Deps{DB: db, TrustedProxies: cfg.TrustedProxies})...)
 	list = append(list, organization.Routes(organization.Deps{DB: db})...)
-	list = append(list, devices.Routes(devices.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
+	list = append(list, devices.Routes(devices.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled, Mesh: svc.mesh, MeshAgents: svc.agents})...)
+	list = append(list, remotesessions.Routes(svc.remote)...)
 	list = append(list, enrollments.Routes(enrollments.Deps{DB: db, TrustedProxies: cfg.TrustedProxies})...)
 	list = append(list, auditlog.Routes(auditlog.Deps{DB: db})...)
 	list = append(list, lessons.Routes(lessons.Deps{DB: db, RecordingEnabled: cfg.RecordingsEnabled})...)
@@ -134,7 +182,7 @@ func run(ctx context.Context) error {
 	if cert == "" || key == "" || dsn == "" {
 		return errors.New("TLS_CERT_FILE, TLS_KEY_FILE va DATABASE_URL talab qilinadi")
 	}
-	if os.Getenv("MESHCENTRAL_URL") != "" || os.Getenv("CENTRAL_URL") != "" {
+	if os.Getenv("CENTRAL_URL") != "" {
 		return errors.New("bu prototip faqat mustaqil hub rejimida ishlaydi")
 	}
 	db, err := sql.Open("postgres", dsn)
@@ -181,12 +229,32 @@ func run(ctx context.Context) error {
 	if cfg.WorkersGo {
 		channelNames = append(channelNames, workers.OutboxChannel)
 	}
+	svc, err := newServices(db, cfg)
+	if err != nil {
+		return err
+	}
+	if svc.gateway != nil {
+		channelNames = append(channelNames, remotesessions.ClosedChannel)
+		_, apiPort, _ := net.SplitHostPort(addr)
+		if strconv.Itoa(cfg.Mesh.GatewayPort) == apiPort {
+			return errors.New("GATEWAY_PORT must differ from API_PORT")
+		}
+	}
 	if err := listen(listener, 10*time.Second, channelNames...); err != nil {
 		return err
 	}
-	svc := newServices(db, cfg)
 	svc.thumbs.Start(ctx)
 	defer svc.close()
+	if svc.client != nil {
+		// Hub MeshCentral’siz ham ishga tushadi va fonda ulanadi (mesh.ts keepConnected).
+		meshCtx, stopMesh := context.WithCancel(ctx)
+		meshDone := make(chan struct{})
+		go func() {
+			defer close(meshDone)
+			meshcentral.KeepConnected(meshCtx, svc.client, time.Second, 30*time.Second)
+		}()
+		defer func() { stopMesh(); <-meshDone; svc.client.Close() }()
+	}
 	// /events kutuvchilarini bitta so‘rovchi tekshiradi (kutuvchilar soniga bog‘liq emas).
 	pollCtx, stopPoll := context.WithCancel(ctx)
 	pollDone := make(chan struct{})
@@ -207,6 +275,16 @@ func run(ctx context.Context) error {
 			rooms = &media.HTTPRooms{Config: *cfg.Media}
 		}
 		outbox = workers.NewOutbox(db, rooms)
+		if svc.gateway != nil {
+			outbox.Revoke = svc.gateway.Close
+			// Shlyuz xotirasi bo‘sh: yangi sessiya ochilishidan oldin eski sessiyalar DB’da yopiladi, principal’lar fonda tozalanadi.
+			rec := &remotesessions.Reconciler{DB: db, Principals: meshcentral.Principals{Client: svc.client}}
+			rec.Startup(ctx)
+			recCtx, stopRec := context.WithCancel(ctx)
+			recDone := make(chan struct{})
+			go func() { defer close(recDone); rec.Run(recCtx) }()
+			defer func() { stopRec(); <-recDone }()
+		}
 		maintenance := newMaintenance(db, cfg, rooms)
 		workerCtx, stopWorkers := context.WithCancel(ctx)
 		done := make(chan struct{}, 2)
@@ -229,6 +307,8 @@ func run(ctx context.Context) error {
 				}
 			case n.Channel == workers.RoomsChannel:
 				svc.rooms.Wake(n.Extra)
+			case n.Channel == remotesessions.ClosedChannel:
+				svc.gateway.Drop(n.Extra)
 			default:
 				channels.Wake(n.Extra)
 			}
@@ -247,8 +327,16 @@ func run(ctx context.Context) error {
 		IdleTimeout:       30 * time.Second,
 	}
 	defer server.Close()
-	done := make(chan error, 1)
+	done := make(chan error, 2)
 	go func() { done <- server.ListenAndServeTLS(cert, key) }()
+	if svc.gateway != nil {
+		// Shlyuz (8444) API bilan bir xil sertifikat va host’da; upstream kutishi 30 s bo‘lgani uchun yozish muddati yo‘q.
+		host, _, _ := net.SplitHostPort(addr)
+		gw := &http.Server{Addr: net.JoinHostPort(host, strconv.Itoa(cfg.Mesh.GatewayPort)), Handler: svc.gateway,
+			BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		defer func() { svc.gateway.Shutdown(); gw.Close() }()
+		go func() { done <- gw.ListenAndServeTLS(cert, key) }()
+	}
 	select {
 	case err := <-done:
 		return err

@@ -81,9 +81,9 @@ export async function createApp(config: ApiConfig, opts: CreateAppOptions): Prom
       DeviceVerifier,
       UpgradeRouter,
       // HUB_WORKERS_OWNER=go: outbox, maintenance, power va campus-sync ishchilarini Go egallaydi.
-      // MeshCentral principal reconciler'i Go'ga ko'chmaguncha NestJS'da qoladi, shuning uchun alohida bayroq.
       { provide: WORKERS_ENABLED, useValue: (opts.workers ?? false) && config.workersOwner !== 'go' },
-      { provide: RECONCILER_ENABLED, useValue: opts.workers ?? false },
+      // Masofaviy sessiyalar shlyuzi Go'da (registry Go xotirasida): startdagi `restart` yopish va principal tozalash ham Go'da.
+      { provide: RECONCILER_ENABLED, useValue: (opts.workers ?? false) && config.workersOwner !== 'go' },
     ],
     exports: [
       API_CONFIG,

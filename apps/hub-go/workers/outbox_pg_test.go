@@ -91,9 +91,9 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	// notify.* qatorlari, bo‘sh notify.devices va media.close bajariladi; remote.revoke (Task 15) olinmaydi.
-	if processed.Load() != int32(len(ids)+2) {
-		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+2)
+	// notify.* qatorlari, bo‘sh notify.devices, media.close va remote.revoke (shlyuz o‘chiq: no‘l amal) bajariladi.
+	if processed.Load() != int32(len(ids)+3) {
+		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+3)
 	}
 	if s := f.row(media); s.attempts != 1 || !s.processed {
 		t.Fatalf("media.close: %+v", s)
@@ -106,9 +106,8 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 			t.Fatalf("qator %d: %+v", id, s)
 		}
 	}
-	// Go bajarmaydigan mavzu (remote.revoke, Task 15) olinmaydi: urinish sarflanmaydi va parked bo‘lmaydi.
-	if s := f.row(revoke); s.attempts != 0 || s.processed {
-		t.Fatalf("begona mavzu olindi: %+v", s)
+	if s := f.row(revoke); s.attempts != 1 || !s.processed {
+		t.Fatalf("remote.revoke: %+v", s)
 	}
 	var got []string
 	timeout := time.After(5 * time.Second)
@@ -271,4 +270,24 @@ func (r *failingRooms) DeleteRoom(ctx context.Context, name string, now time.Tim
 		return errors.New("media server down")
 	}
 	return r.fakeRooms.DeleteRoom(ctx, name, now)
+}
+
+// remote.revoke shlyuzga sessiya id’si bilan uzatiladi; id’siz qator xato bo‘lib qayta uriniladi.
+func TestOutboxRevoke(t *testing.T) {
+	f := newOutboxFixture(t)
+	ok := f.enqueue("remote.revoke", `{"sessionId":"00000000-0000-4000-8000-000000000001"}`)
+	bad := f.enqueue("remote.revoke", `{}`)
+	o := NewOutbox(f.db, nil)
+	var revoked []string
+	o.Revoke = func(_ context.Context, id string) error { revoked = append(revoked, id); return nil }
+	if n, err := o.Tick(t.Context(), f.now); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if len(revoked) != 1 || revoked[0] != "00000000-0000-4000-8000-000000000001" || !f.row(ok).processed {
+		t.Fatalf("%v", revoked)
+	}
+	var lastError string
+	if err := f.db.QueryRow(`SELECT last_error FROM outbox WHERE id = $1`, bad).Scan(&lastError); err != nil || lastError != "remote.revoke without sessionId" {
+		t.Fatalf("%q %v", lastError, err)
+	}
 }

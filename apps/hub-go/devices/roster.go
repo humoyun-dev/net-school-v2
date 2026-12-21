@@ -36,8 +36,6 @@ type Device struct {
 // Roster GET /rooms/:roomId/devices va GET /sites/:siteId/devices. Now nil bo‘lsa soat vaqti.
 // Agents sayt bo‘yicha MeshAgent holati: mesh node ID -> ulangan. nil yoki xato bo‘lsa bog‘langan qurilma `unknown`
 // (Nest’dagi "MeshCentral javob bermayapti" holati).
-// shortcut: cmd/hub Agents’ni hozircha nil beradi (MeshCentral adapteri Go’da yo‘q), shuning uchun bog‘langan qurilma doim `unknown`.
-// Task 15 (adapter) uni to‘ldiradi; room-devices.e2e.ts dagi test.todo shuni kuzatadi.
 type queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row

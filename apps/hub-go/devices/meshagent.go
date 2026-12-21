@@ -17,9 +17,8 @@ import (
 	"github.com/lib/pq"
 )
 
-// MeshAgentSource mesh-agent-source.ts: bino guruhini ta’minlab, MeshAgent o‘rnatuvchisini MeshCentral’dan oladi.
-// shortcut: haqiqiy manba (MeshCentral adapteri) Task 15 da; ungacha cmd/hub manba bermaydi, devices.Routes yo‘lni ro‘yxatdan
-// o‘tkazmaydi va old eshik GET /device/mesh-agent ni NestJS’ga uzatadi. Mantiq soxta manba bilan meshagent_pg_test.go da sinalgan.
+// MeshAgentSource mesh-agent-source.ts: bino guruhini ta’minlab, MeshAgent o‘rnatuvchisini MeshCentral’dan oladi
+// (meshcentral.AgentSource; sinovda soxta manba).
 type MeshAgentSource interface {
 	Installer(ctx context.Context, groupName, arch string) (meshid string, bytes []byte, err error)
 }
@@ -75,8 +74,10 @@ func (m *MeshAgent) fetch(key, group, arch string) *installer {
 	e := &installer{at: t, done: make(chan struct{})}
 	m.cache[key] = e
 	go func() {
-		// TODO(Task 15): haqiqiy manba chegaralangan kontekst bilan chaqiriladi (Nest: 10 s ulanish, 60 s yuklash).
-		e.meshid, e.bytes, e.err = m.Source.Installer(context.Background(), group, arch)
+		// Umumiy yuklash so‘rovchidan mustaqil, lekin chegaralangan (Nest: 10 s so‘rov, 60 s yuklash).
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		e.meshid, e.bytes, e.err = m.Source.Installer(ctx, group, arch)
+		cancel()
 		if e.err != nil {
 			m.mu.Lock()
 			if m.cache[key] == e {

@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,16 @@ type settings struct {
 	// tekshiradi (ishora kelmasa ham voqea kechikmasin: notify.rooms ni NestJS ishchisi bajarsa PostgreSQL ishorasi chiqmaydi).
 	// 0 — standart: NestJS ishchilari bilan 1 s, HUB_WORKERS_OWNER=go bilan 30 s (ishora asosiy yo‘l, so‘rovchi faqat zaxira).
 	EventsPoll time.Duration
+	// Mesh MeshCentral va masofaviy sessiya shlyuzi (config.ts mesh, meshInstanceId, gateway); nil — MESHCENTRAL_URL berilmagan.
+	Mesh *meshSettings
+}
+
+type meshSettings struct {
+	URL, Username, Password string
+	CA                      []byte
+	InstanceID              string
+	GatewayOrigin           string
+	GatewayPort             int
 }
 
 func (s settings) eventsPoll() time.Duration {
@@ -115,6 +126,9 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		}
 		s.EventsPoll = time.Duration(ms) * time.Millisecond
 	}
+	if s.Mesh, err = loadMesh(getenv); err != nil {
+		return s, err
+	}
 	var url, key, secret string
 	// Tartib qat’iy: bir nechta `_FILE` o‘qilmasa, doim birinchisi (URL, kalit, sir) xabar qilinadi.
 	for _, field := range []struct {
@@ -168,4 +182,59 @@ func isHTTPSOrigin(v string) bool {
 		return err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port && n != 443 && u.Hostname() != ""
 	}
 	return !strings.HasSuffix(host, ":") && u.Hostname() != ""
+}
+
+var (
+	meshURLPattern    = regexp.MustCompile(`^wss://[^/]+/.+`)
+	instanceIDPattern = regexp.MustCompile(`(?i)^[a-z0-9_-]{1,64}$`)
+)
+
+// loadMesh config.ts: MESHCENTRAL_URL berilsa login, parol va CA (PEM matni, `_FILE` ham) majburiy, shlyuz origin’i ham.
+// Xatolar config.ts dagi tartib va matnda; birinchisi qaytadi.
+func loadMesh(getenv func(string) string) (*meshSettings, error) {
+	raw, err := readEnv(getenv, "MESHCENTRAL_URL")
+	if err != nil || raw == "" {
+		return nil, err
+	}
+	m := &meshSettings{URL: raw, InstanceID: getenv("MESH_INSTANCE_ID")}
+	if !meshURLPattern.MatchString(raw) {
+		return nil, errors.New("MESHCENTRAL_URL must be a wss:// URL")
+	}
+	var ca string
+	for _, field := range []struct {
+		name string
+		dst  *string
+	}{{"MESHCENTRAL_USERNAME", &m.Username}, {"MESHCENTRAL_PASSWORD", &m.Password}, {"MESHCENTRAL_CA", &ca}} {
+		if *field.dst, err = readEnv(getenv, field.name); err != nil {
+			return nil, err
+		}
+		if *field.dst == "" {
+			return nil, errors.New(field.name + " is required")
+		}
+	}
+	m.CA = []byte(ca)
+	if m.InstanceID == "" {
+		m.InstanceID = "local"
+	}
+	if !instanceIDPattern.MatchString(m.InstanceID) {
+		return nil, errors.New("MESH_INSTANCE_ID must be 1-64 letters, digits, _ or -")
+	}
+	if m.GatewayOrigin, err = readEnv(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
+		return nil, err
+	}
+	if m.GatewayOrigin == "" {
+		return nil, errors.New("GATEWAY_PUBLIC_ORIGIN is required when MESHCENTRAL_URL is set")
+	}
+	if !isHTTPSOrigin(m.GatewayOrigin) {
+		return nil, errors.New("GATEWAY_PUBLIC_ORIGIN must be an https origin without a path")
+	}
+	m.GatewayPort = 8444
+	if v := getenv("GATEWAY_PORT"); v != "" {
+		n, ok := httpx.JSNumber(v)
+		if !ok || n != math.Trunc(n) || n < 1 || n > 65535 {
+			return nil, errors.New("GATEWAY_PORT must be a port number")
+		}
+		m.GatewayPort = int(n)
+	}
+	return m, nil
 }

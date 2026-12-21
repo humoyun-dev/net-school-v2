@@ -54,16 +54,17 @@ type Handler func(ctx context.Context, p Payload) error
 // olinadi, handler’lar tranzaksiyasiz ishlaydi. Jarayon claim’dan keyin o‘lsa qator lease tugagach qayta olinadi.
 // Har claim urinish hisoblanadi: har safar yiqiladigan qator ham 10 urinishdan keyin to‘xtaydi (parked).
 // Faqat ro‘yxatdagi mavzular olinadi.
-// shortcut: remote.revoke (Task 15, MeshCentral adapteri va shlyuz) qatorlarini Go olmaydi: handler’i ko‘chguncha kutib turadi
-// (HUB_WORKERS_OWNER=go da hech kim bajarmaydi, shuning uchun Task 15 dan oldin egasi `go` ga o‘tkazilmaydi).
 type Outbox struct {
 	DB       *sql.DB
 	Now      func() time.Time
 	Handlers map[string]Handler
-	kick     chan struct{}
+	// Revoke `remote.revoke`: shlyuz soketlari (1008) va principal yopiladi (gateway.Gateway.Close); nil — shlyuz o‘chiq, no‘l amal.
+	// Noma’lum yoki allaqachon yopilgan sessiya muvaffaqiyat; vaqt tugasa (handlerTimeout) keyingi urinish o‘sha revoke’ni kutadi.
+	Revoke func(ctx context.Context, sessionID string) error
+	kick   chan struct{}
 }
 
-// NewOutbox notify.* va media.close handler’lari bilan.
+// NewOutbox notify.*, remote.revoke va media.close handler’lari bilan.
 // notify.rooms ishorasini (ns_notify_rooms) Go /events long-poll’i (eventsapi) tinglaydi; boshqa nusxadagi kutuvchi ham uyg‘onadi.
 // rooms nil bo‘lsa ekran uzatish o‘chiq: media.close muvaffaqiyatli no‘l amal (Nest `closeRoom`: `if (config.media)`).
 func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
@@ -71,6 +72,19 @@ func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
 	o.Handlers = map[string]Handler{
 		"notify.devices": func(ctx context.Context, p Payload) error { return notify(ctx, db, DevicesChannel, p.DeviceIDs) },
 		"notify.rooms":   func(ctx context.Context, p Payload) error { return notify(ctx, db, RoomsChannel, p.RoomIDs) },
+		"remote.revoke": func(ctx context.Context, p Payload) error {
+			if p.SessionID == "" {
+				return errors.New("remote.revoke without sessionId")
+			}
+			if o.Revoke == nil {
+				return nil
+			}
+			err := o.Revoke(ctx, p.SessionID)
+			if ctx.Err() == context.DeadlineExceeded {
+				return fmt.Errorf("Revoke timed out after %d ms", handlerTimeout.Milliseconds())
+			}
+			return err
+		},
 		"media.close": func(ctx context.Context, p Payload) error {
 			if p.RoomName == "" {
 				return errors.New("media.close without roomName")
