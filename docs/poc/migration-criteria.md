@@ -4,11 +4,12 @@ Spec: [28 haftalik ish jadvali](../superpowers/plans/2026-12-21-dotnet-go-ish-ja
 
 Katak grammatikasi `capability-matrix.md` dagidek: `not_tested`, `passed (dalil)`, `partial (dalil)`, `failed (dalil)`. `passed` uchun qoidalar qat'iyroq (`node scripts/poc/criteria.mjs` tekshiradi):
 
-- Dalil faqat `results/<fayl>.json#<mezon ID>` shaklida bo'ladi. Qadam ID si qator ID siga teng, qadam holati `passed`, `value` son va chegaradan oshmaydi. Chegara `scripts/poc/criteria.mjs` dagi `CRITERIA` dan olinadi, fayldagi `limit` hisobga olinmaydi.
-- `environment` quyidagi ro'yxatdagi muhit bo'lishi shart. `lab` (Mac mashqi) hech qachon `passed` bo'lmaydi va `results/` ga yozilmaydi.
-- `schema`, `date`, `release` (hub, student, teacher), `conditions` va mavjud `results/*-manual.md` bayonnomasi bo'lishi shart.
-- `expected` va `observed` berilgan bo'lsa, ular teng bo'lishi shart.
-- K02, K03, K05, K06 uchun `clockSync.maxOffsetMs ≤ 1`. K02, K03, K05, K06, K08, K09 uchun `conditions.server` 16 yadro va 32 GiB.
+- Dalil faqat `results/<fayl>.json#<mezon ID>` shaklida bo'ladi. Qadam ID si qator ID siga teng, qadam holati `passed`. `stat`, `unit` va `limit` `CRITERIA` dagi bilan aynan bir xil, `value` esa manfiy bo'lmagan son va chegaradan oshmaydi. Chegara `scripts/poc/criteria.mjs` dagi `CRITERIA` dan olinadi.
+- `environment` quyidagi ro'yxatdagi muhit bo'lishi shart. `lab` (Mac mashqi) hech qachon `passed` bo'lmaydi va `results/` ga yozilmaydi. `details.withinLimit` (lab belgisi) bo'lgan qadam, hamda `conditions`, `clockSync.hosts` yoki `details` da Mac, Wine yoki lab belgisi bor dalil e'lon qilingan muhitdan qat'i nazar rad etiladi.
+- `date` haqiqiy `YYYY-MM-DD` sana bo'ladi va kelajakda emas. `release` (hub, student, teacher) haqiqiy versiyalar bo'ladi (`TODO` yoki bo'sh emas). `conditions` oddiy obyekt bo'ladi. `windows-pc`, `campus` va `staging` muhitlarida `conditions.devices` yoki `conditions.hosts` (qurilma ID si yoki hostname) bo'sh bo'lmasligi shart.
+- `protocol` mavjud, bo'sh bo'lmagan `results/*-manual.md` fayli. Unda to'ldirilgan `- Reliz:` qatori (dalildagi versiyalar bilan) va to'ldirilgan `Imzo yoki tasdiq (rol):` qatori bor. Bo'sh shablon nusxasi o'tmaydi.
+- `expected` va `observed` berilgan bo'lsa, ikkalasi son va teng bo'lishi shart. K10, K11, K12 va M17 uchun ular majburiy, `expected > 0` (kvitansiyasiz bo'sh oyna «0 yo'qotish» deb o'qilmasin).
+- K02, K03, K05, K06 uchun `clockSync.maxOffsetMs` 0 dan 1 gacha va `clockSync.hosts` bo'sh bo'lmagan ro'yxat. K02, K03, K05, K06, K08, K09 uchun `conditions.server` 16 yadro va 32 GiB.
 - Qo'lda bayonnoma (`*-manual.md`) mezonni bitta o'zi yopa olmaydi.
 
 Bo'sh shablonlar: [`templates/migration-evidence.json`](templates/migration-evidence.json), [`templates/migration-protocol.md`](templates/migration-protocol.md). Darvozalar: [`migration-gates.md`](migration-gates.md).

@@ -1,14 +1,18 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { CRITERIA, checkCriteria, checkGates, GATE_ROWS, gateStatus } from '../criteria.mjs';
 
+const TEMPLATE = fileURLToPath(new URL('../../../docs/poc/templates/migration-protocol.md', import.meta.url));
+const PROTOCOL =
+  "# Bayonnoma\n\n- Reliz: hub `1`, talaba `1`, o'qituvchi `1`\n\nImzo yoki tasdiq (rol): QA muhandisi\n";
 let base: string;
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'criteria-'));
   mkdirSync(join(base, 'results'));
-  writeFileSync(join(base, 'results', 'p-manual.md'), '# bayonnoma\n');
+  writeFileSync(join(base, 'results', 'p-manual.md'), PROTOCOL);
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
@@ -27,13 +31,24 @@ function put(id: string, patch: Record<string, unknown> = {}, step: Step = {}, f
   const rule = id in CRITERIA ? CRITERIA[id as keyof typeof CRITERIA] : null;
   const body = {
     schema: 'netschool-evidence/1',
-    date: '2026-12-21',
+    date: '2026-01-15',
     environment: rule ? rule.environments[0] : (GATE_ROWS as Record<string, string>)[id],
     release: { hub: '1', student: '1', teacher: '1' },
-    conditions: { server: { cores: 16, ramGiB: 32 } },
-    clockSync: { maxOffsetMs: 0.5, hosts: ['a'] },
+    conditions: { server: { cores: 16, ramGiB: 32 }, devices: ['PC-01'] },
+    clockSync: { maxOffsetMs: 0.5, hosts: ['hub-1', 'pc-1'] },
     protocol: 'results/p-manual.md',
-    steps: [{ id, status: 'passed', stat: 'p95', value: 0, limit: rule?.limit ?? 0, unit: 'x', ...step }],
+    steps: [
+      {
+        id,
+        status: 'passed',
+        stat: rule?.stat ?? 'count',
+        value: 0,
+        limit: rule?.limit ?? 0,
+        unit: rule?.unit ?? 'ta',
+        ...(rule?.requiresExpected ? { expected: 30, observed: 30 } : {}),
+        ...step,
+      },
+    ],
     ...patch,
   };
   writeFileSync(join(base, 'results', file), JSON.stringify(body));
@@ -88,24 +103,94 @@ describe('criteria index', () => {
     ['wrong schema', { schema: 'x' }, {}],
     ['incomplete release', { release: { hub: '1' } }, {}],
     ['missing protocol file', { protocol: 'results/none-manual.md' }, {}],
+    ['mean instead of p95', {}, { stat: 'mean' }],
+    ['wrong unit', {}, { unit: 's' }],
+    ['limit changed in the file', {}, { limit: 500 }],
+    ['negative value', {}, { value: -1 }],
+    ['template date placeholder', { date: 'YYYY-MM-DD' }, {}],
+    ['impossible calendar date', { date: '2026-02-30' }, {}],
+    ['future date', { date: '2999-01-01' }, {}],
+    ['missing date', { date: undefined }, {}],
+    ['placeholder release', { release: { hub: 'TODO', student: '1', teacher: '1' } }, {}],
+    ['empty release value', { release: { hub: '', student: '1', teacher: '1' } }, {}],
+    ['no hardware id', { conditions: { server: { cores: 16, ramGiB: 32 } } }, {}],
+    ['empty devices', { conditions: { server: { cores: 16, ramGiB: 32 }, devices: [] } }, {}],
+    ['conditions as an array', { conditions: ['devices'] }, {}],
+    ['negative clock offset', { clockSync: { maxOffsetMs: -0.1, hosts: ['a'] } }, {}],
+    ['clock without hosts', { clockSync: { maxOffsetMs: 0.1, hosts: [] } }, {}],
+    ['clock hosts missing', { clockSync: { maxOffsetMs: 0.1 } }, {}],
+    ['lab marker withinLimit', {}, { details: { withinLimit: true } }],
+    ['mac host', { conditions: { server: { cores: 16, ramGiB: 32 }, devices: ['MacBook-Pro'] } }, {}],
+    ['wine device', { conditions: { server: { cores: 16, ramGiB: 32 }, devices: ['PC-01', 'wine-vm'] } }, {}],
+    ['mac clock host', { clockSync: { maxOffsetMs: 0.1, hosts: ['macbook.local'] } }, {}],
   ];
   test.each(bad)('K02 is rejected for %s', (_name, patch, step) => {
     expect(checkCriteria(criteriaMd({ K02: put('K02', patch, step) }), base)).toEqual([expect.stringMatching(/K02/)]);
   });
 
-  test('K10 with observed below expected is rejected, equal is accepted', () => {
-    const gap = put('K10', {}, { expected: 30, observed: 29 });
-    expect(checkCriteria(criteriaMd({ K10: gap }), base)).toEqual([expect.stringMatching(/K10.*observed/)]);
-    const full = put('K10', {}, { expected: 30, observed: 30 }, 'full.json');
-    expect(checkCriteria(criteriaMd({ K10: full }), base)).toEqual([]);
+  test('message counters need expected > 0 and observed equal to it', () => {
+    for (const id of ['K10', 'K11', 'K12']) {
+      const cases: Step[] = [
+        { expected: 30, observed: 29 },
+        { expected: 0, observed: 0 },
+        { expected: null, observed: null },
+        { expected: 30, observed: null },
+        { expected: undefined, observed: undefined },
+      ];
+      for (const [i, extra] of cases.entries()) {
+        const cell = put(id, {}, extra, `${id}-${i}.json`);
+        expect(checkCriteria(criteriaMd({ [id]: cell }), base), `${id} ${JSON.stringify(extra)}`).toEqual([
+          expect.stringMatching(new RegExp(`${id}.*(expected|observed)`)),
+        ]);
+      }
+      const full = put(id, {}, { expected: 30, observed: 30 }, `${id}-ok.json`);
+      expect(checkCriteria(criteriaMd({ [id]: full }), base)).toEqual([]);
+    }
+  });
+
+  test('null/null expected on another criterion is rejected too', () => {
+    const cell = put('K02', {}, { expected: null, observed: null });
+    expect(checkCriteria(criteriaMd({ K02: cell }), base)).toEqual([expect.stringMatching(/K02.*expected/)]);
   });
 
   test('server and clock rules apply to the right criteria only', () => {
-    const small = { conditions: { server: { cores: 12, ramGiB: 32 } }, clockSync: undefined };
+    const small = { conditions: { server: { cores: 12, ramGiB: 32 }, devices: ['PC-01'] }, clockSync: undefined };
     expect(checkCriteria(criteriaMd({ K01: put('K01', small) }), base)).toEqual([]);
     for (const id of ['K03', 'K05', 'K06', 'K08', 'K09']) {
       expect(checkCriteria(criteriaMd({ [id]: put(id, small) }), base)).toEqual([expect.stringMatching(id)]);
     }
+  });
+
+  test('details: null is tolerated', () => {
+    expect(checkCriteria(criteriaMd({ K02: put('K02', {}, { details: null }) }), base)).toEqual([]);
+  });
+
+  test('protocol must be filled in: empty file and the blank template are refused', () => {
+    writeFileSync(join(base, 'results', 'empty-manual.md'), '');
+    expect(checkCriteria(criteriaMd({ K02: put('K02', { protocol: 'results/empty-manual.md' }) }), base)).toEqual([
+      expect.stringMatching(/K02.*protocol/),
+    ]);
+    copyFileSync(TEMPLATE, join(base, 'results', 'tpl-manual.md'));
+    expect(checkCriteria(criteriaMd({ K02: put('K02', { protocol: 'results/tpl-manual.md' }) }), base)).toEqual([
+      expect.stringMatching(/K02.*protocol/),
+    ]);
+  });
+
+  test('protocol must name the evidence release and a signer role', () => {
+    writeFileSync(
+      join(base, 'results', 'other-manual.md'),
+      "- Reliz: hub `9`, talaba `9`, o'qituvchi `9`\n\nImzo yoki tasdiq (rol): QA\n",
+    );
+    expect(checkCriteria(criteriaMd({ K02: put('K02', { protocol: 'results/other-manual.md' }) }), base)).toEqual([
+      expect.stringMatching(/K02.*protocol/),
+    ]);
+    writeFileSync(
+      join(base, 'results', 'nosign-manual.md'),
+      "- Reliz: hub `1`, talaba `1`, o'qituvchi `1`\n\nImzo yoki tasdiq (rol):\n",
+    );
+    expect(checkCriteria(criteriaMd({ K02: put('K02', { protocol: 'results/nosign-manual.md' }) }), base)).toEqual([
+      expect.stringMatching(/K02.*protocol/),
+    ]);
   });
 
   test('a manual record never closes a criterion', () => {
@@ -165,6 +250,34 @@ describe('gates', () => {
     const r = gateStatus({ gates: gatesMd(lab), criteria: criteriaMd() }, base, 'B06');
     expect(r).toEqual({ closed: false, open: ['B06.paket'] });
     expect(checkGates(gatesMd(lab), base)).toEqual([expect.stringMatching(/B06\.paket/)]);
+  });
+
+  test('gate steps are pinned to value 0, limit 0, count/ta', () => {
+    const cases: Step[] = [
+      { value: 1, limit: 1 },
+      { value: 3, limit: 5 },
+      { limit: 5 },
+      { stat: 'p95' },
+      { unit: 'ms' },
+    ];
+    for (const [i, extra] of cases.entries()) {
+      const cell = put('B06.video', {}, extra, `g${i}.json`);
+      expect(checkGates(gatesMd({ 'B06.video': cell }), base), JSON.stringify(extra)).toEqual([
+        expect.stringMatching(/B06\.video/),
+      ]);
+    }
+  });
+
+  test('a lab marker or a mac host on a gate row is refused', () => {
+    const marker = put('B06.video', {}, { details: { withinLimit: false } });
+    expect(checkGates(gatesMd({ 'B06.video': marker }), base)).toEqual([expect.stringMatching(/B06\.video/)]);
+    const mac = put('B06.xizmat', { conditions: { devices: ['mac-mini'] } });
+    expect(checkGates(gatesMd({ 'B06.xizmat': mac }), base)).toEqual([expect.stringMatching(/B06\.xizmat/)]);
+  });
+
+  test('decision gate rows need no hardware id', () => {
+    const cell = put('F07.reja', { conditions: {} });
+    expect(checkGates(gatesMd({ 'F07.reja': cell }), base)).toEqual([]);
   });
 
   test('a passed gate row with a manual record does not close the gate', () => {

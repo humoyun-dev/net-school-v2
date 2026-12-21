@@ -11,7 +11,8 @@ const SERVER = { cores: 16, ramGiB: 32 };
 const MAX_CLOCK_OFFSET_MS = 1;
 
 const c = (stat, limit, unit, environments, extra = {}) => ({ stat, limit, unit, environments, ...extra });
-// server: 16 yadro / 32 GB shart; clock: hostlar soati maxOffsetMs ≤ 1 shart.
+// server: 16 yadro / 32 GB shart; clock: hostlar soati maxOffsetMs ≤ 1 shart;
+// requiresExpected: sanoq mezoni, expected > 0 va observed === expected (bo'sh oyna «0 yo'qotish» bo'lib o'tmasin).
 export const CRITERIA = {
   K01: c('p95', 2, 'ms', ['campus']),
   K02: c('p95', 50, 'ms', ['campus'], { server: true, clock: true }),
@@ -22,14 +23,14 @@ export const CRITERIA = {
   K07: c('ratio', 0.1, '%', ['campus']),
   K08: c('p95', 70, '%', ['campus'], { server: true }),
   K09: c('max', 75, '%', ['campus'], { server: true }),
-  K10: c('count', 0, 'ta', ['campus']),
-  K11: c('count', 0, 'ta', ['campus']),
-  K12: c('count', 0, 'ta', ['campus']),
+  K10: c('count', 0, 'ta', ['campus'], { requiresExpected: true }),
+  K11: c('count', 0, 'ta', ['campus'], { requiresExpected: true }),
+  K12: c('count', 0, 'ta', ['campus'], { requiresExpected: true }),
   M13: c('count', 0, 'ta', ['campus']),
   M14: c('count', 0, 'ta', ['release']),
   M15: c('count', 0, 'ta', ['clean-build']),
   M16: c('count', 0, 'ta', ['clean-build']),
-  M17: c('count', 0, 'ta', ['release']),
+  M17: c('count', 0, 'ta', ['release'], { requiresExpected: true }),
   M18: c('count', 0, 'ta', ['staging']),
 };
 
@@ -72,7 +73,39 @@ export const GATE_CRITERIA = {
 };
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const gateRule = (id) => ({ environments: [GATE_ROWS[id]] });
+// Darvoza qadami «ochiq shartlar soni»: value = 0, limit = 0 (o'lchov details ga yoziladi). Fayldagi limit hisobga olinmaydi.
+const gateRule = (id) => ({ environments: [GATE_ROWS[id]], stat: 'count', unit: 'ta', limit: 0 });
+// Qurilma ID si yoki hostname majburiy muhitlar (qaror va yig'ish/reliz muhitida kerak emas).
+const PHYSICAL = new Set(['windows-pc', 'campus', 'staging']);
+// Mac, Wine yoki lab mashqini bildiruvchi belgilar: haqiqiy muhit deb ko'rsatilgan dalilda bo'lmaydi.
+const LAB_MARKER =
+  /(^|[^a-z0-9])(macos|macbook|mac|darwin|wine|nswine|nsdotnet|nsmig|rehearsal|mashq)([^a-z0-9]|$)|^lab$|migration-lab/i;
+const RELEASE_VALUE = /^\w[\w.+-]{0,63}$/;
+const isPlain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNames = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim());
+const strings = (v) =>
+  typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];
+
+function dateProblem(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return `date ${date} is not YYYY-MM-DD`;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
+    return `date ${date} is not a calendar date`;
+  // UTC+14 gacha mahalliy sana UTC dan bir kun oldinda bo'lishi mumkin.
+  if (parsed.getTime() > Date.now() + 86_400_000) return `date ${date} is in the future`;
+  return null;
+}
+
+// Protokol to'ldirilgan bo'lishi shart: reliz qatori dalildagi versiyalarni, imzo qatori rolni aytadi (shablon nusxasi o'tmaydi).
+function protocolProblem(proto, release) {
+  const text = readFileSync(proto, 'utf8');
+  const rel = /^- Reliz:[ \t]*(\S.*)$/m.exec(text)?.[1];
+  const signer = /^Imzo yoki tasdiq \(rol\):[ \t]*(\S.*)$/m.exec(text)?.[1];
+  if (!rel || rel.includes('…') || !['hub', 'student', 'teacher'].every((k) => rel.includes(release[k])))
+    return 'has no filled "- Reliz:" line naming the evidence release';
+  if (!signer || /[…<>]/.test(signer)) return 'has no filled "Imzo yoki tasdiq (rol):" line';
+  return null;
+}
 
 /** `passed` qatorining dalil faylini qat'iy tekshiradi; muammolar ro'yxatini qaytaradi. */
 function strictProblems(file, stepId, id, rule, baseDir) {
@@ -88,15 +121,26 @@ function strictProblems(file, stepId, id, rule, baseDir) {
   const step = doc?.steps?.find((s) => s.id === stepId);
   const problems = [];
   if (doc.schema !== SCHEMA) problems.push(`schema is not ${SCHEMA}`);
-  if (typeof doc.date !== 'string' || !doc.date) problems.push('date missing');
+  const dateError = dateProblem(doc.date);
+  if (dateError) problems.push(dateError);
   if (!rule.environments.includes(doc.environment)) {
     problems.push(`environment ${doc.environment} is not one of ${rule.environments.join('|')}`);
   }
   const release = doc.release;
-  if (!['hub', 'student', 'teacher'].every((k) => typeof release?.[k] === 'string' && release[k])) {
-    problems.push('release needs hub, student and teacher');
+  const versions = ['hub', 'student', 'teacher'].map((k) => release?.[k]);
+  if (!isPlain(release) || !versions.every((v) => typeof v === 'string' && RELEASE_VALUE.test(v) && /\d/.test(v))) {
+    problems.push('release needs hub, student and teacher versions (no placeholders)');
   }
-  if (typeof doc.conditions !== 'object' || doc.conditions === null) problems.push('conditions missing');
+  const conditions = doc.conditions;
+  if (!isPlain(conditions)) problems.push('conditions must be an object');
+  if (PHYSICAL.has(doc.environment) && !(isNames(conditions?.devices) || isNames(conditions?.hosts))) {
+    problems.push('conditions.devices or conditions.hosts (hardware id) is required');
+  }
+  const looksLab = [...strings(conditions), ...strings(doc.clockSync?.hosts), ...strings(step.details)].find((t) =>
+    LAB_MARKER.test(t),
+  );
+  if (looksLab !== undefined) problems.push(`"${looksLab}" looks like a lab/mac/wine rehearsal`);
+  if (isPlain(step.details) && 'withinLimit' in step.details) problems.push('details.withinLimit is a lab marker');
   const proto = typeof doc.protocol === 'string' ? resolve(baseDir, doc.protocol) : '';
   if (
     !proto.startsWith(resolve(baseDir, 'results') + sep) ||
@@ -105,19 +149,26 @@ function strictProblems(file, stepId, id, rule, baseDir) {
     !statSync(proto).isFile()
   ) {
     problems.push(`protocol ${doc.protocol} is not an existing results/*-manual.md file`);
+  } else if (isPlain(release)) {
+    const protocolError = protocolProblem(proto, release);
+    if (protocolError) problems.push(`protocol ${doc.protocol} ${protocolError}`);
   }
   if (step.status !== 'passed') problems.push(`step is ${step.status}, not passed`);
-  const limit = rule.limit ?? step.limit;
-  if (!isNum(step.value)) problems.push('value is not a number');
-  else if (!isNum(limit) || step.value > limit) problems.push(`value ${step.value} exceeds limit ${limit}`);
-  if ('expected' in step || 'observed' in step) {
-    if (step.observed !== step.expected)
-      problems.push(`observed ${step.observed} differs from expected ${step.expected}`);
+  if (step.stat !== rule.stat) problems.push(`stat ${step.stat} must be ${rule.stat}`);
+  if (step.unit !== rule.unit) problems.push(`unit ${step.unit} must be ${rule.unit}`);
+  if (step.limit !== rule.limit) problems.push(`limit ${step.limit} must be ${rule.limit}`);
+  if (!isNum(step.value) || step.value < 0) problems.push('value is not a non-negative number');
+  else if (step.value > rule.limit) problems.push(`value ${step.value} exceeds limit ${rule.limit}`);
+  if (rule.requiresExpected || 'expected' in step || 'observed' in step) {
+    if (!isNum(step.expected) || !isNum(step.observed) || step.observed !== step.expected) {
+      problems.push(`observed ${step.observed} must be a number equal to expected ${step.expected}`);
+    } else if (rule.requiresExpected && step.expected <= 0) problems.push(`expected ${step.expected} must be > 0`);
   }
-  if (rule.clock && !(isNum(doc.clockSync?.maxOffsetMs) && doc.clockSync.maxOffsetMs <= MAX_CLOCK_OFFSET_MS)) {
-    problems.push(`clockSync.maxOffsetMs must be a number ≤ ${MAX_CLOCK_OFFSET_MS}`);
+  const offset = doc.clockSync?.maxOffsetMs;
+  if (rule.clock && !(isNum(offset) && offset >= 0 && offset <= MAX_CLOCK_OFFSET_MS && isNames(doc.clockSync?.hosts))) {
+    problems.push(`clockSync needs maxOffsetMs in [0, ${MAX_CLOCK_OFFSET_MS}] and a non-empty hosts list`);
   }
-  const server = doc.conditions?.server;
+  const server = conditions?.server;
   if (rule.server && !(server?.cores === SERVER.cores && server?.ramGiB === SERVER.ramGiB)) {
     problems.push(`server must be ${SERVER.cores} cores / ${SERVER.ramGiB} GiB`);
   }

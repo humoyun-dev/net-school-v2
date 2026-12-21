@@ -5,7 +5,7 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<nom>-manual.md` ga qo'y
 ## Umumiy
 
 - Sana va joy:
-- Reliz: hub `…`, talaba `…`, o'qituvchi `…`
+- Reliz: hub `…`, talaba `…`, o'qituvchi `…` (dalil JSON dagi `release` bilan bir xil versiyalar)
 - Qatnashchilar (rol bo'yicha, ism shart emas):
 - Muhit (`environment`): `campus` | `windows-pc` | `staging` | `clean-build` | `release` | `decision`
 

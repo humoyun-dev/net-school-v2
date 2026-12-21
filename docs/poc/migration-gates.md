@@ -2,7 +2,7 @@
 
 Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md), Task 1. Mezonlar: [`migration-criteria.md`](migration-criteria.md).
 
-Darvoza qatorlari `migration-criteria.md` dagi qoidalar bilan tekshiriladi: `passed` faqat `results/<fayl>.json#<qator ID>` dalili, ruxsat etilgan muhit (`lab` hech qachon) va mavjud bayonnoma bilan. Qadam ID si qator ID siga teng bo'lishi shart.
+Darvoza qatorlari `migration-criteria.md` dagi qoidalar bilan tekshiriladi: `passed` faqat `results/<fayl>.json#<qator ID>` dalili, ruxsat etilgan muhit (`lab` hech qachon) va mavjud bayonnoma bilan. Qadam ID si qator ID siga teng bo'lishi shart. Darvoza qadami «bajarilmagan shartlar soni»: `stat` `count`, `unit` `ta`, `value` 0 va `limit` 0 (o'lchov qiymatlari `details` ga yoziladi). Fayldagi boshqa `limit` qabul qilinmaydi. `windows-pc`, `campus` va `staging` qatorlari `conditions.devices` yoki `conditions.hosts` talab qiladi.
 
 Darvoza yopilishi uchun: uning barcha qatorlari, oldingi darvozalar va (G05 uchun K01–K12, H01 uchun M13, M14) mezonlar to'g'ri `passed` bo'lishi shart. Tekshirish: `node scripts/poc/criteria.mjs gate G05`. Chiqish kodi 0 faqat darvoza yopiq bo'lganda. H02/H04 o'chirishlari `G05` va `H01` yopilmaguncha qo'llanmaydi.
 

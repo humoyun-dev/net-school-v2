@@ -5,6 +5,7 @@
   "release": { "hub": "", "student": "", "teacher": "" },
   "conditions": {
     "server": { "cores": 16, "ramGiB": 32 },
+    "devices": [],
     "izoh": "Sinov sharoiti: qurilmalar soni, tarmoq, yuk. Faqat raqam, qurilma ID si va hostname; o'quvchi ismi yozilmaydi."
   },
   "clockSync": { "maxOffsetMs": null, "hosts": [] },

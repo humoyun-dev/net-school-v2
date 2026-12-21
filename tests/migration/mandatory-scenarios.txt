@@ -1,5 +1,8 @@
 # M17: majburiy ssenariy fayllari (har qatorda repo ildizidan nisbiy fayl yo'li).
-# Ro'yxatda bor, lekin vitest natijasida yo'q fayl yiqilgan hisoblanadi.
+# Ro'yxatda bor, lekin vitest natijasida yo'q fayl yiqilgan hisoblanadi; ro'yxat bo'sh bo'lsa evidence.py 2 kodi bilan chiqadi.
+# Ro'yxat repodagi e2e fayllar bilan mos turishi test_evidence.py da tekshiriladi.
+# apps/companion/e2e va apps/desktop/e2e ataylab kiritilmagan: ular eski Electron to'plami, H02 da olib tashlanadi.
+
 # Migration loyihasi
 apps/api/test/migration/classroom.e2e.ts
 apps/api/test/migration/go-commands.e2e.ts
