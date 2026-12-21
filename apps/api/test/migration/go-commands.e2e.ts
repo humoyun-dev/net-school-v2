@@ -317,9 +317,16 @@ run('Go and Nest answer command issue, reads, validation and denials with identi
   await parity(hub, cases);
 
   expect(await db.select({ id: commands.id }).from(commands)).toEqual([{ id: command }]);
+  // Har rad etish ikkala serverda bir xil audit yozdi: action, nishon turi/id, sayt va aktor bo‘yicha juft-juft.
   const denied = await db.select().from(auditEvents).where(eq(auditEvents.result, 'denied'));
-  // Har rad etish ikkala serverda alohida audit yozdi (juft).
-  expect(denied.length % 2).toBe(0);
+  const groups = new Map<string, number>();
+  for (const a of denied) {
+    const shape = JSON.stringify([a.action, a.targetType, a.targetId, a.siteId, a.actorUserId, a.correlationId]);
+    groups.set(shape, (groups.get(shape) ?? 0) + 1);
+  }
+  expect([...groups].filter(([, n]) => n % 2 !== 0)).toEqual([]);
+  expect(new Set(denied.map((a) => a.targetType))).toEqual(new Set(['lesson', 'device', 'command']));
+  expect(denied.some((a) => a.siteId === null) && denied.some((a) => a.siteId !== null)).toBe(true);
   expect(denied.length).toBeGreaterThanOrEqual(2 * 14);
 });
 
@@ -788,6 +795,7 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
     const holders = async () =>
       (
         (await db.execute(sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+          and database = (select oid from pg_database where datname = current_database())
           and objid::bigint = (hashtext('netschool.worker.outbox')::bigint & 4294967295)
           and classid::bigint = ((hashtext('netschool.worker.outbox')::bigint >> 32) & 4294967295)`)) as unknown as {
           rows: { n: number }[];
