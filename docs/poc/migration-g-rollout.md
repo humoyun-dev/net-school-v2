@@ -111,24 +111,30 @@ Har to'lqinda: dars vaqtida har xonaga kamida 20 ta xabar `fanout` bilan yuboril
 | G05 | Barcha kampus ssenariylari: yuqoridagilar hammasi, shuningdek K05 (xona kabeli) va K06 (hub qayta ishga tushishi). | `reconnect_watch.py watch … --scope campus` |
 
 **Oraliq hisobot.** Har dars blokidan keyin (juft dars tugagach, kamida kuniga 3 marta) operator oraliq natijani yuritadi, shunda xato manzil butun kunga cho'zilmaydi:
-`psql --csv -f scripts/migration/campus-report.sql -v from=<kun boshi> -v to=<hozir>` (ulanish `sslmode=verify-full`, CA fayl bilan), so'ng `campus_report.py … --wave G0n --rooms-file <fayl> --out <katalog>/G0n-oraliq-<soat>.json`. Oraliq natija faqat tezkor tekshiruv: u dalilga kirmaydi va `results/` ga yozilmaydi. Kod 3 («TARQATISH TO'XTATILSIN») bo'lsa §6 ga o'tiladi, kunning qolgan qismi kutilmaydi. Kod 2 oraliq oynada bo'lishi mumkin (jurnal yetmaydi) va bu to'xtatish emas, lekin sababi yoziladi.
+`psql --csv -f scripts/migration/campus-report.sql -v from=<kun boshi> -v to=<hozir>` (ulanish `sslmode=verify-full`, CA fayl bilan), so'ng `campus_report.py … --wave G0n --rooms-file <fayl> --out <katalog>/G0n-oraliq-<soat>.json`. Oraliq hisobot fayl solishtiruvini o'z ichiga olmaydi (u faqat kun oxirida, §4.4). Oraliq natija faqat tezkor tekshiruv: u dalilga kirmaydi va `results/` ga yozilmaydi. Kod 3 («TARQATISH TO'XTATILSIN») bo'lsa §6 ga o'tiladi, kunning qolgan qismi kutilmaydi. Kod 2 oraliq oynada bo'lishi mumkin (jurnal yetmaydi) va bu to'xtatish emas, lekin sababi yoziladi.
 
 **K06 (hub qayta ishga tushishi, G05).** Egasi ruxsati bilan, hamma xonada faol dars bo'lgan daqiqada (`--mark healthz:<origin>`, aks holda skript kod 2 bilan to'xtaydi). Oldin: baza zaxirasi bor, faol darslar soni yozilgan, hub mas'uli joyida. Bekor qilish: hub 3 daqiqada `/api/v1/healthz` 200 (`status=ok`, `db=ok`) bermasa, K06 o'lchovi bekor qilinadi va dalilga yozilmaydi, tarqatish §6 bo'yicha to'xtatiladi, hub mas'uli hubni tiklaydi (ADR 0032 dagi tiklash tartibi). Dars paytida hub qayta ishga tushishi darsni uzadi: shu uchun bu qadam to'lqin kunining oxirgi dars bloklarida o'tkaziladi va o'qituvchilar oldindan ogohlantiriladi.
 
 ### 4.4. Kun oxirida
 
 1. Heartbeat jurnalini to'xtating. Jurnal kun oynasini to'liq qoplashi shart.
-2. Hisobotni yurgizing:
-   `scripts/migration/wave-day.sh G0n <sana> <rooms-file> --environment campus --dir <katalog> --from <kun boshi> --to <kun oxiri> --clock <chrony.json> --hub <v> --student <v> --teacher <v> --conditions <JSON>`
-   (`--environment` majburiy, standarti yo'q; mashqda `lab`. `--from`/`--to` vaqtlari mintaqa bilan: `2026-12-21T03:00:00Z`. G04/G05 da yana `--server <nom>`, uzilish o'tkazilgan bo'lsa `--watch <json>`. Hamma kirish `--help` da.)
-   Skript ketma-ket `campus-report` (kunlik heartbeat jurnali va `fanout` CSV bilan), `reconnect_watch watch` natijasi (uzilish o'tkazilgan bo'lsa), `sample_host summarize` va `legacy-report.sql` ni yuritadi. Kirish yo'llari skript sarlavhasidagi izohda. Heartbeat jurnali bo'lmasa skript to'xtaydi.
-3. Birinchi qatorda «TARQATISH TO'XTATILSIN» chiqsa, §6 ga o'ting. Boshqa hech narsa qilinmaydi.
-4. Qo'shimcha o'lchovlar:
+2. **Fayl solishtiruvi (G01–G05 hammasida majburiy).** Avval `file-check.sql` / `data-check.sh` (E03) bilan hub fayllari (`lesson_files`, `lesson_recordings`, `software_packages`) diskdagi fayllar bilan solishtiriladi va topilgan **yo'qolgan fayllar soni** yoziladi. Shu son `--files-lost` ga beriladi. Bu son berilmasa skript «FILE CHECK NOT RUN» bilan kod 2 beradi va hech narsa yozmaydi (tekshirilmagan fayl «yo'qolmagan» emas). `--skip-file-check` faqat `lab` mashqida mumkin: u chiqishda baland ovozda yoziladi va dalilda (`conditions.fileCheck`) qayd etiladi, `campus` da rad etiladi.
+3. Hisobotni yurgizing:
+   `scripts/migration/wave-day.sh G0n <sana> <rooms-file> --environment campus --dir <katalog> --from <kun boshi> --to <kun oxiri> --clock <chrony.json> --hub <v> --student <v> --teacher <v> --conditions <JSON> --files-lost <son>`
+   - `--environment` majburiy, standarti yo'q; mashqda `lab` (natija faqat lab katalogiga). `--dir` ham, lab katalogi ham `docs/poc/results/` ichida bo'lmaydi.
+   - `--from`/`--to` mintaqa bilan (masalan `2026-12-21T03:00:00Z`; mahalliy siljishli yozuv ham mumkin, mintaqasiz yozuv rad etiladi), ikkalasining sanasi `<sana>` bilan bir xil va oyna kamida 6 soat (qisqasini faqat `lab` da `--min-span-hours` bilan). Skript oyna uzunligini chiqaradi.
+   - `--conditions` da `campus` uchun qurilma ID lari (`devices`) yoki hostname (`hosts`) shart. Mac, Wine, `nsmig` yoki lab belgilari rad etiladi. `PGSSLMODE=verify-full` va `PGSSLROOTCERT` oldindan o'rnatilgan bo'lishi shart (lab da ham).
+   - **G05**: `--expect-rooms 100` majburiy va `rooms-file` da aniq 100 xona bo'lishi shart. Boshqa to'lqinlarda `--expect-rooms` berilsa, ro'yxat bilan tekshiriladi.
+   - **Majburiy qadamlar (`campus`):** G01 da `--watch <K05 natijasi>`, G05 da K05 va K06 (`--watch` takrorlanadi), G04 va G05 da `--server <nom>` (K08, K09). Yo'q bo'lsa kod 2. `lab` da o'tkazib yuborilgan qadamlar chiqishda ro'yxat bo'lib chiqadi va xabarda «TO'LIQ EMAS» deyiladi («to'xtatish qoidasi tekshirildi» yozilmaydi).
+   - Hamma kirish `--help` da.
+   Skript ketma-ket `campus-report.sql` (kunlik heartbeat jurnali va `fanout` CSV bilan), `campus_report.py`, `sample_host summarize` (G04/G05) va `legacy-report.sql` ni yuritadi; `--watch` natijalari tekshiriladi va nusxalanadi. Hisobotda har xonada onlayn nishon soni 0 dan katta bo'lishi shart: 0 yoki yo'q xona o'lchanmagan hisoblanadi (kod 2), «0 yo'qotish» emas. Natijalar avval vaqtinchalik nomga yoziladi: kod 2 da katalogda hech narsa qolmaydi. Heartbeat jurnali bo'lmasa skript to'xtaydi.
+4. Birinchi qatorda «TARQATISH TO'XTATILSIN» chiqsa (kod 3), §6 ga o'ting. Boshqa hech narsa qilinmaydi. Skript `<sana>-<g0n>-stop.json` yozadi; u o'chirilmaguncha shu to'lqin va sana uchun skript qayta yurmaydi (kod 3). Faylni faqat qaror egasi §6 bo'yicha qo'lda o'chiradi.
+5. Qo'shimcha o'lchovlar:
    - G02: bitta xonada K04: [`migration-display-latency.md`](migration-display-latency.md) tartibi (`show-markers.ps1`, `display-latency.py`).
-   - G03: har xona uchun CSV: `campus_report.py … --scope room` har xonaga alohida.
-   - G04 va G05: `sample_host.py summarize <csv>… --server <nom> --central` va NetProbe natijalari.
-5. Natija JSON'lari `docs/poc/results/<sana>-<g0n>-*.json` ga tushadi, faqat haqiqiy `campus` yurishda. Mashq `lab` katalogida qoladi.
-6. Kun jadvalini va bayonnomani to'ldiring (§5).
+   - G03: har xona p95, p99 va oxirgi javob `<sana>-<g0n>-campus-rooms.csv` da (skript yozadi).
+   - G04 va G05: NetProbe natijalari (K01, K07). `sample_host.py summarize` ni qo'lda yurgizmang: `wave-day.sh --server <nom>` o'zi yuritadi.
+6. Natija JSON'lari `docs/poc/results/<sana>-<g0n>-*.json` ga tushadi, faqat haqiqiy `campus` yurishda. Mashq `lab` katalogida qoladi.
+7. Kun jadvalini va bayonnomani to'ldiring (§5).
 
 ### 4.5. G01 dan keyin: qaytish mashqi (G02 oldidan)
 
@@ -154,7 +160,7 @@ Keyingi to'lqin: `node scripts/poc/criteria.mjs gate G0n` kod 0 va kuzatuv kuni 
 
 Spec qoidasi: «Xato amal yoki ma'lumot yo'qolishi aniqlansa, tarqatish to'xtatiladi.»
 
-Qachon: `wave-day.sh` yoki `campus_report.py` «TARQATISH TO'XTATILSIN» (kod 3) bersa, ya'ni K10, K11 yoki K12 > 0 yoki yo'qolgan fayl topilsa (oraliq hisobot ham, §4.3). Shuningdek istalgan ishtirokchi (o'qituvchi IT orqali, IT, QA) xato xonaga amal yetganini yoki ma'lumot yo'qolganini ko'rsa: u Operatorga to'xtatishni talab qiladi, Operator panelda darhol bajaradi, keyin qaror egasida. Hub tomonidagi nosozlik (API xatolari, baza, hub qulashi) bo'lsa Hub mas'uli ham to'xtatishni talab qiladi.
+Qachon: `wave-day.sh` yoki `campus_report.py` «TARQATISH TO'XTATILSIN» (kod 3) bersa, ya'ni K10, K11 yoki K12 > 0, `observed` ≠ `expected` yoki `--files-lost` > 0 bo'lsa (oraliq hisobot ham, §4.3). Shuningdek istalgan ishtirokchi (o'qituvchi IT orqali, IT, QA) xato xonaga amal yetganini yoki ma'lumot yo'qolganini ko'rsa: u Operatorga to'xtatishni talab qiladi, Operator panelda darhol bajaradi, keyin qaror egasida. Hub tomonidagi nosozlik (API xatolari, baza, hub qulashi) bo'lsa Hub mas'uli ham to'xtatishni talab qiladi.
 
 Qadamlar:
 

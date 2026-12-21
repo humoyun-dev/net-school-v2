@@ -51,6 +51,10 @@ Bu shablon. To'ldirilgan nusxa `docs/poc/results/<sana>-<g0n>-manual.md` ga qo'y
 | Ko'rsatkich | Qiymat |
 | --- | --- |
 | Chiqish kodi (0 / 2 / 3) | |
+| Fayl solishtiruvi: `--files-lost` qiymati (`--skip-file-check` faqat lab) | |
+| O'tkazib yuborilgan qadamlar (chiqishdagi «TO'LIQ EMAS» ro'yxati; campus da bo'sh bo'lishi shart) | |
+| Hisobot oynasi (soat), xonalar soni | |
+| `<sana>-<g0n>-stop.json` yozilganmi (o'chirishi faqat qaror egasi) | |
 | «TARQATISH TO'XTATILSIN» chiqdimi | |
 | Kutilgan (`expected`) / kuzatilgan (`observed`) nishonlar | |
 | `offlineAtIssue` | |
