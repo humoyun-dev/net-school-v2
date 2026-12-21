@@ -26,8 +26,13 @@ type Entry struct {
 // Target audit yozuvidagi nishon (Nest AuditTarget).
 type Target struct{ TargetType, TargetID string }
 
+// Execer *sql.Tx (mutatsiya bilan birga commit) yoki *sql.DB (Nest `this.db`: alohida avtomatik commit) bo‘lishi mumkin.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // Write yozuvni chaqiruvchining tranzaksiyasida qo‘shadi: mutatsiya bilan birga commit yoki rollback bo‘ladi.
-func Write(ctx context.Context, tx *sql.Tx, e Entry, correlationID string) error {
+func Write(ctx context.Context, tx Execer, e Entry, correlationID string) error {
 	details, err := detailsJSON(e.Details)
 	if err != nil {
 		return err

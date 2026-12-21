@@ -1,6 +1,9 @@
 package httpx
 
-import "net/http"
+import (
+	"log"
+	"net/http"
+)
 
 // apps/api/src/common/errors.ts dagi ERROR_STATUS va DEFAULT_MESSAGE.
 var errorStatus = map[string]int{
@@ -47,6 +50,7 @@ type errorBody struct {
 func Fail(w http.ResponseWriter, r *http.Request, code, message, reason string) {
 	status, ok := errorStatus[code]
 	if !ok {
+		log.Printf("[%s] noma’lum xato kodi %q", w.Header().Get(CorrelationHeader), code)
 		code, message, reason, status = "internal", "", "", http.StatusInternalServerError
 	}
 	FailStatus(w, r, status, code, message, reason)

@@ -110,6 +110,32 @@ profileMigration.skipIf(!binary)(
         headers: { 'content-type': 'application/json; charset=latin1' },
         expectStatus: 500,
       },
+      // Origin sessiyadan oldin tekshiriladi: cookie ham, Origin ham yo‘q so‘rov 401 emas, 403 oladi.
+      { name: 'logout without Origin', method: 'POST', path: '/api/v1/auth/logout', origin: null, expectStatus: 403 },
+      {
+        name: 'logout with a foreign Origin',
+        method: 'POST',
+        path: '/api/v1/auth/logout',
+        cookie: reset,
+        origin: 'https://evil.example',
+        expectStatus: 403,
+      },
+      {
+        name: 'password change without Origin and cookie',
+        method: 'POST',
+        path: '/api/v1/auth/password',
+        body: { currentPassword: 'x', newPassword: 'y'.repeat(12) },
+        origin: null,
+        expectStatus: 403,
+      },
+      {
+        name: 'login with a 65 537-byte body',
+        method: 'POST',
+        path: '/api/v1/auth/login',
+        body: tooLarge,
+        expectStatus: 413,
+      },
+      { name: 'login with body "{"', method: 'POST', path: '/api/v1/auth/login', body: '{', expectStatus: 400 },
     ]);
   },
 );
@@ -134,7 +160,3 @@ migration.skipIf(!binary)(
 // Bu yo‘llar Go’ga ko‘chirilganda holatlar parity() ga o‘tkaziladi.
 test.todo('GET /api/v1/sites without a cookie → 401 unauthenticated (Task 6)');
 test.todo('GET /api/v1/sites as a mustChangePassword user → 403 password_change_required (Task 6)');
-test.todo('POST /api/v1/auth/logout without Origin → 403 scope_denied (Task 4)');
-test.todo('POST /api/v1/auth/logout with Origin https://evil.example → 403 scope_denied (Task 4)');
-test.todo('POST /api/v1/auth/login with a 65 537-byte body → 413 "Request body is too large" (Task 4)');
-test.todo('POST /api/v1/auth/login with body "{" → 400 validation_failed (Task 4)');

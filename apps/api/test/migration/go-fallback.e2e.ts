@@ -26,20 +26,22 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
     { name: 'read without a session', method: 'GET', path: '/api/v1/sites', expectStatus: 401 },
     { name: 'unknown route', method: 'GET', path: '/api/v1/no-such', expectStatus: 404 },
     { name: 'sub-resource', method: 'GET', path: `/api/v1/sites/${siteId}/rooms`, cookie: admin, expectStatus: 200 },
-    {
-      name: 'wrong credentials',
-      method: 'POST',
-      path: '/api/v1/auth/login',
-      origin,
-      body: { username: 'nobody', password: 'x' },
-      expectStatus: 401,
-    },
+    { name: 'mutation without a session', method: 'POST', path: '/api/v1/sites', origin, expectStatus: 401 },
     // Tanani Go o'qimaydi: tekshiruvni NestJS o'zi bajaradi.
-    { name: 'malformed JSON', method: 'POST', path: '/api/v1/auth/login', origin, body: '{', expectStatus: 400 },
+    {
+      name: 'malformed JSON',
+      method: 'POST',
+      path: '/api/v1/sites',
+      cookie: admin,
+      origin,
+      body: '{',
+      expectStatus: 400,
+    },
     {
       name: 'oversized body',
       method: 'POST',
-      path: '/api/v1/auth/login',
+      path: '/api/v1/sites',
+      cookie: admin,
       origin,
       body: 'a'.repeat(65_537),
       expectStatus: 413,
@@ -48,27 +50,25 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
   ]);
 });
 
-run('a login through Go keeps the session cookie and the response intact', async ({ hub: { nest, go } }) => {
+// Login Go'ning o'zida: cookie atributlari Nest'nikidek, Go bergan sessiya proksi qilingan yo'lda ham ishlaydi.
+run('a login answered by Go sets the same cookie and works on proxied routes', async ({ hub: { nest, go } }) => {
   await classroom(nest);
   const login = (endpoint: Pick<TestApp, 'request'>) =>
-    endpoint.request('POST', '/api/v1/auth/login', {
-      origin: nest.origin,
-      body: { username: 'admin', password: PASSWORD },
-    });
+    endpoint.request('POST', '/api/v1/auth/login', { body: { username: 'admin', password: PASSWORD } });
   const direct = await login(nest);
-  const proxied = await login(asBrowser(go, nest));
-  expect(proxied.status).toBe(200);
+  const viaGo = await login(go);
+  expect(viaGo.status).toBe(200);
   // Sessiya ID va muddat har loginda yangi: qolgan hamma atribut bir xil bo'lishi kerak.
   const shape = (res: typeof direct) =>
     res.headers
       .getSetCookie()
       .map((c) => c.replace(/^([^=]+)=[^;]*/, '$1=<sid>').replace(/(Expires)=[^;]*/i, '$1=<date>'));
-  expect(shape(proxied)).toEqual(shape(direct));
-  expect(shape(proxied)).toHaveLength(1);
-  expect(shape(proxied)[0]).toMatch(/^__Host-ns_sid=<sid>; .*HttpOnly/);
-  expect(proxied.json).toEqual(direct.json);
-  // Go bergan cookie Nest'da ham, Go'ning o'zi ko'chirgan /me yo'lida ham ishlaydi.
-  const cookie = proxied.headers.getSetCookie()[0]?.split(';')[0] ?? '';
+  expect(shape(viaGo)).toEqual(shape(direct));
+  expect(shape(viaGo)).toHaveLength(1);
+  expect(shape(viaGo)[0]).toMatch(/^__Host-ns_sid=<sid>; .*HttpOnly/);
+  expect(viaGo.json).toEqual(direct.json);
+  // Go bergan cookie Nest'ga uzatilgan yo'lda ham, Go'ning o'zi ko'chirgan /me yo'lida ham ishlaydi.
+  const cookie = viaGo.headers.getSetCookie()[0]?.split(';')[0] ?? '';
   expect((await asBrowser(go, nest).request('GET', '/api/v1/sites', { cookie })).status).toBe(200);
   expect((await go.request('GET', '/api/v1/me', { cookie })).status).toBe(200);
 });
@@ -150,18 +150,16 @@ run('Go answers 503 upstream_unavailable with the correlation id when Nest is do
   expect((await go.request('GET', '/api/v1/healthz')).status).toBe(200);
 });
 
-run('the login throttle keys on the client address, not Go and not a spoofed header', async ({ hub: { nest, go } }) => {
-  const via = asBrowser(go, nest);
+// Go old eshik: login cheklovi soket manzili bo'yicha. Mijoz X-Forwarded-For'ni almashtirib limitdan qochib bo'lmaydi
+// va Go'ning hisoblagichi Nest'nikidan alohida (Nest endi loginni ko'rmaydi).
+run('the Go login throttle keys on the socket peer and ignores X-Forwarded-For', async ({ hub: { nest, go } }) => {
   const attempt = (endpoint: Pick<TestApp, 'request'>, headers: Record<string, string> = {}) =>
     endpoint.request('POST', '/api/v1/auth/login', { body: { username: 'nobody', password: 'x' }, headers });
-  // Mijoz o'z X-Forwarded-For'ini almashtirib limitdan qocholmaydi: Go uni o'z ko'rgan manzil bilan almashtiradi.
   const statuses: number[] = [];
-  for (let i = 0; i < 31; i++) statuses.push((await attempt(via, { 'x-forwarded-for': `198.51.100.${i}` })).status);
+  for (let i = 0; i < 31; i++) statuses.push((await attempt(go, { 'x-forwarded-for': `198.51.100.${i}` })).status);
   expect(statuses.slice(0, 30).every((s) => s === 401)).toBe(true);
   expect(statuses[30]).toBe(429);
-  // Nest ishonchli proksidan kelgan X-Forwarded-For'ni ishlatadi: boshqa mijoz manzili boshqa chelak.
-  expect((await attempt(nest, { 'x-forwarded-for': '203.0.113.77' })).status).toBe(401);
-  expect((await attempt(nest, { 'x-forwarded-for': '203.0.113.77' })).status).toBe(401);
-  // Go orqali kelgan mijoz esa hamon chegarada.
-  expect((await attempt(via)).status).toBe(429);
+  expect((await attempt(go, { 'x-forwarded-for': '203.0.113.77' })).status).toBe(429);
+  // Nest'ning o'z hisoblagichi bunga tegmaydi.
+  expect((await attempt(nest)).status).toBe(401);
 });

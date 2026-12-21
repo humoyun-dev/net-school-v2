@@ -21,7 +21,6 @@ func (t Time) MarshalJSON() ([]byte, error) {
 }
 
 // SendJSON Express `res.json` kabi javob beradi: kuchsiz ETag, GET/HEAD uchun 304, HEAD’da tanasiz.
-// shortcut: Go U+2028/U+2029 ni doim escape qiladi, JSON.stringify esa yo‘q; bunday matn chiqsa baytlar farq qiladi.
 func SendJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -31,7 +30,7 @@ func SendJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 		FailStatus(w, r, http.StatusInternalServerError, "internal", "", "")
 		return
 	}
-	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	body := rawLineSeparators(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 	sum := sha1.Sum(body)
 	tag := fmt.Sprintf(`W/"%x-%s"`, len(body), base64.RawStdEncoding.EncodeToString(sum[:]))
 	h := w.Header()
@@ -78,4 +77,31 @@ func hasToken(header http.Header, key, token string) bool {
 		}
 	}
 	return false
+}
+
+// rawLineSeparators Go kodlovchisi doim escape qiladigan U+2028 va U+2029 ni JSON.stringify kabi xom UTF-8 qiladi.
+// Faqat haqiqiy `\u2028` escape almashadi: `"\\u2028"` (backslash va matn) o‘zgarmaydi, chunki `\\` juftligi birga o‘tkazib yuboriladi.
+func rawLineSeparators(body []byte) []byte {
+	if !bytes.Contains(body, []byte(`\u202`)) {
+		return body
+	}
+	out := make([]byte, 0, len(body))
+	for i := 0; i < len(body); i++ {
+		if body[i] != '\\' || i+1 == len(body) {
+			out = append(out, body[i])
+			continue
+		}
+		switch {
+		case bytes.HasPrefix(body[i:], []byte(`\u2028`)):
+			out = append(out, "\u2028"...)
+			i += 5
+		case bytes.HasPrefix(body[i:], []byte(`\u2029`)):
+			out = append(out, "\u2029"...)
+			i += 5
+		default:
+			out = append(out, body[i], body[i+1])
+			i++
+		}
+	}
+	return out
 }

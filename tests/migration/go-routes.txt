@@ -1,3 +1,12 @@
 GET /api/v1/healthz
 GET /api/v1/me
 POST /api/v1/device/commands/:commandId/receipt
+POST /api/v1/auth/login
+POST /api/v1/auth/logout
+POST /api/v1/auth/password
+GET /api/v1/users
+POST /api/v1/users
+PATCH /api/v1/users/:userId
+POST /api/v1/users/:userId/password-reset
+POST /api/v1/users/:userId/roles
+DELETE /api/v1/users/:userId/roles/:assignmentId

@@ -37,7 +37,13 @@ Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xi
 
 NestJS yetib bo‘lmasa, Go `503 upstream_unavailable` konvertini so‘rovning correlation ID si bilan qaytaradi. Go o‘zi ko‘chirgan yo‘llar bunga qaramay ishlaydi.
 
-Mijoz IP manzili: Go mijozning `X-Forwarded-For` sarlavhasini olib tashlaydi va o‘zi ko‘rgan soket manzilini yozadi. NestJS bu sarlavhaga faqat soket manzili `TRUSTED_PROXY_ADDRESSES` (vergul bilan ajratilgan IP lar, standart bo‘sh) ro‘yxatida bo‘lsa ishonadi. Shu ro‘yxatga Go’ning NestJS ko‘radigan manzilini qo‘ying, aks holda barcha foydalanuvchilar bitta login chegarasini bo‘lishadi.
+Mijoz IP manzili: Go mijozning `X-Forwarded-For` sarlavhasini olib tashlaydi va o‘zi ko‘rgan soket manzilini yozadi. NestJS bu sarlavhaga faqat soket manzili `TRUSTED_PROXY_ADDRESSES` (vergul bilan ajratilgan IP lar, standart bo‘sh) ro‘yxatida bo‘lsa ishonadi. Login endi Go’da, shuning uchun login cheklovi Go’ning soket manzili bo‘yicha ishlaydi (`X-Forwarded-For` e’tiborga olinmaydi); NestJS’ning o‘z hisoblagichi loginni ko‘rmaydi.
+
+## Kirish va foydalanuvchilar
+
+`POST /auth/login`, `/auth/logout`, `/auth/password` va `/users` yo‘llari (`GET`, `POST`, `PATCH /:userId`, `POST /:userId/password-reset`, `POST /:userId/roles`, `DELETE /:userId/roles/:assignmentId`) Go’da. Parol xeshi NestJS bilan bir xil: `scrypt$32768$8$1$<tuz>$<kalit>` (base64url), `golang.org/x/crypto/scrypt`. Nest yaratgan xesh Go’da, Go yaratgani Nest’da tekshiriladi; sessiya cookie `__Host-ns_sid` ikkala serverda ishlaydi. Tekshiruv zod sxemalarining nusxasi (`cmd/hub/validate.go`): qat’iy obyekt, uzunlik Unicode kod nuqtalarida, `trim` JS qoidasi bilan, UUID zod 4 qoidasi bilan.
+
+Login cheklovi (IP bo‘yicha 60 soniyada 30 urinish) jarayon xotirasida, Nest’dagi kabi: ikki Go nusxasi alohida sanaydi. Hub oldida PROXY protokolisiz L4 balansirovshchik tursa, hamma mijoz bitta kalitga tushadi. Hisob qulfi (10 xato, 15 daqiqa) bazada, shuning uchun nusxalar orasida umumiy. Bir vaqtda scrypt’lar soni 4 ta bilan cheklangan (Node libuv havzasi kabi, har biri 32 MiB). Login va parol amallari mijoz uzilsa ham tugaydi, aks holda uzib yuborilgan urinish xatolar hisoblagichiga tushmay qolardi.
 
 Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i Go’ga ko‘chmaguncha NestJS’da qoladi. Go ishchilari ko‘chirilmaguncha bu qiymatni `go` qilmang: outbox qatorlarini hech kim bajarmaydi.
 

@@ -1,8 +1,12 @@
 package httpx
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,5 +82,31 @@ func TestFail(t *testing.T) {
 		if w.Code != tc.status || w.Body.String() != tc.want {
 			t.Fatalf("HTTP %d %s", w.Code, w.Body)
 		}
+	}
+}
+
+// JSON.stringify U+2028 va U+2029 ni xom UTF-8 yozadi; "\\u2028" (backslash va matn) esa o‘zgarmaydi.
+func TestSendJSONLineSeparators(t *testing.T) {
+	v := struct {
+		A, B, C string
+	}{"a\u2028b\u2029c", `x\u2028y`, `\\` + "\u2028"}
+	w := httptest.NewRecorder()
+	SendJSON(w, httptest.NewRequest("GET", "/", nil), 200, v)
+	const want = "{\"A\":\"a\u2028b\u2029c\",\"B\":\"x\\\\u2028y\",\"C\":\"\\\\\\\\\u2028\"}"
+	if w.Body.String() != want {
+		t.Fatalf("%q != %q", w.Body, want)
+	}
+}
+
+// Noma’lum xato kodi dasturlash xatosi: 500 va correlation ID bilan log qatori.
+func TestFailUnknownCodeLogs(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	w := httptest.NewRecorder()
+	w.Header().Set(CorrelationHeader, "corr-unknown")
+	Fail(w, httptest.NewRequest("GET", "/", nil), "bogus", "", "")
+	if w.Code != 500 || !strings.Contains(logs.String(), "[corr-unknown]") || !strings.Contains(logs.String(), `"bogus"`) {
+		t.Fatalf("HTTP %d, log %q", w.Code, logs.String())
 	}
 }
