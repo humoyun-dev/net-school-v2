@@ -51,12 +51,26 @@ try {
             if ($instance.State -ne 'Running' -or $instance.ProcessId -le 0) { throw "Xizmat ishga tushmadi." }
             $runArgs = @($instance.ProcessId, $profile)
             if ($Smoke) { $runArgs += '--smoke' }
-            $raw = dotnet $meter @runArgs
-            $code = $LASTEXITCODE
+            # Qisqa sinovda o‘lchagichga boshqa yadro sonini berib, hisobotni Windows bilan solishtiramiz.
+            $savedProcessorCount = $env:DOTNET_PROCESSOR_COUNT
+            try {
+                if ($Smoke) {
+                    $machineProcessors = (Get-CimInstance Win32_ComputerSystem -Property NumberOfLogicalProcessors).NumberOfLogicalProcessors
+                    $env:DOTNET_PROCESSOR_COUNT = if ($machineProcessors -eq 1) { '2' } else { '1' }
+                }
+                $raw = dotnet $meter @runArgs
+                $code = $LASTEXITCODE
+            }
+            finally {
+                if ($Smoke) { $env:DOTNET_PROCESSOR_COUNT = $savedProcessorCount }
+            }
             if ($code -notin @(0, 1) -or -not $raw) { throw "$profile uchun o‘lchov olinmadi." }
             $after = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
             if ($after.State -ne 'Running' -or $after.ProcessId -ne $instance.ProcessId) { throw "Xizmat o‘lchov paytida almashdi." }
             $data = $raw | ConvertFrom-Json -AsHashtable
+            if ($Smoke -and $data.logicalProcessors -ne $machineProcessors) {
+                throw "O‘lchagich $($data.logicalProcessors) ta mantiqiy protsessor qaytardi, Windows $machineProcessors ta ko‘rsatdi."
+            }
             $data.revision = $revision
             $data.dotnetSdk = $sdk
             $data.exeSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash

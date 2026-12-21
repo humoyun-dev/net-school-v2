@@ -182,6 +182,8 @@ Alohida sinovda HAProxy 3.5.0 ortidagi mijoz bitta TLS manziliga qaytib, tasdiqs
 
 [B03 o‘lchagichi](../../poc/migration-service-idle.md) bir xil Windows x64 mashinasida LocalService ostida ikkita 15 daqiqalik o‘lchovni bajarishga tayyor. Linux ARM64 da self-contained xizmatni ishga tushirish, besh intervalli namuna olish va toza to‘xtatish tekshirildi. Windows SCM, AOT bog‘lash va 1% CPU / 80 MB chegaralari ochiq.
 
+Windows x64 o‘lchagichi CPU ulushini hisoblashda Windows qaytargan barcha faol mantiqiy protsessorlar sonini oladi. Wine 10 x64 sinovida bitta jarayon kuzatildi. Eski o‘lchagichda `DOTNET_PROCESSOR_COUNT=1` berilganda hisobot 12 o‘rniga 1 protsessor ko‘rsatdi. Tuzatilgan yig‘mada tinch va band jarayon uchun sakkizta qisqa yurish bo‘yicha taqqoslashda yangi natija har ikkala sozlamada ham 12 bo‘ldi. Wine band jarayonning CPU vaqtini Linux hisoblagichidan farqli qaytardi. Shu sinov protsessor soni va JSON yozilishini tasdiqlaydi. CPU/RAM limitlari haqiqiy Windows o‘lchovida tekshiriladi.
+
 B05 dastlab Linux ARM64/Xvfb oynasida va macOS ARM64 buyruq satrida helper versiyasini o‘qidi. Keyingi grafik va paket sinovlari quyida keltirilgan.
 
 B02/B03/B05 o‘zgarishlaridan so‘ng PostgreSQL 17 da 191 ta unit sinov fayli bajarildi. 2 428 ta test o‘tdi, bittasi o‘tkazib yuborildi.

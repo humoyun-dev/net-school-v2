@@ -40,7 +40,7 @@ try
     if (!smoke && (process.SessionId != 0 || !string.Equals(processName, "NetSchool.Service", StringComparison.OrdinalIgnoreCase)))
         throw new InvalidOperationException("PID Windows xizmatlar sessiyasidagi NetSchool.Service ga mos kelmadi.");
 
-    int processors = Environment.ProcessorCount;
+    int processors = LogicalProcessorCount();
     var startedAt = DateTimeOffset.UtcNow;
     var samples = new Sample[smoke ? 5 : fullSamples];
     var previousCpu = process.TotalProcessorTime;
@@ -83,6 +83,19 @@ catch (Exception ex) when (ex is ArgumentException or InvalidOperationException 
     Console.Error.WriteLine($"O‘lchov yakunlanmadi. {ex.Message}");
     return 2;
 }
+
+static int LogicalProcessorCount()
+{
+    if (!OperatingSystem.IsWindows()) return Environment.ProcessorCount;
+
+    const ushort allProcessorGroups = ushort.MaxValue;
+    uint count = GetActiveProcessorCount(allProcessorGroups);
+    if (count == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+    return checked((int)count);
+}
+
+[DllImport("kernel32.dll", EntryPoint = "GetActiveProcessorCount", ExactSpelling = true, SetLastError = true)]
+static extern uint GetActiveProcessorCount(ushort groupNumber);
 
 static double CpuPercent(double processorSeconds, double intervalSeconds, int processors) =>
     100 * processorSeconds / intervalSeconds / processors;
