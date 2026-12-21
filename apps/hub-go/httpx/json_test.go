@@ -69,6 +69,8 @@ func TestFail(t *testing.T) {
 	}{
 		{"not_found", "", "", 404, `{"error":{"code":"not_found","message":"Not found","correlationId":"fail-test"}}`},
 		{"conflict", "Busy", "lesson_active", 409, `{"error":{"code":"conflict","message":"Busy","reason":"lesson_active","correlationId":"fail-test"}}`},
+		// Noma’lum kod WriteHeader(0) bilan qulamaydi: 500 internal.
+		{"bogus", "Hidden", "why", 500, `{"error":{"code":"internal","message":"Internal error","correlationId":"fail-test"}}`},
 	} {
 		w := httptest.NewRecorder()
 		w.Header().Set(CorrelationHeader, "fail-test")

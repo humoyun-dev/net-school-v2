@@ -10,7 +10,9 @@ type Actor struct {
 }
 
 // Assignment bitta rol. SiteID nil bo‘lsa, rol butun tashkilotga tegishli.
+// OrganizationID: aktorda foydalanuvchining tashkiloti (DB tashqi kaliti shuni kafolatlaydi), Target.Role da berilayotgan rolning tashkiloti.
 type Assignment struct {
-	Role   string
-	SiteID *string
+	Role           string
+	OrganizationID string
+	SiteID         *string
 }

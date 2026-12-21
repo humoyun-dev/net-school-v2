@@ -41,7 +41,7 @@ func authenticate(c *Ctx, allowDuringPasswordChange bool) bool {
 		actor := &access.Actor{UserID: s.User.ID, OrganizationID: s.OrganizationID, RoomIDs: s.RoomIDs,
 			Assignments: make([]access.Assignment, len(s.Assignments))}
 		for i, a := range s.Assignments {
-			actor.Assignments[i] = access.Assignment(a)
+			actor.Assignments[i] = access.Assignment{Role: a.Role, OrganizationID: s.OrganizationID, SiteID: a.SiteID}
 		}
 		c.Actor, c.Session, c.SessionID = actor, s, s.ID
 		return true

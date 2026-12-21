@@ -1,68 +1,16 @@
 package httpx
 
 import (
-	"crypto/rand"
-	"database/sql"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
-	"github.com/lib/pq"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
-
-// TEST_DATABASE_URL orqali yangi baza yaratiladi va API migratsiyalari qo‘llanadi.
-func authTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ajratilgan PostgreSQL uchun TEST_DATABASE_URL kerak")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-	name := "ns_httpx_" + rand.Text()
-	if _, err := admin.Exec("CREATE DATABASE " + pq.QuoteIdentifier(name)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP DATABASE " + pq.QuoteIdentifier(name)); err != nil {
-			t.Error(err)
-		}
-	})
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	files, err := filepath.Glob("../../api/drizzle/[0-9]*.sql")
-	if err != nil || len(files) == 0 {
-		t.Fatal("API migratsiyalari topilmadi")
-	}
-	for _, file := range files {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", filepath.Base(file), err)
-		}
-	}
-	return db
-}
 
 // Parol almashtirish talabi va o‘chirilgan hisob AuthGuard’dagi kabi ishlaydi.
 func TestSessionGuard(t *testing.T) {
-	db := authTestDB(t)
+	db := testdb.New(t)
 	var org, reset, session string
 	err := db.QueryRow(`
 		WITH o AS (INSERT INTO organizations (name) VALUES ('sinov') RETURNING id),
@@ -110,7 +58,7 @@ func TestSessionGuard(t *testing.T) {
 			t.Fatalf("%s %s: HTTP %d %s", tc.path, tc.token, w.Code, w.Body)
 		}
 	}
-	want := access.Actor{UserID: reset, OrganizationID: org, Assignments: []access.Assignment{{Role: "school_admin"}}, RoomIDs: []string{}}
+	want := access.Actor{UserID: reset, OrganizationID: org, Assignments: []access.Assignment{{Role: "school_admin", OrganizationID: org}}, RoomIDs: []string{}}
 	a := seen.Actor
 	if a == nil || a.UserID != want.UserID || a.OrganizationID != org || len(a.Assignments) != 1 || a.Assignments[0] != want.Assignments[0] ||
 		a.RoomIDs == nil || len(a.RoomIDs) != 0 || seen.SessionID != session || seen.Session.User.Username != "reset" {

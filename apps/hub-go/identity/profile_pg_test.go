@@ -2,66 +2,14 @@ package identity
 
 import (
 	"context"
-	"crypto/rand"
-	"database/sql"
-	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 )
 
-// TEST_DATABASE_URL orqali faqat yangi sinov bazasini yaratamiz.
-func profileTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ajratilgan PostgreSQL uchun TEST_DATABASE_URL kerak")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		t.Fatal("PostgreSQL sinov manzili kerak")
-	}
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-	name := "ns_identity_" + rand.Text()
-	if _, err := admin.Exec("CREATE DATABASE " + pq.QuoteIdentifier(name)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP DATABASE " + pq.QuoteIdentifier(name)); err != nil {
-			t.Error(err)
-		}
-	})
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	files, err := filepath.Glob("../../api/drizzle/[0-9]*.sql")
-	if err != nil || len(files) == 0 {
-		t.Fatal("API migratsiyalari topilmadi")
-	}
-	for _, file := range files {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", filepath.Base(file), err)
-		}
-	}
-	return db
-}
-
 func TestProfileAfterSessionLock(t *testing.T) {
-	db := profileTestDB(t)
+	db := testdb.New(t)
 	var userID string
 	err := db.QueryRow(`
 		WITH org AS (INSERT INTO organizations (name) VALUES ('sinov') RETURNING id)

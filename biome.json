@@ -12,7 +12,8 @@
       "!**/*.md",
       "!**/test/fixtures/*.html",
       "!pnpm-lock.yaml",
-      "!apps/api/drizzle"
+      "!apps/api/drizzle",
+      "!tests/migration/authorize-vectors.json"
     ]
   },
   "formatter": {

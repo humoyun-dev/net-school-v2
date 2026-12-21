@@ -43,8 +43,13 @@ type errorBody struct {
 }
 
 // Fail Nest ErrorFilter konvertini yozadi. Holat koddan olinadi, bo‘sh message standart matnga almashadi.
+// Noma’lum kod dasturlash xatosi: 500 internal (holat 0 bilan WriteHeader qulardi).
 func Fail(w http.ResponseWriter, r *http.Request, code, message, reason string) {
-	FailStatus(w, r, errorStatus[code], code, message, reason)
+	status, ok := errorStatus[code]
+	if !ok {
+		code, message, reason, status = "internal", "", "", http.StatusInternalServerError
+	}
+	FailStatus(w, r, status, code, message, reason)
 }
 
 // FailStatus holati koddan farq qiladigan javoblar uchun: 413 validation_failed va prototip kodlari.
