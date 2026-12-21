@@ -116,3 +116,25 @@ describe('recordings', () => {
     );
   });
 });
+
+describe('Go front door', () => {
+  test('TRUSTED_PROXY_ADDRESSES defaults to none and validates IP addresses', () => {
+    expect(loadConfig(base).trustedProxies).toEqual([]);
+    expect(loadConfig({ ...base, TRUSTED_PROXY_ADDRESSES: '' }).trustedProxies).toEqual([]);
+    expect(
+      loadConfig({ ...base, TRUSTED_PROXY_ADDRESSES: ' 172.31.250.11 , ::ffff:10.0.0.2,::1 ' }).trustedProxies,
+    ).toEqual(['172.31.250.11', '10.0.0.2', '::1']);
+    for (const bad of ['hub.school.lan', '10.0.0.0/24', '10.0.0.1,,nope']) {
+      expect(problemsOf({ ...base, TRUSTED_PROXY_ADDRESSES: bad })).toContain(
+        'TRUSTED_PROXY_ADDRESSES must be a comma-separated list of IP addresses',
+      );
+    }
+  });
+
+  test('HUB_WORKERS_OWNER is nest unless set to go', () => {
+    expect(loadConfig(base).workersOwner).toBe('nest');
+    expect(loadConfig({ ...base, HUB_WORKERS_OWNER: 'nest' }).workersOwner).toBe('nest');
+    expect(loadConfig({ ...base, HUB_WORKERS_OWNER: 'go' }).workersOwner).toBe('go');
+    expect(problemsOf({ ...base, HUB_WORKERS_OWNER: 'both' })).toContain('HUB_WORKERS_OWNER must be nest or go');
+  });
+});

@@ -7,9 +7,11 @@ import { DB, type Db } from '../../db/client.ts';
 import { remoteSessions } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { EventLog, Outbox } from '../events/event-log.ts';
-import { WORKERS_ENABLED } from '../workers/outbox.worker.ts';
 import { closeRemoteSessions } from './closing.ts';
 import { REMOTE_UPSTREAM, type RemoteUpstream } from './remote-gateway.ts';
+
+// `workers` bayrog'i (HUB_WORKERS_OWNER=go dan mustaqil): reconciler Go'ga ko'chmaguncha NestJS'da ishlaydi.
+export const RECONCILER_ENABLED = Symbol('RECONCILER_ENABLED');
 
 const INTERVAL_MS = 5 * 60_000;
 // Birinchi muvaffaqiyatli ro'yxatlashgacha principal o'tishi tezroq qaytariladi: 5 s, 10 s, … 60 s gacha.
@@ -37,7 +39,7 @@ export class RemoteReconciler implements OnApplicationBootstrap, OnModuleDestroy
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CLOCK) private readonly now: Clock,
-    @Inject(WORKERS_ENABLED) private readonly enabled: boolean,
+    @Inject(RECONCILER_ENABLED) private readonly enabled: boolean,
     @Inject(REMOTE_UPSTREAM) private readonly upstream: RemoteUpstream | null,
     @Inject(EventLog) private readonly events: EventLog,
     @Inject(Outbox) private readonly outbox: Outbox,

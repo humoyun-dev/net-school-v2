@@ -29,7 +29,7 @@ func TestProfileUnavailableDatabase(t *testing.T) {
 		r.Header.Set("Cookie", "__Host-ns_sid="+tc.cookie)
 		r.Header.Set("If-None-Match", "*")
 		w := httptest.NewRecorder()
-		routes(db, nil, "").ServeHTTP(w, r)
+		routes(db, nil, "", nil).ServeHTTP(w, r)
 		// Nest no-store sarlavhasini faqat handler ishlaganda qo‘yadi.
 		if w.Code != tc.status || w.Header().Get(httpx.CorrelationHeader) != "profile-local" || w.Header().Get("Cache-Control") != "" {
 			t.Fatalf("%s: HTTP %d, sarlavhalar %v", tc.method, w.Code, w.Header())

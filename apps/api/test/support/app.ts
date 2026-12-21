@@ -84,6 +84,9 @@ export async function startTestApp(
     gatewayOrigin?: string;
     // P3c: kampus hub'i (markaz manzili, CA pin, kalit fayli); berilmasa standalone.
     campus?: CampusConfig;
+    // Go hub old eshik bo'lganda: shu soket manzillaridan kelgan X-Forwarded-For ishoniladi.
+    trustedProxies?: string[];
+    workersOwner?: 'nest' | 'go';
   } = {},
 ): Promise<TestApp> {
   const db = opts.db ?? (await createTestDb());
@@ -115,6 +118,8 @@ export async function startTestApp(
       recordings: opts.recordings ?? null,
       media: opts.media ?? null,
       campus: opts.campus ?? null,
+      trustedProxies: opts.trustedProxies,
+      workersOwner: opts.workersOwner,
     },
     {
       db: db.db,

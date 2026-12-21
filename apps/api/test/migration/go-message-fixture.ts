@@ -73,9 +73,11 @@ export function requireLocalGoLoad() {
   }
 }
 
-export const migration = test.extend<{ messagePrototype: boolean; hub: Hub }>({
+export const migration = test.extend<{ messagePrototype: boolean; fallback: boolean; hub: Hub }>({
   messagePrototype: true,
-  hub: async ({ messagePrototype }, use) => {
+  // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
+  fallback: false,
+  hub: async ({ messagePrototype, fallback }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -86,7 +88,14 @@ export const migration = test.extend<{ messagePrototype: boolean; hub: Hub }>({
         await db.db.execute(sql.raw(notify));
       }
       const tls = await makeCert('localhost');
-      const nest = await startTestApp({ db, tls });
+      const nest = await startTestApp({ db, tls, ...(fallback ? { trustedProxies: ['127.0.0.1'] } : {}) });
+      // Nest'ni o'chirib sinaydigan testlar uchun: teardown'dagi ikkinchi close zararsiz.
+      const closeNest = nest.close;
+      let closed: Promise<void> | undefined;
+      nest.close = () => {
+        closed ??= closeNest();
+        return closed;
+      };
       try {
         const dir = await mkdtemp(join(tmpdir(), 'ns-go-message-'));
         const stops: (() => Promise<void>)[] = [];
@@ -110,6 +119,7 @@ export const migration = test.extend<{ messagePrototype: boolean; hub: Hub }>({
                   ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
                   TLS_CERT_FILE: cert,
                   TLS_KEY_FILE: key,
+                  ...(fallback ? { HUB_NEST_UPSTREAM: nest.origin, HUB_NEST_CA: cert } : {}),
                 },
               }),
             );

@@ -46,6 +46,8 @@ func TestMux(t *testing.T) {
 		{"GET", "/api/v1/me", "", "[", false, 400},
 		{"GET", "/api/v1/no-such", "", "{", true, 0},
 		{"GET", "/api/v1//me", "", "", true, 0},
+		// Katta va buzuq tana ham uzatiladi: 413/400 ni Nest o‘zi beradi.
+		{"POST", "/api/v1/sites", "", strings.Repeat("a", BodyLimit+1), true, 0},
 	} {
 		seen, fellBack = nil, ""
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

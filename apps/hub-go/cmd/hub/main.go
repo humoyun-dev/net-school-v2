@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/health"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/lib/pq"
 )
 
@@ -31,7 +33,8 @@ type healthResponse struct {
 func (res *healthResponse) Header() http.Header    { return res.headers }
 func (res *healthResponse) WriteHeader(status int) { res.status = status }
 
-func routes(db *sql.DB, channels *messageChannels, publicOrigin string) http.Handler {
+// fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
+func routes(db *sql.DB, channels *messageChannels, publicOrigin string, fallback http.Handler) http.Handler {
 	check := health.Handler(db, nil, false, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
@@ -48,11 +51,24 @@ func routes(db *sql.DB, channels *messageChannels, publicOrigin string) http.Han
 			httpx.Route{Method: "POST", Pattern: "/api/v1/device/commands/{commandId}/receipt", Device: true, Handle: serve(receiptHandler(db))},
 			httpx.Route{Method: "GET", Pattern: "/api/v1/device/messages/ws", Device: true, Handle: serve(channels.stream(db))})
 	}
-	return httpx.Mux(db, publicOrigin, list, nil)
+	return httpx.Mux(db, publicOrigin, list, fallback)
 }
 
 func serve(h http.HandlerFunc) func(*httpx.Ctx) {
 	return func(c *httpx.Ctx) { h(c.W, c.R) }
+}
+
+// nestFallback HUB_NEST_UPSTREAM berilsa ko‘chirilmagan yo‘llarni uzatuvchi ishlovchi qaytaradi; bo‘sh bo‘lsa nil (404).
+// Upstream berilib, CA berilmasa hub ishga tushmaydi: TLS tekshiruvi hech qachon o‘chirilmaydi.
+func nestFallback(upstream, caFile string) (http.Handler, error) {
+	if upstream == "" {
+		return nil, nil
+	}
+	target, err := url.Parse(upstream)
+	if err != nil {
+		return nil, errors.New("HUB_NEST_UPSTREAM yaroqsiz")
+	}
+	return nestproxy.New(target, caFile)
 }
 
 func run(ctx context.Context) error {
@@ -97,8 +113,12 @@ func run(ctx context.Context) error {
 		defer stopPolling()
 		go channels.listen(listener.Notify)
 	}
+	fallback, err := nestFallback(os.Getenv("HUB_NEST_UPSTREAM"), os.Getenv("HUB_NEST_CA"))
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
-		Addr: addr, Handler: routes(db, channels, os.Getenv("PUBLIC_ORIGIN")),
+		Addr: addr, Handler: routes(db, channels, os.Getenv("PUBLIC_ORIGIN"), fallback),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,

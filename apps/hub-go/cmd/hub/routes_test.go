@@ -29,7 +29,7 @@ func TestRouteCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	mux := routes(db, &messageChannels{}, "")
+	mux := routes(db, &messageChannels{}, "", nil)
 	param := regexp.MustCompile(`:[A-Za-z]+`)
 	for _, line := range read("go-routes.txt") {
 		if !contract[line] {

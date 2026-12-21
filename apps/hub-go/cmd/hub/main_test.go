@@ -24,7 +24,7 @@ func TestHealthMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	mux := routes(db, nil, "")
+	mux := routes(db, nil, "", nil)
 	for _, want := range []struct {
 		status int
 		length int
@@ -77,7 +77,7 @@ func TestHealthMethods(t *testing.T) {
 }
 
 func TestUnsupportedHealthMethods(t *testing.T) {
-	mux := routes(nil, nil, "")
+	mux := routes(nil, nil, "", nil)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"} {
 		r := httptest.NewRequest(method, "/api/v1/healthz", nil)
 		w := httptest.NewRecorder()
@@ -86,6 +86,17 @@ func TestUnsupportedHealthMethods(t *testing.T) {
 		body := fmt.Sprintf(`{"error":{"code":"not_found","message":"Not found","correlationId":%q}}`, id)
 		if id == "" || w.Code != 404 || w.Header().Get("Allow") != "" || w.Body.String() != body {
 			t.Fatalf("%s: HTTP %d, %v, %q", method, w.Code, w.Header(), w.Body)
+		}
+	}
+}
+
+func TestNestFallbackConfig(t *testing.T) {
+	if h, err := nestFallback("", ""); h != nil || err != nil {
+		t.Fatalf("upstream bo‘sh bo‘lsa fallback yo‘q: %v %v", h, err)
+	}
+	for _, upstream := range []string{"https://127.0.0.1:8446", "http://127.0.0.1:8446", "://"} {
+		if h, err := nestFallback(upstream, ""); h != nil || err == nil {
+			t.Fatalf("%s: CA yoki https bo‘lmasa hub ishga tushmasligi kerak", upstream)
 		}
 	}
 }

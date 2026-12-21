@@ -9,6 +9,7 @@ import { correlationMiddleware } from './common/correlation.ts';
 import { ErrorFilter } from './common/error-filter.ts';
 import { Idempotency } from './common/idempotency.ts';
 import { OriginGuard } from './common/origin-guard.ts';
+import { trustProxies } from './common/request-context.ts';
 import { UpgradeRouter } from './common/upgrade-router.ts';
 import { API_CONFIG, type ApiConfig } from './config/config.ts';
 import { DB, type Db } from './db/client.ts';
@@ -33,6 +34,7 @@ import { OrganizationModule } from './modules/organization/organization.module.t
 import { PolicyModule } from './modules/policy/policy.module.ts';
 import { PowerModule } from './modules/power/power.module.ts';
 import { RecordingsModule } from './modules/recordings/recordings.module.ts';
+import { RECONCILER_ENABLED } from './modules/remote-sessions/reconciler.ts';
 import { REMOTE_UPSTREAM, type RemoteUpstream } from './modules/remote-sessions/remote-gateway.ts';
 import { RemoteSessionsModule } from './modules/remote-sessions/remote-sessions.module.ts';
 import { SoftwareModule } from './modules/software/software.module.ts';
@@ -78,7 +80,10 @@ export async function createApp(config: ApiConfig, opts: CreateAppOptions): Prom
       // Imzo qoidasi guard va WS upgrade uchun umumiy; har modulga alohida berilmaydi.
       DeviceVerifier,
       UpgradeRouter,
-      { provide: WORKERS_ENABLED, useValue: opts.workers ?? false },
+      // HUB_WORKERS_OWNER=go: outbox, maintenance, power va campus-sync ishchilarini Go egallaydi.
+      // MeshCentral principal reconciler'i Go'ga ko'chmaguncha NestJS'da qoladi, shuning uchun alohida bayroq.
+      { provide: WORKERS_ENABLED, useValue: (opts.workers ?? false) && config.workersOwner !== 'go' },
+      { provide: RECONCILER_ENABLED, useValue: opts.workers ?? false },
     ],
     exports: [
       API_CONFIG,
@@ -92,6 +97,7 @@ export async function createApp(config: ApiConfig, opts: CreateAppOptions): Prom
       DeviceVerifier,
       UpgradeRouter,
       WORKERS_ENABLED,
+      RECONCILER_ENABLED,
     ],
   })
   class CoreModule {}
@@ -136,6 +142,7 @@ export async function createApp(config: ApiConfig, opts: CreateAppOptions): Prom
   });
   app.disable('x-powered-by');
   app.use(correlationMiddleware);
+  if (config.trustedProxies?.length) app.use(trustProxies(new Set(config.trustedProxies)));
   // Kampus snapshot'i (≤ 5000 kompyuter) uchun 8 MiB faqat shu yo'lda va faqat bekor qilinmagan hub ID'si va oynadagi
   // vaqt bilan (tana imzodan oldin o'qiladi); qolgani umumiy 64 KB parserga. Birinchi o'qigan parser oqimni oladi,
   // umumiy parser keyin o'tkazib yuboradi. rawBody — imzo aynan kelgan baytlar ustida.

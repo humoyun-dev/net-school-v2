@@ -119,6 +119,8 @@ describe('loadConfig', () => {
       recordings: expect.objectContaining({ dir: '/var/lib/netschool/recordings', captureEnabled: false }),
       media: null,
       campus: null,
+      trustedProxies: [],
+      workersOwner: 'nest',
     });
   });
 

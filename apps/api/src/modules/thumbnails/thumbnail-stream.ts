@@ -16,7 +16,7 @@ import { Access, type AuditTarget } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isUuid } from '../../common/db-errors.ts';
 import { ApiError } from '../../common/errors.ts';
-import type { RequestContext } from '../../common/request-context.ts';
+import { clientIpOf, type RequestContext } from '../../common/request-context.ts';
 import { refuse, UpgradeRouter } from '../../common/upgrade-router.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
@@ -149,7 +149,11 @@ export class ThumbnailStream implements OnApplicationBootstrap, OnModuleDestroy 
     if (loaded.user.mustChangePassword) return reject(403, 'Forbidden');
     const ctx: RequestContext = {
       correlationId: randomUUID(),
-      clientIp: req.socket.remoteAddress ?? '',
+      clientIp: clientIpOf(
+        req.socket.remoteAddress,
+        req.headers['x-forwarded-for'],
+        new Set(this.config.trustedProxies),
+      ),
       actor: loaded.actor,
       sessionId: session.sessionId,
     };

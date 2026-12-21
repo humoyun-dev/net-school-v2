@@ -23,3 +23,6 @@ func correlationID(header http.Header) string {
 	id[8] = (id[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
+
+// CorrelationID so‘rov sarlavhasidan Nest kabi ID chiqaradi: yaroqli bo‘lsa o‘zi, aks holda yangi UUIDv4.
+func CorrelationID(header http.Header) string { return correlationID(header) }

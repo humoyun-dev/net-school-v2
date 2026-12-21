@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { normalizeIp } from '../common/ip.ts';
 
 export interface ApiConfig {
   port: number;
@@ -36,6 +38,10 @@ export interface ApiConfig {
   media?: { url: string; apiKey: string; apiSecret: string } | null;
   // P3c: kampus hub'i — markaz manzili, markaz CA'si (pin) va maxfiy kalit fayli; null — standalone.
   campus?: CampusConfig | null;
+  // Go hub old eshik bo'lganda: shu soket manzillaridan kelgan X-Forwarded-For ishoniladi (TRUSTED_PROXY_ADDRESSES); bo'sh — hech biri.
+  trustedProxies?: string[];
+  // Fon ishchilari (outbox, maintenance, power, campus-sync) egasi; 'go' bo'lsa NestJS ularni ishga tushirmaydi.
+  workersOwner?: 'nest' | 'go';
 }
 
 export interface CampusConfig {
@@ -182,6 +188,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
 
   const campus = loadCampusConfig(env, problems);
 
+  const trustedProxies = (env.TRUSTED_PROXY_ADDRESSES ?? '').split(',').map((entry) => entry.trim());
+  if (trustedProxies.length === 1 && trustedProxies[0] === '') trustedProxies.pop();
+  if (trustedProxies.some((entry) => isIP(entry) === 0))
+    problems.push('TRUSTED_PROXY_ADDRESSES must be a comma-separated list of IP addresses');
+  const workersOwner = env.HUB_WORKERS_OWNER || 'nest';
+  if (workersOwner !== 'nest' && workersOwner !== 'go') problems.push('HUB_WORKERS_OWNER must be nest or go');
+
   // Xabar faqat o'zgaruvchi nomlarini aytadi, qiymatlarni emas.
   if (problems.length > 0) throw new Error(`Invalid configuration: ${problems.join('; ')}`);
   return {
@@ -202,6 +215,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
     recordings: { dir: recordingsDir, captureEnabled: enabled === 'true', ...recordingLimits },
     media,
     campus,
+    trustedProxies: trustedProxies.map(normalizeIp),
+    workersOwner: workersOwner === 'go' ? 'go' : 'nest',
   };
 }
 

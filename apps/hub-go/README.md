@@ -25,6 +25,22 @@ Nest sinov hubi bilan taqqoslanganda tanasiz `POST`, `PUT`, `PATCH`, `DELETE`, `
 
 Barcha yo‘llar `httpx.Mux` quvuridan o‘tadi. Tartib Nest’dagi bilan bir xil: correlation ID, `application/json` tanani 64 KiB gacha o‘qish va tekshirish, marshrut, Origin, sessiya va parol almashtirish talabi. Shuning uchun katta tana `413`, buzilgan JSON esa `400` oladi. Bu javoblar `404`, `403` va `401` dan oldin keladi. O‘zgartiruvchi so‘rovdagi `Origin` `PUBLIC_ORIGIN` ga teng bo‘lishi kerak. Bu o‘zgaruvchi berilmasa, bunday so‘rovlar `403 scope_denied` oladi. Qurilma yo‘llari Origin va cookie tekshirmaydi. Go ko‘chirgan yo‘llar [`tests/migration/go-routes.txt`](../../tests/migration/go-routes.txt) da yoziladi. NestJS bilan baytma-bayt solishtirish `apps/api/test/migration/go-pipeline.e2e.ts` da.
 
+## Old eshik va NestJS’ga uzatish
+
+`HUB_NEST_UPSTREAM` berilsa, hub brauzer va qurilmalar uchun yagona kirish nuqtasi bo‘ladi. Go o‘zi ko‘chirgan yo‘llarga o‘zi javob beradi, qolgan barcha HTTP so‘rovlar va WebSocket upgrade’lar (`/api/v1/device/thumbnails`, miniatura oqimlari, `/rtc/*`, Go xizmat qilmagan `/api/v1/device/messages/ws`) NestJS’ga uzatiladi. Uzatilgan so‘rovning tanasini Go o‘qimaydi: `400`, `413`, Origin va sessiya tekshiruvini NestJS o‘zi bajaradi. Javob, jumladan `Set-Cookie`, `ETag` va baytlar, o‘zgarishsiz qaytadi. Uzatilgan so‘rovlarda hubning 10 soniyalik o‘qish va yozish taymautlari o‘chiriladi, shuning uchun long-poll, yuklash va oqimlar kesilmaydi.
+
+| O‘zgaruvchi | Ma’nosi |
+| --- | --- |
+| `PUBLIC_ORIGIN` | Brauzer hubga ulanadigan origin (`https://hub.school.lan`). Go o‘zi xizmat qiladigan o‘zgartiruvchi so‘rovlarda `Origin` shunga teng bo‘lishi shart. Berilmasa, bunday so‘rovlar `403 scope_denied` oladi. NestJS’dagi `PUBLIC_ORIGIN` bilan bir xil bo‘lishi kerak. |
+| `HUB_NEST_UPSTREAM` | NestJS ning ichki HTTPS manzili, masalan `https://api:8443`. Bo‘sh bo‘lsa uzatish yo‘q va ko‘chirilmagan yo‘l `404` oladi. `https` bo‘lmasa hub ishga tushmaydi. |
+| `HUB_NEST_CA` | NestJS sertifikatini tekshiradigan CA fayli (PEM). `HUB_NEST_UPSTREAM` bilan birga majburiy. Server nomi upstream URL’idan olinadi, sertifikat shu nomga yozilgan bo‘lishi kerak. TLS tekshiruvi o‘chirilmaydi. |
+
+NestJS yetib bo‘lmasa, Go `503 upstream_unavailable` konvertini so‘rovning correlation ID si bilan qaytaradi. Go o‘zi ko‘chirgan yo‘llar bunga qaramay ishlaydi.
+
+Mijoz IP manzili: Go mijozning `X-Forwarded-For` sarlavhasini olib tashlaydi va o‘zi ko‘rgan soket manzilini yozadi. NestJS bu sarlavhaga faqat soket manzili `TRUSTED_PROXY_ADDRESSES` (vergul bilan ajratilgan IP lar, standart bo‘sh) ro‘yxatida bo‘lsa ishonadi. Shu ro‘yxatga Go’ning NestJS ko‘radigan manzilini qo‘ying, aks holda barcha foydalanuvchilar bitta login chegarasini bo‘lishadi.
+
+Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i Go’ga ko‘chmaguncha NestJS’da qoladi. Go ishchilari ko‘chirilmaguncha bu qiymatni `go` qilmang: outbox qatorlarini hech kim bajarmaydi.
+
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 
 ## B01. Dars xabarini yetkazish
