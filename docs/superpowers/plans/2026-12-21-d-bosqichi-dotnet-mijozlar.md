@@ -38,9 +38,10 @@ Buyruqlar (repo ildizidan):
 nsdotnet() { docker run --rm --pull never --network "${NS_NETWORK:-none}" -v "$PWD:/repo" -v netschool-nuget:/root/.nuget/packages \
   -w /repo -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 mcr.microsoft.com/dotnet/sdk:10.0.405 dotnet "$@"; }
 nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
-  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e WINEDLLOVERRIDES='mscoree,mshtml=' \
-  -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 -v "$PWD:/repo:ro" -w /repo \
-  netschool-student-b04-wine timeout 300s xvfb-run -a /usr/lib/wine/wine64 "$@"; }
+  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 \
+  -v "$PWD:/repo:ro" -w /repo netschool-student-b04-wine timeout 300s sh -c \
+  'WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a /usr/lib/wine/wine64 wineboot -i >/dev/null 2>&1
+   WINEDLLOVERRIDES="mshtml=;mscoree=b;winedbg.exe=d" xvfb-run -a /usr/lib/wine/wine64 "$@"' sh "$@"; }
 # Birinchi tiklash:   NS_NETWORK=bridge nsdotnet restore <csproj>      (keyingi buyruqlarga --no-restore)
 # Portable sinov:     nsdotnet run -c Release --no-restore --project <checks.csproj> -- --portable   → har qatorda OK, kod 0
 # Wine sinovi:        nsdotnet publish <check.csproj> -c Release --no-restore -o <check>/bin/wine  (RID win-x64 csproj’da)
@@ -50,7 +51,7 @@ nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-dr
 #                       pnpm exec vitest run --project migration <fayl>
 ```
 
-`nsdotnet` 2026-12-21 da sinab ko‘rildi. Tarmoq bilan restore, keyin `--network none` va `--no-restore` bilan win-x64 publish ishladi. `nswine` hali ishga tushmadi. Rosetta ostidagi Wine x64 da self-contained exe ichidagi `System.Runtime.dll` ni topa olmadi («Module not found»), garchi fayl joyida bo‘lsa ham. B04 dagi WPF sinovida ham xuddi shu xato chiqqan. Task 3 dan oldin bu ochiq savol 7 bo‘yicha hal qilinadi.
+`nsdotnet` 2026-12-21 da sinab ko‘rildi. Tarmoq bilan restore, keyin `--network none` va `--no-restore` bilan win-x64 publish ishladi. `nswine` ning dastlabki ko‘rinishi ishga tushmagan edi. Rosetta ostidagi Wine x64 da self-contained exe ichidagi `System.Runtime.dll` ni topa olmadi («Module not found»), garchi fayl joyida bo‘lsa ham. B04 dagi WPF sinovida ham xuddi shu xato chiqqan. Task 3 dan oldin bu ochiq savol 7 bo‘yicha hal qilinadi.
 
 `DOTNET_gcConcurrent=0` va `DOTNET_TieredCompilation=0` faqat Rosetta ostidagi Wine x64 sinovlarida ishlatiladi. B02 da shu sozlamalarsiz `SIGTRAP` chiqqan. Bu ikki sozlama paketga qo‘shilmaydi. Yangi Wine prefiksini yaratish Rosetta’da bir necha daqiqa davom etadi.
 
@@ -501,3 +502,5 @@ Egasi «barcha bo‘limlarni yakunlash, fizik sinovlarni oxirida birga o‘tkazi
 5. **Unix:** laboratoriyalarda faqat Windows kompyuterlari bor (egasi, 2026-12-14). Unix sinf vazifalarining yo‘qolishi qabul qilinadi va yakuniy hisobotda egasiga alohida aytiladi.
 6. **Imzo:** helper → .NET o‘tishi oxirgi birgalikdagi sinovda E02 imzosi yoki laboratoriya sinov sertifikati bilan tekshiriladi.
 7. **Wine:** mahalliy funksional sinovlar `win-arm64` yig‘ilmasi bilan ARM64 Wine’da yoki framework-dependent x64 bilan o‘tkaziladi. x64 self-contained paket fayllar ro‘yxati va xeshlar bo‘yicha tekshiriladi, ishga tushishi esa fizik x64 sinovida tasdiqlanadi.
+
+**Wine yangilanishi (D Task 3, 2026-12-21):** «System.Runtime.dll Module not found» xatosi Rosetta’dan emas, `mscoree` o‘chirilganidan kelib chiqqan. Prefiks `mscoree` o‘chirilgan holda yaratiladi, sinov esa `mscoree=b;winedbg.exe=d` bilan ishga tushiriladi. Shunda self-contained x64 .NET exe Wine x64’da ishlaydi. Sarlavhadagi `nswine` shunga moslab yangilandi. 7-savol bo‘yicha qaror shu sababli yumshatildi: x64 paketlar Wine’da ham sinaladi, fizik sinov baribir alohida qoladi.
