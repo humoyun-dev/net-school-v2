@@ -123,6 +123,16 @@ internal static class StudentHost
     // Profil (`companion`) faqat o'qiladi va faqat ishonchli katalogdan: o'quvchi soxta device.json/device.key qo'ya olmasin.
     // Holat fayllari (`outcomes.json`, `overlay.json`) xizmatning himoyalangan katalogida.
     // `report`: agent ishga tushmasa, sababi UI holat oynasi uchun (yo'q: ro'yxatdan o'tmagan, ishonchsiz/buzilgan: buzilgan).
+    // Agent to'xtagach hub ham, miniatura oqimi ham yopiladi.
+    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails) : IDisposable
+    {
+        public void Dispose()
+        {
+            thumbnails.Dispose();
+            hub.Dispose();
+        }
+    }
+
     private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, ILogger log, Action<EnrollmentIssue?> report)
     {
         DeviceProfile? profile;
@@ -160,6 +170,8 @@ internal static class StudentHost
         var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock }), hub);
+        // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
+        var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource((PipeStudentUi)ui));
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails }), new Owned(hub, thumbnails));
     }
 }

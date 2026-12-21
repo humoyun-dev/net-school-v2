@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -28,6 +29,7 @@ public sealed class HubClient : IDisposable
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(50);
 
     private readonly Uri _origin;
+    private readonly string? _caPem;
     private readonly HttpClient _http;
     private readonly RequestSigner _signer;
     private readonly SemaphoreSlim _control = new(1, 1);
@@ -37,6 +39,7 @@ public sealed class HubClient : IDisposable
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.PathAndQuery != "/")
             throw new ArgumentException("Hub origin faqat https://host[:port] bo'lishi kerak.", nameof(origin));
         _origin = origin;
+        _caPem = caPem;
         _signer = signer;
         var handler = new SocketsHttpHandler
         {
@@ -45,10 +48,18 @@ public sealed class HubClient : IDisposable
             UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            SslOptions = { RemoteCertificateValidationCallback = (_, c, ch, e) => PinnedCa.Validate(c as X509Certificate2, ch, e, caPem) },
+            SslOptions = { RemoteCertificateValidationCallback = (_, c, ch, e) => ValidateServer(c as X509Certificate2, ch, e) },
         };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
     }
+
+    public Uri Origin => _origin;
+
+    // WebSocket handshake (miniatura) HTTPS so'rovlari bilan bir xil imzo va TLS qoidalarini ishlatadi.
+    internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body) =>
+        _signer.Sign(method.Method, pathAndQuery, body);
+
+    internal bool ValidateServer(X509Certificate2? leaf, X509Chain? chain, SslPolicyErrors errors) => PinnedCa.Validate(leaf, chain, errors, _caPem);
 
     public void Dispose()
     {

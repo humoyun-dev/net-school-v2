@@ -32,14 +32,17 @@ internal sealed class ServiceLink : IAsyncDisposable
     private readonly Control ui;
     private readonly IStudentSurface surface;
     private readonly string version;
+    // Asosiy displeyning JPEG kadri yoki null (secure desktop, xato). UI oqimida emas, alohida ipda chaqiriladi.
+    private readonly Func<int, byte[]?> capture;
+    private int capturing;
     private readonly CancellationTokenSource stop = new();
     private readonly SemaphoreSlim writer = new(1, 1);
     private volatile Stream? current;
     private Task loop = Task.CompletedTask;
 
-    internal ServiceLink(Connector connect, Control ui, IStudentSurface surface, string version)
+    internal ServiceLink(Connector connect, Control ui, IStudentSurface surface, string version, Func<int, byte[]?> capture)
     {
-        (this.connect, this.ui, this.surface, this.version) = (connect, ui, surface, version);
+        (this.connect, this.ui, this.surface, this.version, this.capture) = (connect, ui, surface, version, capture);
     }
 
     // Quvur xizmat bergan nom bo'yicha, server SCM'dagi `NetSchoolStudent` jarayoni ekani tekshirilib ulanadi.
@@ -119,11 +122,29 @@ internal sealed class ServiceLink : IAsyncDisposable
                 case NoticeMessage notice:
                     Post(() => surface.Notice(notice));
                     break;
+                case CaptureThumbnailMessage request:
+                    _ = CaptureAsync(stream, request);
+                    break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:
                     throw new InvalidDataException($"xizmat {message.GetType().Name} yubora olmaydi");
             }
         }
+    }
+
+    // Bir vaqtda bitta olish; band bo'lsa darhol `thumbnailNone` (xizmat bo'sh javobni "kadr yo'q" deb oladi, navbat o'smaydi).
+    // Kadr 262144 baytdan katta bo'lsa ham `thumbnailNone`: sig'masa `PipeFrame` yozmaydi va ulanishni uzib yuborardi.
+    private async Task CaptureAsync(Stream stream, CaptureThumbnailMessage request)
+    {
+        byte[]? jpeg = null;
+        if (Interlocked.CompareExchange(ref capturing, 1, 0) == 0)
+        {
+            try { jpeg = await Task.Run(() => capture(request.MaxWidth)); }
+            catch (Exception) { }
+            finally { Volatile.Write(ref capturing, 0); }
+        }
+        if (jpeg is { Length: > 0 and <= ThumbnailLimits.MaxBytes }) await SendAsync(stream, new ThumbnailMessage { Id = request.Id }, jpeg);
+        else await SendAsync(stream, new ThumbnailNoneMessage { Id = request.Id });
     }
 
     private async Task PresentAsync(Stream stream, ShowMessage show, CancellationToken connection)
@@ -147,12 +168,12 @@ internal sealed class ServiceLink : IAsyncDisposable
     }
 
     // Bir oqimga bir vaqtda bitta yozuvchi. Yozib bo'lmasa yoki 5 s o'tsa ulanish yopiladi (o'qish ham tugaydi).
-    private async Task<bool> SendAsync(Stream? stream, PipeMessage message)
+    private async Task<bool> SendAsync(Stream? stream, PipeMessage message, ReadOnlyMemory<byte> bytes = default)
     {
         if (stream == null || !ReferenceEquals(stream, current)) return false;
         try
         {
-            await WriteAsync(stream, message);
+            await WriteAsync(stream, message, bytes);
             return true;
         }
         catch (Exception)
@@ -163,12 +184,12 @@ internal sealed class ServiceLink : IAsyncDisposable
         }
     }
 
-    private async Task WriteAsync(Stream stream, PipeMessage message)
+    private async Task WriteAsync(Stream stream, PipeMessage message, ReadOnlyMemory<byte> bytes = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(WriteTimeout);
         await writer.WaitAsync(timeout.Token);
-        try { await PipeFrame.WriteAsync(stream, message, ReadOnlyMemory<byte>.Empty, timeout.Token); }
+        try { await PipeFrame.WriteAsync(stream, message, bytes, timeout.Token); }
         finally { writer.Release(); }
     }
 

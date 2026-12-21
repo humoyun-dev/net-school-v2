@@ -7,8 +7,8 @@ public enum Enforcement { Soft, Hard }
 
 public sealed record HelpState(Guid Id, string RaisedAt);
 
-// Agent holati: UI'ga (holat oynasi, overlay) faqat o'zgarganda beriladi. `Thumbnails` va `Recording` matnlari keyingi
-// vazifalarda (6, 7) to'ldiriladi; hozir "off".
+// Agent holati: UI'ga (holat oynasi, overlay) faqat o'zgarganda beriladi. `Thumbnails`: "on" (hub yo'riqnomasi bor), "off",
+// "requires_permission" yoki "unsupported" (capability). `Recording` matni 7-vazifada to'ldiriladi; hozir "off".
 public sealed record AgentStatus(
     HubState Hub,
     // Oxirgi muvaffaqiyatli heartbeat (devor soati, faqat ko'rsatish uchun).

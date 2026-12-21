@@ -29,7 +29,7 @@ public static class PipeFrame
     public static Task<(PipeMessage Header, byte[] Bytes)> ReadAsync(Stream s, CancellationToken ct = default) =>
         ReadAsync(s, PipeMessages.MaxBytes, ct);
 
-    // `maxBytes`: turga ruxsat etilgan bayt chegarasi. Sinov bayt tashiydigan tur hali yo'qligida o'z qoidasini beradi.
+    // `maxBytes`: turga ruxsat etilgan bayt chegarasi. Sinov o'z qoidasini bera oladi (yozuv bo'lagi, fayl: 7 va 11-vazifalar).
     internal static async Task<(PipeMessage Header, byte[] Bytes)> ReadAsync(Stream s, Func<PipeMessage, int> maxBytes, CancellationToken ct)
     {
         var prefix = new byte[4];

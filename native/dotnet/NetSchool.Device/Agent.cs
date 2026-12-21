@@ -51,6 +51,8 @@ public sealed record AgentDeps(
     public ICommandSource? Source { get; init; }
     // Berilmasa yumshoq overlay.
     public Func<Enforcement>? Enforcement { get; init; }
+    // Berilmasa miniatura yuborilmaydi (holat `off`).
+    public IThumbnailStream? Thumbnails { get; init; }
     public IClock? Clock { get; init; }
 }
 
@@ -70,6 +72,12 @@ public sealed class Agent
     private AgentStatus? _toPublish;
     private bool _publishing;
     private Task _pump = Task.CompletedTask;
+    // Miniatura (Companion `agent.ts`): hub yo'riqnomasi va capability holati. Hammasi `_gate` ostida.
+    private ThumbnailDirective? _directive;
+    private string _thumbnailCapability = "available";
+    // Birinchi heartbeat'da oqim qayta ulanmaydi; dars almashsa avval `Stop` (hub soketni eski doiraga bog'lagan).
+    private bool _heartbeatSeen;
+    private Guid? _directiveLesson;
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
     public Agent(AgentDeps deps, AgentOptions? options = null)
@@ -105,6 +113,8 @@ public sealed class Agent
         if (stop == null) return;
         await stop.CancelAsync();
         await Task.WhenAll(_loops);
+        // Sikllar tugadi: endi hech narsa oqimni qayta ishga tushirmaydi.
+        deps.Thumbnails?.Stop();
         await deps.Commands.DrainAsync();
         // Sekin UI to'xtatishni cheksiz ushlab turmasin.
         Task pump;
@@ -159,12 +169,20 @@ public sealed class Agent
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
                 var help = hb.Lesson?.HelpRequest;
-                Emit(s => s with
+                Emit(s =>
                 {
-                    Hub = HubState.Online,
-                    LastSeenAt = _clock.WallMs,
-                    LessonId = hb.Lesson?.Id,
-                    Help = help == null ? null : new HelpState(help.Id, help.RaisedAt),
+                    // Dars yo'riqnomasi birinchi; darssiz admin kuzatuvi yuqori darajadagi yo'riqnoma beradi.
+                    var directive = hb.Lesson?.Thumbnails ?? hb.Thumbnails;
+                    if (directive != null && _heartbeatSeen && hb.Lesson?.Id != _directiveLesson) deps.Thumbnails?.Stop();
+                    (_directive, _directiveLesson, _heartbeatSeen) = (directive, hb.Lesson?.Id, true);
+                    return s with
+                    {
+                        Hub = HubState.Online,
+                        LastSeenAt = _clock.WallMs,
+                        LessonId = hb.Lesson?.Id,
+                        Help = help == null ? null : new HelpState(help.Id, help.RaisedAt),
+                        Thumbnails = SyncThumbnails(),
+                    };
                 });
                 await Sleep(_opts.Heartbeat, ct);
             }
@@ -242,6 +260,13 @@ public sealed class Agent
             try
             {
                 var report = Capabilities.Build(await deps.Facts(ct));
+                bool capabilityChanged;
+                lock (_gate)
+                {
+                    var state = ThumbnailCapability(report);
+                    capabilityChanged = state != _thumbnailCapability;
+                    _thumbnailCapability = state;
+                }
                 var key = report.ToJsonString();
                 if (key != sent)
                 {
@@ -249,7 +274,9 @@ public sealed class Agent
                     sent = key;
                 }
                 backoff.Reset();
-                Emit(s => s);
+                // Ruxsat berilsa/olinsa miniatura darhol mos holatga o'tadi. O'zgarmagan capability hub yopgan (4409) oqimni qayta
+                // ochmaydi: uni faqat heartbeat yo'riqnomasi ochadi (aks holda tugagan dars uchun har tekshiruvda qayta ulanish bo'lardi).
+                Emit(s => s with { Thumbnails = capabilityChanged ? SyncThumbnails() : ThumbnailStatus() });
                 await Sleep(_opts.CapabilityCheck, ct);
             }
             catch (Exception)
@@ -259,6 +286,25 @@ public sealed class Agent
             }
         }
     }
+
+    private static string ThumbnailCapability(JsonObject report)
+    {
+        var state = report["capabilities"]?["classroom.thumbnails"]?["state"]?.GetValue<string>();
+        return state is "available" or "requires_permission" ? state : "unsupported";
+    }
+
+    // `_gate` ostida chaqiriladi (Emit ichida). Oqim faqat capability `available` va yo'riqnoma bor bo'lganda ishlaydi.
+    private string SyncThumbnails()
+    {
+        if (deps.Thumbnails is { } stream)
+        {
+            if (_directive is { } directive && _thumbnailCapability == "available") stream.Start(directive);
+            else stream.Stop();
+        }
+        return ThumbnailStatus();
+    }
+
+    private string ThumbnailStatus() => _thumbnailCapability != "available" ? _thumbnailCapability : _directive != null ? "on" : "off";
 
     private async Task OverlayLoopAsync(CancellationToken ct)
     {

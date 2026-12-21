@@ -28,6 +28,7 @@ internal static class PipeChecks
         await Session();
         await EnrollmentSession();
         await LeaseAging();
+        await ThumbnailSession();
     }
 
     // 4 baytli LE uzunlik + sarlavha + ixtiyoriy baytlar (sinov uchun uzunlik ataylab buzilishi mumkin).
@@ -65,12 +66,23 @@ internal static class PipeChecks
         Check.Eq(await Echo(new HelloMessage { Version = "0.2.0" }), new HelloMessage { Version = "0.2.0" }, "hello round trip");
         Check.Eq(await Echo(new RenderedMessage { CommandId = Command, Ok = true }), new RenderedMessage { CommandId = Command, Ok = true }, "rendered round trip");
         Check.Eq(await Echo(new HelpMessage { Action = HelpAction.Withdraw }), new HelpMessage { Action = HelpAction.Withdraw }, "help round trip");
+        Check.Eq(await Echo(new CaptureThumbnailMessage { Id = 7, MaxWidth = 480 }), new CaptureThumbnailMessage { Id = 7, MaxWidth = 480 }, "captureThumbnail round trip");
+        Check.Eq(await Echo(new ThumbnailNoneMessage { Id = 7 }), new ThumbnailNoneMessage { Id = 7 }, "thumbnailNone round trip");
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
+        var framed = new MemoryStream();
+        await PipeFrame.WriteAsync(framed, new ThumbnailMessage { Id = 9 }, jpeg);
+        framed.Position = 0;
+        var (thumb, thumbBytes) = await PipeFrame.ReadAsync(framed);
+        Check.True(thumb is ThumbnailMessage { Id: 9, Bytes: 7 } && thumbBytes.SequenceEqual(jpeg) && framed.Position == framed.Length, "thumbnail round trip: JPEG baytlari sarlavhadan keyin, kadr to'liq o'qildi");
 
         var stream = new MemoryStream();
         await PipeFrame.WriteAsync(stream, new HelpMessage { Action = HelpAction.Raise }, ReadOnlyMemory<byte>.Empty);
         var raw = stream.ToArray();
         Check.Eq(BinaryPrimitives.ReadInt32LittleEndian(raw), raw.Length - 4, "uzunlik 4 baytli LE");
         Check.Eq(Encoding.UTF8.GetString(raw, 4, raw.Length - 4), """{"type":"help","action":"raise","bytes":0}""", "sarlavha matni: tur birinchi, camelCase, enum nomi");
+        var capture = new MemoryStream();
+        await PipeFrame.WriteAsync(capture, new CaptureThumbnailMessage { Id = 3, MaxWidth = 320 }, ReadOnlyMemory<byte>.Empty);
+        Check.Eq(Encoding.UTF8.GetString(capture.ToArray(), 4, (int)capture.Length - 4), """{"type":"captureThumbnail","id":3,"maxWidth":320,"bytes":0}""", "captureThumbnail sarlavhasi (maxWidth)");
     }
 
     private static async Task Limits()
@@ -92,12 +104,22 @@ internal static class PipeChecks
 
         await Check.ThrowsAsync<EndOfStreamException>(() => Read(Raw("""{"type":"hello","bytes":0,"version":"1"}""", declared: 80)),
             "e'lon qilinganidan qisqa sarlavha EndOfStreamException");
-        // Hozirgi turlarning hammasi bayt tashimaydi: e'lon bufer ajratilishidan (va baytlar o'qilishidan) oldin rad etiladi.
+        // Miniatura kadridan boshqa hamma tur bayt tashimaydi: e'lon bufer ajratilishidan (va baytlar o'qilishidan) oldin rad etiladi.
         await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"hello","bytes":5,"version":"1"}""")),
             "bayt tashimaydigan turda bytes>0 bufer ajratilishidan oldin rad etiladi");
         await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(new MemoryStream(), new HelloMessage { Version = "1" }, new byte[1]),
             "bayt tashimaydigan turga bayt yozilmaydi");
-        // Bayt tashiydigan tur (6, 7, 11-vazifalar) qoidasi: sinov o'z chegarasini beradi.
+        // Miniatura: aynan 262144 bayt qabul qilinadi, +1 bufer ajratilishidan oldin rad etiladi; boshqa turlar bayt tashimaydi.
+        var maxFrame = new byte[ThumbnailLimits.MaxBytes];
+        var (_, atLimit) = await Read(Raw($$"""{"type":"thumbnail","id":1,"bytes":{{ThumbnailLimits.MaxBytes}}}""", maxFrame));
+        Check.Eq(atLimit.Length, ThumbnailLimits.MaxBytes, "aynan 262144 baytli thumbnail qabul qilinadi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw($$"""{"type":"thumbnail","id":1,"bytes":{{ThumbnailLimits.MaxBytes + 1}}}""")),
+            "262145 baytli thumbnail e'loni bufer ajratilishidan oldin rad etiladi (EOF emas, InvalidDataException)");
+        await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(new MemoryStream(), new ThumbnailMessage { Id = 1 }, new byte[ThumbnailLimits.MaxBytes + 1]),
+            "262145 baytli thumbnail yozilmaydi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"thumbnailNone","id":1,"bytes":4}""", [1, 2, 3, 4])), "thumbnailNone bayt tashimaydi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"captureThumbnail","id":1,"maxWidth":320,"bytes":4}""", [1, 2, 3, 4])), "captureThumbnail bayt tashimaydi");
+        // Bayt tashiydigan tur (7, 11-vazifalar) qoidasi: sinov o'z chegarasini beradi.
         Task<(PipeMessage, byte[])> Carrying(byte[] raw) => PipeFrame.ReadAsync(new MemoryStream(raw), _ => PipeFrame.MaxPayloadBytes, CancellationToken.None);
         await Check.ThrowsAsync<EndOfStreamException>(() => Carrying(Raw("""{"type":"hello","bytes":5,"version":"1"}""", [1, 2])),
             "e'lon qilinganidan qisqa baytlar EndOfStreamException");
@@ -127,6 +149,12 @@ internal static class PipeChecks
             ("""{"type":"rendered","bytes":0,"ok":true}""", "majburiy maydon yetishmasa rad etiladi"),
             ("""{"type":"hello","bytes":0,"version":"1"} x""", "JSON dan keyingi ortiqcha matn rad etiladi"),
             ("""{"type":"status","bytes":0,"status":{"hub":"Online","lastSeenAt":null,"lessonId":null,"overlay":{"locked":false,"message":null,"lessonId":null},"overlayRemainingMs":0,"enforcement":"Soft","help":null,"thumbnails":"off"}}""", "AgentStatus maydoni yetishmasa rad etiladi"),
+            ("""{"type":"thumbnail","bytes":0,"id":1,"path":"C:\\Windows\\win.ini"}""", "`thumbnail` sarlavhasidagi `path` maydoni rad etiladi"),
+            ("""{"type":"thumbnail","bytes":0}""", "`thumbnail` id siz rad etiladi"),
+            ("""{"type":"thumbnailNone","bytes":0,"id":"1"}""", "raqam o'rnidagi matn id rad etiladi"),
+            ("""{"type":"captureThumbnail","bytes":0,"id":1}""", "`captureThumbnail` maxWidth siz rad etiladi"),
+            ("""{"type":"captureThumbnail","bytes":0,"id":1,"maxWidth":"320"}""", "matnli maxWidth rad etiladi"),
+            ("""{"type":"captureThumbnail","bytes":0,"id":1,"maxWidth":320.5}""", "kasr maxWidth rad etiladi"),
             ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
         };
         foreach (var (json, why) in bad)
@@ -139,10 +167,10 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 7 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 10 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
-        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RenderedMessage", "UI faqat hello, rendered va help yuboradi");
+        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage", "UI faqat hello, rendered, help, thumbnail va thumbnailNone yuboradi");
     }
 
     private static void Security()
@@ -340,6 +368,86 @@ internal static class PipeChecks
             "ikkinchi hello ulanishni yopadi");
         await Violation(ui, c => c.WriteAsync(Raw("""{"type":"hello","bytes":3,"version":"1"}""", [1, 2, 3])).AsTask(),
             "bayt tashimaydigan turda bytes>0 ulanishni yopadi");
+        await Violation(ui, async c => { await Send(c, new HelloMessage { Version = "1" }); await Send(c, new CaptureThumbnailMessage { Id = 1, MaxWidth = 320 }); },
+            "UI dan captureThumbnail (xizmat turi) ulanishni yopadi");
+        await Violation(ui, async c => { await Send(c, new HelloMessage { Version = "1" }); await c.WriteAsync(Raw($$"""{"type":"thumbnail","id":1,"bytes":{{ThumbnailLimits.MaxBytes + 1}}}""")); },
+            "262145 baytli thumbnail e'loni ulanishni yopadi");
+    }
+
+    // `hello` o'qilib, chiqish navbati ochilguncha (xizmat shundan keyingina so'rov yubora oladi).
+    private static async Task Connected(PipeStudentUi ui)
+    {
+        for (var i = 0; i < 500 && !ui.Connected; i++) await Task.Delay(10);
+        Check.True(ui.Connected, "UI hello yubordi: quvur ulangan");
+    }
+
+    // Xizmat so'raydi, UI javob beradi: har so'rov o'z `id` si bilan; kechikkan, begona va bo'sh javob kadr bo'lib o'tmaydi.
+    private static async Task ThumbnailSession()
+    {
+        var ui = new PipeStudentUi();
+        var source = new ThumbnailSource(ui);
+        var t0 = DateTime.UtcNow;
+        Check.True(await ui.CaptureThumbnailAsync(320, TimeSpan.FromSeconds(30), CancellationToken.None) == null && DateTime.UtcNow - t0 < TimeSpan.FromSeconds(1),
+            "UI ulanmagan bo'lsa kadr darhol yo'q (null)");
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7 };
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        await Connected(ui);
+
+        var first = ui.CaptureThumbnailAsync(320, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await Next<CaptureThumbnailMessage>(client);
+        Check.Eq(ask.MaxWidth, 320, "captureThumbnail UI ga maxWidth bilan boradi");
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = ask.Id + 1000 }, new byte[] { 1, 2, 3 });
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = ask.Id }, jpeg);
+        Check.True((await first.WaitAsync(TimeSpan.FromSeconds(5)))!.SequenceEqual(jpeg), "thumbnail baytlari so'rovga qaytadi (begona id e'tiborsiz, ulanish tirik)");
+
+        var none = ui.CaptureThumbnailAsync(480, TimeSpan.FromSeconds(10), CancellationToken.None);
+        ask = await Next<CaptureThumbnailMessage>(client);
+        await Send(client, new ThumbnailNoneMessage { Id = ask.Id });
+        Check.True(await none.WaitAsync(TimeSpan.FromSeconds(5)) == null, "thumbnailNone: kadr yo'q (null)");
+
+        var empty = ui.CaptureThumbnailAsync(480, TimeSpan.FromSeconds(10), CancellationToken.None);
+        ask = await Next<CaptureThumbnailMessage>(client);
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = ask.Id }, ReadOnlyMemory<byte>.Empty);
+        Check.True(await empty.WaitAsync(TimeSpan.FromSeconds(5)) == null, "bo'sh thumbnail kadr emas (null)");
+
+        // UI sekin: so'rov muddatidan keyin null; keyin kelgan eski javob keyingi so'rovga kadr bo'lib o'tmaydi.
+        var slow = ui.CaptureThumbnailAsync(320, TimeSpan.FromMilliseconds(200), CancellationToken.None);
+        var old = await Next<CaptureThumbnailMessage>(client);
+        Check.True(await slow.WaitAsync(TimeSpan.FromSeconds(5)) == null, "UI muddatida javob bermasa null");
+        var next = ui.CaptureThumbnailAsync(320, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var fresh = await Next<CaptureThumbnailMessage>(client);
+        Check.True(fresh.Id != old.Id, "har so'rov yangi id oladi");
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = old.Id }, new byte[] { 0xFF, 0xD8, 0xFF, 0xEE });
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = fresh.Id }, jpeg);
+        Check.True((await next.WaitAsync(TimeSpan.FromSeconds(5)))!.SequenceEqual(jpeg), "kechikkan eski javob yangi so'rovga o'tmaydi");
+
+        // Manba (Device ga ko'prik): bir xil yo'l, UI uzilsa kutilayotgan so'rov null bilan tugaydi.
+        var viaSource = source.CaptureAsync(400, CancellationToken.None);
+        ask = await Next<CaptureThumbnailMessage>(client);
+        Check.Eq(ask.MaxWidth, 400, "ThumbnailSource so'rovni UI ga uzatadi");
+        await PipeFrame.WriteAsync(client, new ThumbnailMessage { Id = ask.Id }, jpeg);
+        Check.True((await viaSource.WaitAsync(TimeSpan.FromSeconds(5)))!.SequenceEqual(jpeg), "ThumbnailSource kadrni qaytaradi");
+        var pending = ui.CaptureThumbnailAsync(320, TimeSpan.FromSeconds(30), CancellationToken.None);
+        await Next<CaptureThumbnailMessage>(client);
+        await client.DisposeAsync();
+        Check.True(await pending.WaitAsync(TimeSpan.FromSeconds(5)) == null, "UI uzilsa kutilayotgan so'rov null");
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+
+        using var cancel = new CancellationTokenSource();
+        var (server2, client2) = await Pair();
+        var run2 = ui.RunAsync(server2, CancellationToken.None);
+        await Send(client2, new HelloMessage { Version = "0.2.0" });
+        await Connected(ui);
+        var cancelled = ui.CaptureThumbnailAsync(320, TimeSpan.FromSeconds(30), cancel.Token);
+        await Next<CaptureThumbnailMessage>(client2);
+        await cancel.CancelAsync();
+        await Check.ThrowsAsync<OperationCanceledException>(() => cancelled, "agent to'xtasa kutilayotgan so'rov bekor qilinadi");
+        await client2.DisposeAsync();
+        await run2.WaitAsync(TimeSpan.FromSeconds(5));
+        await server2.DisposeAsync();
     }
 
     private static async Task Violation(PipeStudentUi ui, Func<Stream, Task> act, string why)

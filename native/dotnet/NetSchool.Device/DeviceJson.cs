@@ -11,6 +11,8 @@ public sealed record HeartbeatResponse
 {
     public required int HeartbeatIntervalSeconds { get; init; }
     public required HeartbeatLesson? Lesson { get; init; }
+    // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi, shartnomada ixtiyoriy).
+    public ThumbnailDirective? Thumbnails { get; init; }
 }
 
 public sealed record HeartbeatLesson
@@ -18,6 +20,8 @@ public sealed record HeartbeatLesson
     public required Guid Id { get; init; }
     public required LessonOverlay Overlay { get; init; }
     public required HelpRequestInfo? HelpRequest { get; init; }
+    // Faqat faol darsda; null yoki yo'q: miniatura so'ralmaydi.
+    public ThumbnailDirective? Thumbnails { get; init; }
 }
 
 public sealed record LessonOverlay

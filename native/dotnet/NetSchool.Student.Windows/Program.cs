@@ -45,11 +45,12 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private long reopened;
     private Guid? lesson;
 
-    internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true)
+    // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
+    internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null)
     {
         this.strings = strings;
         _ = ui.Handle;
-        link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0");
+        link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0", capture ?? ScreenCapture.Jpeg);
         status = new StatusWindow(strings, link.SendHelpAsync);
         overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);

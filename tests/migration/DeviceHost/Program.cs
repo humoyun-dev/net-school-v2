@@ -8,8 +8,10 @@ using NetSchool.Device;
 // Ekransiz sinov agenti. stdout'da har qator bitta JSON.
 //   request --profile <dir> --method <M> --path <p> [--body <json>]    bitta imzolangan so'rov
 //   run --profile <dir> --state <dir> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
-//       agent sikli. stdout: {"type":"status"|"message"|"notice",...}. stdin (qator): `rendered <commandId>`,
-//       `help raise`, `help withdraw`, `quit`.
+//       [--thumbnails 1]
+//       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail",...}. stdin (qator): `rendered <commandId>`,
+//       `help raise`, `help withdraw`, `quit`. `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
+//       `{"type":"thumbnail","event":"connect"|"open"|"close","code":N}` qatorlari soket hayotini ko'rsatadi (kadr baytlari hech qachon).
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
@@ -62,6 +64,8 @@ static JsonNode? Parse(byte[] bytes)
     catch (JsonException) { return JsonValue.Create(Encoding.UTF8.GetString(bytes)); }
 }
 
+static ThumbnailSocketFactory Logged(ThumbnailSocketFactory inner, Action<JsonObject> write) => () => new LoggedSocket(inner(), write);
+
 static async Task<int> RunAsync(string[] rest)
 {
     if (Options(rest) is not { } options || !options.TryGetValue("--profile", out var profileDir) || !options.TryGetValue("--state", out var stateDir))
@@ -81,7 +85,8 @@ static async Task<int> RunAsync(string[] rest)
     var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(stateDir, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
     // Sinov xosti Windows qurilmasi deb hisobot beradi (haqiqiy hub shunday kutadi); qolgan faktlar sinovga bog'liq emas.
     var facts = new PlatformFacts(PlatformKind.Windows, "x64");
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock }, new AgentOptions
+    var thumbnails = options.ContainsKey("--thumbnails") ? new ThumbnailUploader(Logged(ThumbnailSockets.ForHub(hub), ui.Write), new SyntheticFrames()) : null;
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails }, new AgentOptions
     {
         Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
         PollWaitSeconds = Number("--poll-wait", 25),
@@ -113,6 +118,7 @@ static async Task<int> RunAsync(string[] rest)
     });
     await quit.Task;
     await agent.StopAsync();
+    thumbnails?.Dispose();
     return 0;
 
     static async Task Guarded(Func<Task> action)
@@ -167,7 +173,7 @@ internal sealed class HostUi : IStudentUi, IDisposable
         ["name"] = n.Name,
     });
 
-    private void Write(JsonObject line)
+    internal void Write(JsonObject line)
     {
         lock (_out)
         {
@@ -180,4 +186,43 @@ internal sealed class HostUi : IStudentUi, IDisposable
     {
         foreach (var rendered in _pending.Values) rendered.TrySetCanceled();
     }
+}
+
+// Ekransiz xostda ekran yo'q: kadr aniq belgi (`NSMARK`) bilan, e2e uni DB va audit'dan qidiradi.
+internal sealed class SyntheticFrames : IFrameSource
+{
+    private long _n;
+
+    public Task<byte[]?> CaptureAsync(int maxWidth, CancellationToken ct) =>
+        Task.FromResult<byte[]?>([0xFF, 0xD8, 0xFF, 0xE0, .. Encoding.ASCII.GetBytes($"NSMARK-{Interlocked.Increment(ref _n)}-w{maxWidth}")]);
+}
+
+// Soket hayoti stdout'ga (connect/open/close kodi); kadr baytlari yozilmaydi.
+internal sealed class LoggedSocket : IThumbnailSocket
+{
+    private readonly IThumbnailSocket _inner;
+    private readonly Action<JsonObject> _write;
+
+    public LoggedSocket(IThumbnailSocket inner, Action<JsonObject> write)
+    {
+        (_inner, _write) = (inner, write);
+        Closed = inner.Closed.ContinueWith(t =>
+        {
+            write(new JsonObject { ["type"] = "thumbnail", ["event"] = "close", ["code"] = t.Result });
+            return t.Result;
+        }, TaskScheduler.Default);
+    }
+
+    public Task<int?> Closed { get; }
+
+    public async Task ConnectAsync(CancellationToken ct)
+    {
+        _write(new JsonObject { ["type"] = "thumbnail", ["event"] = "connect" });
+        await _inner.ConnectAsync(ct);
+        _write(new JsonObject { ["type"] = "thumbnail", ["event"] = "open" });
+    }
+
+    public Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) => _inner.SendAsync(frame, ct);
+
+    public ValueTask DisposeAsync() => _inner.DisposeAsync();
 }

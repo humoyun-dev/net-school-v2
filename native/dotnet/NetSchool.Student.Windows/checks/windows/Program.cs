@@ -17,6 +17,7 @@ internal static class WindowCheck
             ["--status"] => StatusChecks.Run(),
             ["--overlay"] => OverlayChecks.Run(),
             ["--overlay-exit"] => OverlayChecks.RunExit(),
+            ["--capture"] => CaptureChecks.Run(),
             ["--post", var window, var message, var wParam, var lParam] => OverlayChecks.Post([window, message, wParam, lParam]),
             ["--mutex"] => MutexChecks.RunAsync().GetAwaiter().GetResult(),
             // MutexChecks ishga tushiradigan "UI": ishlab chiqarishdagi `Program.Main` aynan shu buyruq qatori bilan.

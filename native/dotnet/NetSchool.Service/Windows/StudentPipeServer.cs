@@ -13,8 +13,9 @@ using NetSchool.Device.Ipc;
 namespace NetSchool.Service;
 
 // Agentning `IStudentUi` si quvur orqali: bitta ulanishga xizmat qiladi (`RunAsync`). UI ning birinchi xabari `hello`,
-// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered` va `help` yuboradi;
+// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail` va `thumbnailNone` yuboradi;
 // boshqa tur, bayt tashimaydigan turdagi bayt yoki buzilgan kadr InvalidDataException bilan ulanishni uzadi.
+// `captureThumbnail` so'rovi va `thumbnail`/`thumbnailNone` javobi ham shu yerda (UI faqat so'ralganda kadr oladi).
 // Chiqish navbati yozuvchi oqimda: `Publish` bloklamaydi, holatlar birlashtiriladi, osilib qolgan UI 5 s dan keyin uziladi.
 internal sealed class PipeStudentUi : IStudentUi
 {
@@ -31,11 +32,42 @@ internal sealed class PipeStudentUi : IStudentUi
     // Joriy ulanishning chiqish navbati; `null` elementi "oxirgi holatni yubor" belgisi.
     private Channel<PipeMessage?>? _out;
 
+    // Kutilayotgan `captureThumbnail` so'rovlari (id -> javob). Kadr faqat shu yerda va quvurda, xotirada.
+    private readonly ConcurrentDictionary<long, TaskCompletionSource<byte[]?>> _captures = new();
+    private long _captureId;
+
     private int _helpBusy;
     // Agent ishga tushmagan sabab (profil yo'q/buzilgan). Holat kelgach bekor bo'ladi.
     private EnrollmentIssue? _enrollment;
 
     public Func<HelpAction, Task>? Help { get; set; }
+
+    // UI dan ekran kadrini so'raydi (JPEG) yoki null: UI ulanmagan, `thumbnailNone`, bo'sh kadr, muddat yoki uzilish. Har so'rov o'z `id`
+    // si bilan: kechikkan eski javob keyingi so'rovga o'tmaydi. `ct` bekor qilinsa OperationCanceledException.
+    public async Task<byte[]?> CaptureThumbnailAsync(int maxWidth, TimeSpan timeout, CancellationToken ct)
+    {
+        var reply = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long id;
+        lock (_gate)
+        {
+            if (_out == null) return null;
+            id = ++_captureId;
+            _captures[id] = reply;
+            _out.Writer.TryWrite(new CaptureThumbnailMessage { Id = id, MaxWidth = maxWidth });
+        }
+        try
+        {
+            return await reply.Task.WaitAsync(timeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        finally
+        {
+            _captures.TryRemove(id, out _);
+        }
+    }
 
     // UI ulangan va `hello` yuborgan.
     public bool Connected
@@ -57,7 +89,7 @@ internal sealed class PipeStudentUi : IStudentUi
             {
                 hello.CancelAfter(HelloTimeout);
                 PipeMessage first;
-                try { first = await NextAsync(link, hello.Token); }
+                try { (first, _) = await NextAsync(link, hello.Token); }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new InvalidDataException("UI 10 s ichida hello yubormadi"); }
                 if (first is not HelloMessage) throw new InvalidDataException("UI ning birinchi xabari hello emas");
             }
@@ -70,7 +102,8 @@ internal sealed class PipeStudentUi : IStudentUi
             writer = WriteLoopAsync(link, outbox.Reader, stop);
             while (true)
             {
-                switch (await NextAsync(link, stop.Token))
+                var (message, bytes) = await NextAsync(link, stop.Token);
+                switch (message)
                 {
                     case RenderedMessage r:
                         if (_pending.TryGetValue(r.CommandId, out var rendered)) rendered.TrySetResult(r.Ok);
@@ -80,6 +113,13 @@ internal sealed class PipeStudentUi : IStudentUi
                         _ = InvokeHelpAsync(h.Action);
                         break;
                     case HelpMessage:
+                        break;
+                    // Begona (so'ralmagan yoki muddati o'tgan) id e'tiborsiz: kadr baytlari shu yerda tashlanadi.
+                    case ThumbnailMessage t:
+                        if (_captures.TryGetValue(t.Id, out var frame)) frame.TrySetResult(bytes.Length > 0 ? bytes : null);
+                        break;
+                    case ThumbnailNoneMessage n:
+                        if (_captures.TryGetValue(n.Id, out var none)) none.TrySetResult(null);
                         break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
@@ -99,15 +139,16 @@ internal sealed class PipeStudentUi : IStudentUi
             await stop.CancelAsync();
             await writer;
             foreach (var pending in _pending.Values) pending.TrySetResult(false);
+            foreach (var capture in _captures.Values) capture.TrySetResult(null);
         }
     }
 
-    // UI dan kelgan kadr: faqat UI turlari, bayt faqat bayt tashiydigan turda.
-    private static async Task<PipeMessage> NextAsync(Stream link, CancellationToken ct)
+    // UI dan kelgan kadr: faqat UI turlari, bayt faqat bayt tashiydigan turda (miniatura).
+    private static async Task<(PipeMessage Message, byte[] Bytes)> NextAsync(Stream link, CancellationToken ct)
     {
-        var (message, _) = await PipeFrame.ReadAsync(link, ct);
-        if (!PipeMessages.FromUi(message)) throw new InvalidDataException($"UI {message.GetType().Name} yubora olmaydi");
-        return message;
+        var frame = await PipeFrame.ReadAsync(link, ct);
+        if (!PipeMessages.FromUi(frame.Header)) throw new InvalidDataException($"UI {frame.Header.GetType().Name} yubora olmaydi");
+        return frame;
     }
 
     // Yozib bo'lmasa yoki UI 5 s o'qimasa ulanish uziladi (o'qish ham to'xtaydi).

@@ -61,7 +61,7 @@ internal static class CheckKit
 internal sealed class FakeService : IAsyncDisposable
 {
     private readonly CancellationTokenSource stop = new();
-    private readonly Channel<PipeMessage> fromUi = Channel.CreateUnbounded<PipeMessage>();
+    private readonly Channel<(PipeMessage Message, byte[] Bytes)> fromUi = Channel.CreateUnbounded<(PipeMessage, byte[])>();
     private readonly Task accept;
     private volatile NamedPipeServerStream? current;
     private int connections;
@@ -113,8 +113,8 @@ internal sealed class FakeService : IAsyncDisposable
                 Interlocked.Increment(ref connections);
                 while (true)
                 {
-                    var (message, _) = await PipeFrame.ReadAsync(pipe, stop.Token);
-                    fromUi.Writer.TryWrite(message);
+                    var (message, bytes) = await PipeFrame.ReadAsync(pipe, stop.Token);
+                    fromUi.Writer.TryWrite((message, bytes));
                     if (message is HelloMessage && Interlocked.Decrement(ref flap) >= 0) break;
                     Interlocked.CompareExchange(ref flap, 0, -1);
                 }
@@ -136,7 +136,10 @@ internal sealed class FakeService : IAsyncDisposable
     }
 
     // UI dan kelgan keyingi `T` turidagi kadr (boshqa turlar tashlanadi).
-    internal async Task<T> NextAsync<T>(string what, int seconds = 10) where T : PipeMessage
+    internal async Task<T> NextAsync<T>(string what, int seconds = 10) where T : PipeMessage => (await NextFrameAsync<T>(what, seconds)).Message;
+
+    // Xuddi shu, lekin sarlavhadan keyingi baytlar bilan (miniatura kadri).
+    internal async Task<(T Message, byte[] Bytes)> NextFrameAsync<T>(string what, int seconds = 10) where T : PipeMessage
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -144,8 +147,8 @@ internal sealed class FakeService : IAsyncDisposable
         {
             while (true)
             {
-                var message = await fromUi.Reader.ReadAsync(timeout.Token);
-                if (message is T typed) return typed;
+                var frame = await fromUi.Reader.ReadAsync(timeout.Token);
+                if (frame.Message is T typed) return (typed, frame.Bytes);
             }
         }
         catch (OperationCanceledException) { throw new TimeoutException($"YIQILDI: {what} (UI {typeof(T).Name} yubormadi)"); }

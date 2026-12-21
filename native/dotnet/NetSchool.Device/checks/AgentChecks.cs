@@ -102,7 +102,7 @@ internal sealed class AgentRig : IAsyncDisposable
     public Agent Agent { get; private set; } = null!;
 
     // `pinned`: qurilma ishonadigan CA; berilmasa hub sertifikatini bergan CA.
-    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null)
+    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null)
     {
         var sim = new HubSim();
         var ca = TestCa.Create("Agent CA");
@@ -110,16 +110,16 @@ internal sealed class AgentRig : IAsyncDisposable
         var client = new HubClient(hub.Origin, (pinned ?? ca).Pem,
             new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var rig = new AgentRig { Sim = sim, Hub = hub, Client = client, Clock = clock ?? new FakeClock(), Dir = dir ?? Directory.CreateTempSubdirectory("ns-agent-").FullName, KeepDir = keepDir };
-        rig.Build(options ?? Fast, onOverlay);
+        rig.Build(options ?? Fast, onOverlay, thumbnails);
         return rig;
     }
 
-    private void Build(AgentOptions options, Action<OverlayView>? onOverlay)
+    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails)
     {
         Overlay = new OverlayLease(Clock, Path.Combine(Dir, "overlay.json"), onOverlay ?? (_ => { }));
         var processor = new CommandProcessor(Client, new OutcomeStore(Path.Combine(Dir, "outcomes.json")), Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock }, options);
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails }, options);
     }
 
     public bool Has(Func<AgentStatus, bool> predicate) => Ui.Statuses.Any(predicate);
@@ -149,6 +149,96 @@ internal static class AgentChecks
         await FleetSafety();
         await Help();
         await Shutdown();
+        await Thumbnails();
+    }
+
+    private sealed class FakeStream : IThumbnailStream
+    {
+        private readonly List<string> _events = [];
+        public List<string> Events { get { lock (_events) return [.. _events]; } }
+        public void Start(ThumbnailDirective d) { lock (_events) _events.Add($"start {d.IntervalMs}/{d.MaxWidth}"); }
+        public void Stop() { lock (_events) _events.Add("stop"); }
+    }
+
+    // Companion `agent.ts` miniatura qoidalari: dars yo'riqnomasi, darssiz kuzatuv, dars almashishda Stop->Start, capability, to'xtatish.
+    private static async Task Thumbnails()
+    {
+        var stream = new FakeStream();
+        await using var rig = AgentRig.Create(thumbnails: stream);
+        rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
+        rig.Agent.Start();
+        await Checks.Eventually(() => rig.Last == HubState.Online, "miniatura: online");
+        Check.True(stream.Events.All(e => e == "stop") && rig.Ui.Statuses.Last().Thumbnails == "off", "yo'riqnoma yo'q: oqim ishlamaydi, holat off");
+
+        rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+        await Checks.Eventually(() => stream.Events.Contains("start 1000/480"), "dars yo'riqnomasi oqimni boshlaydi");
+        Check.Eq(rig.Ui.Statuses.Last().Thumbnails, "on", "yo'riqnoma bor: holat on");
+
+        var starts = stream.Events.Count(e => e.StartsWith("start", StringComparison.Ordinal));
+        var stops = stream.Events.Count(e => e == "stop");
+        rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null).Replace(Checks.Lesson.ToString(), Checks.OtherLesson.ToString(), StringComparison.Ordinal));
+        await Checks.Eventually(() => stream.Events.Count(e => e == "stop") > stops, "dars almashsa oqim avval to'xtatiladi");
+        var after = stream.Events.Skip(stream.Events.FindLastIndex(e => e == "stop")).ToList();
+        Check.True(after.Count >= 2 && after[0] == "stop" && after[1] == "start 1000/480", "dars almashishi: Stop, keyin Start");
+        Check.True(stream.Events.Count(e => e.StartsWith("start", StringComparison.Ordinal)) > starts, "yangi dars oqimi boshlandi");
+
+        // Dars tugadi, admin kuzatadi: yuqori daraja yo'riqnomasi.
+        rig.Sim.Heartbeat = () => TestReply.Json(200, """{"heartbeatIntervalSeconds":10,"lesson":null,"thumbnails":{"intervalMs":2000,"maxWidth":320}}""");
+        await Checks.Eventually(() => stream.Events.Contains("start 2000/320"), "darssiz kuzatuv yo'riqnomasi oqimni boshlaydi");
+        rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
+        await Checks.Eventually(() => stream.Events.Last() == "stop" && rig.Ui.Statuses.Last().Thumbnails == "off", "yo'riqnoma yo'qolsa oqim to'xtaydi");
+
+        // Hub aloqasi uzilsa oqim agent tomonidan to'xtatilmaydi (u o'zi qayta ulanadi); to'xtatishda esa to'xtaydi.
+        rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+        await Checks.Eventually(() => stream.Events.Last() != "stop", "to'xtatish sinovi: oqim ishlayapti");
+        await rig.Agent.StopAsync();
+        Check.Eq(stream.Events.Last(), "stop", "Agent.StopAsync oqimni to'xtatadi");
+
+        // Birinchi heartbeat dars bilan kelsa avval Stop chaqirilmaydi (qayta ulash emas, birinchi ochish).
+        var first = new FakeStream();
+        await using var firstRig = AgentRig.Create(thumbnails: first);
+        firstRig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+        firstRig.Agent.Start();
+        await Checks.Eventually(() => first.Events.Contains("start 1000/480"), "birinchi heartbeat dars bilan: oqim ochiladi");
+        await Task.Delay(200);
+        Check.True(first.Events.SkipWhile(e => e != "start 1000/480").All(e => e == "start 1000/480"), "ochilgach (qayta heartbeat va capability bilan ham) Stop chaqirilmaydi");
+
+        // Capability `requires_permission` yoki `unsupported`: oqim ochilmaydi, holat sababni aytadi.
+        foreach (var (facts, state) in new[]
+                 {
+                     (new PlatformFacts(PlatformKind.MacOs, "arm64", ScreenAccess: ScreenAccess.Denied), "requires_permission"),
+                     (new PlatformFacts(PlatformKind.Linux, "x64", SessionType: SessionKind.Wayland), "unsupported"),
+                 })
+        {
+            var blocked = new FakeStream();
+            await using var gated = AgentRig.Create(thumbnails: blocked);
+            gated.Facts = facts;
+            gated.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+            gated.Agent.Start();
+            await Checks.Eventually(() => gated.Ui.Statuses.Last().Thumbnails == state && gated.Last == HubState.Online, $"capability {state}: holat {state}");
+            await Task.Delay(200);
+            Check.True(blocked.Events.All(e => e == "stop"), $"capability {state}: oqim ochilmaydi");
+        }
+
+        // Capability tekshiruvi (o'zgarmagan) hub yopgan oqimni qayta ochmaydi: faqat heartbeat yo'riqnomasi ochadi.
+        var steady = new FakeStream();
+        await using var steadyRig = AgentRig.Create(AgentRig.Fast with { Heartbeat = TimeSpan.FromSeconds(30) }, thumbnails: steady);
+        steadyRig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+        steadyRig.Agent.Start();
+        await Checks.Eventually(() => steady.Events.Contains("start 1000/480"), "capability sinovi: oqim ochildi");
+        var startsBefore = steady.Events.Count(e => e == "start 1000/480");
+        await Task.Delay(400);
+        Check.Eq(steady.Events.Count(e => e == "start 1000/480"), startsBefore, "o'zgarmagan capability tekshiruvlari (40 ms) oqimni qayta ishga tushirmaydi");
+
+        // Ruxsat keyin berilsa (capability o'zgarsa) oqim ochiladi.
+        var late = new FakeStream();
+        await using var grant = AgentRig.Create(thumbnails: late);
+        grant.Facts = new PlatformFacts(PlatformKind.MacOs, "arm64", ScreenAccess: ScreenAccess.Denied);
+        grant.Sim.Heartbeat = () => TestReply.Json(200, HubSim.LessonJson(false, null));
+        grant.Agent.Start();
+        await Checks.Eventually(() => grant.Ui.Statuses.Last().Thumbnails == "requires_permission", "ruxsat berilmagan: requires_permission");
+        grant.Facts = new PlatformFacts(PlatformKind.MacOs, "arm64", ScreenAccess: ScreenAccess.Granted);
+        await Checks.Eventually(() => late.Events.Contains("start 1000/480") && grant.Ui.Statuses.Last().Thumbnails == "on", "ruxsat berilgach oqim boshlanadi");
     }
 
     private static void Defaults()

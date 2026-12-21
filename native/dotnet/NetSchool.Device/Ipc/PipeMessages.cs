@@ -15,6 +15,9 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(RenderedMessage), "rendered")]
 [JsonDerivedType(typeof(HelpMessage), "help")]
 [JsonDerivedType(typeof(EnrollmentMessage), "enrollment")]
+[JsonDerivedType(typeof(CaptureThumbnailMessage), "captureThumbnail")]
+[JsonDerivedType(typeof(ThumbnailMessage), "thumbnail")]
+[JsonDerivedType(typeof(ThumbnailNoneMessage), "thumbnailNone")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -78,14 +81,35 @@ public sealed record HelpMessage : PipeMessage
     public required HelpAction Action { get; init; }
 }
 
+// Xizmat → UI: asosiy displeyning kichraytirilgan JPEG kadrini ol. `Id` javobni so'rov bilan juftlaydi: kechikkan eski javob
+// yangi so'rovga kadr bo'lib o'tmasin.
+public sealed record CaptureThumbnailMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    public required int MaxWidth { get; init; }
+}
+
+// UI → xizmat: `captureThumbnail` javobi. JPEG baytlari sarlavhadan keyin (`bytes` ta, 1..262144). Kadr faqat quvurdan o'tadi.
+public sealed record ThumbnailMessage : PipeMessage
+{
+    public required long Id { get; init; }
+}
+
+// UI → xizmat: kadr yo'q (UAC secure desktop, qulflangan ish stoli, olish xatosi, band). Bo'sh kadr yuborilmaydi.
+public sealed record ThumbnailNoneMessage : PipeMessage
+{
+    public required long Id { get; init; }
+}
+
 public static class PipeMessages
 {
     // UI yuborishi mumkin bo'lgan turlar. Xizmat boshqa turni UI dan olsa, ulanishni uzadi.
-    public static bool FromUi(PipeMessage message) => message is HelloMessage or RenderedMessage or HelpMessage;
+    public static bool FromUi(PipeMessage message) =>
+        message is HelloMessage or RenderedMessage or HelpMessage or ThumbnailMessage or ThumbnailNoneMessage;
 
-    // Tur tashiy oladigan eng ko'p xom bayt (miniatura, yozuv bo'lagi, fayl: 6, 7, 11-vazifalar qo'shadi). Hozirgi
-    // turlarning hammasi 0: ulardagi `bytes>0` bufer ajratilishidan oldin rad etiladi.
-    public static int MaxBytes(PipeMessage message) => 0;
+    // Tur tashiy oladigan eng ko'p xom bayt (yozuv bo'lagi, fayl: 7, 11-vazifalar qo'shadi). Hozir faqat miniatura kadri
+    // tashiydi; boshqa turlarda `bytes>0` bufer ajratilishidan oldin rad etiladi.
+    public static int MaxBytes(PipeMessage message) => message is ThumbnailMessage ? ThumbnailLimits.MaxBytes : 0;
 }
 
 // Raqamli qiymat ("action": 0) va noma'lum nom rad etiladi.
