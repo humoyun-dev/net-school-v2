@@ -6,6 +6,10 @@
 
 ### Sinalgan mahalliy fayllar
 
+`out/0.1.5/` ichida katta tayanch kadrlarni qabul qilish tuzatilgan Windows x64 paketi bor. `0.1.4` bilan solishtirilganda MSI tarkibidagi 507 fayldan faqat `NetSchool.Media.exe` o‘zgardi. Takroriy yig‘ishda MSI va manifest baytma-bayt mos keldi. Mahalliy tarqatma imzosiz. [1080p kadrni tekshirish](../../../native/media/README.md#katta-1080p-tayanch-kadri)
+
+Tarmoqsiz Wine 10 x64 sinovida `0.1.4 → 0.1.5 → 0.1.4` o‘tishi bajarildi. Yangiroq paket o‘rnatilganida bevosita past versiyaga tushish rad etildi. `0.1.5` o‘chirilgach, asl `0.1.4` MSI barcha 507 faylni tikladi. Sun’iy qurilma profili saqlandi, yakuniy o‘chirishda xizmat qaydi qolmadi.
+
 `out/0.1.4/` ichida yangi talaba oynasi bilan yig‘ilgan imzosiz Setup.exe, MSI va manifest bor. MSI dan chiqarilgan 507 ta fayl Windows x64 publish bilan mos keldi. Ikki mustaqil yig‘ishda MSI va manifest bir xil chiqdi. [Talaba oynasining chizish sinovi](../../../native/dotnet/NetSchool.Student.Windows/README.md#sinov)
 
 `out/0.1.3/` ichida `NetSchool-Student-Setup.exe`, `NetSchool-Student.msi` va `manifest.json` bor. 505 faylli imzosiz mahalliy paket o‘qituvchining `0.1.4` talqini bilan kech qo‘shilgan talaba uchun yangilangan qabul qiluvchini ishlatadi. [Sinf sinovi](../../../native/media/README.md#kech-qoshilgan-tomoshabinlar)

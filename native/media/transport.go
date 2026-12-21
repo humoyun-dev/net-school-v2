@@ -106,7 +106,7 @@ type assembler struct {
 	ts                             uint32
 	started, ended, broken, synced bool
 	fuHeader                       byte
-	total                          int
+	fuSize                         int
 	body                           []byte
 }
 
@@ -119,7 +119,6 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 			a.synced = false
 		}
 		a.body = a.body[:0]
-		a.total = 0
 		a.broken, a.ended, a.fuHeader = false, false, 0
 		a.packet = codecs.H264Packet{}
 	}
@@ -130,8 +129,7 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 	if a.broken {
 		return nil
 	}
-	a.total += len(p.Payload)
-	if len(p.Payload) == 0 || a.total > maxAU {
+	if len(p.Payload) == 0 || len(p.Payload) > maxAU {
 		a.broken, a.synced = true, false
 		return nil
 	}
@@ -140,12 +138,12 @@ func (a *assembler) push(p *rtp.Packet) []byte {
 			a.broken, a.synced = true, false
 			return nil
 		}
-	} else if a.fuHeader != 0 {
+	} else if a.fuHeader != 0 || len(p.Payload) > maxAU-len(a.body) {
 		a.broken, a.synced = true, false
 		return nil
 	}
 	data, err := a.packet.Unmarshal(p.Payload)
-	if err != nil || len(a.body)+len(data) > maxAU {
+	if err != nil || len(data) > maxAU-len(a.body) || (len(data) == 0 && a.fuHeader == 0) {
 		a.broken, a.synced = true, false
 		return nil
 	}
@@ -177,13 +175,16 @@ func (a *assembler) acceptFragment(payload []byte) bool {
 			return false
 		}
 		a.fuHeader = header
+		a.fuSize = 5 // Annex B prefiksi (4 bayt) va tiklangan NAL sarlavhasi.
 	} else if a.fuHeader != header {
 		return false
 	}
 	if end {
 		a.fuHeader = 0
 	}
-	return true
+	// Pion oxirgi bo‘lak kelguncha NALni yig‘adi. Har RTP bo‘lagining ikki sarlavha bayti kanaldagi kadrga kirmaydi.
+	a.fuSize += len(payload) - 2
+	return a.fuSize <= maxAU-len(a.body)
 }
 
 type subscribedTrack struct {

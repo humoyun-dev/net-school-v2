@@ -325,6 +325,8 @@ Sinf sinovi takrorlanganda kech qo‘shilgan bitta oluvchining kanalidan har pro
 
 Rosetta barcha holatlarni bitta jarayonda bajarganda keyingi dekoderni ochishda `SIGTRAP` bilan to‘xtadi. Har bir profilning birinchi kadri, oltita kadrdan iborat ketma-ketligi va kutishni bekor qilish amali alohida jarayonlarda o‘tdi (6/6). Sinovda `DOTNET_gcConcurrent=0` va `DOTNET_TieredCompilation=0` qo‘llandi. O‘qituvchi monitoridagi o‘zgarish talaba monitorida ko‘ringuncha p95 ≤150 ms bo‘lishi fizik Windows sinovida tekshiriladi. [Kamera bilan tekshirish tartibi](../../poc/migration-display-latency.md)
 
+Student `0.1.5` da katta tayanch kadrni qayta yig‘ish tuzatildi. 2 096 624 baytli 1080p kadrning RTP sarlavhalari oldin 2 MiB limitiga noto‘g‘ri qo‘shilardi. Tuzatilgan Go oluvchisi barcha bo‘laklar kelganda kadrni va keyingi ikki tasvirni dekoderga yetkazdi. Eski o‘qituvchi bilan uchta LiveKit yurishidan ikkitasida barcha kadrlar yetdi. [Katta kadr sinovi va chegaralari](../../../native/media/README.md#katta-1080p-tayanch-kadri)
+
 ## B02. Apparat enkoderini tanlash
 
 O‘qituvchi dasturi 720p/15 va 1080p/30 uchun avval Windows apparat H.264 enkoderini ochadi. U ishlamasa dasturiy kodek hali yuborilmagan kadrlar bilan davom etadi. Almashgandan keyingi birinchi tasvir mustaqil ochilishi kerak. O‘qituvchi oynasida ishlayotgan enkoder ko‘rinadi. Navbat, kodek almashishi va rozilik qaytarilishi mahalliy sinovda tekshirildi. [Enkoder va Windows diagnostikasi](../../../native/dotnet/NetSchool.Media.Windows/README.md#tekshiruv)

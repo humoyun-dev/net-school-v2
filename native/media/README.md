@@ -161,3 +161,25 @@ Talaba `0.1.3` RTP vaqt belgisi almashganda oldingi chala kadrni tashlaydi. Pake
 | Tayanch kadr so‘rovidan birinchi AU gacha | 70–83 ms | 48–85 ms |
 
 Yangilangan qabul qiluvchi bilan dastlabki sinovda nashriyotchi ham shu manbadan yig‘ildi. Keyingi ikki sinovda faqat talaba yangilandi. O‘qituvchi `0.1.4` dagi `3a0cb1d` nashr yo‘lida birinchi AU gacha p95 825 va 827 ms, mustaqil dekodgacha 912 va 901 ms bo‘ldi.
+
+### Katta 1080p tayanch kadri
+
+Student `0.1.4` RTP bo‘laklarining sarlavhalarini ham 2 MiB kadr limitiga qo‘shardi. Birorta paket yo‘qolmasa ham limitga yaqin to‘liq tayanch kadr tashlab yuborilardi. `0.1.5` talaba kanaliga yoziladigan Annex B baytlarini hisoblaydi. Yig‘ilayotgan NAL uchun to‘rt baytli prefiks, tiklanadigan bir baytli sarlavha va bo‘laklardagi tasvir ma’lumoti hisobga kiradi. Oldingi NALlar egallagan joy ham shu 2 MiB ichida.
+
+```sh
+(cd native/media && go test -run '^TestAssemblerAnnexBSize$' -count=1)
+```
+
+Go sinovi Pion bilan paketlab, 2 097 152 baytli kadrni baytma-bayt tekshiradi. Sinov SPS/PPS oldin kelgan holatni ham qamrab oladi. 2 097 153 baytli kadr rad etilgach, oluvchi keyingi to‘liq IDR bilan tasvirni tiklaydi.
+
+2026-12-21 dagi alohida sinovda FFmpeg 7.1 bitta 1920×1080 tayanch kadr va undan keyin ikkita P kadr kodladi. Profil Constrained Baseline, tezlik 30 kadr/s. Birinchi kadrdagi 2 096 628 baytning 2 096 014 bayti kodlangan tasvirga tegishli edi. Pion uni 1 770 ta RTP paketiga ajratdi. Ularning yuk qismi jami 2 100 148 bayt, qayta yig‘ilgan Annex B esa 2 096 624 bayt bo‘ldi.
+
+| Bir xil uch kadrli oqim | Kadrlar tartib bilan yetib kelgan holat |
+| --- | --- |
+| Pion, barcha paketlar tartib bilan | Eski oluvchi 0/3, yangi oluvchi 3/3 |
+| Mahalliy LiveKit 1.13.11, eski nashriyotchi | Eski oluvchi 0/3. Yangi oluvchi bilan ketma-ket uch yurish 0/3, 3/3 va 3/3 |
+| LiveKit orqali kelgan oqim, paketdagi Windows dekoderi | Wine 10 x64 va OpenH264 uchala kadrni to‘liq 1920×1080 o‘lchamda ochdi |
+
+Har bir LiveKit yurishida sinov boshidagi va oxiridagi kichik tayanch kadr yetib keldi. Yangi oluvchidagi muvaffaqiyatli yurishda 6 220 800 piksel manba videosining mustaqil dekodi bilan solishtirildi. Har rang kanali bo‘yicha eng katta farq 1/255 bo‘ldi, alfa har pikselda 255 chiqdi. Birinchi muvaffaqiyatsiz yurishda yo‘qotishning qaysi tarmoq bo‘g‘inida sodir bo‘lgani aniqlanmagan.
+
+Kech qo‘shilish alohida tekshirildi. Avvaldan ulangan talaba katta kadrni ochdi. Kech qo‘shilgan talaba tayanch kadr so‘raganda eski nashriyotchi to‘rt javob yubordi. Talabaga har javobning 1 770 paketidan 1 289–1 591 tasi yetdi. Har safar oxirgi paket kelganiga qaramay, oluvchi chala kadrni dekoderga bermadi.
