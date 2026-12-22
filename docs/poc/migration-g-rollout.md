@@ -207,12 +207,36 @@ G05 da K01–K12 har biri alohida dalil qatori sifatida yoziladi. Qoidalar `migr
 
 Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolmaganini ko'rsatish. Natija `H01`, `M13`, `M14` qatorlariga kiradi. `gate H01` M13 va M14 ham `passed` bo'lganda yopiladi.
 
-1. Hub bazasidan: `psql --csv -f scripts/migration/legacy-report.sql` (ulanish `sslmode=verify-full`, CA fayl bilan) 3 000 talaba qurilmasi bo'yicha. Har xona uchun `legacy:found`, `legacy:none` va hisobot yo'q yoki eskirgan qurilmalar soni chiqadi.
-2. IT har xonadagi kamida bitta talaba PC'sida: `legacy-scan.ps1 -Role Student -Out <json>`. Barcha 100 o'qituvchi PC'sida: `legacy-scan.ps1 -Role Teacher -Out <json>`. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi. Skript faqat o'qiydi, IT o'z vositasi (GPO yoki qo'lda) bilan ishga tushiradi.
-3. `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan (M14).
-4. M13: ishlayotgan Electron/WebView2 jarayonlari soni. Hisobot yo'q yoki eskirgan qurilma bor ekan M13 `passed` bo'lmaydi: bilinmagan qurilma «0» emas. Dalilga `expected` = qurilmalar soni va `observed` = hisobot yoki skan natijasi borlar soni yoziladi. Checker bu juftlik yozilgan bo'lsa tengligini tekshiradi, lekin M13 uchun uning yozilishini majburiy qilmaydi (Task 22 ga qoldirilgan), shuning uchun tekshiruv qo'lda.
-5. M14: qolgan paketlar soni. Muhit `release`.
-6. Bayonnoma imzolanadi. Faqat checker xatosiz o'tgandan keyin `H01` katagi yangilanadi.
+**Shart (hozir bajarilmagan):** talaba PC'sidagi .NET xizmati `PUT /device/helper/status` ning mavjud `features` ro'yxatida `legacy:none` yoki `legacy:found` yuborishi kerak. Bu D oqimidagi ish. Belgi kelmaguncha hamma qurilma «hisobotsiz» chiqadi va M13 hamda H01 yopilmaydi.
+
+1. Hub bazasidan, PC'lar yoniq paytda (90 soniyadan eski hisobot «hisobotsiz» sanaladi):
+
+   ```
+   psql -X -q --csv -f scripts/migration/legacy-report.sql > legacy.csv
+   ```
+
+   Ulanish `sslmode=verify-full`, CA fayl bilan. Har xona uchun `legacy_found`, `legacy_none`, `unreported` va qurilma nomlari chiqadi.
+
+2. IT har xonadagi kamida bitta talaba PC'sida va barcha 100 o'qituvchi PC'sida skanni ishga tushiradi, administrator sifatida yoki GPO kompyuter skripti (SYSTEM) bilan:
+
+   ```
+   powershell.exe -NoProfile -File legacy-scan.ps1 -Role Student -Out <katalog>\<PC nomi>.json
+   powershell.exe -NoProfile -File legacy-scan.ps1 -Role Teacher -Out <katalog>\<PC nomi>.json
+   ```
+
+   Skript faqat o'qiydi: hech narsani o'chirmaydi yoki to'xtatmaydi. Kod 0 toza, 1 eski iz topildi, 2 tekshiruv to'liq emas (masalan, administrator emas) yoki skript yiqildi. Mavjud faylni ustidan yozmaydi: qayta skanda eski faylni olib tashlang, har PC uchun bitta natija qoladi. `-Out` fayli yo'q bo'lsa natija yo'q. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi.
+
+3. O'qituvchi PC'lari ro'yxati `teachers.txt` ga yoziladi: har qatorda bitta PC nomi. Skan natijalari bitta katalogga yig'iladi. Keyin:
+
+   ```
+   python3 scripts/migration/legacy_collect.py --report legacy.csv --scans <katalog> --teacher-hosts teachers.txt \
+     --environment campus --protocol results/<sana>-h01-manual.md --out docs/poc/results/<sana>-h01.json \
+     --hub <versiya> --student <versiya> --teacher <versiya>
+   ```
+
+   Kod 0: ochiq shart yo'q. Kod 1: dalil yozildi, lekin ochiq shart bor (iz, to'liq bo'lmagan skan, hisobotsiz qurilma, skansiz xona yoki o'qituvchi PC'si); `details` da qaysilari ko'rsatiladi. Kod 2: kirish yaroqsiz, hech narsa yozilmaydi (masalan, 100 dan kam xona yoki o'qituvchi PC'si, bitta PC uchun ikki natija). `M13` va `H01` qadamlarida `expected` = qurilmalar + xonalar + o'qituvchi PC'lari, `observed` = hisobot yoki skani borlar. Bilinmagan qurilma «0» emas.
+4. M14: `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan. Muhit `release`.
+5. Bayonnoma imzolanadi (`- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlari to'ldiriladi). `M13`, `M14` va `H01` kataklari faqat checker xatosiz o'tgandan keyin yangilanadi.
 
 ## 10. Yig'uvchilar va runbook buyruqlari
 
@@ -225,7 +249,7 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 | `sample_host.py record`, `summarize` | Task 10 | §4.2 va §4.4 (G04, G05) |
 | NetProbe | Task 12 | §4.3 va §4.4 (K01, K07) |
 | `show-markers.ps1`, `display-latency.py` | B02 | §4.4 (K04) |
-| `legacy-report.sql`, `legacy-scan.ps1`, `package-scan.sh` | Task 18, 3 | §9 |
+| `legacy-report.sql`, `legacy-scan.ps1`, `legacy_collect.py`, `package-scan.sh` | Task 18, 3 | §9 |
 | `release-dotnet.mjs prepare` | Task 3 | §1 (qaytaruvchi reliz) |
 | `evidence.py`, `criteria.mjs` | Task 1 | §5, §8 |
 

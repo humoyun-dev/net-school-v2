@@ -77,8 +77,8 @@ echo "DETAIL: Key (device_id)=(leaked-device-detail) is secret" >&2
 [ "${STUB_PSQL_RC:-0}" = 0 ] || exit "$STUB_PSQL_RC"
 case "$*" in
   *legacy-report.sql*)
-    echo "room_id,legacy_found,legacy_none"
-    [ -n "${STUB_LEGACY_EMPTY:-}" ] || echo "00000000-0000-4000-8000-000000000001,0,2" ;;
+    echo "room_id,legacy_found,legacy_none,unreported,hostnames"
+    [ -n "${STUB_LEGACY_EMPTY:-}" ] || echo "00000000-0000-4000-8000-000000000001,0,2,0,[]" ;;
   *)
     if [ -n "${STUB_REPORT_FILE:-}" ]; then cat "$STUB_REPORT_FILE"; exit 0; fi
     echo "kind,room_id"
