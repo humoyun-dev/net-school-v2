@@ -244,6 +244,16 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 4. M14: `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan. Muhit `release`.
 5. Bayonnoma imzolanadi (`- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlari to'ldiriladi). `M13`, `M14` va `H01` kataklari faqat checker xatosiz o'tgandan keyin yangilanadi.
 
+### H02 ni qo'llash (`prep/h02-electron-removal`)
+
+Shartlar. Hammasi bajarilmaguncha buyruqni yurgizmang:
+
+- `gate H01` yopiq.
+- **D bosqichining 17 va 18-vazifalari qo'llash boradigan shoxda** (`feat/dotnet-clients` va `feat/dotnet-update`): .NET'da ro'yxatdan o'tkazish va bir qadamli o'rnatish, `.nsu` qabul qiluvchi va Companion'dan o'tish. H02 Companion bilan birga eski ro'yxatdan o'tkazish, `setup.cmd` va yangilash yo'lini o'chiradi: bu ikki vazifasiz yangi Windows PC'ni o'rnatib ham, paneldan yangilab ham bo'lmaydi. `apply-gated.sh` buni **tekshirmaydi**: `git log --oneline <D shoxi> --not <qo'llash boradigan shox>` ikkala D shoxi uchun ham bo'sh chiqishini odam ko'radi.
+- Hubda `NETSCHOOL_AUTO_UPDATE_PC` o'chiq (H02 dan keyin `pnpm release` PC paketini yig'a olmaydi).
+
+Buyruq: `scripts/migration/apply-gated.sh prep/h02-electron-removal H01`.
+
 ### H04 ni qo'llash (`prep/h04-nest-removal`)
 
 Shartlar: `gate G05` va `gate H01` yopiq; `route_usage.py` kampus jurnalida `fallbackHits` = 0 (`apply-gated.sh` buni o'qimaydi, natijani odam ko'radi); hamma hub Go'da. NestJS'da qolgan hubda avval `infra/compose/README.md` dagi «NestJS'li o'rnatishdan yangilash» bajariladi. Merge hubni qayta deploy qiladi: darsdan tashqari vaqtda bajaring.
