@@ -61,11 +61,14 @@ internal sealed class NoticeWindow : Form
     {
         NoticeKind.FileReceived => strings.Format("fileReceived", DisplayName(notice.Name)),
         NoticeKind.DiskFull => strings["fileDiskFull"],
-        NoticeKind.Submitted => strings["fileSubmitted"],
-        NoticeKind.SubmitFailed => strings["fileSubmitFailed"],
-        NoticeKind.SubmitLessonEnded => strings["fileSubmitLessonEnded"],
+        NoticeKind.Submitted => Named(strings["fileSubmitted"], notice.Name),
+        NoticeKind.SubmitFailed => Named(strings["fileSubmitFailed"], notice.Name),
+        NoticeKind.SubmitLessonEnded => Named(strings["fileSubmitLessonEnded"], notice.Name),
         _ => "",
     };
+
+    // Topshiriq natijasi qaysi faylniki ekanini aytadi.
+    internal static string Named(string text, string? name) => DisplayName(name) is { Length: > 0 } shown ? $"{text} ({shown})" : text;
 
     internal static string DisplayName(string? name)
     {

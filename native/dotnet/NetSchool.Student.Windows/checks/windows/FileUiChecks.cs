@@ -120,14 +120,32 @@ internal static class FileUiChecks
         window.SubmitButton!.PerformClick();
         var (refused, _) = await service.NextFrameAsync<SubmitMessage>("rad etiladigan bo'lak");
         await service.SendAsync(new SubmitReplyMessage { Id = refused.Id, Ok = false });
-        await CheckKit.Until(() => window.Texts.Contains(s["fileSubmitFailed"]), "xizmat rad etdi: 'Ishni topshirib bo'lmadi'");
+        var refusedLine = $"{s["fileSubmitFailed"]} (Mening ishim.bin)";
+        await CheckKit.Until(() => window.Texts.Contains(refusedLine), "xizmat rad etdi: 'Ishni topshirib bo'lmadi' fayl nomi bilan");
 
-        // Xizmatdan natija: bildirishnoma oynasi va holat oynasi.
-        await service.SendAsync(new NoticeMessage { Kind = NoticeKind.SubmitLessonEnded, Name = "Mening ishim.bin" });
-        await CheckKit.Until(() => window.Texts.Contains("Topshiriq yuborilmadi: dars tugagan"), "«Topshiriq yuborilmadi: dars tugagan» holat oynasida");
-        CheckKit.Require(Application.OpenForms.OfType<NoticeWindow>().Any(n => n.Body.Text == "Topshiriq yuborilmadi: dars tugagan"), "bildirishnoma oynasi ham");
-        await service.SendAsync(new NoticeMessage { Kind = NoticeKind.Submitted, Name = "Mening ishim.bin" });
-        await CheckKit.Until(() => window.Texts.Contains(s["fileSubmitted"]), "'Ish topshirildi'");
+        // Rad javobining bildirishnomasi (`id` yo'q): faqat oyna, tasdiqlanmaydi.
+        service.Drain();
+        await service.SendAsync(new NoticeMessage { Kind = NoticeKind.SubmitFailed, Name = "Mening ishim.bin" });
+        await CheckKit.Until(() => Application.OpenForms.OfType<NoticeWindow>().Any(n => n.Body.Text == refusedLine), "rad bildirishnomasi fayl nomi bilan");
+        await Task.Delay(300);
+        CheckKit.Require(!service.HasQueued && window.Texts.Count(t => t == refusedLine) == 1, "`id` siz bildirishnoma tasdiqlanmaydi va qator takrorlanmaydi");
+
+        // Xizmatdan natija: fayl nomi bilan, holat oynasida qoladi va ko'rsatilgach `rendered` bilan tasdiqlanadi.
+        const string ended = "Topshiriq yuborilmadi: dars tugagan (Mening ishim.bin)";
+        var lost = Guid.NewGuid();
+        await service.SendAsync(new NoticeMessage { Kind = NoticeKind.SubmitLessonEnded, Name = "Mening ishim.bin", Id = lost });
+        var ack = await service.NextAsync<RenderedMessage>("natija tasdig'i");
+        CheckKit.Require(ack.CommandId == lost && ack.Ok && window.Texts.Contains(ended) && Application.OpenForms.OfType<NoticeWindow>().Any(n => n.Body.Text == ended),
+            "«Topshiriq yuborilmadi: dars tugagan» nomi bilan holat oynasida va bildirishnomada, tasdiq yuborildi");
+
+        // Keyingi muvaffaqiyatlar xato qatorlarini almashtirmaydi va siqib chiqarmaydi.
+        for (var i = 0; i < 8; i++)
+        {
+            await service.SendAsync(new NoticeMessage { Kind = NoticeKind.Submitted, Name = $"ish{i}.bin", Id = Guid.NewGuid() });
+            await service.NextAsync<RenderedMessage>($"muvaffaqiyat tasdig'i {i}");
+        }
+        CheckKit.Require(window.Texts.Contains($"{s["fileSubmitted"]} (ish7.bin)") && window.Texts.Contains(ended) && window.Texts.Contains(refusedLine),
+            "muvaffaqiyat xatoni yashirmaydi; qatorlar cheklanganda avval muvaffaqiyatlar chiqariladi");
     }
 
     private static volatile bool dialogSeen;

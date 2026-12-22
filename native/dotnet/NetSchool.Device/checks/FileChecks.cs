@@ -18,8 +18,13 @@ internal static class FileChecks
         Accepting();
         await Uploading();
         await Restarting();
+        await Outcomes();
+        await FinishedIsNotDeclaredAgain();
         await WithAgent();
     }
+
+    // Topshiruvchi foydalanuvchi (quvur sessiyasining SID i) va begona.
+    private const string Owner = "S-1-5-21-1", Stranger = "S-1-5-21-2";
 
     private static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
@@ -239,13 +244,13 @@ internal static class FileChecks
     private static List<StudentNotice> notices = [];
 
     private static SubmissionQueue Queue(HubClient client, string dir, long max = 1L << 30) =>
-        new(client, dir, n => { lock (notices) notices.Add(n); },
+        new(client, dir, r => { lock (notices) notices.Add(new StudentNotice(r.Kind, r.Name)); },
             new SubmissionQueueOptions { MaxTotalBytes = max, BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(60) });
 
     private static bool Send(SubmissionQueue queue, long transfer, Guid lesson, string name, byte[] body, int chunk = SubmissionQueue.ChunkBytes)
     {
         for (var at = 0; at < body.Length; at += chunk)
-            if (!queue.Accept(transfer, lesson, name, body.Length, at, body.AsSpan(at, Math.Min(chunk, body.Length - at)))) return false;
+            if (!queue.Accept(Owner, transfer, lesson, name, body.Length, at, body.AsSpan(at, Math.Min(chunk, body.Length - at)))) return false;
         return body.Length > 0;
     }
 
@@ -274,18 +279,19 @@ internal static class FileChecks
         notices = [];
         Check.True(!Send(queue, 4, Lesson, "katta.bin", RandomNumberGenerator.GetBytes(1001)), "jami chegaradan oshsa rad etiladi");
         Check.True(queue.Count == 2 && Directory.GetDirectories(dir).Length == 2 && notices.Single().Kind == NoticeKind.SubmitFailed, "rad etilgani yozilmaydi, bildirishnoma");
-        Check.True(!queue.Accept(5, Lesson, "n", 0, 0, []), "nol hajm rad etiladi");
-        Check.True(!queue.Accept(6, Lesson, "n", -1, 0, [1]), "manfiy hajm rad etiladi");
+        Check.True(!queue.Accept(Owner, 5, Lesson, "n", 0, 0, []), "nol hajm rad etiladi");
+        Check.True(!queue.Accept(Owner, 6, Lesson, "n", -1, 0, [1]), "manfiy hajm rad etiladi");
 
-        Check.True(queue.Accept(7, Lesson, "s", 10, 0, [1, 2, 3, 4]), "yangi o'tkazma boshlandi");
-        Check.True(!queue.Accept(99, Lesson, "s", 10, 4, [5]), "begona o'tkazma bo'lagi rad etiladi");
-        Check.True(!queue.Accept(7, Lesson, "s", 10, 6, [5]), "o'tkazib yuborilgan offset rad etiladi");
-        Check.True(!queue.Accept(7, Lesson, "s", 10, 4, [5]), "rad etilgandan keyin o'tkazma davom etmaydi");
-        Check.True(queue.Accept(8, Lesson, "s", 4, 0, [1, 2]) && !queue.Accept(8, Lesson, "s", 4, 2, [3, 4, 5]), "e'londan ortiq bayt rad etiladi");
-        Check.True(queue.Accept(9, Lesson, "s", 4, 0, [1, 2]) && !queue.Accept(9, Checks.OtherLesson, "s", 4, 2, [3, 4]), "o'rtada dars almashtirilmaydi");
-        Check.True(queue.Accept(10, Lesson, "s", 4, 0, [1, 2]), "yarim o'tkazma");
+        Check.True(queue.Accept(Owner, 7, Lesson, "s", 10, 0, [1, 2, 3, 4]), "yangi o'tkazma boshlandi");
+        Check.True(!queue.Accept(Owner, 99, Lesson, "s", 10, 4, [5]), "begona o'tkazma bo'lagi rad etiladi");
+        Check.True(!queue.Accept(Stranger, 7, Lesson, "s", 10, 4, [5]), "boshqa foydalanuvchi shu raqamli o'tkazmaga bayt qo'sha olmaydi");
+        Check.True(!queue.Accept(Owner, 7, Lesson, "s", 10, 6, [5]), "o'tkazib yuborilgan offset rad etiladi");
+        Check.True(!queue.Accept(Owner, 7, Lesson, "s", 10, 4, [5]), "rad etilgandan keyin o'tkazma davom etmaydi");
+        Check.True(queue.Accept(Owner, 8, Lesson, "s", 4, 0, [1, 2]) && !queue.Accept(Owner, 8, Lesson, "s", 4, 2, [3, 4, 5]), "e'londan ortiq bayt rad etiladi");
+        Check.True(queue.Accept(Owner, 9, Lesson, "s", 4, 0, [1, 2]) && !queue.Accept(Owner, 9, Checks.OtherLesson, "s", 4, 2, [3, 4]), "o'rtada dars almashtirilmaydi");
+        Check.True(queue.Accept(Owner, 10, Lesson, "s", 4, 0, [1, 2]), "yarim o'tkazma");
         queue.Abandon();
-        Check.True(!queue.Accept(10, Lesson, "s", 4, 2, [3, 4]) && Directory.GetDirectories(dir).Length == 2, "uzilgan o'tkazma o'chiriladi");
+        Check.True(!queue.Accept(Owner, 10, Lesson, "s", 4, 2, [3, 4]) && Directory.GetDirectories(dir).Length == 2, "uzilgan o'tkazma o'chiriladi");
 
         // Qayta ishga tushish: faqat tugallangan yozuvlar qoladi.
         var partial = Directory.CreateDirectory(Path.Combine(dir, Guid.NewGuid().ToString())).FullName;
@@ -340,7 +346,8 @@ internal static class FileChecks
         queue.Start();
         await Checks.Eventually(() => { lock (notices) return notices.Any(n => n.Kind == expected); }, name);
         await queue.StopAsync();
-        Check.True(queue.Count == 0 && Directory.GetDirectories(dir).Length == 0, $"{name}: navbat bo'shadi");
+        foreach (var result in queue.Results(Owner)) queue.Delivered(Owner, result.Id!.Value);
+        Check.True(queue.Count == 0 && Directory.GetDirectories(dir).Length == 0, $"{name}: navbat bo'shadi, yetkazilgan natija o'chdi");
         return (sim, dir);
     }
 
@@ -402,6 +409,57 @@ internal static class FileChecks
             "navbat tartibda, har biri o'z asl darsi bilan");
     }
 
+    // Natija egasiga bog'langan va egasi tasdiqlaguncha diskda turadi (xizmat qayta ishga tushsa ham).
+    private static async Task Outcomes()
+    {
+        var sim = new FilesHub();
+        var (hub, client) = Server(sim.Reply);
+        await using var _ = hub;
+        using var __ = client;
+        var dir = Temp();
+        notices = [];
+        var first = Queue(client, dir);
+        Send(first, 1, Lesson, "ish.bin", [1, 2, 3]);
+        var entry = Directory.GetDirectories(dir).Single();
+        first.Start();
+        await Checks.Eventually(() => first.Results(Owner).Count == 1, "natija egasini kutib turadi");
+        await first.StopAsync();
+        var result = first.Results(Owner).Single();
+        Check.True(result is { Kind: NoticeKind.Submitted, Name: "ish.bin", Id: not null } && result.Owner == Owner, "natija: turi, fayl nomi, egasi");
+        Check.Eq(first.Results(Stranger).Count, 0, "boshqa foydalanuvchiga natija yo'q");
+        Check.True(!File.Exists(Path.Combine(entry, "meta.json")) && !File.Exists(Path.Combine(entry, "data")) && File.Exists(Path.Combine(entry, "result.json")),
+            "yakunlangan: meta va bayt o'chdi, natija diskda");
+        var second = Queue(client, dir);
+        Check.Eq(second.Results(Owner).Single(), result, "natija xizmat qayta ishga tushgandan keyin ham saqlanadi");
+        second.Delivered(Stranger, result.Id!.Value);
+        Check.Eq(Queue(client, dir).Results(Owner).Count, 1, "boshqa foydalanuvchining tasdig'i o'chirmaydi");
+        second.Delivered(Owner, result.Id!.Value);
+        Check.True(second.Results(Owner).Count == 0 && Directory.GetDirectories(dir).Length == 0, "egasi tasdiqlagach yozuv o'chadi");
+    }
+
+    // Yakunlangan yozuv o'chmay qolgan (antivirus ushlab turgan): meta, bayt va natija birga. Qayta e'lon qilinmaydi, "dars tugagan" yolg'oni yo'q.
+    private static async Task FinishedIsNotDeclaredAgain()
+    {
+        var sim = new FilesHub { Declare = _ => FilesHub.Error(403, "scope_denied") };
+        var (hub, client) = Server(sim.Reply);
+        await using var _ = hub;
+        using var __ = client;
+        var dir = Temp();
+        notices = [];
+        var entry = Directory.CreateDirectory(Path.Combine(dir, Guid.NewGuid().ToString())).FullName;
+        File.WriteAllBytes(Path.Combine(entry, "data"), [1, 2, 3]);
+        JsonFile.Write(Path.Combine(entry, "meta.json"),
+            new SubmissionMeta { LessonId = Lesson, Owner = Owner, Name = "ish.bin", Size = 3, Sha256 = Sha([1, 2, 3]), CreatedAt = 1 }, DeviceJson.Default.SubmissionMeta);
+        JsonFile.Write(Path.Combine(entry, "result.json"), new SubmissionOutcome { Owner = Owner, Kind = NoticeKind.Submitted, Name = "ish.bin" }, DeviceJson.Default.SubmissionOutcome);
+        var queue = Queue(client, dir);
+        queue.Start();
+        await Task.Delay(300);
+        await queue.StopAsync();
+        Check.True(sim.Declares.IsEmpty && queue.Count == 0 && notices.Count == 0, "natijasi bor yozuv qayta e'lon qilinmaydi");
+        Check.Eq(queue.Results(Owner).Single().Kind, NoticeKind.Submitted, "asl natija saqlanadi");
+        Check.True(!File.Exists(Path.Combine(entry, "meta.json")) && !File.Exists(Path.Combine(entry, "data")), "qolib ketgan meta va bayt tozalandi");
+    }
+
     // Agent navbatni ishga tushiradi, to'xtatadi va hub tiklanganda uni uyg'otadi (D05 tiklash ro'yxati).
     private static async Task WithAgent()
     {
@@ -413,7 +471,7 @@ internal static class FileChecks
         var dir = Temp();
         notices = [];
         // Backoff 60 s: faqat `Poke` uyg'ota oladi.
-        var queue = new SubmissionQueue(filesClient, dir, n => { lock (notices) notices.Add(n); },
+        var queue = new SubmissionQueue(filesClient, dir, r => { lock (notices) notices.Add(new StudentNotice(r.Kind, r.Name)); },
             new SubmissionQueueOptions { BackoffMin = TimeSpan.FromSeconds(60), BackoffMax = TimeSpan.FromSeconds(60), Rng = new Random(1) });
         Send(queue, 1, Lesson, "a.bin", [1, 2, 3]);
         var network = new FakeNetwork();
@@ -426,6 +484,6 @@ internal static class FileChecks
         rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
         await Checks.Eventually(() => queue.Count == 0, "hub tiklandi: agent navbatni backoff'ni kutmay uyg'otdi");
         await rig.Agent.StopAsync();
-        Check.True(!queue.Accept(2, Lesson, "b.bin", 1, 0, [1]), "agent to'xtagach navbat yopiq");
+        Check.True(!queue.Accept(Owner, 2, Lesson, "b.bin", 1, 0, [1]), "agent to'xtagach navbat yopiq");
     }
 }

@@ -110,7 +110,12 @@ static async Task<int> RunAsync(string[] rest)
     if (options.TryGetValue("--files-dir", out var filesDir))
     {
         files = new LessonFiles(hub, Path.Combine(stateDir, "files"), new FolderSaver(filesDir));
-        submissions = new SubmissionQueue(hub, Path.Combine(stateDir, "submissions"), ui.Notice, new SubmissionQueueOptions
+        submissions = new SubmissionQueue(hub, Path.Combine(stateDir, "submissions"), result =>
+        {
+            // Oynasiz xost: chiqarilgan natija ko'rsatilgan hisoblanadi.
+            ui.Notice(new StudentNotice(result.Kind, result.Name));
+            if (result.Id is { } id) submissions!.Delivered(result.Owner, id);
+        }, new SubmissionQueueOptions
         {
             BackoffMin = TimeSpan.FromMilliseconds(200),
             BackoffMax = TimeSpan.FromSeconds(1),
@@ -176,7 +181,7 @@ static async Task<int> RunAsync(string[] rest)
         for (long offset = 0; offset < file.Length;)
         {
             var read = file.Read(chunk);
-            if (!queue.Accept(1, lessonId, Path.GetFileName(path), file.Length, offset, chunk.AsSpan(0, read))) return false;
+            if (!queue.Accept("device-host", 1, lessonId, Path.GetFileName(path), file.Length, offset, chunk.AsSpan(0, read))) return false;
             offset += read;
         }
         return file.Length > 0;

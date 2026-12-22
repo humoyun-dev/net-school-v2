@@ -120,11 +120,12 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     public void Notice(NoticeMessage notice)
     {
-        // Topshiriq natijasi holat oynasida ham qoladi (bildirishnoma oynasi 8 s da yopiladi).
-        if (notice.Kind is NoticeKind.Submitted or NoticeKind.SubmitFailed or NoticeKind.SubmitLessonEnded)
-            status.SetNotice(NoticeWindow.Describe(strings, notice));
+        // Topshiriq natijasi holat oynasida ham qoladi (bildirishnoma oynasi 8 s da yopiladi). `id` siz xabar: rad javobi, qatorni oyna o'zi yozgan.
+        if (notice.Id != null) status.AddResult(NoticeWindow.Describe(strings, notice), failed: notice.Kind != NoticeKind.Submitted);
         try { NoticeWindow.Show(strings, notice); }
-        catch (Exception) { }
+        catch (Exception) { return; }
+        // Ko'rsatildi: xizmat natijani o'chiradi (tasdiq yetmasa keyingi ulanishda qayta keladi).
+        if (notice.Id is { } id) _ = link.SendCurrentAsync(new RenderedMessage { CommandId = id, Ok = true }, null);
     }
 
     protected override void Dispose(bool disposing)

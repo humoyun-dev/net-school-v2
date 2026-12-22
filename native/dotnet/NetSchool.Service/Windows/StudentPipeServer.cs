@@ -47,11 +47,20 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
     private readonly SemaphoreSlim _saveTurn = new(1, 1);
     private (long Id, TaskCompletionSource<SaveReplyMessage> Reply)? _save;
     private long _saveId;
-    // Topshiriq bo'laklari shu navbatga yoziladi (agent ishga tushgach; yo'q bo'lsa rad etiladi).
-    public SubmissionQueue? Submissions { get; set; }
-    // UI ulanmagan paytdagi topshiriq natijalari: ulanganda ko'rsatiladi, aks holda o'quvchi yuborilmaganini bilmay qoladi.
-    private const int MaxMissed = 8;
-    private readonly Queue<NoticeMessage> _missed = new();
+    // Topshiriq bo'laklari shu navbatga yoziladi (agent ishga tushgach; yo'q bo'lsa rad etiladi). Natijalar egasiga shu yerdan boradi.
+    private SubmissionQueue? _submissions;
+    public SubmissionQueue? Submissions
+    {
+        get => _submissions;
+        set
+        {
+            _submissions = value;
+            SendResults();
+        }
+    }
+    // Ulangan UI ning foydalanuvchisi (quvur sessiyasining SID i, xabardan emas) va shu ulanishda yuborilgan natijalar.
+    private string? _user;
+    private readonly HashSet<Guid> _sent = [];
 
     // Ekran yozuvi: UI bo'laklarni quvurdan beradi, xizmat spool'ga yozadi (UI diskka yozmaydi, fayl yo'li bermaydi).
     private readonly Lock _recGate = new();
@@ -261,7 +270,7 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
 
     // Ulanish uzilsa (EOF, quvur xatosi, bekor qilish) jim tugaydi; protokol buzilsa InvalidDataException. Oqimni yopmaydi:
     // quvurni chaqiruvchi uzadi. Ulanish tugaganda kutilayotgan hamma xabar `false` oladi.
-    public async Task RunAsync(Stream link, CancellationToken ct)
+    public async Task RunAsync(Stream link, CancellationToken ct, string? userSid = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var outbox = Channel.CreateUnbounded<PipeMessage?>(new UnboundedChannelOptions { SingleReader = true });
@@ -280,11 +289,13 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
             lock (_gate)
             {
                 _out = outbox;
+                _user = userSid;
+                _sent.Clear();
                 _statusQueued = _status != null && outbox.Writer.TryWrite(null);
                 if (_enrollment is { } issue) outbox.Writer.TryWrite(new EnrollmentMessage { Issue = issue });
-                while (_missed.TryDequeue(out var missed)) outbox.Writer.TryWrite(missed);
             }
             writer = WriteLoopAsync(link, outbox.Reader, stop);
+            SendResults();
             while (true)
             {
                 var (message, bytes) = await NextAsync(link, stop.Token);
@@ -292,6 +303,8 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
                 {
                     case RenderedMessage r:
                         if (_pending.TryGetValue(r.CommandId, out var rendered)) rendered.TrySetResult(r.Ok);
+                        // Topshiriq natijasi ko'rsatildi: faqat egasining ulanishi uni o'chiradi.
+                        else if (r.Ok && userSid != null) Submissions?.Delivered(userSid, r.CommandId);
                         break;
                     // Oldingi so'rov hub'da tugamaguncha yangi `help` tashlanadi: tugmani bosib turish hub'ni so'rovga ko'mmasin.
                     case HelpMessage h when Interlocked.CompareExchange(ref _helpBusy, 1, 0) == 0:
@@ -329,7 +342,8 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
                         lock (_gate) if (_save is { } waiting && waiting.Id == saved.Id) waiting.Reply.TrySetResult(saved);
                         break;
                     case SubmitMessage part:
-                        var accepted = Submissions?.Accept(part.Id, part.LessonId, part.Name, part.Size, part.Offset, bytes) ?? false;
+                        // Egasi noma'lum (SID yo'q) topshiriq qabul qilinmaydi.
+                        var accepted = userSid != null && (Submissions?.Accept(userSid, part.Id, part.LessonId, part.Name, part.Size, part.Offset, bytes) ?? false);
                         lock (_gate) _out?.Writer.TryWrite(new SubmitReplyMessage { Id = part.Id, Ok = accepted });
                         break;
                     default:
@@ -476,19 +490,27 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
         }
     }
 
-    // UI ulanmagan bo'lsa o'tkinchi bildirishnoma tushib qoladi; topshiriq natijasi saqlanadi va UI ulanganda ko'rsatiladi.
+    // UI ulanmagan bo'lsa o'tkinchi bildirishnoma tushib qoladi (topshiriq natijalari alohida: `Report`).
     public void Notice(StudentNotice notice)
     {
-        var message = new NoticeMessage { Kind = notice.Kind, Name = notice.Name };
+        lock (_gate) _out?.Writer.TryWrite(new NoticeMessage { Kind = notice.Kind, Name = notice.Name });
+    }
+
+    // Natija faqat egasining ulanishiga. Egasi ulanmagan bo'lsa navbatda (diskda) qoladi va u ulanganda yuboriladi.
+    public void Report(SubmissionResult result)
+    {
         lock (_gate)
-        {
-            if (_out != null) _out.Writer.TryWrite(message);
-            else if (notice.Kind is not (NoticeKind.FileReceived or NoticeKind.DiskFull))
-            {
-                if (_missed.Count == MaxMissed) _missed.Dequeue();
-                _missed.Enqueue(message);
-            }
-        }
+            if (_out != null && _user == result.Owner && (result.Id is not { } id || _sent.Add(id)))
+                _out.Writer.TryWrite(new NoticeMessage { Kind = result.Kind, Name = result.Name, Id = result.Id });
+    }
+
+    // `_gate` ushlab turib navbat chaqirilmaydi (navbat o'z qulfi ostida `Report` qiladi).
+    private void SendResults()
+    {
+        string? user;
+        lock (_gate) user = _out == null ? null : _user;
+        if (user == null || _submissions is not { } queue) return;
+        foreach (var result in queue.Results(user)) Report(result);
     }
 
     public bool Ready => Connected;
@@ -561,11 +583,11 @@ internal sealed partial class StudentPipeServer : IDisposable
     // GR/GW: o'qish, yozish (va FILE_CREATE_PIPE_INSTANCE, lekin nusxa bitta). Boshqa foydalanuvchilar umuman kira olmaydi.
     public static string Sddl(string userSid) => $"D:P(A;;GA;;;SY)(A;;GRGW;;;{ProcessSecurity.CheckSid(userSid)})";
 
-    private StudentPipeServer(string name, SafePipeHandle handle, PipeStudentUi ui)
+    private StudentPipeServer(string name, SafePipeHandle handle, string userSid, PipeStudentUi ui)
     {
         Name = name;
         _pipe = new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, handle);
-        _loop = Task.Run(() => ServeAsync(ui));
+        _loop = Task.Run(() => ServeAsync(userSid, ui));
     }
 
     // 0: hech kim kutilmaydi (UI ishlamayapti).
@@ -583,7 +605,7 @@ internal sealed partial class StudentPipeServer : IDisposable
 
     [SupportedOSPlatform("windows")]
     internal static StudentPipeServer Listen(string name, string userSid, PipeStudentUi ui) =>
-        new(name, CreateInstance(name, userSid, first: true), ui);
+        new(name, CreateInstance(name, userSid, first: true), userSid, ui);
 
     [SupportedOSPlatform("windows")]
     // `maxInstances` faqat sinov uchun (o'quvchi yaratgan cheksiz nusxali soxta quvur); xizmat doim bitta nusxa ochadi.
@@ -597,7 +619,7 @@ internal sealed partial class StudentPipeServer : IDisposable
         return new SafePipeHandle(handle, ownsHandle: true);
     }
 
-    private async Task ServeAsync(PipeStudentUi ui)
+    private async Task ServeAsync(string userSid, PipeStudentUi ui)
     {
         var ct = _stop.Token;
         while (!ct.IsCancellationRequested)
@@ -609,7 +631,7 @@ internal sealed partial class StudentPipeServer : IDisposable
                 connected = true;
                 // Maslahat emas, asosiy to'siq: DACL o'quvchining har jarayoniga ruxsat beradi, PID esa faqat UI niki.
                 if (GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var pid) && pid != 0 && pid == ExpectedPid)
-                    await ui.RunAsync(_pipe, ct);
+                    await ui.RunAsync(_pipe, ct, userSid);
                 else
                     Interlocked.Increment(ref _rejected);
             }

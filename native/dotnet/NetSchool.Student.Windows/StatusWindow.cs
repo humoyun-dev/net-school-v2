@@ -32,6 +32,9 @@ internal sealed class StatusWindow : Form
     // Tanlangan faylni xizmatga beradi (null: topshiriq tugmasi yo'q).
     private readonly Func<string, Guid, Task<bool>>? submit;
     private bool submitting;
+    // Topshiriq natijalari alohida qatorlarda: keyingi muvaffaqiyat xatoni almashtirmaydi. Joy tugasa avval muvaffaqiyatlar chiqariladi.
+    private const int MaxResults = 5;
+    private readonly List<(string Text, bool Failed)> results = [];
 
     // Topshiriq faylini tanlash (sinov almashtiradi). null: bekor qilindi.
     internal Func<Form, string?> PickFile = owner =>
@@ -106,6 +109,13 @@ internal sealed class StatusWindow : Form
     internal void SetNotice(string text)
     {
         notice = text;
+        Render();
+    }
+
+    internal void AddResult(string text, bool failed)
+    {
+        results.Add((text, failed));
+        if (results.Count > MaxResults) results.RemoveAt(Math.Max(0, results.FindIndex(r => !r.Failed)));
         Render();
     }
 
@@ -205,6 +215,7 @@ internal sealed class StatusWindow : Form
         else
             AddStatus(s);
         if (notice != "") Add(Wrap(Theme.Label(notice, muted: true, size: 8.5f)));
+        foreach (var (text, failed) in results) Add(Wrap(Theme.Label(text, muted: !failed, size: 8.5f)));
         if (hint != "") Add(Wrap(Theme.Label(hint, muted: true, size: 8.5f)));
         column.ResumeLayout(true);
         ResumeLayout(true);
@@ -270,15 +281,21 @@ internal sealed class StatusWindow : Form
         submitting = true;
         Render();
         bool? ok = null;
+        string? picked = null;
         try
         {
-            if (PickFile(this) is { } path) ok = await submit(path, lesson);
+            if (PickFile(this) is { } path)
+            {
+                picked = Path.GetFileName(path);
+                ok = await submit(path, lesson);
+            }
         }
         catch (Exception) { ok = false; }
         if (IsDisposed) return;
         submitting = false;
-        if (ok is { } queued) notice = strings[queued ? "fileQueued" : "fileSubmitFailed"];
-        Render();
+        if (ok is { } queued) notice = queued ? strings["fileQueued"] : "";
+        if (ok == false) AddResult(NoticeWindow.Named(strings["fileSubmitFailed"], picked), failed: true);
+        else Render();
     }
 
     private static Label Wrap(Label label)

@@ -31,6 +31,7 @@ internal static class PipeChecks
         await ThumbnailSession();
         await FileSession();
         await StudentFileSession();
+        await OutcomeRouting();
         await RecordingPipeChecks.RunAsync();
     }
 
@@ -284,10 +285,10 @@ internal static class PipeChecks
         return header as T ?? throw new InvalidOperationException($"YIQILDI: {typeof(T).Name} kutilgan, {header.GetType().Name} keldi");
     }
 
-    private static async Task<(PipeNamed Pipe, Task Run)> Connect(PipeStudentUi ui)
+    private static async Task<(PipeNamed Pipe, Task Run)> Connect(PipeStudentUi ui, string? sid = null)
     {
         var (server, client) = await Pair();
-        var run = ui.RunAsync(server, CancellationToken.None);
+        var run = ui.RunAsync(server, CancellationToken.None, sid);
         await Send(client, new HelloMessage { Version = "0.2.0" });
         // hello qayta ishlanguncha (chiqish navbati ochilguncha) kutiladi.
         for (var i = 0; i < 200 && !ui.Connected; i++) await Task.Delay(10);
@@ -361,14 +362,8 @@ internal static class PipeChecks
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         await pipe.DisposeAsync();
 
-        // UI yo'q paytda topshiriq natijasi saqlanadi, o'tkinchi fayl bildirishnomasi emas.
-        ui.Notice(new StudentNotice(NoticeKind.FileReceived, "x"));
-        for (var i = 0; i < 10; i++) ui.Notice(new StudentNotice(NoticeKind.SubmitLessonEnded, $"ish{i}"));
-        (pipe, run) = await Connect(ui);
-        for (var i = 2; i < 10; i++)
-            Check.Eq(await Next<NoticeMessage>(pipe.Client), new NoticeMessage { Kind = NoticeKind.SubmitLessonEnded, Name = $"ish{i}" }, "o'tkazib yuborilgan topshiriq natijasi ulanganda ko'rsatiladi (oxirgi 8)");
-
         // Topshiriq: navbat yo'q (agent ishga tushmagan) - rad.
+        (pipe, run) = await Connect(ui, Alice);
         client = pipe.Client;
         SubmitMessage Part(long transfer, long size, long offset) => new() { Id = transfer, LessonId = Lesson, Name = "ish.txt", Size = size, Offset = offset };
         Task SendPart(SubmitMessage part, byte[] bytes) => PipeFrame.WriteAsync(client, part, bytes);
@@ -377,7 +372,7 @@ internal static class PipeChecks
         var dir = Directory.CreateTempSubdirectory("ns-submit-").FullName;
         var ca = TestCa.Create("Pipe CA");
         using var hub = new HubClient(new Uri("https://localhost:1"), ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => 0));
-        var queue = new SubmissionQueue(hub, dir, ui.Notice);
+        var queue = new SubmissionQueue(hub, dir, ui.Report);
         ui.Submissions = queue;
         await SendPart(Part(2, 4, 0), [1, 2]);
         Check.True((await Next<SubmitReplyMessage>(client)).Ok, "birinchi bo'lak qabul qilindi");
@@ -392,16 +387,68 @@ internal static class PipeChecks
         Directory.Delete(dir, true);
     }
 
+    private const string Alice = "S-1-5-21-1", Bob = "S-1-5-21-2";
+
+    // Topshiriq natijasi faqat egasiga (quvur sessiyasining SID i) va u `rendered` bilan tasdiqlaguncha har ulanishda qayta beriladi.
+    private static async Task OutcomeRouting()
+    {
+        var dir = Directory.CreateTempSubdirectory("ns-outcome-").FullName;
+        var id = Guid.NewGuid();
+        JsonFile.Write(Path.Combine(dir, id.ToString(), "result.json"), new SubmissionOutcome { Owner = Alice, Kind = NoticeKind.SubmitFailed, Name = "ish.txt" },
+            DeviceJson.Default.SubmissionOutcome);
+        var ca = TestCa.Create("Pipe CA 3");
+        using var hub = new HubClient(new Uri("https://localhost:1"), ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => 0));
+        var ui = new PipeStudentUi();
+        var queue = new SubmissionQueue(hub, dir, ui.Report);
+        var expected = new NoticeMessage { Kind = NoticeKind.SubmitFailed, Name = "ish.txt", Id = id };
+        // Belgi: natija yuborilmaganini shu keyingi kadr ko'rsatadi.
+        var marker = new NoticeMessage { Kind = NoticeKind.DiskFull };
+        async Task<NoticeMessage> Visit(string sid, Func<PipeNamed, Task>? act = null)
+        {
+            var (pipe, run) = await Connect(ui, sid);
+            ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+            var first = await Next<NoticeMessage>(pipe.Client);
+            if (act != null) await act(pipe);
+            await pipe.Client.DisposeAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            await pipe.DisposeAsync();
+            return first;
+        }
+        ui.Submissions = queue;
+        Check.Eq(await Visit(Bob, p => Send(p.Client, new RenderedMessage { CommandId = id, Ok = true })), marker, "boshqa foydalanuvchiga natija yuborilmaydi");
+        Check.Eq(await Visit(Alice), expected, "egasi ulanganda natija fayl nomi bilan keladi (begona tasdiq uni o'chirmagan)");
+        Check.Eq(await Visit(Alice, p => Send(p.Client, new RenderedMessage { CommandId = id, Ok = false })), expected, "tasdiqlanmagan natija qayta beriladi");
+        Check.Eq(await Visit(Alice, p => Send(p.Client, new RenderedMessage { CommandId = id, Ok = true })), expected, "ko'rsatilmadi (`ok:false`): saqlanib turadi");
+        for (var i = 0; i < 200 && queue.Results(Alice).Count > 0; i++) await Task.Delay(10);
+        Check.Eq(await Visit(Alice), marker, "tasdiqlangan natija qayta berilmaydi");
+        Check.True(Directory.GetDirectories(dir).Length == 0, "yetkazilgan natija diskdan o'chdi");
+
+        // Navbat UI ulangandan keyin paydo bo'lsa ham (agent kech ishga tushdi) natija yuboriladi.
+        JsonFile.Write(Path.Combine(dir, id.ToString(), "result.json"), new SubmissionOutcome { Owner = Alice, Kind = NoticeKind.SubmitFailed, Name = "ish.txt" },
+            DeviceJson.Default.SubmissionOutcome);
+        var late = new PipeStudentUi();
+        var (waiting, lateRun) = await Connect(late, Alice);
+        late.Submissions = new SubmissionQueue(hub, dir, late.Report);
+        Check.Eq(await Next<NoticeMessage>(waiting.Client), expected, "navbat keyin ulandi: natija darhol keladi");
+        await waiting.Client.DisposeAsync();
+        await lateRun.WaitAsync(TimeSpan.FromSeconds(5));
+        await waiting.DisposeAsync();
+        Directory.Delete(dir, true);
+    }
+
     // Ikkala tomon birga: xizmatning `PipeStudentUi` si va UI ning `FileSaver` i haqiqiy quvurda.
     private static async Task StudentFileSession()
     {
         var ui = new PipeStudentUi();
-        var (pipe, run) = await Connect(ui);
+        var (pipe, run) = await Connect(ui, Alice);
         var root = Directory.CreateTempSubdirectory("ns-student-").FullName;
         var folder = Path.Combine(root, "Documents", "NetSchool");
+        // O'quvchi fayli birinchi bo'lak yuborilgach o'zgartiriladi (nusxalanayotgan yoki saqlanayotgan fayl).
+        Action? meanwhile = null;
         var saver = new NetSchool.Student.Windows.FileSaver(() => folder, async (m, b) =>
         {
             await PipeFrame.WriteAsync(pipe.Client, m, b ?? ReadOnlyMemory<byte>.Empty);
+            if (m is SubmitMessage { Offset: 0 }) meanwhile?.Invoke();
             return true;
         });
         // UI o'qish sikli (`ServiceLink` kabi).
@@ -433,7 +480,7 @@ internal static class PipeChecks
         var dir = Directory.CreateTempSubdirectory("ns-submit2-").FullName;
         var ca = TestCa.Create("Pipe CA 2");
         using var hub = new HubClient(new Uri("https://localhost:1"), ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => 0));
-        var queue = new SubmissionQueue(hub, dir, ui.Notice);
+        var queue = new SubmissionQueue(hub, dir, ui.Report);
         ui.Submissions = queue;
         var work = Path.Combine(root, "Mening ishim.bin");
         File.WriteAllBytes(work, body);
@@ -442,6 +489,28 @@ internal static class PipeChecks
         Check.True(File.ReadAllBytes(Path.Combine(entry, "data")).SequenceEqual(body) && File.ReadAllText(Path.Combine(entry, "meta.json")).Contains("Mening ishim.bin"),
             "xizmat navbatida aynan shu baytlar va fayl nomi (yo'lsiz)");
         Check.True(!File.ReadAllText(Path.Combine(entry, "meta.json")).Contains(root), "o'quvchi yo'li xizmatga bormaydi");
+        // Yirtiq yoki qirqilgan fayl topshirilmaydi: o'qish paytida hajmi yoki yozilgan vaqti o'zgarsa.
+        var other = System.Security.Cryptography.RandomNumberGenerator.GetBytes(body.Length);
+        var queued = queue.Count;
+        foreach (var (change, what) in new (Action, string)[]
+                 {
+                     (() => { using var s = new FileStream(work, FileMode.Append, FileAccess.Write, FileShare.ReadWrite); s.WriteByte(1); }, "o'qish paytida o'sgan fayl"),
+                     (() =>
+                     {
+                         using (var s = new FileStream(work, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) s.Write([1, 2, 3, 4]);
+                         File.SetLastWriteTimeUtc(work, DateTime.UtcNow.AddSeconds(5));
+                     }, "hajmi o'sha, ustidan yozilgan fayl"),
+                 })
+        {
+            File.WriteAllBytes(work, other);
+            File.SetLastWriteTimeUtc(work, DateTime.UtcNow.AddMinutes(-1));
+            meanwhile = change;
+            Check.True(!await saver.SubmitAsync(work, Lesson).WaitAsync(TimeSpan.FromSeconds(20)), $"{what}: topshirilmaydi");
+            meanwhile = null;
+            Check.Eq(queue.Count, queued, $"{what}: navbatga tushmaydi");
+        }
+        File.WriteAllBytes(work, other);
+        Check.True(await saver.SubmitAsync(work, Lesson).WaitAsync(TimeSpan.FromSeconds(20)) && queue.Count == queued + 1, "tinch turgan fayl keyin topshiriladi");
         File.WriteAllBytes(work, []);
         Check.True(!await saver.SubmitAsync(work, Lesson), "bo'sh fayl topshirilmaydi");
         Check.True(!await saver.SubmitAsync(Path.Combine(root, "yo'q.bin"), Lesson), "yo'q fayl: false");
@@ -721,6 +790,9 @@ internal static class PipeChecks
         {
             await Send(link, new HelloMessage { Version = "0.2.0" });
             Same((await Next<StatusMessage>(link)).Status, Status, "UI PID dan kelgan ulanish qabul qilinadi va hello aylanadi");
+            ui.Report(new SubmissionResult(Guid.NewGuid(), "S-1-5-21-9", NoticeKind.SubmitFailed, "begona.txt"));
+            ui.Report(new SubmissionResult(Guid.NewGuid(), sid, NoticeKind.Submitted, "meniki.txt"));
+            Check.Eq((await Next<NoticeMessage>(link)).Name, "meniki.txt", "haqiqiy quvur: natija faqat sessiya egasiga (SID serverdan)");
             var squat = Check.Throws<Win32Exception>(() => StudentPipeServer.Listen(server.Name, sid, new PipeStudentUi()).Dispose(),
                 "ikkinchi server nusxasi rad etiladi");
             Check.True(squat.NativeErrorCode is 5 or 231, $"rad etish kodi ERROR_ACCESS_DENIED/ERROR_PIPE_BUSY ({squat.NativeErrorCode})");

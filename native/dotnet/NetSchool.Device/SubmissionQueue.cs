@@ -14,8 +14,12 @@ public sealed record SubmissionQueueOptions
     public Action<string>? Log { get; init; }
 }
 
+// Topshiriq natijasi: faqat `Owner` (yuborgan foydalanuvchining SID i) ga ko'rsatiladi. `Id` null: saqlanmaydigan rad javobi.
+public sealed record SubmissionResult(Guid? Id, string Owner, NoticeKind Kind, string Name);
+
 // Topshiriqlar navbati (D06): `dir/<id>/{data,meta.json}`. Baytlarni o'quvchi oynasi beradi (xizmat o'quvchi yo'lini ochmaydi),
 // katalog nomi va SHA-256 ni xizmatning o'zi hisoblaydi; `meta.json` oxirida yoziladi (tugallanganlik belgisi).
+// Yakunlangan yozuv o'rnida `result.json` qoladi (xizmat qayta ishga tushsa ham), egasi ko'rsatganini tasdiqlaguncha.
 // Yuklash darsdan mustaqil: har urinish asl `lessonId` bilan e'londan boshlanadi, `pending` bo'lsa butun fayl PUT qilinadi.
 // Birma-bir yuboriladi: hub qurilmaga bir vaqtda ko'pi bilan 2 ta yuklanmagan e'longa ruxsat beradi.
 public sealed class SubmissionQueue
@@ -26,11 +30,13 @@ public sealed class SubmissionQueue
 
     private readonly HubClient _hub;
     private readonly string _dir;
-    private readonly Action<StudentNotice> _notice;
+    private readonly Action<SubmissionResult> _report;
     private readonly SubmissionQueueOptions _opts;
     private readonly Lock _gate = new();
     // Eng eskisi birinchi.
     private readonly List<Entry> _entries = [];
+    // Egasiga yetkazilmagan natijalar. shortcut: muddati yo'q (har biri ~200 bayt); qaytib kelmaydigan foydalanuvchilar ko'paysa muddat qo'shiladi.
+    private readonly List<SubmissionResult> _results = [];
     private Receiving? _rx;
     private bool _closed;
     private Task _loop = Task.CompletedTask;
@@ -39,8 +45,9 @@ public sealed class SubmissionQueue
 
     private sealed record Entry(string Dir, SubmissionMeta Meta);
 
-    private sealed class Receiving(long transfer, Guid lesson, string name, long size, string dir) : IDisposable
+    private sealed class Receiving(string owner, long transfer, Guid lesson, string name, long size, string dir) : IDisposable
     {
+        public string Owner => owner;
         public long Transfer => transfer;
         public Guid Lesson => lesson;
         public string Name => name;
@@ -57,9 +64,9 @@ public sealed class SubmissionQueue
         }
     }
 
-    public SubmissionQueue(HubClient hub, string dir, Action<StudentNotice> notice, SubmissionQueueOptions? options = null)
+    public SubmissionQueue(HubClient hub, string dir, Action<SubmissionResult> report, SubmissionQueueOptions? options = null)
     {
-        (_hub, _dir, _notice, _opts) = (hub, Path.GetFullPath(dir), notice, options ?? new SubmissionQueueOptions());
+        (_hub, _dir, _report, _opts) = (hub, Path.GetFullPath(dir), report, options ?? new SubmissionQueueOptions());
         Load();
     }
 
@@ -68,9 +75,24 @@ public sealed class SubmissionQueue
         get { lock (_gate) return _entries.Count; }
     }
 
+    // Egasiga hali yetkazilmagan natijalar.
+    public IReadOnlyList<SubmissionResult> Results(string owner)
+    {
+        lock (_gate) return _results.Where(r => r.Owner == owner).ToList();
+    }
+
+    // Egasining oynasi natijani ko'rsatdi: yozuv o'chadi.
+    public void Delivered(string owner, Guid id)
+    {
+        lock (_gate) if (_results.RemoveAll(r => r.Id == id && r.Owner == owner) == 0) return;
+        var dir = Path.Combine(_dir, id.ToString());
+        // meta.json birinchi: katalog o'chmay qolsa ham u qayta e'lon qilinmaydi.
+        if (Remove(Path.Combine(dir, "meta.json"))) Delete(dir);
+    }
+
     // Faylning navbatdagi bo'lagi. `offset == 0` yangi o'tkazma ochadi (oldingi tugamagani tashlanadi). false: rad etildi (bo'lak tartibi
     // buzilgan yoki navbat to'la/yozib bo'lmadi; keyingisida o'quvchiga bildirishnoma ham chiqadi).
-    public bool Accept(long transfer, Guid lessonId, string name, long size, long offset, ReadOnlySpan<byte> bytes)
+    public bool Accept(string owner, long transfer, Guid lessonId, string name, long size, long offset, ReadOnlySpan<byte> bytes)
     {
         lock (_gate)
         {
@@ -81,13 +103,13 @@ public sealed class SubmissionQueue
                 {
                     Drop();
                     var queued = _entries.Sum(e => e.Meta.Size);
-                    if (size <= 0 || size > _opts.MaxTotalBytes - queued) return Refused(name, "queue full or empty file");
+                    if (size <= 0 || size > _opts.MaxTotalBytes - queued) return Refused(owner, name, "queue full or empty file");
                     var dir = Path.Combine(_dir, Guid.NewGuid().ToString());
                     Directory.CreateDirectory(dir);
-                    _rx = new Receiving(transfer, lessonId, CleanName(name), size, dir);
+                    _rx = new Receiving(owner, transfer, lessonId, CleanName(name), size, dir);
                 }
                 // Begona o'tkazma joriysiga tegmaydi.
-                if (_rx is not { } rx || rx.Transfer != transfer) return false;
+                if (_rx is not { } rx || rx.Transfer != transfer || rx.Owner != owner) return false;
                 if (offset != rx.Received || lessonId != rx.Lesson || size != rx.Size || bytes.Length is 0 or > ChunkBytes || bytes.Length > rx.Size - rx.Received)
                 {
                     Drop();
@@ -102,7 +124,7 @@ public sealed class SubmissionQueue
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Drop();
-                return Refused(name, $"queue write failed ({e.GetType().Name})");
+                return Refused(owner, name, $"queue write failed ({e.GetType().Name})");
             }
         }
     }
@@ -142,10 +164,10 @@ public sealed class SubmissionQueue
         stop.Dispose();
     }
 
-    private bool Refused(string name, string why)
+    private bool Refused(string owner, string name, string why)
     {
         Note(why);
-        Tell(NoticeKind.SubmitFailed, CleanName(name));
+        Tell(new SubmissionResult(null, owner, NoticeKind.SubmitFailed, CleanName(name)));
         return false;
     }
 
@@ -155,7 +177,7 @@ public sealed class SubmissionQueue
         rx.File.Dispose();
         var meta = new SubmissionMeta
         {
-            LessonId = rx.Lesson, Name = rx.Name, Size = rx.Size, Sha256 = Convert.ToHexStringLower(rx.Hash.GetHashAndReset()),
+            LessonId = rx.Lesson, Owner = rx.Owner, Name = rx.Name, Size = rx.Size, Sha256 = Convert.ToHexStringLower(rx.Hash.GetHashAndReset()),
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         };
         // Aynan shu fayl navbatda turibdi (tugma qayta bosildi): ikkinchi nusxa 1 GiB chegarasini yemasin.
@@ -185,9 +207,18 @@ public sealed class SubmissionQueue
         {
             try
             {
+                var named = Guid.TryParse(Path.GetFileName(dir), out var id);
+                // Yakunlangan: `meta.json` yoki bayt o'chmay qolgan bo'lsa ham qayta e'lon qilinmaydi ("dars tugagan" yolg'oni chiqmasin).
+                if (named && JsonFile.Read(Path.Combine(dir, "result.json"), DeviceJson.Default.SubmissionOutcome) is { } done)
+                {
+                    _results.Add(new SubmissionResult(id, done.Owner, done.Kind, done.Name));
+                    Remove(Path.Combine(dir, "meta.json"));
+                    Remove(Path.Combine(dir, "data"));
+                    continue;
+                }
                 var meta = JsonFile.Read(Path.Combine(dir, "meta.json"), DeviceJson.Default.SubmissionMeta);
                 var data = new FileInfo(Path.Combine(dir, "data"));
-                if (Guid.TryParse(Path.GetFileName(dir), out _) && meta != null && data.Exists && data.Length == meta.Size) _entries.Add(new Entry(dir, meta));
+                if (named && meta != null && data.Exists && data.Length == meta.Size) _entries.Add(new Entry(dir, meta));
                 else Delete(dir);
             }
             // O'qib bo'lmadi (band fayl): o'chirilmaydi, keyingi ishga tushishda qayta o'qiladi.
@@ -264,15 +295,43 @@ public sealed class SubmissionQueue
 
     private void Finish(Entry entry, NoticeKind kind)
     {
-        lock (_gate) _entries.Remove(entry);
-        Delete(entry.Dir);
-        Tell(kind, entry.Meta.Name);
+        var result = new SubmissionResult(Guid.Parse(Path.GetFileName(entry.Dir)), entry.Meta.Owner, kind, entry.Meta.Name);
+        // Tartib: natija, meta.json, bayt.
+        try
+        {
+            JsonFile.Write(Path.Combine(entry.Dir, "result.json"), new SubmissionOutcome { Owner = result.Owner, Kind = kind, Name = result.Name },
+                DeviceJson.Default.SubmissionOutcome);
+        }
+        // Yozib bo'lmadi: natija faqat xotirada (xizmat ishlab turguncha).
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Note($"result not saved ({e.GetType().Name})"); }
+        Remove(Path.Combine(entry.Dir, "meta.json"));
+        Remove(Path.Combine(entry.Dir, "data"));
+        lock (_gate)
+        {
+            _entries.Remove(entry);
+            _results.Add(result);
+        }
+        Tell(result);
     }
 
-    private void Tell(NoticeKind kind, string name)
+    private void Tell(SubmissionResult result)
     {
-        try { _notice(new StudentNotice(kind, name)); }
+        try { _report(result); }
         catch (Exception) { }
+    }
+
+    private bool Remove(string file)
+    {
+        try
+        {
+            File.Delete(file);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Note($"queue file not removed ({e.GetType().Name})");
+            return false;
+        }
     }
 
     private void Delete(string dir)

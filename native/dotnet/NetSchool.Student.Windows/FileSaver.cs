@@ -65,12 +65,16 @@ internal sealed class FileSaver(Func<string> folder, Func<PipeMessage, byte[]?, 
         {
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, useAsync: true);
             var size = file.Length;
+            var written = File.GetLastWriteTimeUtc(file.SafeFileHandle);
             var id = Interlocked.Increment(ref transfer);
             var name = Path.GetFileName(path);
             for (long offset = 0; offset < size;)
             {
                 var chunk = new byte[(int)Math.Min(SubmissionQueue.ChunkBytes, size - offset)];
                 await file.ReadExactlyAsync(chunk);
+                // Oxirgi bo'lakdan oldin (xizmat uni olishi bilan navbatga qo'yadi): nusxalanayotgan yoki saqlanayotgan fayl topshirilmaydi.
+                // shortcut: hajm va yozilgan vaqt solishtiriladi; vaqtni kechiktiradigan yozuvchi bir xil hajmda sezilmaydi, kerak bo'lsa ikki marta o'qish.
+                if (offset + chunk.Length == size && (file.Length != size || File.GetLastWriteTimeUtc(file.SafeFileHandle) != written)) return false;
                 var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (gate) waiting = (id, reply);
                 var message = new SubmitMessage { Id = id, LessonId = lessonId, Name = name, Size = size, Offset = offset };

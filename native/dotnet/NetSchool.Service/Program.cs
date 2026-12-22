@@ -196,7 +196,7 @@ internal static class StudentHost
         // Fayllar: xizmat yuklab tekshiradi, UI saqlaydi. Topshiriqlar: UI baytlarni beradi, xizmat navbatga yozib hubga yuklaydi.
         var pipe = (PipeStudentUi)ui;
         var files = new LessonFiles(hub, Path.Combine(state, "files"), pipe);
-        var submissions = new SubmissionQueue(hub, Path.Combine(state, "submissions"), ui.Notice, new SubmissionQueueOptions { Log = message => log.LogWarning("{Message}", message) });
+        var submissions = new SubmissionQueue(hub, Path.Combine(state, "submissions"), pipe.Report, new SubmissionQueueOptions { Log = message => log.LogWarning("{Message}", message) });
         pipe.Submissions = submissions;
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, files, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");

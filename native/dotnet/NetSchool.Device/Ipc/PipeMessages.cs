@@ -54,6 +54,9 @@ public sealed record ShowMessage : PipeMessage
 public sealed record NoticeMessage : PipeMessage
 {
     public required NoticeKind Kind { get; init; }
+    // Topshiriq natijasi: UI ko'rsatgach `rendered{commandId: id}` bilan tasdiqlaydi.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; init; }
 }

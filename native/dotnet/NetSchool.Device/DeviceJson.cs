@@ -58,10 +58,19 @@ public sealed record DeclareFileReply
 public sealed record SubmissionMeta
 {
     public required Guid LessonId { get; init; }
+    public required string Owner { get; init; }
     public required string Name { get; init; }
     public required long Size { get; init; }
     public required string Sha256 { get; init; }
     public required long CreatedAt { get; init; }
+}
+
+// `result.json`: yakunlangan topshiriq, egasiga yetkazilguncha saqlanadi.
+public sealed record SubmissionOutcome
+{
+    public required string Owner { get; init; }
+    public required NoticeKind Kind { get; init; }
+    public required string Name { get; init; }
 }
 
 public sealed record CommandsResponse
@@ -105,6 +114,7 @@ public sealed record OverlayFile
 [JsonSerializable(typeof(DeclareRecordingReply))]
 [JsonSerializable(typeof(DeclareFileReply))]
 [JsonSerializable(typeof(SubmissionMeta))]
+[JsonSerializable(typeof(SubmissionOutcome))]
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]
