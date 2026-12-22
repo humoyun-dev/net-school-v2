@@ -30,7 +30,7 @@ PostgreSQL (5432), MeshCentral boshqaruvi (4430) va LiveKit signali (7880) tashq
 ### Media portlari: diqqat
 
 - Migratsiya daraxtida UDP portlari **7882–7897**.
-- `main` (va `main` dan joylashtirilgan hub) hali **50000–50100/udp** ni ochadi. `fix/media-udp-ports` shoxi `main` ga **merge qilinmagan**.
+- `main` (va `main` dan joylashtirilgan hub) hamda pilot shoxidagi maktab hubi hali **50000–50100/udp** ni ochadi. `fix/media-udp-ports` shoxi `main` ga **merge qilinmagan** (faqat lokal, push qilinmagan).
 - 7882–7897/udp hub firewall'ida va tarmoq qurilmalarida (VLAN, router filtri) o'zgarish joylashtirilishidan **oldin** ochiladi. Eski qoida namoyishda rasm chiqqani tekshirilgandan keyin o'chiriladi ([compose README](../../infra/compose/README.md)).
 
 Windows hubda, administrator PowerShell:
