@@ -674,6 +674,45 @@ Ikki cheklov:
 
 Fizik Windows, amd64 image yig‘ish, MeshCentral’li Compose to‘plamini ishga tushirish, yuk sinovi va NestJS zaxirasisiz veb-panel sinovi bajarilmadi. Electron Companion (`companion-e2e`), desktop (`desktop-e2e`) va ChromeOS (`chromeos-e2e`) sinovlarida Go rejimi yo‘q: ular Go hubiga qarshi yugurilmagan. Go’da kechikkan audit qatorini markazga qayta yuborish uchun alohida test yo‘q (NestJS’da bor). B06 va 18 ta qabul mezoni ochiq qoladi.
 
+## E. Reliz va migratsiya: S1 tayyorgarligi
+
+2026-12-23, `integration/migration` shoxi (push va merge qilinmagan). E01–E06 ning lokal qismi shu shoxda birlashgan. Haqiqiy uskunada hech narsa bajarilmadi: `node scripts/poc/criteria.mjs gate E07` kod 1 beradi, `B06.*` va `E07.*` ning hammasi `not_tested`.
+
+### Lokal regressiya
+
+Birlashgan daraxt (`303a57e`), bitta Mac, lab PostgreSQL 17 va pinlangan MeshCentral. Bu mashq: hech bir mezon yoki darvozani yopmaydi.
+
+| Tekshiruv | Natija |
+| --- | --- |
+| `pnpm typecheck`, `pnpm lint` | xatosiz |
+| `vitest --project unit` | 217 fayl, 2753 o‘tdi, 1 o‘tkazib yuborildi (haqiqiy macOS paketi) |
+| `go test -race` va `go vet`, `apps/hub-go` | 395 o‘tdi, 0 yiqildi, 0 o‘tkazib yuborildi |
+| `vitest --project migration`, hamma `MIGRATION_*` berilgan | 53 fayl, 150 o‘tdi, 9 o‘tkazib yuborildi (E01 ning hali yozilmagan yoki shartli bandlari); majburiy 51 faylda o‘tmagani 0 |
+| `pnpm test:e2e`, Go va NestJS hubida | 29/29 va 29/29 |
+| `pnpm test:contract` | 72/72 |
+| `check-wine.sh`: standart, `release`, `rollback` (x64 Wine) | uchalasi o‘tdi |
+| .NET portable tekshiruvlari va ARM64 Wine | o‘tdi; Wine’da 7 `SKIP` (H.264 kodlovchi, DACL, recovery, quvur bayrog‘i, ishlayotgan xizmat) |
+| Python `tests/migration` (14 fayl) | 342 test, hammasi o‘tdi |
+| `matrix.mjs`, `criteria.mjs`, `gate E07` | ok, ok, kod 1 (kutilgan) |
+
+### S1 tartibi
+
+Vaqtlar taxminiy, o‘lchanmagan. Tayyorgarlik, qadamlar va har birining dalili: [E runbook, «S1»](../../poc/migration-e-release.md#s1--qoshma-sessiya-tartibi).
+
+| № | Qadam | Taxminiy vaqt |
+| --- | --- | --- |
+| 1 | B06 | 2 soat |
+| 2 | D bosqichining fizik sinovlari (`migration-d-windows.md` hali yozilmagan) | 4–6 soat |
+| 3 | E01 fizik bandlari | 4 soat |
+| 4 | E02 imzolarini Windows’da oflayn tekshirish | 1 soat |
+| 5 | E04 (Pro va Home) | 2–3 soat |
+| 6 | E05 | 2 soat |
+| 7 | E06 | 1 soat |
+| 8 | E03 (parallel mumkin) | 1–2 soat |
+| 9 | Dalil va `gate E07` | 1 soat |
+
+Ochiq: `E07.p1` hozirgi matn bo‘yicha yopilmaydi, chunki 10 va 11-bandlarning fizik qadami `gate E07` dan keyingi S3 ga bog‘langan. Sessiyadan oldin imzolangan N va N−1 (tashkilot sertifikati hali yo‘q) va D runbook’i kerak.
+
 ## Navbatdagi qabul
 
 1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.

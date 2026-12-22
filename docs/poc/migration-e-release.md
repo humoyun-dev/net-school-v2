@@ -1,6 +1,34 @@
 # E bosqichi runbook: reliz va ko'chirish
 
-Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01**, **E03**, **E04** va **E06** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
+Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01**, **E03**, **E04**, **E05** va **E06** bo'limlari bor (E02 qadamlari [o'qituvchi README](../../packaging/windows/teacher/README.md#skript-bilan-e02) da). Sessiya tartibi quyida.
+
+## S1 · Qo'shma sessiya tartibi
+
+**Hali o'tkazilmagan.** Kirish: 1–3 Windows x64 PC (Pro va Home), bir martalik toza VM, hub kompyuteri va ajratilgan staging, o'qituvchi, IT mas'uli, hub mas'uli, QA va egasi (imzolash tokeni uchun). Vaqtlar **taxminiy**, o'lchanmagan.
+
+**S1 dan oldin (sessiyadan tashqari):**
+
+- Imzolangan N va N−1 (talaba va o'qituvchi): `sign --release`, `verify --release`, `bundle --release`. N−1 D18 yoki keyingi reliz. Tashkilot sertifikati hali olinmagan, usiz 1, 4, 5 va 6-qadam boshlanmaydi.
+- `migration-d-windows.md` (D bosqichining fizik runbook'i, D Task 20) **hali yozilmagan**. 2-qadam usiz o'tkazilmaydi.
+
+| № | Qadam | Qayerda | Taxminiy vaqt | Yopadi |
+| --- | --- | --- | --- | --- |
+| 1 | B06: video kechikishi, xizmatning 15 daqiqalik CPU/RAM sarfi (SYSTEM), imzolangan paketni oflayn o'rnatish va qaytarish | [Navbatdagi qabul](../superpowers/plans/2026-12-20-dotnet-go-migratsiya.md#navbatdagi-qabul), 3-band | 2 soat | `B06.video`, `B06.xizmat`, `B06.paket` |
+| 2 | D bosqichining fizik sinovlari | `migration-d-windows.md` (yo'q) | 4–6 soat | darvoza qatori yo'q |
+| 3 | E01 fizik bandlari | [E01](#e01--funksiyalar-va-audit-kamchiliklari) | 4 soat | `E07.p1` (quyidagi 1-izoh) |
+| 4 | E02: imzolangan juftliklarni Windows'da oflayn tekshirish | [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) | 1 soat | `E07.imzo` |
+| 5 | E04: o'rnatish, yangilash, olib tashlash (Pro va Home) | [E04](#e04--platformalar-boyicha-reliz-sinovi) | 2–3 soat | bayonnoma |
+| 6 | E05: uch qaytish yo'li | [E05](#e05--n1-ga-qaytish) | 2 soat | `E07.qaytish` |
+| 7 | E06: ruxsat va maxfiylik | [E06](#e06--ruxsat-va-maxfiylik) | 1 soat | `E07.ruxsat` |
+| 8 | E03: staging'da ko'chirish (hub kompyuterida, boshqa qadamlar bilan parallel mumkin; 2-izoh) | [E03](#e03--malumotlarni-kochirish) | 1–2 soat | `E07.migratsiya` |
+| 9 | Dalil va indekslar, `node scripts/poc/criteria.mjs gate E07` | [darvozalar](migration-gates.md) | 1 soat | kod 0 |
+
+Jami taxminan 3 ish kuni. `gate E07` kod 0 bermaguncha F bosqichi boshlanmaydi.
+
+**Egasi hal qilishi kerak (S1 dan oldin):**
+
+1. `E07.p1` barcha 11 P1 `yopiq (dalil)` bo'lishini talab qiladi. 10 va 11 (ikkalasi P1) ning fizik qadami esa S3 va `prep/f07-rollout` ga bog'langan, S3 esa `gate E07` dan keyin: hozirgi matn bo'yicha E07 yopilmaydi. 13, 16, 23, 24 uchun S1 qadamlari hali taklif.
+2. Rejaning S1 qamrovida E03 yo'q, lekin `gate E07` `E07.migratsiya` ni talab qiladi. Shu sabab u 8-qadamga qo'shildi.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 

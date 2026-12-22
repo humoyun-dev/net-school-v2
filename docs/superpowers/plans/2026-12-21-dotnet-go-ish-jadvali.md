@@ -61,13 +61,13 @@ E–H bosqichlarining amalga oshirish rejasi: [E–H bosqichlari](2026-12-21-e-h
 
 | Kod | Hafta | Mas’ul | Oldingi vazifalar | Vazifa va qabul sharti |
 | --- | --- | --- | --- | --- |
-| E01 | 16 | QA | D09, A06 | **Funksiyalar va kamchiliklarni tekshirish.** 11 ta P1 yopildi. Har bir P2 bo‘yicha tuzatish yoki tegishli funksiyani cheklash qarori bor. |
-| E02 | 16–17 | DevOps | D09, B04 | **Windows paketlarini imzolash.** Talaba va o‘qituvchi Setup.exe paketlari va tarqatish uchun MSI imzosi tekshirildi. |
-| E03 | 16–17 | Veb / ko‘chirish | D09, C02 | **Ma’lumotlarni ko‘chirish.** Sinov nusxasida foydalanuvchi, qurilma, siyosat, fayl va audit yozuvlari yo‘qolmadi. |
-| E04 | 16–17 | .NET | D07, D09 | **Platformalar bo‘yicha reliz sinovi.** Windows hamda mavjud Linux va macOS profillarida o‘rnatish, yangilash va o‘chirish sinaldi. |
-| E05 | 17–18 | DevOps | E02, E03, E04 | **Mahalliy relizga qaytishni sinash.** Yangi N talqinidan oldingi N−1 ga qaytildi. Electron qayta o‘rnatilmadi. Qurilma identifikatori saqlandi. |
-| E06 | 17–18 | QA | E01, E03 | **Ruxsat va maxfiylikni tekshirish.** Begona xona, muddati tugagan dars va ruxsatsiz so‘rov rad etildi. Audit saqlandi. |
-| E07 | 18 | QA | E05, E06 | **Yuk sinoviga ruxsat berish.** Imzolangan relizlar, migratsiya va qaytish dalillari bor. Ochiq P1 qolmadi. |
+| E01 | 16 | QA | D09, A06 | **Funksiyalar va kamchiliklarni tekshirish.** 11 ta P1 yopildi. Har bir P2 bo‘yicha tuzatish yoki tegishli funksiyani cheklash qarori bor. [Runbook](../../poc/migration-e-release.md#e01--funksiyalar-va-audit-kamchiliklari) |
+| E02 | 16–17 | DevOps | D09, B04 | **Windows paketlarini imzolash.** Talaba va o‘qituvchi Setup.exe paketlari va tarqatish uchun MSI imzosi tekshirildi. [Qadamlar](../../../packaging/windows/teacher/README.md#skript-bilan-e02) |
+| E03 | 16–17 | Veb / ko‘chirish | D09, C02 | **Ma’lumotlarni ko‘chirish.** Sinov nusxasida foydalanuvchi, qurilma, siyosat, fayl va audit yozuvlari yo‘qolmadi. [Runbook](../../poc/migration-e-release.md#e03--malumotlarni-kochirish) |
+| E04 | 16–17 | .NET | D07, D09 | **Platformalar bo‘yicha reliz sinovi.** Windows hamda mavjud Linux va macOS profillarida o‘rnatish, yangilash va o‘chirish sinaldi. [Runbook](../../poc/migration-e-release.md#e04--platformalar-boyicha-reliz-sinovi) |
+| E05 | 17–18 | DevOps | E02, E03, E04 | **Mahalliy relizga qaytishni sinash.** Yangi N talqinidan oldingi N−1 ga qaytildi. Electron qayta o‘rnatilmadi. Qurilma identifikatori saqlandi. [Runbook](../../poc/migration-e-release.md#e05--n1-ga-qaytish) |
+| E06 | 17–18 | QA | E01, E03 | **Ruxsat va maxfiylikni tekshirish.** Begona xona, muddati tugagan dars va ruxsatsiz so‘rov rad etildi. Audit saqlandi. [Runbook](../../poc/migration-e-release.md#e06--ruxsat-va-maxfiylik) |
+| E07 | 18 | QA | E05, E06 | **Yuk sinoviga ruxsat berish.** Imzolangan relizlar, migratsiya va qaytish dalillari bor. Ochiq P1 qolmadi. [S1 tartibi](../../poc/migration-e-release.md#s1--qoshma-sessiya-tartibi) · [Darvozalar](../../poc/migration-gates.md) |
 
 ## F. Yuk va tiklanish · 19–21-haftalar
 
