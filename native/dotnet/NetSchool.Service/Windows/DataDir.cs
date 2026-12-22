@@ -48,11 +48,38 @@ internal static partial class DataDir
                         throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
                 return null;
         }
-        var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Environment.ProcessId}";
-        if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
-        if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
-        else Seal(aside);
+        var moved = MoveAside(path);
         Create(path, sddl);
+        return moved;
+    }
+
+    // `%ProgramData%\NetSchool` ning o'zi. Otasi tizim ProgramData'si va tekshirilmaydi (Go `HardenHelperData` kabi). Oddiy
+    // foydalanuvchi (standart ProgramData DACL'i ruxsat beradi) yoki texnik qo'lda oldindan yaratishi mumkin: ishonchsiz bo'lsa
+    // chetga olinadi (ichidagiga ishonilmaydi) va yangisi yaratiladi. Faqat administrator buyruqlaridan, Go helper yo'q bo'lganda.
+    // Chetga olingan yo'lni qaytaradi (bo'sh katalog o'chiriladi: null).
+    public static string? EnsureRoot(string path)
+    {
+        // Egasi o'quvchi bo'lgan katalog DACL'i bilan administratorni ham to'sishi mumkin (Go `EnablePrivileges`).
+        ProcessSecurity.EnablePrivilege("SeBackupPrivilege");
+        ProcessSecurity.EnablePrivilege("SeRestorePrivilege");
+        string? moved = null;
+        switch (Trust(path))
+        {
+            case true: return null;
+            case false: moved = MoveAside(path); break;
+        }
+        Create(path, ReadableDir);
+        return moved;
+    }
+
+    // Katalogni (yoki uning o'rnidagi havola/faylni) havolani kuzatmasdan chetga qayta nomlaydi. Bo'sh bo'lsa o'chiriladi
+    // (null), aks holda DACL'i yopilib chetda qoladi.
+    public static string? MoveAside(string path)
+    {
+        var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+        if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
+        if (RemoveDirectoryW(aside) || DeleteFileW(aside)) return null;
+        Seal(aside);
         return aside;
     }
 

@@ -42,6 +42,48 @@ internal static partial class ProcessSecurity
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    [SupportedOSPlatform("windows")]
+    public static bool IsLocalSystem()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true;
+    }
+
+    // Token'da bor, lekin o'chirilgan huquqni yoqadi (jarayon oxirigacha).
+    [SupportedOSPlatform("windows")]
+    public static void EnablePrivilege(string privilege)
+    {
+        if (!OpenProcessToken(-1 /* GetCurrentProcess */, 0x20 | 0x8 /* ADJUST_PRIVILEGES | QUERY */, out var raw))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "jarayon tokeni ochilmadi");
+        using var token = new KernelHandle(raw);
+        if (!LookupPrivilegeValueW(null, privilege, out var luid)) throw new Win32Exception(Marshal.GetLastPInvokeError(), privilege);
+        var state = new TokenPrivileges { Count = 1, Luid = luid, Attributes = 2 /* SE_PRIVILEGE_ENABLED */ };
+        // Huquq tokenda bo'lmasa chaqiruv muvaffaqiyatli qaytadi, xato esa 1300 (ERROR_NOT_ALL_ASSIGNED).
+        if (!AdjustTokenPrivileges(token, false, in state, 0, 0, 0) || Marshal.GetLastPInvokeError() == 1300)
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{privilege} yoqilmadi");
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct TokenPrivileges
+    {
+        public uint Count;
+        public long Luid;
+        public uint Attributes;
+    }
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(nint process, uint access, out nint token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool LookupPrivilegeValueW(string? system, string name, out long luid);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AdjustTokenPrivileges(KernelHandle token, [MarshalAs(UnmanagedType.Bool)] bool disableAll, in TokenPrivileges state,
+        uint length, nint previous, nint returnLength);
+
     public const int AllAccess = 0x1f_ffff;
     // SYNCHRONIZE | READ_CONTROL | PROCESS_QUERY_LIMITED_INFORMATION.
     public const int UserProcessAccess = 0x0010_0000 | 0x0002_0000 | 0x1000;

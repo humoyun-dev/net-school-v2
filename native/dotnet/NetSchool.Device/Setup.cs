@@ -34,6 +34,8 @@ public interface ISetupSystem
     bool IsAdmin();
     // Go helper yoki Electron turibdi (yoki aniqlab bo'lmadi): mashina kataloglari ularniki, o'tish alohida yo'l (Task 18).
     bool LegacyStackPresent();
+    // `%ProgramData%\NetSchool` himoyalanadi: oldindan yaratilgan ishonchsiz katalog chetga olinadi (undagiga ishonilmaydi).
+    void SecureDataRoot();
     Task TrustCaAsync(string pem);
     // Xizmat SYSTEM, avtomatik start, DACL va recovery bilan ishlayotgan bo'ladi; `restart` — yangi identitet o'qilsin.
     Task EnsureServiceAsync(bool restart);
@@ -67,6 +69,13 @@ public static class Setup
         if (system.LegacyStackPresent())
         {
             error("bu kompyuterda eski NetSchool (Go helper yoki Electron Companion) bor yoki buni aniqlab bo'lmadi: setup uni almashtirmaydi va o'zgartirmaydi");
+            return 6;
+        }
+        // Mashina kataloglari o'qilishidan OLDIN: aks holda begona yaratgan katalogdagi "profil" ro'yxatdan o'tgan deb olinardi.
+        try { system.SecureDataRoot(); }
+        catch (Exception e)
+        {
+            error($"%ProgramData%\\NetSchool himoyalanmadi: {e.Message}");
             return 6;
         }
         var stored = store.Exists;

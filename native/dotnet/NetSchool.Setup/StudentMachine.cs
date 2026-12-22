@@ -1,30 +1,51 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using NetSchool.Setup.Preflight;
 
 namespace NetSchool.Setup;
 
-internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPresent, bool MeshAgentPresent)
+internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPresent, bool MeshAgentPresent, bool ReplacesUntrusted)
 {
     internal string Status => $"Companion profili: {(Profile.State == ProfileState.Installed ? "mavjud" : "toza")}. " +
         $"NetSchoolHelper: {Presence(HelperPresent)}. Mesh Agent: {Presence(MeshAgentPresent)}.";
 
     private static string Presence(bool found) => found ? "qayd etilgan" : "topilmadi";
 
-    internal static StudentMachine Inspect()
+    // replaceUntrusted — bir qadamli o'rnatish: oddiy foydalanuvchi oldindan yaratgan `%ProgramData%\NetSchool` dagi "profil"
+    // o'rnatishni to'smaydi, xizmat `setup` i o'sha katalogni chetga oladi.
+    internal static StudentMachine Inspect(bool replaceUntrusted)
     {
         var profile = CompanionProfile.InspectWindowsMachine();
+        if (profile.State == ProfileState.Blocked && replaceUntrusted && UntrustedRoot()) profile = new(ProfileState.Clean);
         if (profile.State == ProfileState.Blocked)
             throw new InvalidDataException("Mavjud Companion profilini tasdiqlab bo‘lmadi. Administrator tekshirishi kerak.");
         using var manager = Connect();
-        return new(profile, Registered(manager, "NetSchoolHelper"), Registered(manager, "Mesh Agent"));
+        return new(profile, Registered(manager, "NetSchoolHelper"), Registered(manager, "Mesh Agent"), replaceUntrusted);
     }
 
     internal void RequireUnchanged()
     {
-        if (Inspect() != this)
+        if (Inspect(ReplacesUntrusted) != this)
             throw new InvalidDataException("Companion profili yoki mavjud xizmatlar qaydi o‘zgargan. Administrator tekshirishi kerak.");
+    }
+
+    // Xizmatdagi `DataDir` qoidasi: reparse point, merosli DACL yoki egasi Administrators/SYSTEM bo'lmagan katalog ishonchsiz.
+    private static bool UntrustedRoot()
+    {
+        var root = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool"));
+        if (!root.Exists) return false;
+        if (root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+        try
+        {
+            var security = root.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+            return !security.AreAccessRulesProtected || security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner ||
+                !(owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || owner.IsWellKnown(WellKnownSidType.LocalSystemSid));
+        }
+        // Egasi ACL'ni ham yopgan: bizniki emas.
+        catch (UnauthorizedAccessException) { return true; }
     }
 
     private const uint QueryConfig = 1, QueryStatus = 4;

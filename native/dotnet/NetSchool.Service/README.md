@@ -57,9 +57,11 @@ Uchala buyruq ham `NetSchoolHelper` (Go helper) turgan kompyuterda hech narsani 
 | --- | --- | --- |
 | `enroll --hub <origin> [--ca <pem>] [--force] [--token-stdin]` | administrator | Qurilma va helper kalitlarini yaratadi, `NSCLAIM1` proof bilan claim qiladi. `companion\` (5 maydonli `device.json`, `device.key`, `hub-ca.pem`) va `helper\` (Go formatidagi `device.json`, `helper.key`, `hub-ca.pem`) ni yozadi. Chiqish: 0, 2, 3, 4 |
 | `setup --hub <origin> [--ca <mutlaq yo‘l>] [--force] [--no-meshagent] [--quiet] [--token-stdin]` | Setup.exe yoki administrator | ADR 0031 qadamlari: administrator, `certutil -addstore -f Root`, ro‘yxatdan o‘tish (bo‘lsa imzolangan heartbeat, `401` → 4), xizmat, MeshAgent, avto-bog‘lash (12 × 10 s). Chiqish: 0–6 |
-| `uninstall` | talaba MSI si (SYSTEM) | Cheklovlarni qaytaradi (quyida). Chiqish: 0 yoki 1 |
+| `uninstall` | talaba MSI si (faqat LocalSystem) | Cheklovlarni qaytaradi (quyida). Boshqa hisobda hech narsaga tegmaydi va 1 qaytaradi. Chiqish: 0 yoki 1 |
 
 Token argumentda berilmaydi: faqat `NETSCHOOL_ENROLL_TOKEN` yoki stdin. Muhitdagi token o‘qilgach darhol olib tashlanadi, shuning uchun `certutil`, `sc.exe` va MeshAgent jarayonlariga o‘tmaydi.
+
+`%ProgramData%\NetSchool` ni oddiy foydalanuvchi ham oldindan yarata oladi. `enroll` va `setup` uni o‘qishdan oldin tekshiradi (Go `HardenHelperData` kabi): egasi SYSTEM yoki Administrators emas yoxud DACL meros oladigan bo‘lsa, katalog `NetSchool.untrusted-…` ga chetga olinadi va yangisi yaratiladi. Undagi fayllarga ishonilmaydi. Bir qadamli Setup.exe ham shunday katalogdagi «profil»ni to‘siq deb hisoblamaydi.
 
 `companion` katalogi `companion.new` dan bitta rename bilan paydo bo‘ladi, `device.json` esa ro‘yxatdan o‘tganlik belgisidir. Yozuv yarmida uzilsa, yarim profil qolmaydi va Setup preflight uni `Blocked` demaydi. `setup` ikkinchi marta yurgizilsa, bajarilgan qadamlar o‘tkaziladi va ishlayotgan xizmat qayta ishga tushirilmaydi. Bitta holat o‘zi tuzalmaydi: hub claim’ni qabul qilgan, lekin javob yetib kelmagan yoki fayllar yozilmagan bo‘lsa, qurilmani panelda chiqarib, yangi token bilan qayta ishga tushirish kerak (claim idempotent emas).
 
@@ -74,6 +76,8 @@ MSI uni faqat to‘liq o‘chirishda (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE
 3. Ctrl+Alt+Del (`cad-journal.json`).
 4. Brauzer siyosati (`browser-journal.json`): faqat o‘zimiz yozgan qiymatlar.
 5. AppLocker: jurnal bo‘yicha, jurnalsiz esa faqat bizning ParentID ostidagi yozuvlar.
+
+Ishonchsiz `helper` katalogi (masalan, qo‘lda yaratilgan) o‘chirishni to‘smaydi: u chetga olinadi, undagi jurnallar ishlatilmaydi va bu haqda natija faylida hamda Application jurnalida ogohlantirish yoziladi. Aniqlanmaydigan bitta profil (`.bak`, tarmoq profili) qolgan qiymatlarni to‘xtatmaydi: HKLM va boshqa foydalanuvchilarniki qaytariladi, xato esa baribir aytiladi.
 
 Boshqa mahsulot sozlamalariga tegilmaydi. Natija Application jurnaliga (`NetSchoolStudent` manbasi) va, himoyalangan `helper` katalogi bor bo‘lsa, `%ProgramData%\NetSchool\helper\uninstall-result.txt` ga yoziladi. Katalog yo‘q bo‘lsa, bu kompyuterda hech narsa qo‘llanmagan: faqat jurnalsiz qolgan AppLocker yozuvlari tekshiriladi.
 

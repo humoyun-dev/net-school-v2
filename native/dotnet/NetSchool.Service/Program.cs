@@ -448,6 +448,13 @@ internal static class MachineCommands
             Console.Error.WriteLine(Legacy);
             return 2;
         }
+        // Profil o'qilishidan va claim'dan oldin: oldindan yaratilgan ishonchsiz ildiz chetga olinadi.
+        try { new SetupSystem(StudentHost.ServiceName, Root).SecureDataRoot(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"cannot write the machine directory; run as an administrator: {e.Message}");
+            return 2;
+        }
         return await EnrollCli.RunAsync(args, token, Console.In.ReadLine, MachineGuid, Store(), Console.WriteLine, Console.Error.WriteLine);
     }
 
@@ -464,7 +471,7 @@ internal static class MachineCommands
         if (stdin) token = Console.In.ReadLine();
         try
         {
-            return await Setup.RunAsync(parsed, token?.Trim(), new SetupSystem(StudentHost.ServiceName), Store(), MachineGuid(),
+            return await Setup.RunAsync(parsed, token?.Trim(), new SetupSystem(StudentHost.ServiceName, Root), Store(), MachineGuid(),
                 Console.WriteLine, Console.Error.WriteLine);
         }
         catch (Exception e)
@@ -477,11 +484,6 @@ internal static class MachineCommands
     public static async Task<int> UninstallAsync()
     {
         if (!OperatingSystem.IsWindows()) return 1;
-        if (!ProcessSecurity.IsAdministrator())
-        {
-            Console.Error.WriteLine("uninstall'ni Windows Installer chaqiradi: paketni Sozlamalar > Ilovalar yoki `msiexec /x` bilan o'chiring.");
-            return 1;
-        }
         Console.OutputEncoding = Encoding.UTF8;
         return await Uninstall.RunAsync(new UninstallHost(StudentHost.ServiceName, Path.Combine(Root, "helper")));
     }

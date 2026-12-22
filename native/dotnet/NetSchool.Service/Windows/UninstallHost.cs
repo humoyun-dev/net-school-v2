@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.ServiceProcess;
@@ -10,6 +11,8 @@ namespace NetSchool.Service;
 [SupportedOSPlatform("windows")]
 internal sealed class UninstallHost(string serviceName, string helperDirectory) : IUninstallHost
 {
+    public bool IsLocalSystem() => ProcessSecurity.IsLocalSystem();
+
     public bool? HelperRegistered() => new LegacyStack().HelperRegistered();
 
     public void StopService()
@@ -28,27 +31,49 @@ internal sealed class UninstallHost(string serviceName, string helperDirectory) 
         if (service.Status == ServiceControllerStatus.Stopped) service.Start();
     }
 
+    private string? _note;
+
     public IReadOnlyList<(string Name, Func<Task> Restore)> Steps()
     {
-        var appLocker = new AppLockerBridge(helperDirectory, default);
-        // Katalog yo'q: bu kompyuterda hech narsa qo'llanmagan. Faqat jurnalsiz qolgan MDM yozuvlari tekshiriladi.
-        if (!Directory.Exists(helperDirectory))
+        // Ishonchsiz `helper` (o'quvchi yoki texnik oldindan yaratgan): undagi jurnalga hech qachon ishonilmaydi, lekin u o'chirishni
+        // ham to'smaydi.
+        if (Directory.Exists(helperDirectory) && !Trusted(helperDirectory)) SetAside();
+        // Ishonchli katalog yo'q — jurnal ham yo'q: faqat jurnalsiz qolgan MDM yozuvlari tekshiriladi, bridge fayllari xizmat
+        // papkasida (unga faqat administrator yozadi).
+        var directory = Directory.Exists(helperDirectory) && Trusted(helperDirectory) ? helperDirectory : AppContext.BaseDirectory;
+        return Uninstall.Steps(directory, new RegistryPolicy(), new UserHives(), KeyboardFilter.Windows(), new BrowserRegistry(),
+            new AppLockerBridge(directory, default), new DeviceClock(), message => Report(message, false));
+    }
+
+    private static bool Trusted(string directory)
+    {
+        try { return DataDir.IsTrusted(directory); }
+        catch (Win32Exception) { return false; }
+    }
+
+    private void SetAside()
+    {
+        try
         {
-            if (appLocker.PolicyFiles() == 0) return [];
-            DataDir.EnsureProtected(helperDirectory);
+            var aside = DataDir.MoveAside(helperDirectory);
+            _note = $"ogohlantirish: {helperDirectory} ishonchsiz edi va chetga olindi ({aside ?? "bo'sh edi, o'chirildi"}): undagi jurnallar " +
+                "ishlatilmadi. Unda jurnal bo'lgan bo'lsa, cheklovlar qolgan bo'lishi mumkin.";
+            // Natija fayli uchun yangisi (ota katalog ishonchli bo'lsagina).
+            try { DataDir.EnsureProtected(helperDirectory); }
+            catch (Exception e) when (e is UnauthorizedAccessException or Win32Exception) { }
         }
-        // Ishonchsiz katalogdagi jurnal SYSTEM nomidan bajarilmaydi va jimgina chetga ham olinmaydi (cheklov qolib ketardi).
-        else if (!DataDir.IsTrusted(helperDirectory))
-            throw new UnauthorizedAccessException($"{helperDirectory} ishonchsiz (egasi Administrators/SYSTEM emas): undagi jurnallar ishlatilmadi");
-        return Uninstall.Steps(helperDirectory, new RegistryPolicy(), new UserHives(), KeyboardFilter.Windows(), new BrowserRegistry(), appLocker,
-            new DeviceClock(), message => Report(message, false));
+        catch (Win32Exception e)
+        {
+            _note = $"ogohlantirish: ishonchsiz {helperDirectory} chetga olinmadi ({e.Message}): undagi jurnallar ishlatilmadi.";
+        }
+        Report(_note, true);
     }
 
     // Faqat himoyalangan katalogga: boshqa joyga SYSTEM nomidan yozilmaydi.
     public void WriteResult(string text)
     {
-        if (Directory.Exists(helperDirectory) && DataDir.IsTrusted(helperDirectory))
-            File.WriteAllText(Path.Combine(helperDirectory, "uninstall-result.txt"), $"{DateTimeOffset.Now:O}\n{text}\n");
+        if (Directory.Exists(helperDirectory) && Trusted(helperDirectory))
+            File.WriteAllText(Path.Combine(helperDirectory, "uninstall-result.txt"), $"{DateTimeOffset.Now:O}\n{text}\n{_note}\n");
     }
 
     public void Report(string message, bool failed)

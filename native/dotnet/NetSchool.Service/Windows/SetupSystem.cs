@@ -6,7 +6,7 @@ namespace NetSchool.Service;
 
 // `ISetupSystem` ning Windows realizatsiyasi. Dasturlar mutlaq yo'lda, qat'iy argumentlar bilan, shell'siz.
 [SupportedOSPlatform("windows")]
-internal sealed class SetupSystem(string serviceName) : ISetupSystem
+internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupSystem
 {
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(5), StopWait = TimeSpan.FromSeconds(60), StartWait = TimeSpan.FromSeconds(30);
     private static string System32 => Environment.GetFolderPath(Environment.SpecialFolder.System);
@@ -14,6 +14,11 @@ internal sealed class SetupSystem(string serviceName) : ISetupSystem
     public bool IsAdmin() => ProcessSecurity.IsAdministrator();
 
     public bool LegacyStackPresent() => new LegacyStack().Present() != false;
+
+    public void SecureDataRoot()
+    {
+        if (DataDir.EnsureRoot(dataRoot) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+    }
 
     // Xizmat papkasi `%ProgramFiles%` ostida: faqat administrator yozadi va dastur taqiqi uni bloklamaydi.
     public string StagingRoot => AppContext.BaseDirectory;
