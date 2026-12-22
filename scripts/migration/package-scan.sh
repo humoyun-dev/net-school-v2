@@ -7,6 +7,7 @@
 #   package-scan.sh [--allow NOM]... [--evidence OUT --hub V --student V --teacher V [--environment lab|release] [--protocol P]] FAYL|KATALOG...
 # --allow faqat lab sinovi uchun (D18 dan oldin talaba MSI da NetSchool.Watch.exe bor); --evidence bilan birga berilmaydi.
 set -eu
+export LC_ALL=C # UTF-8 lokalda grep noto'g'ri baytli MSI nomini tashlab yuboradi
 here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 allow=" "
 evidence= environment=lab protocol=results/e02-package-scan-manual.md hub= student= teacher=
@@ -177,6 +178,11 @@ for target in "$@"; do
     [ -e "$target" ] || { echo "package-scan: yo'q: $target" >&2; exit 2; }
     : > "$work/names"
     if [ -d "$target" ]; then
+        # macOS find 0400/0600 katalogni xatosiz "bo'sh" deb o'qiydi: ruxsatni o'zimiz tekshiramiz.
+        find -H "$target" -type d > "$work/dirs" || refuse "$target" "katalog to'liq o'qilmadi"
+        while IFS= read -r d; do
+            [ -r "$d" ] && [ -x "$d" ] || refuse "$d" "o'qib yoki ochib bo'lmaydigan katalog"
+        done < "$work/dirs"
         find -H "$target" ! -type d > "$work/found" || refuse "$target" "katalog to'liq o'qilmadi"
         while IFS= read -r file; do
             [ -f "$file" ] && [ ! -L "$file" ] || refuse "$file" "symlink yoki maxsus fayl"

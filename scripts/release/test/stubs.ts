@@ -23,7 +23,7 @@ export const msiinfoStub = (bin: string) =>
 const m = /^\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1\\[files=([^\\]]*)\\]/.exec(fs.readFileSync(argv[1], 'latin1'));
 if (!m) process.exit(1);
 console.log('File\\tComponent_\\tFileName\\ns72\\ts72\\tl255\\nFile\\tFile');
-for (const name of m[1].split(',')) console.log('f\\tc\\t' + name);`,
+for (const name of m[1].split(',')) process.stdout.write(Buffer.from('f\\tc\\t' + name + '\\n', 'latin1'));`,
   );
 
 // OLE sarlavhasi bor, lekin o'quvchi ocholmaydigan "MSI".

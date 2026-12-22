@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -30,7 +31,8 @@ afterEach(() => rmSync(work, { recursive: true, force: true }));
 
 const scan = (target: string, args: string[] = [], script = SCAN) =>
   spawnSync('sh', [script, ...args, target], {
-    env: { PATH: `${join(work, 'bin')}:${process.env.PATH}`, HOME: work },
+    // UTF-8 lokal: operator qobig'idagidek.
+    env: { PATH: `${join(work, 'bin')}:${process.env.PATH}`, HOME: work, LANG: 'en_US.UTF-8' },
     encoding: 'utf8',
   });
 const put = (name: string, content: Buffer | string = 'x') => {
@@ -109,6 +111,32 @@ describe('what is found but cannot be read is never clean', () => {
     expect(scan(dir, release(), join(tools, 'package-scan.sh')).status).toBe(0);
     expect(JSON.parse(readFileSync(evidence(), 'utf8')).steps[0]).toMatchObject({ id: 'M14', status: 'passed' });
     expect(existsSync(join(tools, '__pycache__'))).toBe(false);
+  });
+
+  // macOS find 0400/0600 katalogni 0 kod bilan "bo'sh" deb o'qiydi. root ruxsat bitlarini chetlab o'tadi.
+  test.skipIf(process.getuid?.() === 0)('a directory that cannot be searched: exit 2, no evidence', () => {
+    put('NetSchool.Teacher.dll');
+    const sub = join(dir, 'sub');
+    mkdirSync(sub);
+    writeFileSync(join(sub, 'electron.dll'), 'x');
+    chmodSync(sub, 0o400);
+    try {
+      const run = scan(dir, release());
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain("ochib bo'lmaydigan katalog");
+      expect(existsSync(evidence())).toBe(false);
+    } finally {
+      chmodSync(sub, 0o755);
+    }
+  });
+
+  // UTF-8 lokalda `grep .` cp1251 yoki buzuq baytli nomli qatorni tashlab yuborardi.
+  test('non-UTF-8 names in an MSI are still residue', () => {
+    put('NetSchool.msi', msi(['ok.dll', '\xff.asar', '\xe2\xe5\xe1webview2.dll']));
+    const run = scan(dir, release());
+    expect(run.stdout).toContain('2 qoldiq');
+    expect(run.status).toBe(1);
+    expect(JSON.parse(readFileSync(evidence(), 'utf8')).steps[0]).toMatchObject({ id: 'M14', status: 'failed' });
   });
 
   test('a reader that does not run: exit 2 before anything is scanned, no evidence', () => {
