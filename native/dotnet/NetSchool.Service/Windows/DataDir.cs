@@ -1,0 +1,176 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Principal;
+
+namespace NetSchool.Service;
+
+// Xizmatning holat katalogi (`%ProgramData%\NetSchool\service`) va ishonch tekshiruvi (Go `fsacl` Private/Readable va
+// `IsTrustedDir`). Hamma tekshiruv havolani kuzatmasdan ochilgan dastak orqali: reparse point ishonchli hisoblanmaydi.
+[SupportedOSPlatform("windows")]
+internal static partial class DataDir
+{
+    // Faqat SYSTEM va Administrators (o'qish ham), meros olinmaydi, egasi BA.
+    public const string PrivateDir = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    // `%ProgramData%\NetSchool`: foydalanuvchilar faqat o'qiydi va ishga tushiradi (0x1200a9).
+    public const string ReadableDir = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+
+    private const uint ReadControl = 0x0002_0000, WriteDac = 0x0004_0000, WriteOwner = 0x0008_0000;
+    private const uint ShareAll = 0x7;
+    private const uint OpenReparsePoint = 0x0020_0000, BackupSemantics = 0x0200_0000;
+    private const uint AttributeDirectory = 0x10, AttributeReparsePoint = 0x400;
+    private const ushort DaclProtected = 0x1000;
+
+    // Ota katalog ishonchli bo'lishi shart (yo'q bo'lsa Readable bilan yaratiladi): oddiy foydalanuvchi unda `service` ni
+    // almashtira olmaydi. Katalog yo'q bo'lsa Private bilan yaratiladi, ishonchli bo'lsa DACL qayta qo'yiladi.
+    // Ishonchsiz katalog (reparse point, fayl, begona ega yoki merosli DACL) havolani kuzatmasdan chetga qayta nomlanadi
+    // va o'rniga yangisi yaratiladi. Begona daraxt SYSTEM nomidan rekursiv o'chirilmaydi: junction almashtirish poygasida
+    // boshqa joydagi fayllar o'chib ketishi mumkin edi; bo'sh bo'lsa o'chiriladi, aks holda chetda qoladi (`Moved`).
+    public static string? EnsureProtected(string path)
+    {
+        path = Path.GetFullPath(path);
+        var parent = Path.GetDirectoryName(path) ?? throw new ArgumentException("ota katalog yo'q", nameof(path));
+        switch (Trust(parent))
+        {
+            case null: Create(parent, ReadableDir); break;
+            case false: throw new UnauthorizedAccessException($"{parent} ishonchsiz: egasi Administrators/SYSTEM emas yoki DACL meros oladi");
+        }
+        switch (Trust(path))
+        {
+            case null:
+                Create(path, PrivateDir);
+                return null;
+            case true:
+                using (var dir = Open(path, ReadControl | WriteDac | WriteOwner) ?? throw new IOException($"{path} yo'qoldi"))
+                using (var sd = ProcessSecurity.Descriptor(PrivateDir))
+                    if (!SetKernelObjectSecurity(dir, 0x1 | 0x4 /* OWNER | DACL */, sd))
+                        throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+                return null;
+        }
+        var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Environment.ProcessId}";
+        if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
+        if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
+        else Seal(aside);
+        Create(path, PrivateDir);
+        return aside;
+    }
+
+    // Hajm ildizi (`D:\`) ostidagi to'liq yo'l: yo'q daraja Private bilan yaratiladi (ota yuqoridagi tekshirilgan yoki o'zimiz yaratgan daraja),
+    // mavjud daraja ishonchli bo'lishi shart. Ishonchsiz mavjud daraja (masalan, eski Companion o'quvchi sifatida yaratgan `D:\NetSchool\yozuvlar`)
+    // UnauthorizedAccessException beradi: bu daraja o'zgartirilmaydi, chetga olinmaydi va qayta egallanmaydi (ichida eski yozuvlar bor).
+    // Chaqiruvchi ProgramData'ga o'tadi.
+    public static void EnsureTree(string path)
+    {
+        path = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(path) ?? throw new ArgumentException("ildiz yo'q", nameof(path));
+        var levels = new Stack<string>();
+        for (var dir = path; dir.Length > root.Length; dir = Path.GetDirectoryName(dir)!) levels.Push(dir);
+        foreach (var level in levels)
+            switch (Trust(level))
+            {
+                case null: Create(level, PrivateDir); break;
+                case false: throw new UnauthorizedAccessException($"{level} ishonchsiz: egasi Administrators/SYSTEM emas yoki DACL meros oladi");
+            }
+    }
+
+    // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
+    private static void Seal(string path)
+    {
+        using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
+        if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
+        using var sd = ProcessSecurity.Descriptor(PrivateDir);
+        if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+    }
+
+    // Katalog ishonchlimi: reparse point emas, egasi Administrators yoki SYSTEM, DACL himoyalangan (meros olinmaydi).
+    public static bool IsTrusted(string path) => Trust(path) == true;
+
+    // null: yo'q.
+    private static bool? Trust(string path)
+    {
+        using var h = Open(path, ReadControl);
+        if (h == null) return null;
+        if (!GetFileInformationByHandle(h, out var info)) throw new Win32Exception(Marshal.GetLastPInvokeError(), path);
+        if ((info.Attributes & AttributeDirectory) == 0 || (info.Attributes & AttributeReparsePoint) != 0) return false;
+        var error = GetSecurityInfo(h, 1 /* SE_FILE_OBJECT */, 0x1 | 0x4, out var owner, out _, out _, out _, out var sd);
+        if (error != 0) return false;
+        try
+        {
+            if (!GetSecurityDescriptorControl(sd, out var control, out _) || (control & DaclProtected) == 0) return false;
+            var sid = new SecurityIdentifier(owner);
+            return sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid);
+        }
+        finally
+        {
+            LocalFree(sd);
+        }
+    }
+
+    private static KernelHandle? Open(string path, uint access)
+    {
+        const uint readAttributes = 0x80, synchronize = 0x0010_0000;
+        var h = CreateFileW(path, access | readAttributes | synchronize, ShareAll, 0, 3 /* OPEN_EXISTING */, OpenReparsePoint | BackupSemantics, 0);
+        if (h != -1) return new KernelHandle(h);
+        var error = Marshal.GetLastPInvokeError();
+        if (error is 2 or 3) return null;
+        throw new Win32Exception(error, $"{path} ochilmadi");
+    }
+
+    private static unsafe void Create(string path, string sddl)
+    {
+        using var sd = ProcessSecurity.Descriptor(sddl);
+        var sa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = sd.DangerousGetHandle() };
+        if (!CreateDirectoryW(path, &sa)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} yaratilmadi");
+    }
+
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public nint Descriptor;
+        public int Inherit;
+    }
+
+    private struct FileInformation
+    {
+        public uint Attributes;
+        public uint CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint VolumeSerialNumber, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint CreateFileW(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CreateDirectoryW(string path, SecurityAttributes* security);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileInformationByHandle(KernelHandle file, out FileInformation info);
+
+    [LibraryImport("advapi32.dll")]
+    private static partial uint GetSecurityInfo(KernelHandle handle, int type, uint info, out nint owner, out nint group, out nint dacl, out nint sacl, out nint sd);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetSecurityDescriptorControl(nint sd, out ushort control, out uint revision);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetKernelObjectSecurity(KernelHandle handle, uint info, LocalAllocHandle sd);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileExW(string from, string to, uint flags);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool RemoveDirectoryW(string path);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteFileW(string path);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint LocalFree(nint memory);
+}

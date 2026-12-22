@@ -8,10 +8,16 @@ export interface ProbeRequest {
   message?: { text: string; requestId: string };
   help?: 'clear';
   show?: 'start' | 'renew' | 'stop';
+  // POST /lessons/:id/commands: har chaqiruv o'z Idempotency-Key'i bilan; targetDeviceIds yo'q = darsdagi hamma qurilma.
+  overlay?: { action: 'lock' | 'unlock'; requestId: string; message?: string; targetDeviceIds?: string[] };
+  // GET /commands/:id
+  result?: true;
+  // GET /events?roomId&after&wait (wait > 0: long-poll)
+  events?: { roomId: string; after?: string; wait?: number };
 }
 
 export async function probe(
-  app: TestApp,
+  app: Pick<TestApp, 'origin' | 'ca'>,
   program: 'go' | 'dotnet',
   correlationId: string,
   requests: ProbeRequest[],

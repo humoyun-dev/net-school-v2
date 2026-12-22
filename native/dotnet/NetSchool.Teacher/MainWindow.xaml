@@ -12,6 +12,9 @@
             <Setter Property="Padding" Value="6,4"/>
         </Style>
     </Window.Resources>
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo x:Name="TaskbarBadge"/>
+    </Window.TaskbarItemInfo>
     <DockPanel>
         <StackPanel x:Name="PreviewPanel" DockPanel.Dock="Bottom" Margin="26,6,26,12" Visibility="Collapsed">
             <WrapPanel>
@@ -49,7 +52,8 @@
                     </StackPanel>
                     <StackPanel x:Name="ClassroomPanel" Visibility="Collapsed">
                         <DockPanel LastChildFill="True">
-                            <Button DockPanel.Dock="Right" Content="Chiqish" Click="SignOut_Click"/>
+                            <Button DockPanel.Dock="Right" Content="Chiqish" Click="SignOut_Click" Margin="6,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="Panelni brauzerda ochish" Click="OpenPanel_Click"/>
                             <TextBlock x:Name="Account" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </DockPanel>
                         <Label Content="Biriktirilgan _xona (filial · xona)" Target="{Binding ElementName=Rooms}" Margin="0,16,0,0"/>
@@ -89,21 +93,35 @@
                         <StackPanel x:Name="RosterPanel" Visibility="Collapsed" Margin="0,12,0,0">
                             <TextBlock Text="Xonadagi kompyuterlar" FontWeight="SemiBold"/>
                             <TextBlock x:Name="RosterStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                            <ScrollViewer MaxHeight="156" VerticalScrollBarVisibility="Auto">
-                                <ItemsControl x:Name="RosterList" AutomationProperties.Name="Xonadagi kompyuterlar holati">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Margin="0,4">
-                                                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold"/>
-                                                <WrapPanel>
-                                                    <TextBlock Text="{Binding Companion, StringFormat='Companion: {0}'}" Margin="0,0,12,0"/>
-                                                    <TextBlock Text="{Binding Agent, StringFormat='MeshAgent: {0}'}"/>
-                                                </WrapPanel>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                            <TextBlock Text="Buyruq nishoni: qatorlarni tanlang (Ctrl bilan bir nechta). Tanlanmasa, darsdagi barcha kompyuterlar."
+                                       TextWrapping="Wrap" FontSize="12"/>
+                            <ListBox x:Name="RosterList" SelectionMode="Extended" MaxHeight="190" SelectionChanged="Roster_SelectionChanged"
+                                     AutomationProperties.Name="Xonadagi kompyuterlar holati">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,2">
+                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                            <WrapPanel>
+                                                <TextBlock Text="{Binding Companion, StringFormat='Companion: {0}'}" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Agent, StringFormat='MeshAgent: {0}'}" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Lock, StringFormat='Qulf: {0}'}" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Result, StringFormat='Natija: {0}'}" FontWeight="SemiBold"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <StackPanel x:Name="OverlayPanel" Margin="0,10,0,0">
+                                <Label Content="Bloklash _matni (ixtiyoriy, 200 belgigacha)" Target="{Binding ElementName=LockMessage}" Padding="0,0,0,2"/>
+                                <TextBox x:Name="LockMessage" MaxLength="200" IsUndoEnabled="False"/>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <Button x:Name="LockRoom" Content="Bloklash" Click="LockRoom_Click"/>
+                                    <Button x:Name="UnlockRoom" Content="Ochish" Click="UnlockRoom_Click" Margin="6,0,0,0"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="OverlayScope" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="Buyruqlar natijasi" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                                <TextBlock x:Name="CommandSummary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
                         </StackPanel>
                         <Label Content="Darsdagi barcha qurilmalar uchun _xabar (500 belgigacha)"
                                Target="{Binding ElementName=Message}" Margin="0,18,0,0"/>

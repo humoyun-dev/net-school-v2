@@ -7,7 +7,7 @@
   <ItemGroup>
     <Compile Include="../MainWindow.BroadcastRun.cs" />
     <Compile Include="../EncoderBackendStatus.cs" />
-    <Compile Include="../PublisherFeedback.cs" />
+    <Compile Include="../../NetSchool.Media.Windows/PublisherFeedback.cs" Link="PublisherFeedback.cs" />
     <Compile Include="../PreviewLease.cs" />
     <Compile Include="../BroadcastProfile.cs" />
     <Compile Include="../HelpRequestSelection.cs" />
@@ -15,6 +15,10 @@
     <Compile Include="../RoomRoster.cs" />
     <Compile Include="../AssignedRoom.cs" />
     <Compile Include="../TeacherSession.cs" />
+    <Compile Include="../CommandResults.cs" />
+    <Compile Include="../LiveFollower.cs" />
+    <Compile Include="../SingleInstance.cs" />
+    <Compile Include="../../NetSchool.Device/Backoff.cs" Link="Backoff.cs" />
     <ProjectReference Include="../../NetSchool.Client/NetSchool.Client.csproj" />
   </ItemGroup>
 </Project>

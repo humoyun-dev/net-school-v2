@@ -59,6 +59,7 @@ public partial class MainWindow : Window
     private async Task LoadRoomsAsync()
     {
         var hub = session!;
+        StopFollowing();
         ResetRoster();
         ClearLesson();
         Rooms.ItemsSource = null;
@@ -107,6 +108,7 @@ public partial class MainWindow : Window
 
     private async void SignOut_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
+        StopFollowing();
         ResetRoster();
         StopPreview("Hisobdan chiqish boshlandi.");
         await broadcastWork;
@@ -117,6 +119,7 @@ public partial class MainWindow : Window
 
     private async Task EndSessionAsync()
     {
+        StopFollowing();
         ResetRoster();
         rosterSessionExpired = false;
         loadingRooms?.Cancel();
@@ -137,6 +140,7 @@ public partial class MainWindow : Window
 
     private async void Room_Changed(object sender, SelectionChangedEventArgs e)
     {
+        StopFollowing();
         ResetRoster();
         if (busy) return;
         ClearLesson();
@@ -195,6 +199,9 @@ public partial class MainWindow : Window
         if (current != null && !CanSend)
             Notice.Text = "Xabarni darsni ochgan o‘qituvchi yuborishi mumkin.";
         if (current != null) ShowHelp(snapshot.HelpRequests);
+        EnsureFollowing();
+        RenderRoster();
+        RenderResults();
     }
 
     private void ClearLesson()
@@ -212,6 +219,9 @@ public partial class MainWindow : Window
         Message.Clear();
         Delivery.Text = "";
         LessonDetails.Text = "";
+        LockMessage.Clear();
+        CommandSummary.Text = "";
+        overlayKeys.Clear();
     }
 
     private bool CanSend => lessonVerified && lesson != null && profile != null &&
@@ -254,21 +264,12 @@ public partial class MainWindow : Window
         if (command.Id == Guid.Empty || command.LessonId != lesson?.Id || command.Type != "message.show")
             throw new InvalidDataException("Javob tanlangan darsdagi xabarga mos kelmadi.");
         commandId = command.Id;
+        live?.Apply(command);
+        RenderRoster();
+        RenderResults();
         Delivery.Text = $"Xabar {command.Id:D}\n" + string.Join(" · ", command.Summary.Select(entry =>
-            $"{StatusName(entry.Key)}: {entry.Value}"));
+            $"{CommandResults.StatusText(entry.Key, null, Lang)}: {entry.Value}"));
     }
-
-    private static string StatusName(string status) => status switch
-    {
-        "pending" => "Kutmoqda",
-        "sent" => "Yuborildi",
-        "acknowledged" => "Qabul qilindi",
-        "succeeded" => "Bajarildi",
-        "failed" => "Xato",
-        "expired" => "Muddat o‘tdi",
-        "cancelled" => "Bekor qilindi",
-        _ => status
-    };
 
     private void Message_Changed(object sender, TextChangedEventArgs e)
     {
@@ -280,6 +281,7 @@ public partial class MainWindow : Window
         UpdatePreviewControls();
         UpdateLessonControls();
         UpdateHelpButton();
+        UpdateOverlayControls();
         RefreshLesson.IsEnabled = Rooms.SelectedItem is AssignedRoom;
         Message.IsEnabled = CanSend;
         Message.IsReadOnly = pendingMessage != null;
@@ -341,6 +343,12 @@ public partial class MainWindow : Window
             busy = false;
             Actions.IsEnabled = true;
             UpdateControls();
+            // Buyruq yoki dars almashuvi band paytda kelgan bo‘lsa, holat endi tasdiqlanadi.
+            if (reloadPending && session != null)
+            {
+                reloadPending = false;
+                _ = ReloadFromLiveAsync();
+            }
         }
     }
 

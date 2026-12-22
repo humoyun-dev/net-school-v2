@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Portable: nsdotnet run (portable rejim). Wine: nsdotnet publish, -p:CheckRid=win-x64 yoki win-arm64. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ServiceCheck</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(CheckRid)' != ''">$(CheckRid)</RuntimeIdentifier>
+    <SelfContained Condition="'$(CheckRid)' != ''">true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Xizmat manbalari havola orqali: xizmat net10.0-windows, sinov esa Linux konteynerida ham yuradi. -->
+    <Compile Include="../StudentService.cs" Link="Service/StudentService.cs" />
+    <Compile Include="../ThumbnailSource.cs" Link="Service/ThumbnailSource.cs" />
+    <Compile Include="../RecordingSink.cs" Link="Service/RecordingSink.cs" />
+    <Compile Include="../Windows/*.cs" LinkBase="Service/Windows" />
+    <Compile Include="../../NetSchool.Device/checks/TestFixtures.cs" Link="Fixtures/TestFixtures.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <ProjectReference Include="../../NetSchool.Device/NetSchool.Device.csproj" />
+  </ItemGroup>
+</Project>

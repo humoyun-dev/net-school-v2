@@ -1,0 +1,475 @@
+{
+  "capabilityReport": [
+    {
+      "name": "windowsSoft",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    },
+    {
+      "name": "windowsHard",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown",
+        "hardLock": {
+          "enforced": true
+        }
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"hard\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    },
+    {
+      "name": "windowsHookFailed",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown",
+        "hardLock": {
+          "enforced": false,
+          "reason": "hook_failed"
+        }
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\",\"reason\":\"hook_failed\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    },
+    {
+      "name": "windowsHardLockNoReason",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown",
+        "hardLock": {
+          "enforced": false
+        }
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\",\"reason\":\"hard_lock_unavailable\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    },
+    {
+      "name": "windowsWebAndRecording",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown",
+        "webFilter": "requires_setup",
+        "recording": "available"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"},\"classroom.recording\":{\"state\":\"available\"},\"web.filter\":{\"state\":\"requires_setup\",\"provider\":\"managed_extension\",\"reason\":\"extension_missing\"}}}"
+    },
+    {
+      "name": "windowsCaptureFailed",
+      "facts": {
+        "platform": "win32",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown",
+        "hardLock": {
+          "enforced": true
+        },
+        "webFilter": "available",
+        "recording": "capture_failed",
+        "recordingFailure": "gum_NotReadableError"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"windows\",\"architecture\":\"x64\",\"desktopSession\":\"windows\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"hard\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"},\"classroom.recording\":{\"state\":\"degraded\",\"reason\":\"capture_failed:gum_NotReadableError\"},\"web.filter\":{\"state\":\"available\",\"provider\":\"managed_extension\"}}}"
+    },
+    {
+      "name": "macosDenied",
+      "facts": {
+        "platform": "darwin",
+        "arch": "arm64",
+        "sessionType": null,
+        "screenAccess": "denied"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"macos\",\"architecture\":\"arm64\",\"desktopSession\":\"macos\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"requires_permission\",\"provider\":\"macos_screen_recording\"}}}"
+    },
+    {
+      "name": "macosGrantedIgnoresHardLock",
+      "facts": {
+        "platform": "darwin",
+        "arch": "arm64",
+        "sessionType": null,
+        "screenAccess": "granted",
+        "hardLock": {
+          "enforced": true
+        }
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"macos\",\"architecture\":\"arm64\",\"desktopSession\":\"macos\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    },
+    {
+      "name": "linuxWayland",
+      "facts": {
+        "platform": "linux",
+        "arch": "x64",
+        "sessionType": "wayland",
+        "screenAccess": "unknown"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"linux\",\"architecture\":\"x64\",\"desktopSession\":\"wayland\",\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"unsupported\",\"reason\":\"wayland_not_certified\"}}}"
+    },
+    {
+      "name": "freebsd",
+      "facts": {
+        "platform": "freebsd",
+        "arch": "x64",
+        "sessionType": null,
+        "screenAccess": "unknown"
+      },
+      "report": "{\"protocolVersion\":1,\"os\":\"other\",\"architecture\":\"x64\",\"desktopSession\":null,\"capabilities\":{\"classroom.message\":{\"state\":\"available\"},\"classroom.overlay\":{\"state\":\"available\",\"enforcement\":\"soft\"},\"classroom.help\":{\"state\":\"available\"},\"classroom.files\":{\"state\":\"available\"},\"classroom.thumbnails\":{\"state\":\"available\"}}}"
+    }
+  ],
+  "parseSequence": [
+    {
+      "input": null,
+      "output": "-1"
+    },
+    {
+      "input": "0",
+      "output": "0"
+    },
+    {
+      "input": "1",
+      "output": "1"
+    },
+    {
+      "input": "9",
+      "output": "9"
+    },
+    {
+      "input": "10",
+      "output": "10"
+    },
+    {
+      "input": "007",
+      "output": "7"
+    },
+    {
+      "input": "123456789012345678901234567890",
+      "output": "123456789012345678901234567890"
+    },
+    {
+      "input": "1234567890123456789012345678901",
+      "output": null
+    },
+    {
+      "input": "",
+      "output": null
+    },
+    {
+      "input": "-1",
+      "output": null
+    },
+    {
+      "input": "1.5",
+      "output": null
+    },
+    {
+      "input": "2x",
+      "output": null
+    },
+    {
+      "input": " 1",
+      "output": null
+    },
+    {
+      "input": "1\n",
+      "output": null
+    },
+    {
+      "input": "١٢",
+      "output": null
+    }
+  ],
+  "safeName": [
+    {
+      "input": "Vazifa 1.docx",
+      "output": "Vazifa 1.docx"
+    },
+    {
+      "input": "..\\..\\Windows\\evil.exe",
+      "output": ".._.._Windows_evil.exe"
+    },
+    {
+      "input": "../../etc/passwd",
+      "output": ".._.._etc_passwd"
+    },
+    {
+      "input": "a:b*c?d\"e<f>g|h.txt",
+      "output": "a_b_c_d_e_f_g_h.txt"
+    },
+    {
+      "input": "con",
+      "output": "_con"
+    },
+    {
+      "input": "CON.txt",
+      "output": "_CON.txt"
+    },
+    {
+      "input": "LPT1.txt",
+      "output": "_LPT1.txt"
+    },
+    {
+      "input": "com9.log",
+      "output": "_com9.log"
+    },
+    {
+      "input": "report. . .",
+      "output": "report"
+    },
+    {
+      "input": "..",
+      "output": "fayl"
+    },
+    {
+      "input": "   ",
+      "output": "fayl"
+    },
+    {
+      "input": "",
+      "output": "fayl"
+    },
+    {
+      "input": "tab\there.txt",
+      "output": "tab_here_.txt"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pptx",
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pptx"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eeeeeeeeeeeeeeeeeee"
+    }
+  ],
+  "i18nKeys": {
+    "uz": [
+      "statusTitle",
+      "notEnrolled",
+      "enrollmentBroken",
+      "hubOnline",
+      "hubConnecting",
+      "hubOffline",
+      "hubLastSeen",
+      "hubTlsError",
+      "hubRejected",
+      "lessonActive",
+      "lessonNone",
+      "overlayTitle",
+      "overlayNote",
+      "overlayNoteHard",
+      "helpRaise",
+      "helpWithdraw",
+      "helpSent",
+      "helpFailed",
+      "fileSubmit",
+      "filePending",
+      "fileRetry",
+      "fileDiscard",
+      "fileKeep",
+      "fileDiskFull",
+      "fileSubmitted",
+      "fileSubmitFailed",
+      "fileReceived",
+      "showConnecting",
+      "showPresenting",
+      "thumbnailsOn",
+      "thumbnailsNeedPermission",
+      "thumbnailsUnsupported",
+      "messageTitle",
+      "messageOk",
+      "trayOpenStatus"
+    ],
+    "ru": [
+      "statusTitle",
+      "notEnrolled",
+      "enrollmentBroken",
+      "hubOnline",
+      "hubConnecting",
+      "hubOffline",
+      "hubLastSeen",
+      "hubTlsError",
+      "hubRejected",
+      "lessonActive",
+      "lessonNone",
+      "overlayTitle",
+      "overlayNote",
+      "overlayNoteHard",
+      "helpRaise",
+      "helpWithdraw",
+      "helpSent",
+      "helpFailed",
+      "fileSubmit",
+      "filePending",
+      "fileRetry",
+      "fileDiscard",
+      "fileKeep",
+      "fileDiskFull",
+      "fileSubmitted",
+      "fileSubmitFailed",
+      "fileReceived",
+      "showConnecting",
+      "showPresenting",
+      "thumbnailsOn",
+      "thumbnailsNeedPermission",
+      "thumbnailsUnsupported",
+      "messageTitle",
+      "messageOk",
+      "trayOpenStatus"
+    ],
+    "en": [
+      "statusTitle",
+      "notEnrolled",
+      "enrollmentBroken",
+      "hubOnline",
+      "hubConnecting",
+      "hubOffline",
+      "hubLastSeen",
+      "hubTlsError",
+      "hubRejected",
+      "lessonActive",
+      "lessonNone",
+      "overlayTitle",
+      "overlayNote",
+      "overlayNoteHard",
+      "helpRaise",
+      "helpWithdraw",
+      "helpSent",
+      "helpFailed",
+      "fileSubmit",
+      "filePending",
+      "fileRetry",
+      "fileDiscard",
+      "fileKeep",
+      "fileDiskFull",
+      "fileSubmitted",
+      "fileSubmitFailed",
+      "fileReceived",
+      "showConnecting",
+      "showPresenting",
+      "thumbnailsOn",
+      "thumbnailsNeedPermission",
+      "thumbnailsUnsupported",
+      "messageTitle",
+      "messageOk",
+      "trayOpenStatus"
+    ]
+  },
+  "i18nText": {
+    "uz": {
+      "statusTitle": "NetSchool Companion",
+      "notEnrolled": "Kompyuter ro'yxatdan o'tmagan — IT xizmatiga murojaat qiling",
+      "enrollmentBroken": "Companion sozlamalari buzilgan yoki o'qib bo'lmaydi — IT xizmatiga murojaat qiling",
+      "hubOnline": "Ulangan",
+      "hubConnecting": "Ulanmoqda…",
+      "hubOffline": "Hub bilan aloqa yo'q",
+      "hubLastSeen": "Oxirgi aloqa",
+      "hubTlsError": "Xavfsiz ulanish tekshiruvidan o'tmadi",
+      "hubRejected": "Qurilma hub tomonidan rad etildi",
+      "lessonActive": "Dars davom etmoqda",
+      "lessonNone": "Hozir dars yo'q",
+      "overlayTitle": "Ekran o'qituvchi tomonidan vaqtincha qulflangan",
+      "overlayNote": "Yumshoq bloklash — dars davom etmoqda",
+      "overlayNoteHard": "Bloklangan — dars davom etmoqda",
+      "helpRaise": "Yordam so'rash",
+      "helpWithdraw": "So'rovni bekor qilish",
+      "helpSent": "Yordam so'rovi yuborildi",
+      "helpFailed": "Yordam so'rovini yuborib bo'lmadi",
+      "fileSubmit": "Ishni topshirish",
+      "filePending": "Bu faylni yuklash tugallanmagan.",
+      "fileRetry": "Qayta yuklash",
+      "fileDiscard": "Urinishni bekor qilish",
+      "fileKeep": "Keyinroq",
+      "fileDiskFull": "Diskda joy yetarli emas. O'qituvchi yuborgan fayl saqlanmadi.",
+      "fileSubmitted": "Ish topshirildi",
+      "fileSubmitFailed": "Ishni topshirib bo'lmadi",
+      "fileReceived": "O'qituvchi fayl yubordi: {name}. U \"NetSchool\" papkasida.",
+      "showConnecting": "O'qituvchi ekraniga ulanmoqda…",
+      "showPresenting": "Ekraningiz sinfga ko'rsatilmoqda",
+      "thumbnailsOn": "Ekraningiz miniaturasi ko'rilmoqda",
+      "thumbnailsNeedPermission": "Ekran ulashish uchun tizim ruxsati kerak",
+      "thumbnailsUnsupported": "Bu kompyuterda ekran miniaturasi qo'llab-quvvatlanmaydi",
+      "messageTitle": "O'qituvchidan xabar",
+      "messageOk": "OK",
+      "trayOpenStatus": "Holatni ko'rsatish"
+    },
+    "ru": {
+      "statusTitle": "NetSchool Companion",
+      "notEnrolled": "Компьютер не зарегистрирован — обратитесь в ИТ-службу",
+      "enrollmentBroken": "Настройки Companion повреждены или недоступны — обратитесь в ИТ-службу",
+      "hubOnline": "Подключено",
+      "hubConnecting": "Подключение…",
+      "hubOffline": "Нет связи с хабом",
+      "hubLastSeen": "Последняя связь",
+      "hubTlsError": "Безопасное соединение не прошло проверку",
+      "hubRejected": "Устройство отклонено хабом",
+      "lessonActive": "Идёт урок",
+      "lessonNone": "Сейчас урока нет",
+      "overlayTitle": "Экран временно заблокирован учителем",
+      "overlayNote": "Мягкая блокировка — урок продолжается",
+      "overlayNoteHard": "Заблокировано — урок продолжается",
+      "helpRaise": "Попросить помощи",
+      "helpWithdraw": "Отменить запрос",
+      "helpSent": "Запрос помощи отправлен",
+      "helpFailed": "Не удалось отправить запрос помощи",
+      "fileSubmit": "Сдать работу",
+      "filePending": "Загрузка этого файла не завершена.",
+      "fileRetry": "Повторить загрузку",
+      "fileDiscard": "Удалить незавершённую загрузку",
+      "fileKeep": "Позже",
+      "fileDiskFull": "Недостаточно места на диске для файла преподавателя.",
+      "fileSubmitted": "Работа отправлена",
+      "fileSubmitFailed": "Не удалось отправить работу",
+      "fileReceived": "Преподаватель прислал файл: {name}. Он в папке NetSchool.",
+      "showConnecting": "Подключение к экрану преподавателя…",
+      "showPresenting": "Ваш экран показывается классу",
+      "thumbnailsOn": "Миниатюра вашего экрана просматривается",
+      "thumbnailsNeedPermission": "Для показа экрана нужно разрешение системы",
+      "thumbnailsUnsupported": "Миниатюра экрана на этом компьютере не поддерживается",
+      "messageTitle": "Сообщение от учителя",
+      "messageOk": "OK",
+      "trayOpenStatus": "Показать состояние"
+    },
+    "en": {
+      "statusTitle": "NetSchool Companion",
+      "notEnrolled": "This computer is not enrolled — contact IT support",
+      "enrollmentBroken": "Companion settings are damaged or unreadable — contact IT support",
+      "hubOnline": "Connected",
+      "hubConnecting": "Connecting…",
+      "hubOffline": "No connection to the hub",
+      "hubLastSeen": "Last contact",
+      "hubTlsError": "The secure connection failed verification",
+      "hubRejected": "This device was rejected by the hub",
+      "lessonActive": "A lesson is in progress",
+      "lessonNone": "No lesson right now",
+      "overlayTitle": "The screen is temporarily locked by your teacher",
+      "overlayNote": "Soft lock — the lesson is in progress",
+      "overlayNoteHard": "Locked — the lesson is in progress",
+      "helpRaise": "Ask for help",
+      "helpWithdraw": "Cancel request",
+      "helpSent": "Help request sent",
+      "helpFailed": "Could not send the help request",
+      "fileSubmit": "Submit work",
+      "filePending": "This file has an unfinished upload.",
+      "fileRetry": "Retry upload",
+      "fileDiscard": "Discard unfinished upload",
+      "fileKeep": "Decide later",
+      "fileDiskFull": "There is not enough disk space to save the file from your teacher.",
+      "fileSubmitted": "Work submitted",
+      "fileSubmitFailed": "Could not submit the work",
+      "fileReceived": "Your teacher sent a file: {name}. It is in the NetSchool folder.",
+      "showConnecting": "Connecting to your teacher's screen…",
+      "showPresenting": "Your screen is being shown to the class",
+      "thumbnailsOn": "A thumbnail of your screen is being viewed",
+      "thumbnailsNeedPermission": "System permission is needed to share the screen",
+      "thumbnailsUnsupported": "Screen thumbnails are not supported on this computer",
+      "messageTitle": "Message from your teacher",
+      "messageOk": "OK",
+      "trayOpenStatus": "Show status"
+    }
+  }
+}

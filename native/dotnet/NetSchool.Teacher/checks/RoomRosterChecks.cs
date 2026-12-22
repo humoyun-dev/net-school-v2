@@ -34,10 +34,12 @@ internal static class RoomRosterChecks
             Pc(Guid.NewGuid(),"PC-102","never","unknown"), Pc(Guid.NewGuid(),"PC-103","online","offline") };
         handler.Reply(room.Id, devices);
         await Read(room);
-        Check(rows.Length == 4 && rows.Contains(new($"PC-101 ({first:D})","aloqada","bog‘lanmagan")) &&
-            rows.Contains(new($"PC-101 ({second:D})","so‘nggi xabar eskirgan","aloqada")) &&
-            rows.Contains(new("PC-102","hali xabar kelmagan","holati noma’lum")) &&
-            rows.Contains(new("PC-103","aloqada","aloqada emas")));
+        bool Has(string name, string companion, string agent, Guid? id = null) =>
+            rows.Any(r => r.Name == name && r.Companion == companion && r.Agent == agent && (id == null || r.DeviceId == id));
+        Check(rows.Length == 4 && Has($"PC-101 ({first:D})","aloqada","bog‘lanmagan", first) &&
+            Has($"PC-101 ({second:D})","so‘nggi xabar eskirgan","aloqada", second) &&
+            Has("PC-102","hali xabar kelmagan","holati noma’lum") &&
+            Has("PC-103","aloqada","aloqada emas"));
 
         // Mavjud dars shart emas. Eski xona ID si uchun ham qurilmalar bitta ruxsatli filialdan kelishi kerak.
         await Read(room with { SiteId = null });

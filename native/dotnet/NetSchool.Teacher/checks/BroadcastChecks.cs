@@ -1,3 +1,7 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using NetSchool.Client;
 using NetSchool.Teacher;
 
 internal static class BroadcastChecks
@@ -11,8 +15,44 @@ internal static class BroadcastChecks
         await EncoderStatusAsync(initialHardware: false, stopBeforeRefresh: false);
         await EncoderStatusAsync(initialHardware: true, stopBeforeRefresh: false);
         await EncoderStatusAsync(initialHardware: true, stopBeforeRefresh: true);
+        await ClockSkewAsync();
         Console.WriteLine("Ulashish tasdig‘i, kech kelgan boshlash javobi va uzatish xatosi tekshirildi.");
         Console.WriteLine("Faol enkoder, dasturiy rejimga o‘tish va Stop dan keyingi kechikkan xabarnoma tekshirildi.");
+    }
+
+    // O‘qituvchi kompyuterining soati hubdan 5 soniya va 5 daqiqa orqada: Media.exe hubning 600 soniyalik tokenini qabul qilishi kerak.
+    // Qoida Go tomonidagi bilan bir xil (`hello.valid`, sinovi `TestClockSkew`): hozir = mahalliy vaqt + clockOffsetMs.
+    private static async Task ClockSkewAsync()
+    {
+        foreach (var behind in new[] { 5_000L, 300_000L })
+        {
+            var fake = new SkewedHub(behind);
+            using var http = new HttpClient(fake) { BaseAddress = new Uri("https://hub.test") };
+            var grant = await new ClassroomClient(http).StartTeacherShowAsync(Guid.NewGuid());
+            using var hello = JsonDocument.Parse(BroadcastProfile.Choices[0].PublishHello(http.BaseAddress!, grant));
+            var offset = hello.RootElement.TryGetProperty("clockOffsetMs", out var value) ? value.GetInt64() : 0;
+            var now = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + offset) / 1000;
+            long nbf = fake.Minted, exp = fake.Minted + 600;
+            if (nbf > now || exp <= now || exp > now + 600 || offset > behind + 1_000)
+                throw new Exception($"Soati {behind / 1000} s orqada qolgan kompyuterda nashr tokeni rad etiladi (clockOffsetMs={offset}).");
+        }
+        Console.WriteLine("Soati orqada qolgan o‘qituvchi kompyuterida Media.exe ga hub vaqti farqi berilishi tekshirildi.");
+    }
+
+    // Hub soati kompyuternikidan oldinda; `Date` haqiqiy HTTP dagidek soniyagacha kesilgan.
+    private sealed class SkewedHub(long aheadMs) : HttpMessageHandler
+    {
+        public long Minted { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Minted = DateTimeOffset.UtcNow.AddMilliseconds(aheadMs).ToUnixTimeSeconds();
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                $$"""{"showId":"{{Guid.NewGuid()}}","url":"wss://hub.test/","token":"fixture","role":"publish"}""",
+                Encoding.UTF8, "application/json") };
+            response.Headers.Date = DateTimeOffset.FromUnixTimeSeconds(Minted);
+            return Task.FromResult(response);
+        }
     }
 
     private static async Task StopDuringStartAsync()

@@ -146,6 +146,7 @@ public partial class MainWindow
         StopLocalPreview.Content = broadcast == null ? "Ko‘rikni to‘xtatish" : "Ulashish va ko‘rikni to‘xtatish";
         StartPreview.IsEnabled = !busy && preview == null && CanPreview;
         StopLocalPreview.IsEnabled = preview != null && !stoppingPreview;
+        UpdateSharingBadge();
     }
 
     protected override void OnStateChanged(EventArgs e)

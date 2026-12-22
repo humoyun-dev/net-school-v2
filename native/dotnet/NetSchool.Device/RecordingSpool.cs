@@ -1,0 +1,180 @@
+using System.Text.RegularExpressions;
+
+namespace NetSchool.Device;
+
+// Diskdagi bo'lak: `Seq` hubdagi (dars, qurilma, seq) kaliti, `LessonId` null bo'lsa (eski darssiz `none` bo'lak) yuborilmaydi.
+public sealed record SpoolEntry(string Key, Guid? LessonId, long Seq, long StartedAt, long DurationMs, long Size);
+
+// Spool porti: tugallangan fayllar ro'yxati (eng eskidan), oqim bilan o'qish, o'chirish, arxivlash. `Remove`/`Archive` yo'q kalitda xato bermaydi
+// (evict bilan poyga). Kalit faqat fayl nomi.
+public interface ISpoolStore
+{
+    IReadOnlyList<SpoolEntry> List();
+    Stream OpenRead(string key);
+    void Remove(string key);
+    // Hub qabul qilgan bo'lakni kompyuterdagi 7 kunlik arxivga ko'chiradi (egasi qarori, 2026-12-20).
+    void Archive(string key);
+    long TotalBytes();
+}
+
+// Xizmatning yozuv spool'i (SYSTEM egaligidagi papka, ACL `RecordingDirs` da). Baytlar faqat shu fayllarda: DB, outbox, audit, log
+// yoki xizmat JSON holatida emas. Nom `<startedAt>_<seq>_<durationMs>_<lessonId>.mp4` (eski Companion: `.webm`, darssiz: `none`).
+// Yozuv avval `upload-tmp\*.part` ga (bir xil disk), keyin atomar rename: ro'yxat yarim yozilgan faylni ko'rmaydi.
+public sealed partial class RecordingSpool(string spoolDir, string archiveDir, string tmpDir) : ISpoolStore
+{
+    private readonly Lock _gate = new();
+    private long _lastSeq = -1;
+
+    public string SpoolDir { get; } = spoolDir;
+    public string ArchiveDir { get; } = archiveDir;
+
+    [GeneratedRegex(@"^(\d{1,15})_(\d{1,10})_(\d{1,10})_([A-Za-z0-9_-]+)\.(mp4|webm)$")]
+    internal static partial Regex SegmentName();
+
+    // Nomdan maydonlar (hajm fayldan). Yaroqsiz nom: false.
+    internal static bool TryParse(string name, out long startedAt, out long seq, out long durationMs, out Guid? lesson, out bool legacy)
+    {
+        (startedAt, seq, durationMs, lesson, legacy) = (0, 0, 0, null, false);
+        var m = SegmentName().Match(name);
+        if (!m.Success || !long.TryParse(m.Groups[1].Value, out startedAt) || !long.TryParse(m.Groups[2].Value, out seq) || !long.TryParse(m.Groups[3].Value, out durationMs)) return false;
+        lesson = Guid.TryParseExact(m.Groups[4].Value, "D", out var id) ? id : null;
+        legacy = m.Groups[5].Value == "webm";
+        return true;
+    }
+
+    // MP4 (`ftyp` 4-baytda) yoki WebM/Matroska (EBML sarlavhasi). Yozuv bo'lagi bo'lmagan baytlar spool'ga va hubga o'tmaydi.
+    public static bool IsVideo(ReadOnlySpan<byte> head) =>
+        head.Length >= 12 && (head.Slice(4, 4).SequenceEqual("ftyp"u8) || (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3));
+
+    // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa +1.
+    // shortcut: seq int32 (hub ustuni), 2038-yilgacha.
+    public SpoolEntry Add(Guid lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length is 0 or > RecordingLimits.MaxSegmentBytes) throw new InvalidDataException("bo'lak hajmi yaroqsiz");
+        if (!IsVideo(bytes)) throw new InvalidDataException("bo'lak video konteyneri emas");
+        if (startedAt <= 0 || startedAt > 999_999_999_999_999 || durationMs is <= 0 or > int.MaxValue) throw new InvalidDataException("bo'lak vaqti yaroqsiz");
+        long seq;
+        lock (_gate) seq = _lastSeq = Math.Max(startedAt / 1000, _lastSeq + 1);
+        if (seq > int.MaxValue) throw new InvalidDataException("seq int32 dan oshdi");
+        var key = $"{startedAt}_{seq}_{durationMs}_{lessonId}.mp4";
+        Directory.CreateDirectory(SpoolDir);
+        Directory.CreateDirectory(tmpDir);
+        var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");
+        try
+        {
+            using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(bytes);
+                file.Flush(true);
+            }
+            Move(part, Path.Combine(SpoolDir, key));
+        }
+        catch
+        {
+            try { File.Delete(part); } catch (IOException) { }
+            throw;
+        }
+        return new SpoolEntry(key, lessonId, seq, startedAt, durationMs, bytes.Length);
+    }
+
+    // Windows: antivirus/indekslovchi faylni soniyalab ushlashi mumkin (rename EPERM/EBUSY): qisqa kutib qayta uriniladi.
+    internal static void Move(string from, string to, bool overwrite = false)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Move(from, to, overwrite); return; }
+            catch (Exception e) when (attempt < 5 && (e is UnauthorizedAccessException || (e is IOException && e is not FileNotFoundException and not DirectoryNotFoundException)))
+            {
+                if (!overwrite && File.Exists(to)) throw;
+                Thread.Sleep(100 * (attempt + 1));
+            }
+        }
+    }
+
+    // Eski Companion spool'idagi bo'lakni o'z nomi bilan ko'chiradi (nusxa -> rename -> manbani o'chirish). Allaqachon bor bo'lsa
+    // manba o'chiriladi. Faqat video sarlavhali bo'lak qabul qilinadi. Qaytadi: true - spool'ga yangi bo'lak qo'shildi.
+    internal bool Adopt(FileInfo source)
+    {
+        var target = Path.Combine(SpoolDir, source.Name);
+        Directory.CreateDirectory(SpoolDir);
+        Directory.CreateDirectory(tmpDir);
+        var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");
+        try
+        {
+            using (var input = new FileStream(source.FullName, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                if (input.Length is 0 or > RecordingLimits.MaxSegmentBytes) return false;
+                var head = new byte[12];
+                if (input.Read(head) < head.Length || !IsVideo(head)) return false;
+                input.Position = 0;
+                input.CopyTo(output);
+                output.Flush(true);
+            }
+            var fresh = !File.Exists(target);
+            if (fresh) Move(part, target);
+            source.Delete();
+            return fresh;
+        }
+        finally
+        {
+            try { File.Delete(part); } catch (IOException) { }
+        }
+    }
+
+    public IReadOnlyList<SpoolEntry> List()
+    {
+        var entries = new List<SpoolEntry>();
+        foreach (var path in Names())
+        {
+            var name = Path.GetFileName(path);
+            var info = new FileInfo(path);
+            var ok = TryParse(name, out var startedAt, out var seq, out var duration, out var lesson, out _) && info.Exists && (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+            // O'qib bo'lmaydigan (nom noto'g'ri yoki 0 bayt) fayl hech qachon yuborilmaydi: tozalanadi, navbatni to'smaydi.
+            if (!ok || info.Length == 0)
+            {
+                if (info.Exists && (info.Attributes & FileAttributes.Directory) == 0 && !name.StartsWith('.')) Remove(name);
+                continue;
+            }
+            entries.Add(new SpoolEntry(name, lesson, seq, startedAt, duration, info.Length));
+        }
+        return [.. entries.OrderBy(e => e.StartedAt).ThenBy(e => e.Seq)];
+    }
+
+    public Stream OpenRead(string key) => new FileStream(PathOf(key), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    public void Remove(string key)
+    {
+        try { File.Delete(PathOf(key)); }
+        catch (DirectoryNotFoundException) { }
+    }
+
+    public void Archive(string key)
+    {
+        Directory.CreateDirectory(ArchiveDir);
+        try { Move(PathOf(key), Path.Combine(ArchiveDir, key), overwrite: true); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { } // evict bilan poyga: fayl allaqachon yo'q
+    }
+
+    public long TotalBytes() => Names().Sum(p => { try { return new FileInfo(p).Length; } catch (IOException) { return 0; } });
+
+    // `.part` temp'lar va boshqa narsalar chiqarib tashlanadi.
+    private IEnumerable<string> Names()
+    {
+        try
+        {
+            return Directory.EnumerateFiles(SpoolDir).Where(p => Path.GetFileName(p) is { } n && !n.StartsWith('.') && (n.EndsWith(".mp4", StringComparison.Ordinal) || n.EndsWith(".webm", StringComparison.Ordinal))).ToList();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
+    }
+
+    // Kalit faqat fayl nomi: yo'l ajratgichli kalit spool'dan chiqib ketmasin.
+    private string PathOf(string key)
+    {
+        if (key != Path.GetFileName(key) || key.Contains('\\') || key.Contains('/') || key is "" or "." or "..") throw new ArgumentException("invalid spool key", nameof(key));
+        return Path.Combine(SpoolDir, key);
+    }
+}

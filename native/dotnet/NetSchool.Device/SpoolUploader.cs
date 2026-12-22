@@ -1,0 +1,250 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace NetSchool.Device;
+
+public enum SpoolUploaderState { Idle, Uploading, Buffering }
+
+// Qayta urinish foyda bermaydigan bo'lak (masalan, darssiz): spool'dan tashlanadi.
+public sealed class PermanentUploadException(string message) : Exception(message);
+
+// Hub ack'ida tugaydi, xatoda istisno beradi. `bytes` spool faylidan ochilgan oqim (boshidan o'qiladi, qaytib tiklanadi).
+public interface IRecordingUploader
+{
+    Task UploadAsync(SpoolEntry entry, Stream bytes, CancellationToken ct);
+}
+
+public sealed record SpoolUploaderOptions
+{
+    public TimeSpan BackoffMin { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan BackoffMax { get; init; } = TimeSpan.FromSeconds(30);
+    // Sink spool'ga bildirishnomasiz yozadi: bo'sh spool shu oraliqda qayta ko'riladi.
+    public TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(5);
+    public Random Rng { get; init; } = Random.Shared;
+    // Xato sababi (qisqa kod, bayt yoki yo'l emas): faqat o'zgarganda chaqiriladi.
+    public Action<string>? Log { get; init; }
+}
+
+// Diskdagi spool'ni darsdan mustaqil hubga bo'shatadi (agent umri davomida ishlaydi; Companion `SpoolUploader`): eng eskidan birma-bir,
+// ack'da arxivga ko'chiradi, doimiy rad etilganini tashlaydi, vaqtinchalik xatoda backoff bilan o'sha bo'lakni qayta uradi.
+// Hubda yozuv o'chiq (409 capability_unavailable) bo'lsa bo'lak saqlanadi.
+public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader, long maxSpoolBytes, SpoolUploaderOptions? options = null)
+{
+    private readonly SpoolUploaderOptions _opts = options ?? new SpoolUploaderOptions();
+    private readonly Lock _gate = new();
+    private bool _running;
+    // Start/Stop har safar oshadi: to'xtatilayotgan eski sikl yangisi bilan aralashmasin.
+    private long _gen;
+    private Task? _loop;
+    private CancellationTokenSource _abort = new();
+    private volatile bool _uploading, _buffering;
+    private string? _lastLog;
+
+    public SpoolUploaderState State => _uploading ? SpoolUploaderState.Uploading : _buffering ? SpoolUploaderState.Buffering : SpoolUploaderState.Idle;
+
+    public void Start()
+    {
+        lock (_gate)
+        {
+            if (_running) return;
+            _running = true;
+            var abort = _abort = new CancellationTokenSource();
+            var gen = ++_gen;
+            _loop = Task.Run(() => RunAsync(gen, abort.Token));
+        }
+    }
+
+    // Ishlayotgan yuklashni darhol uzadi: bo'lak spool'da qoladi (keyingi ishga tushishda qayta yuboriladi).
+    public async Task StopAsync()
+    {
+        Task? loop;
+        CancellationTokenSource abort;
+        lock (_gate)
+        {
+            _running = false;
+            _gen++;
+            abort = _abort;
+            loop = _loop;
+        }
+        await abort.CancelAsync();
+        if (loop != null) await loop;
+        lock (_gate)
+        {
+            // Kutish paytida Start yangi sikl boshlagan bo'lishi mumkin: uning holatiga tegmaymiz.
+            if (ReferenceEquals(_loop, loop))
+            {
+                _loop = null;
+                _buffering = false;
+            }
+        }
+    }
+
+    // Hub 4xx (401, 408, 409, 429 dan tashqari) - qayta urinish foyda bermaydi. 401 tiklanadigan (qayta imzo, soat tuzatilishi): uzilish paytidagi
+    // zaxira yo'qolmasin. 409 (`capability_unavailable`: hubda yozuv vaqtincha o'chiq / rolling deploy) - "hozir emas": bo'lak saqlanadi.
+    // 403 (qurilma darsga a'zo emas) hech qachon o'tmaydi.
+    public static bool IsPermanent(Exception e) =>
+        e is PermanentUploadException || e is HubException { Kind: HubErrorKind.Http, Status: >= 400 and < 500 and not (401 or 408 or 409 or 429) };
+
+    private async Task RunAsync(long gen, CancellationToken ct)
+    {
+        bool Alive() => !ct.IsCancellationRequested && Volatile.Read(ref _gen) == gen;
+        var backoff = new Backoff(_opts.BackoffMin, _opts.BackoffMax, _opts.Rng);
+        while (Alive())
+        {
+            // Uzilish paytida sink yozishda davom etadi: har aylanishda disk chegarasi tekshiriladi.
+            try { Evict(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Note($"spool evict failed ({e.GetType().Name})"); }
+            IReadOnlyList<SpoolEntry>? entries;
+            try { entries = store.List(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Note($"spool unreadable ({e.GetType().Name})");
+                entries = null;
+            }
+            if (!Alive()) return;
+            if (entries is { Count: 0 })
+            {
+                _buffering = false;
+                await Sleep(_opts.Poll, ct);
+                continue;
+            }
+            var failed = entries == null;
+            foreach (var entry in entries ?? [])
+            {
+                var result = await SendAsync(entry, Alive, ct);
+                if (result == Outcome.Halt) return;
+                if (result == Outcome.Retry)
+                {
+                    failed = true;
+                    break; // qayta ro'yxat: o'sha (eng eski) bo'lak yana birinchi bo'ladi
+                }
+                backoff.Reset();
+            }
+            if (!Alive()) return;
+            if (failed)
+            {
+                _buffering = true;
+                // To'liq jitter nolga yaqin kechikish berishi mumkin: ishlamayotgan hubga tez-tez urilmaslik uchun pol.
+                await Sleep(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.BackoffMin.Ticks / 2)), ct);
+            }
+        }
+    }
+
+    private enum Outcome { Ok, Retry, Halt }
+
+    // Butun bo'lak davomida holat Uploading (heartbeat bo'laklar orasida Idle ko'rmasin).
+    private async Task<Outcome> SendAsync(SpoolEntry entry, Func<bool> alive, CancellationToken ct)
+    {
+        _uploading = true;
+        try
+        {
+            var accepted = false;
+            Stream? stream = null;
+            try
+            {
+                stream = store.OpenRead(entry.Key);
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Faqat fayl haqiqatan yo'q (evict/remove poygasi) bo'lsa tashlanadi.
+                Note($"spool entry vanished ({e.GetType().Name})");
+            }
+            catch (Exception e)
+            {
+                // Antivirus/indekslovchi vaqtincha ushlab turgan fayl: o'chirilmaydi, backoff bilan qayta uriniladi.
+                Note($"spool entry unreadable, will retry ({e.GetType().Name})");
+                return Outcome.Retry;
+            }
+            if (stream != null)
+            {
+                using (stream)
+                {
+                    if (!alive()) return Outcome.Halt;
+                    try
+                    {
+                        await uploader.UploadAsync(entry, stream, ct);
+                        accepted = true;
+                    }
+                    catch (Exception e)
+                    {
+                        // Stop() uzdi: bo'lak spool'da qoladi, hech narsa o'chirilmaydi.
+                        if (ct.IsCancellationRequested) return Outcome.Halt;
+                        Note(e is HubException h ? $"upload failed ({h.Kind} {h.Status})" : $"upload failed ({e.GetType().Name})");
+                        // Doimiy rad etilgan bo'lak abadiy qayta urinilib navbatni to'sib qo'ymasin: tashlanadi.
+                        if (!IsPermanent(e)) return Outcome.Retry;
+                    }
+                }
+            }
+            try
+            {
+                // Hub qabul qilgan bo'lak kompyuterda arxivda qoladi; rad etilgani yoki yo'qolgani o'chiriladi.
+                if (accepted) store.Archive(entry.Key);
+                else store.Remove(entry.Key);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Note($"spool entry not released ({e.GetType().Name})");
+                return Outcome.Retry;
+            }
+            return Outcome.Ok;
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    // Disk to'lsa eng eski bo'laklar tashlanadi; eng yangisi har doim qoladi.
+    private void Evict()
+    {
+        var total = store.TotalBytes();
+        if (total <= maxSpoolBytes) return;
+        var entries = store.List();
+        for (var i = 0; i < entries.Count - 1 && total > maxSpoolBytes; i++)
+        {
+            store.Remove(entries[i].Key);
+            total -= entries[i].Size;
+        }
+    }
+
+    private void Note(string reason)
+    {
+        if (reason == _lastLog) return;
+        _lastLog = reason;
+        try { _opts.Log?.Invoke(reason); }
+        catch (Exception) { }
+    }
+
+    private static async Task Sleep(TimeSpan delay, CancellationToken ct)
+    {
+        try { await Task.Delay(delay, ct); }
+        catch (OperationCanceledException) { }
+    }
+}
+
+// Bo'lakni hubga yuklaydi: avval imzolangan e'lon (seq bo'yicha idempotent), so'ng baytlar PUT. Hub tayyor bo'lakning takroriy PUT'ini
+// e'tiborsiz qoldiradi, shuning uchun yo'qolgan javobdan keyingi qayta urinish xavfsiz. Baytlar spool faylidan oqim bilan ketadi (vaqtinchalik nusxa yo'q).
+public sealed class HubRecordingUploader(HubClient hub) : IRecordingUploader
+{
+    public async Task UploadAsync(SpoolEntry entry, Stream bytes, CancellationToken ct)
+    {
+        if (entry.LessonId is not { } lesson) throw new PermanentUploadException("lesson required");
+        var size = bytes.Length;
+        var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(bytes, ct));
+        bytes.Position = 0;
+        var body = new JsonObject
+        {
+            ["lessonId"] = lesson.ToString(),
+            ["captureMode"] = "visible-lesson",
+            ["seq"] = entry.Seq,
+            ["startedAt"] = DateTimeOffset.FromUnixTimeMilliseconds(entry.StartedAt).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+            ["durationMs"] = entry.DurationMs,
+            ["size"] = size,
+            ["sha256"] = sha256,
+        };
+        var declared = await hub.SendJsonAsync(HttpMethod.Post, "/api/v1/device/recordings", body, DeviceJson.Default.DeclareRecordingReply, HubCall.Default, ct)
+            ?? throw new HubException(HubErrorKind.Http, 200, "invalid_response", null, "hub answered with an empty body");
+        await hub.UploadAsync($"/api/v1/device/recordings/{declared.Id}/content", bytes, size, ct);
+    }
+}

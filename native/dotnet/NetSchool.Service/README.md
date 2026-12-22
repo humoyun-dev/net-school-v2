@@ -1,10 +1,53 @@
-# B03 · Windows fon xizmatining bo‘sh holati
+# NetSchool.Service · talaba xizmati (D01) va B03 o‘lchagichi
 
-`NetSchool.Service.exe` har soniyada bitta mahalliy namuna oladi. Namuna tartib raqami, tizim ishga tushganidan beri o‘tgan millisekundlar va jarayonning boshqariladigan uyum hajmidan iborat. `GC.GetTotalMemory(false)` majburiy GC chaqirmaydi. Oxirgi to‘rtta namuna xotiradagi bir xil massivga yoziladi. Taymer kutish paytida bekor qilinadi. JIT va AOT bir xil ishni workstation GC bilan bajaradi.
+`NetSchool.Service.exe` ikki rejimda ishlaydi. `--student-service` — `NetSchoolStudent` SYSTEM xizmati. Argumentsiz va `--self-check` rejimi B03 o‘lchagichi sifatida o‘zgarmay qoldi. Loyiha `net10.0-windows10.0.19041.0`, `win-x64`, self-contained.
 
-Rejaning 4-betidagi xizmat va faol foydalanuvchi oynasi alohida jarayonlardir. B03 faqat xizmat xostini va yuqoridagi siklni o‘lchaydi. Haqiqiy agentga xos identifikator va disk keshi, hub ulanishi, dars holati, buyruq va kvitansiyalar, IPC, oyna va media xarajatlari bu natijaga kirmaydi. Mavjud Go yordamchisi SYSTEM huquqida himoya siyosatlarini ham bajaradi. [ADR 0014](../../../docs/adr/0014-windows-helper.md)
+## `NetSchoolStudent` (`--student-service`)
 
-## Bir martalik Windows runner uchun SCM parametrlari
+Xizmat Session 0 da `LocalSystem` hisobi bilan ishlaydi va qurilmaning yagona imzolovchisi hisoblanadi. SCM’dan tashqarida yoki boshqa hisobda ishga tushirilsa, kod 1 bilan chiqadi. Xizmat DACL’i ADR 0014 dagi satrga teng bo‘lishi kerak (`ProcessSecurity.ServiceSddl`): oddiy foydalanuvchi xizmatni to‘xtata yoki o‘chira olmaydi. Qulaganda xizmat 1 s, 1 s va 5 s dan keyin qayta ishga tushishi kerak, hisoblagich 86 400 s da nollanadi, nol bo‘lmagan kod bilan chiqish ham qulash hisoblanadi. Ikkalasini ham o‘rnatuvchi (administrator) yozadi, Go helper’da ham shunday edi. Xizmatning o‘zi yoza olmaydi, chunki shu DACL’da SYSTEM’ga `SERVICE_CHANGE_CONFIG` berilmagan. Talaba MSI’si buni Task 18 da yozadi. Xizmat ishga tushganda recovery’ni faqat o‘qiydi va sozlanmagan bo‘lsa, EventLog’ga ogohlantirish yozadi.
+
+| Qism | Fayl | Vazifasi |
+| --- | --- | --- |
+| Xizmat sikli | `StudentService.cs` | Har 0,5 s da bitta qadam. Eski stek har 60 s da tekshiriladi. Agent ishlaydi, konsol sessiyasi kuzatiladi, UI supervisori ishlaydi. UI ochilgandan yoki uzilgandan keyin 15 s ichida ulanmasa, u o‘ldirilib qayta ochiladi (kutish tez yiqilishdagidek oshadi) va agent holatida `UiDown` ko‘rinadi. 15 s sovuq start va quvurning 10 s lik hello timeoutidan uzunroq |
+| Eski stek | `Windows/LegacyStack.cs` | Quyidagilardan biri bo‘lsa, xizmat agentni ishga tushirmaydi: `NetSchoolHelper` SCM qaydi, HKLM `Run\NetSchool Companion` yoki `%ProgramFiles%\NetSchool\companion\NetSchool Companion.exe` dan ishlayotgan jarayon. Jarayon yo‘li `QueryFullProcessImageNameW` bilan tekshiriladi, shuning uchun boshqa joydagi shu nomli exe darvozani yopmaydi. Hech qaysi kalit bilan imzo qo‘yilmaydi, UI ochilmaydi. SCM yoki reyestr so‘rovi xatosi «bor» deb hisoblanadi. Stek qaytsa, agent va UI to‘xtatiladi. O‘tish Task 18 da |
+| Sessiya | `Windows/ConsoleSessions.cs` | `WTSGetActiveConsoleSessionId` va `WTSQueryUserToken`. Foydalanuvchi topilgach token sessiya raqami o‘zgarganda yoki SCM `SessionChange` hodisasida qayta so‘raladi. Foydalanuvchi yo‘q paytida token har qadamda so‘raladi |
+| UI ni ochish | `Windows/SessionLauncher.cs` | `CreateProcessAsUserW` sessiya foydalanuvchisi tokeni bilan `winsta0\default` da ishlaydi. Jarayon `CREATE_SUSPENDED` bilan yaratiladi. Kill-on-close Job’ga qo‘shilgach, quvurga kutilgan PID beriladi, keyin jarayon davom ettiriladi |
+| Muhit | `Windows/EnvironmentFilter.cs` | Go `env.go` ro‘yxatiga `DOTNET_`, `COMPlus_`, `CORECLR_`, `CORE_LIBRARIES` qo‘shilgan, ular harf kattaligidan qat’i nazar olib tashlanadi. Known Folders, `Path`, `PATHEXT` va `ComSpec` majburan qo‘yiladi |
+| Jarayon SD | `Windows/ProcessSecurity.cs` | Go `sddl.go` satri faqat UI jarayon obyektini va birinchi ipini himoyalaydi. O‘quvchi ularni `OpenProcess`/`OpenThread` orqali to‘xtata (`taskkill /f`), muzlata, xotirasiga yoza yoki DACL’ni o‘zgartira olmaydi. Quyidagilar himoyalanmaydi (ADR 0014 §3, Go bilan bir xil): UI keyin yaratadigan iplar va bola jarayonlar, bir ish stolidagi oyna xabarlari, global `SetWindowsHookEx`/`SetWinEventHook` hook’lari, HKCU dagi COM almashtirishlari. O‘quvchi o‘z sessiyasidan shu yo‘llar bilan UI ga kod kiritishi hali mumkin |
+| Supervisor | `Windows/Supervisor.cs` | 5 s dan kam yashagan jarayon uchun kutish 1, 2, 4 … 30 s bo‘ladi, aks holda 1 s. Sessiya almashsa, `Move` chaqiriladi. Ulanmagan UI uchun `Recycle` ishlatiladi |
+| Quvur | `Windows/StudentPipeServer.cs`, `Windows/StudentPipeClient.cs` | Nomi `\\.\pipe\netschool-student-<sessiya>-<128 bit tasodifiy hex>`. U har sessiya quvuri uchun UI dan oldin yaratiladi va UI ga `--pipe <nom>` bilan beriladi. Nom oldindan ma’lum bo‘lmagani uchun o‘quvchi uni egallab, UI ni jim to‘sib qo‘ya olmaydi. DACL `D:P(A;;GA;;;SY)(A;;GRGW;;;<SID>)`, bitta nusxa, `FILE_FLAG_FIRST_PIPE_INSTANCE`. Har ulanishda mijoz PID i UI PID i bilan solishtiriladi. Bayt tashimaydigan turdagi `bytes>0` bufer ajratilishidan oldin rad etiladi. Hub’dagi `help` so‘rovi tugamaguncha yangi `help` tashlanadi. UI tomoni (`StudentPipeClient`, alohida fayl; `NetSchool.Student.exe` uni havola orqali ulaydi) nom shaklini va server PID ini (SCM’dagi `NetSchoolStudent`) tekshiradi |
+| Miniatura | `ThumbnailSource.cs`, `NetSchool.Device/ThumbnailUploader.cs` | Heartbeat yo‘riqnomasi (`lesson.thumbnails` yoki darssiz kuzatuvda yuqori daraja `thumbnails`) bo‘lsa va capability `available` bo‘lsa `ThumbnailUploader` `wss://hub/api/v1/device/thumbnails` ga imzolangan handshake bilan ulanadi (`PinnedCa`, proxy yo‘q). Har `intervalMs` (≥ 500 ms) da `ThumbnailSource` quvurdan `captureThumbnail{maxWidth}` so‘raydi (so‘rovga `id`, kutish 5 s) va JPEG ni soketga yozadi. Bo‘sh, 262 144 baytdan katta yoki JPEG (`FF D8 FF`) bo‘lmagan kadr, ulanmagan UI, `thumbnailNone` va muddatida kelmagan javob: kadr yuborilmaydi. Hub 4409 (qurilma darsda ham kuzatuvda ham emas) yoki 4000 (shu qurilmaning boshqa oqimi almashtirdi) bilan yopsa, keyingi heartbeat yo‘riqnomasigacha (`Start`) qayta ulanilmaydi. Boshqa uzilishlarda `Backoff` 1–30 s. Dars almashsa avval `Stop`, keyin `Start`. Kadr diskka, logga va JSON holatga yozilmaydi |
+| Ekran yozuvi | `RecordingSink.cs`, `Windows/RecordingDirs.cs`, `Windows/StudentPipeServer.cs`, `NetSchool.Device/{Recorder,RecordingSpool,SpoolUploader,RecordingRetention,Mp4SegmentWriter}.cs` | Faqat hubning `recordingLease` + `lessonId` ruxsati bilan (heartbeat `?recording=visible-lesson`, o‘chiq bo‘lsa `recordingLease` kelmaydi). Xizmat UI ga `recording{gen,segmentSeconds,fps,maxWidth,bitrateKbps,leaseMs}` yuboradi, UI belgini chizib `recordingStarted` bilan tasdiqlamaguncha start tugamaydi. UI MP4 bo‘laklarini (`recordingSegment{gen,startedAt,durationMs}` + baytlar, ≤ 32 MiB) quvurga beradi; xizmat ularni faqat shu sessiyaga, o‘zi bergan darsga, sessiya vaqtiga mos va `ftyp` sarlavhali bo‘lsa spool'ga yozadi (dars identifikatori, fayl nomi va yo‘li UI dan kelmaydi). To‘xtash vaqti `min(expiresAt−hozir, leaseMs−o‘tgan) − 500 ms`; heartbeat, poll yoki capability xatosida, UI uzilsa yoki belgi yo‘qolsa darhol. Hub ruxsati ko‘pi bilan 20 s: har heartbeat'da `Recorder` ishlayotgan yozuv uchun `recordingLease{gen,leaseMs}` yuboradi, UI muddatini shu paytdan suradi (yangilanish kelmasa UI o‘zi `lease_expired` bilan to‘xtaydi). Spool: D: doimiy NTFS bo‘lsa `D:\NetSchool\yozuvlar\service\{spool,archive,upload-tmp}`, aks holda (yoki D: zanjiri ishonchsiz, masalan eski Companion `D:\NetSchool\yozuvlar` ni o‘quvchi sifatida yaratgan) `%ProgramData%\NetSchool\service\recordings\...`; sabab jurnalga yoziladi. ACL `DataDir` bilan (SYSTEM va BA). Spool chegarasi 1 GiB (eng eskisidan o‘chiriladi), arxiv 7 kun / 2 GiB. Yuklovchi darsga bog‘liq emas: avval e’lon, so‘ng baytlar spool faylidan oqim bilan; hub 409 (`capability_unavailable`), 401, 408, 429, 5xx va tarmoq xatosida bo‘lak saqlanadi, boshqa 4xx da tashlanadi. Saqlash muddati tozalagichi (`StudentService`, `startMaintenance`) faqat eski stek (Electron, Go helper) yo‘q bo‘lganda va agentdan oldin, undan mustaqil ishga tushadi (profil buzilgan bo‘lsa ham ishlaydi; eski stek qaytsa to‘xtaydi); papkalar tayyorlanmasa (masalan, ProgramData ishonchsiz) xizmat yiqilmaydi, agent yozuvsiz ishlaydi va har 60 s da qayta uriniladi. Eski Companion (Electron) papkalari — har profilning `AppData\Roaming\netschool-companion\recordings-*` va D: ildizining `<nom>-<12 hex>` bolalari — xizmat ishga tushganda va har soatda (profil buzilgan bo‘lsa ham) tekshiriladi: yuborilmagan `.webm` bo‘laklar oddiy fayl, havola emas, ≤ 32 MiB, EBML sarlavhali bo‘lsa spool'ga ko‘chadi, 7 kundan eskilari va 2 GiB dan ortiqchasi o‘chiriladi. `recordings-dir.txt` o‘qilmaydi (uni o‘quvchi yozadi). Baytlar faqat spool fayllarida: DB, outbox, audit, jurnal va JSON holatga yozilmaydi |
+| Holat katalogi | `Windows/DataDir.cs` | `%ProgramData%\NetSchool\service`: faqat SYSTEM va BA, meros olinmaydi, egasi BA. Ishonchsiz katalog chetga qayta nomlanadi va o‘rniga yangisi yaratiladi. Chetga olingan katalogning o‘ziga havolani kuzatmaydigan dastak orqali Private ACL qo‘yiladi, ichidagi fayllarga tegilmaydi. `companion` profili faqat ishonchli bo‘lsa o‘qiladi va o‘zgartirilmaydi |
+
+Quvur kadri `NetSchool.Device/Ipc` da belgilangan. Avval 4 baytli LE uzunlik, keyin 64 KiB gacha qat’iy JSON sarlavha, so‘ng 32 MiB gacha xom bayt keladi. UI faqat `hello`, `rendered`, `help`, `thumbnail` (JPEG baytlari bilan, ≤ 262 144) va `thumbnailNone` yuboradi. `captureThumbnail` faqat xizmatdan keladi. Xom bayt faqat `thumbnail` da (≤ 262 144), qolgan turlarda `bytes>0` bufer ajratilishidan oldin rad etiladi. Agent ishga tushmasa xizmat `enrollment` (`NotEnrolled`: profil yo‘q, `Broken`: katalog ishonchsiz yoki fayllar buzilgan) yuboradi, holat kelgach u bekor qilinadi. Hech bir turda fayl yo‘li maydoni yo‘q. UI exe `Service\..\NetSchool.Student.exe`. Uning publish natijasida `System.StartupHookProvider.IsSupported` qiymati `false`.
+
+Bu vazifada B04 MSI hali `NetSchoolStudent` ni `LocalService` sifatida qayd etadi. Shuning uchun xizmat u yerda kod 1 bilan chiqadi. SYSTEM qaydi va Go helper’dan o‘tish Task 18 da qilinadi.
+
+## Sinov
+
+Buyruqlar repo ildizidan bajariladi. `nsdotnet` va `nswine` rejaning sarlavhasida berilgan (`df53b2a` dan beri `nswine` quyidagi bilan bir xil):
+
+```sh
+nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
+  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 \
+  -v "$PWD:/repo:ro" -w /repo netschool-student-b04-wine timeout 300s sh -c \
+  'WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a /usr/lib/wine/wine64 wineboot -i >/dev/null 2>&1
+   WINEDLLOVERRIDES="mshtml=;mscoree=b;winedbg.exe=d" xvfb-run -a /usr/lib/wine/wine64 "$@"' sh "$@"; }
+nsdotnet run -c Release --no-restore --project native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -- --portable
+nsdotnet publish native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -c Release --no-restore -p:CheckRid=win-x64 -o native/dotnet/NetSchool.Service/checks/bin/wine
+nswine native/dotnet/NetSchool.Service/checks/bin/wine/ServiceCheck.exe --windows
+```
+
+Prefiks `mscoree` o‘chirilgan holda yaratiladi (`wineboot -i`), shunda mono o‘rnatish so‘rovi chiqmaydi. Sinov esa o‘rnatilgan `mscoree=b` bilan ishga tushiriladi. Wine yuklovchisi IL-only assembly’larni (`System.Runtime.dll`) faqat shu `mscoree` orqali ochadi. U o‘chirilsa, «Module not found» xatosi chiqadi, bu Rosetta x64 va ARM64 Wine’da bir xil. `winedbg.exe=d` qo‘yilmasa, yiqilgan jarayon Wine debuggerida timeoutgacha osilib qoladi. ARM64 Wine uchun `-p:CheckRid=win-arm64` ishlatiladi, obraz esa debian trixie `wine64=10.0~repack-6` dan `--platform linux/arm64` bilan yig‘iladi.
+
+`--portable` qamrovi: muhit filtri va Go vektorlari, supervisor vektorlari, kadr chegaralari va qat’iy sxema, SDDL satrlari, quvur sessiyasi, eski stek darvozasi. Darvoza sinovi soxta soat bilan 3 daqiqa hubga so‘rov ketmasligini tekshiradi. Stek yo‘qolgach, birinchi heartbeat ≤ 60 s da yuborilishi kerak. `--windows` (Wine) qamrovi: SDDL’lar `ConvertStringSecurityDescriptorToSecurityDescriptorW` dan o‘tishi, begona PID uzilishi, ikkinchi va oldindan egallangan server nusxasi rad etilishi, UI tomonidagi server PID tekshiruvi. Shuningdek, `SessionLauncher` bilan bola jarayon ishga tushiriladi: `setx` orqali qo‘yilgan `DOTNET_STARTUP_HOOKS` va `COMPlus_*` unga o‘tmaydi, `Kill` va Job yopilishi jarayonni to‘xtatadi. `Open`/`Launch` bilan ochilgan UI tasodifiy nomli quvurga ulanadi va PID tekshiruvidan o‘tadi. SCM so‘rovi va eski stek darvozasi toza prefiksda ochiq ekani ham tekshiriladi. Downloads’dagi `NetSchool Companion.exe` darvozani yopmaydi, Program Files’dagisi esa yopadi. Program Files’dagi haqiqiy `NetSchool\companion` allaqachon bor bo‘lsa (eski Companion o‘rnatilgan laboratoriya kompyuteri), ijobiy nazorat `SKIP` beradi va unga tegilmaydi. Aks holda sinov faqat o‘zi yaratgan fayl va kataloglarni olib tashlaydi (`StagedTree`, rekursivsiz). Wine `FILE_FLAG_FIRST_PIPE_INSTANCE` ni qo‘llamaydi, `QueryServiceConfig2W` ning recovery darajasini bajarmaydi (124) va katalog yaratishda berilgan egani hamda DACL’ni saqlamaydi. Bu uch holatda sinov `SKIP` beradi, Windows’da esa ularni tekshiradi. Rosetta x64 Wine ba’zan quvur sinovida `invalid gdt selector` bilan yiqiladi. Qayta yurgizish yoki ARM64 Wine bunga yechim. `--publish-dir <katalog>` Student publish natijasidagi runtimeconfig’ni tekshiradi.
+
+Fizik Windows’da quyidagilar tekshiriladi: SCM orqali SYSTEM bilan start/stop, UI kirgan foydalanuvchi sessiyasida ishlashi, standart o‘quvchi `taskkill /f` qilganda «Access denied» chiqishi, administrator o‘ldirgan UI ≤ 3 s da qaytishi, foydalanuvchi almashganda UI yangi sessiyaga o‘tishi, DACL va `DataDir` qoidalari. Recovery yo‘qligi haqidagi ogohlantirish va o‘rnatuvchi yozgan recovery ham (Task 18) shu yerda tekshiriladi. Miniatura (Task 6): SYSTEM xizmati sessiyadagi UI dan kadr olib, haqiqiy hubga imzolangan WSS bilan yuborishi, UAC so‘rovi va Win+L vaqtida kadr to‘xtashi, 30 ta kompyuter har soniyada yuborganda hub yuki, xizmat qayta ishga tushganda oqim tiklanishi fizik Windows’da tekshiriladi. Ekran yozuvi (Task 7): D: da `service\\{spool,archive,upload-tmp}` ACL (faqat SYSTEM va BA, o‘quvchi ko‘ra va o‘chira olmaydi), eski Companion yaratgan `D:\\NetSchool\\yozuvlar` bor PC da ProgramData'ga o‘tish va jurnaldagi sabab, NTFS bo‘lmagan D:, 60 s yozuv MP4 sifatida panelda ijro etilishi va hajmi (1080p/30 profili, 2 kadr/s), Win+L dan keyin `degraded` va 30 s da tiklanish, logoff spool'ni yo‘qotmasligi, xizmat qayta ishga tushganda spool qayta yuklanishi fizik Windows’da tekshiriladi. Wine ACL, WTS izolyatsiyasi va SCM’ni tasdiqlamaydi.
+
+## B03 · bo‘sh holat o‘lchagichi
+
+Argumentsiz rejim har soniyada bitta mahalliy namuna oladi: tartib raqami, tizim ishga tushganidan beri o‘tgan millisekundlar va boshqariladigan uyum hajmi. `GC.GetTotalMemory(false)` majburiy GC chaqirmaydi. Oxirgi to‘rtta namuna bir xil massivga yoziladi.
 
 | Parametr | Qiymat |
 | --- | --- |
@@ -12,48 +55,17 @@ Rejaning 4-betidagi xizmat va faol foydalanuvchi oynasi alohida jarayonlardir. B
 | ObjectName | `NT AUTHORITY\LocalService` (SID `S-1-5-19`) |
 | ServiceType | `SERVICE_WIN32_OWN_PROCESS` |
 | StartType | `SERVICE_DEMAND_START` (qo‘lda) |
-| BinaryPathName | Tanlangan publish katalogidagi `NetSchool.Service.exe` faylining qo‘shtirnoqqa olingan mutlaq yo‘li, argumentsiz |
+| BinaryPathName | `NetSchool.Service.exe` ning qo‘shtirnoqqa olingan mutlaq yo‘li, argumentsiz |
 
-Hisob va ishga tushirish turini tashqi runner SCM yozuvida belgilaydi. SCM ishga tushirgan xost LocalService SIDini tekshiradi. Boshqa hisob berilsa ishchi boshlanishidan avval kod 1 bilan chiqadi. Xost SCM uchun `AddWindowsService` ishlatadi. SCM STOP taymer kutishini bekor qiladi. Konsolda Ctrl+C yoki Unix muhitida SIGTERM shu to‘xtash yo‘lini ishga tushiradi.
-
-B04 talaba paketida SCM nomi `NetSchoolStudent`, hisob `NT AUTHORITY\LocalService`. SCM buyruq satri qo‘shtirnoqqa olingan `Service\NetSchool.Service.exe` mutlaq yo‘lidan va bitta `--student-service` argumentidan iborat. Bu rejim SCM tashqarisida kod 1 bilan chiqadi. Xizmat ayni to‘rt namunali B03 siklini bajaradi. Talaba oynasi alohida jarayonda ochiladi.
-
-Runner ishga tushirib bo‘lgan xizmatni tekshirish uchun faqat o‘qish so‘rovi:
+SCM ishga tushirgan xost LocalService SID ini tekshiradi, boshqa hisob bo‘lsa kod 1 bilan chiqadi. `--self-check` beshinchi namuna birinchisini almashtirgach xostni to‘xtatadi. Natija kodlari: 0 muvaffaqiyat, 1 tekshiruv xatosi, 2 noma’lum argument. Muddat 10 s.
 
 ```powershell
-Get-CimInstance Win32_Service -Filter "Name='NetSchoolB03Idle' AND State='Running'" |
-    Select-Object Name, StartName, ProcessId
+Get-CimInstance Win32_Service -Filter "Name='NetSchoolB03Idle' AND State='Running'" | Select-Object Name, StartName, ProcessId
 ```
 
-11-betdagi B03 mezoni bo‘yicha tashqi o‘lchagich shu PIDni oynasiz va videosiz 15 daqiqa kuzatadi. Maqsad CPU p95 ≤ 1% va RAM ≤ 80 MB. JIT va AOT o‘lchovlarida bitta mashina, hisob, namuna oralig‘i, CPU normalizatsiyasi va RAM hisoblagichidan foydalaning. Har bir ishga tushirishdan so‘ng yangi PIDni oling. Xizmatning ichki uyum namunasi jarayon RAM o‘lchovini almashtirmaydi.
-
-## Windows x64 uchun yig‘ish
-
-Buyruqlar shu loyiha katalogidan bajariladi. JIT uchun butun publish katalogi kerak. Windows AOT uchun Windows x64 runner, .NET 10 SDK va MSVC x64 C++ build vositalari kerak. [Microsoft Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/cross-compile)
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=false -o bin/b03-jit
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=true -o bin/b03-aot
-```
-
-Har bir exe uchun `--self-check` ayni ishchini ishga tushiradi. Beshinchi namuna birinchi namunani almashtirgach, xost to‘xtatiladi. Tekshiruv ishchi tugaganini, oxirgi to‘rt namuna raqami, vaqt tartibi va uyum hajmini tekshiradi. Muddati 10 soniya. Chiqish kodlari muvaffaqiyatda 0, tekshiruv xatosida 1, noma’lum argumentda 2. PIDni o‘lchashda argumentsiz, uzoq ishlaydigan rejim ishlatiladi.
-
-## Mahalliy tekshiruv
-
-Linux arm64 konteynerida .NET SDK 10.0.405 bilan quyidagi buyruqlar ishlatildi. Ular oddiy xostning o‘zini tekshirishi va SIGTERM bilan to‘xtashini, win-x64 self-contained publish hamda AOT parametri bilan boshqariladigan kod yig‘ilishini qamraydi.
+11-betdagi B03 mezoni: tashqi o‘lchagich PID ni oynasiz va videosiz 15 daqiqa kuzatadi. Maqsad CPU p95 ≤ 1% va RAM ≤ 80 MB. Ochiq savol 3 bo‘yicha o‘lchov yakuniy fizik sessiyada `NetSchoolStudent` (SYSTEM) uchun qayta bajariladi. Loyiha Windows TFM’ga o‘tgani uchun B03 endi Linux’da ishga tushirilmaydi. `--self-check` win-x64 publish natijasida Wine’da yoki Windows’da bajariladi.
 
 ```sh
-docker run --rm -i -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh -es <<'CHECK'
-dotnet --version
-dotnet build -c Release
-timeout 15s dotnet bin/Release/net10.0/NetSchool.Service.dll --self-check
-timeout 10s sh -ec 'dotnet bin/Release/net10.0/NetSchool.Service.dll & pid=$!; sleep 3; kill -TERM "$pid"; wait "$pid"'
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=false
-test -s bin/Release/net10.0/win-x64/publish/coreclr.dll
-test -s bin/Release/net10.0/win-x64/publish/NetSchool.Service.exe
-dotnet build -c Release -r win-x64 -p:PublishAot=true
-CHECK
-file bin/Release/net10.0/win-x64/publish/NetSchool.Service.exe
+nsdotnet publish native/dotnet/NetSchool.Service/NetSchool.Service.csproj -c Release --no-restore -o native/dotnet/NetSchool.Service/bin/wine
+nswine native/dotnet/NetSchool.Service/bin/wine/NetSchool.Service.exe --self-check
 ```
-
-JIT publish natijasi x86-64 Windows PE fayli, yonida .NET 10.0.16 runtime bor. Windows AOT exe faylini bog‘lash, SCM orqali LocalService bilan start/stop va haqiqiy CPU/RAM mezonlari disposable Windows runnerda tekshirilishi qolgan.

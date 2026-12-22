@@ -1,19 +1,21 @@
 using System.Buffers.Binary;
 using System.IO;
 
-namespace NetSchool.Teacher;
+namespace NetSchool.Media.Windows;
 
-internal sealed class PublisherFeedback
+// Media.exe `publish` rolining stdout bloklari: `published` (trek ro'yxatga olindi) va `keyframe` (PLI/FIR so'rovi). Teacher va talaba taqdimoti umumiy.
+
+public sealed class PublisherFeedback
 {
     private static readonly byte[] Published = "published"u8.ToArray();
     private static readonly byte[] Keyframe = "keyframe"u8.ToArray();
     // 0 — so‘rov yo‘q, 1 — keyingi ruxsatli kadr uchun so‘rov bor, -1 — kanal yopilgan.
     private int pending;
 
-    internal static Task ReadPublishedAsync(Stream output, CancellationToken token) =>
+    public static Task ReadPublishedAsync(Stream output, CancellationToken token) =>
         MatchBlockAsync(output, new byte[Published.Length], 0, Published, token);
 
-    internal async Task ReadRequestsAsync(Stream output, Action abortChild, CancellationToken token)
+    public async Task ReadRequestsAsync(Stream output, Action abortChild, CancellationToken token)
     {
         var buffer = new byte[Keyframe.Length];
         using var stalled = new CancellationTokenSource();
@@ -48,13 +50,13 @@ internal sealed class PublisherFeedback
             throw new InvalidDataException("Media jarayonidan kutilmagan javob keldi.");
     }
 
-    internal void CheckActive(CancellationToken token)
+    public void CheckActive(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (Volatile.Read(ref pending) < 0) throw new IOException("Media aloqa kanali yopildi.");
     }
 
-    internal bool TakeRequest(CancellationToken token)
+    public bool TakeRequest(CancellationToken token)
     {
         CheckActive(token);
         return Interlocked.CompareExchange(ref pending, 0, 1) == 1;

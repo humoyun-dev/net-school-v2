@@ -63,6 +63,7 @@ public partial class MainWindow
         var consent = run.Token;
         void UpdateStatus()
         {
+            UpdateSharingBadge();
             if (broadcast != attempt || preview != run || !ReferenceEquals(Rooms.SelectedItem, shown.Room) ||
                 attempt.Sender?.EncoderLabel is not { } label) return;
             PreviewStatus.Text = $"Sinfga ulashilmoqda · {target.Title ?? "Faol dars"} · " +

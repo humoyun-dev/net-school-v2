@@ -5,7 +5,8 @@ internal sealed record WatchFrame(int Width, int Height, byte[] Pixels);
 // Har ochilgan oynaning o‘z kadri, taymeri va bekor qilish tokeni bor.
 internal sealed class WatchFrames : IAsyncDisposable
 {
-    private static readonly TimeSpan MaxSilence = TimeSpan.FromSeconds(20);
+    // 20 s: birinchi kadrgacha ham, kadrlar orasida ham. Sinov qisqartiradi.
+    internal static TimeSpan SilenceLimit { get; set; } = TimeSpan.FromSeconds(20);
     private readonly TimeProvider clock;
     private readonly object gate = new();
     private readonly CancellationTokenSource lifetime = new();
@@ -20,7 +21,7 @@ internal sealed class WatchFrames : IAsyncDisposable
     {
         this.clock = clock ?? TimeProvider.System;
         receivedAt = this.clock.GetTimestamp();
-        watchdog = this.clock.CreateTimer(_ => CheckSilence(), null, MaxSilence, Timeout.InfiniteTimeSpan);
+        watchdog = this.clock.CreateTimer(_ => CheckSilence(), null, SilenceLimit, Timeout.InfiniteTimeSpan);
         Token = lifetime.Token;
     }
 
@@ -33,8 +34,8 @@ internal sealed class WatchFrames : IAsyncDisposable
         {
             if (Ended.IsCompleted) return;
             var now = clock.GetTimestamp();
-            if (clock.GetElapsedTime(receivedAt, now) >= MaxSilence)
-                EndLocked("20 soniya davomida kadr kelmadi.");
+            if (clock.GetElapsedTime(receivedAt, now) >= SilenceLimit)
+                EndLocked($"{(int)SilenceLimit.TotalSeconds} soniya davomida kadr kelmadi.");
             else if (width is <= 0 or > 8192 || height is <= 0 or > 8192 ||
                      (long)width * height > 4096L * 2160 || pixels.LongLength != (long)width * height * 4)
                 EndLocked("Kadr o‘lchami yaroqsiz.");
@@ -89,13 +90,13 @@ internal sealed class WatchFrames : IAsyncDisposable
         lock (gate)
         {
             if (Ended.IsCompleted) return;
-            var remaining = MaxSilence - clock.GetElapsedTime(receivedAt);
+            var remaining = SilenceLimit - clock.GetElapsedTime(receivedAt);
             if (remaining > TimeSpan.Zero)
             {
                 watchdog.Change(remaining, Timeout.InfiniteTimeSpan);
                 return;
             }
-            EndLocked("20 soniya davomida kadr kelmadi.");
+            EndLocked($"{(int)SilenceLimit.TotalSeconds} soniya davomida kadr kelmadi.");
         }
         Volatile.Read(ref repaint)?.Request();
     }

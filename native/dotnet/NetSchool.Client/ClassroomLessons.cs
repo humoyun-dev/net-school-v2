@@ -19,8 +19,7 @@ public sealed partial class ClassroomClient
         if (durationMinutes is < 5 or > 480)
             throw new ArgumentOutOfRangeException(nameof(durationMinutes), "Dars 5–480 daqiqa davom etishi mumkin.");
         // v1 sarlavhani JavaScript trim() bilan qirqadi. Bo‘sh maydon so‘rovga kiritilmaydi.
-        const string trimChars = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-        if (title != null) title = title.AsSpan().Trim(trimChars).ToString();
+        if (title != null) title = title.AsSpan().Trim(JsTrim).ToString();
         if (title is { Length: > 100 })
             throw new ArgumentOutOfRangeException(nameof(title), "Dars sarlavhasi 100 belgidan oshmasligi kerak.");
         if (title == "") title = null;

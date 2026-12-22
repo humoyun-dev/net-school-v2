@@ -117,7 +117,6 @@ def check_publish(source, role=TEACHER):
     if role == STUDENT:
         check_student_runtime(source, "NetSchool.Student", desktop)
         check_student_runtime(source / "Service", "NetSchool.Service", {"Microsoft.NETCore.App"})
-        check_pe(source / "NetSchool.Watch.exe")
         check_pe(source / "NetSchool.Media.exe")
         required = ("System.Windows.Forms.dll", "NetSchool.Media.Windows.dll")
     else:

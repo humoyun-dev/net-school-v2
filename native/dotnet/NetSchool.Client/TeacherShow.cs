@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Serialization;
 
 namespace NetSchool.Client;
 
@@ -6,6 +7,10 @@ public sealed record TeacherShow(Guid ShowId, Uri Url, string Token, string Role
 {
     // Sessiya ma’lumotini jurnalga yozganda qisqa muddatli token chiqmasin.
     public override string ToString() => $"TeacherShow {ShowId:D}";
+
+    // Hub vaqti minus kompyuter vaqti (ms): `NetSchool.Media.exe` token muddatini shu bo‘yicha tekshiradi (ADR 0020, "Soat farqi").
+    [JsonIgnore]
+    public long ClockOffsetMs { get; init; }
 }
 
 internal sealed record MediaAvailability(bool Enabled);
@@ -29,7 +34,10 @@ public sealed partial class ClassroomClient
             !access.Url.IsAbsoluteUri || access.Url != expected || access.Url.UserInfo.Length != 0 ||
             access.Url.Fragment.Length != 0)
             throw new InvalidDataException("Namoyish ruxsati yoki signal manzili hubga mos kelmadi.");
-        return access;
+        // Farq token kelgan javobning `Date` sarlavhasidan olinadi; u soniyaga kesilgani uchun ustiga 1 s. `Date` yo‘q bo‘lsa 0.
+        return response.Headers.Date is { } date
+            ? access with { ClockOffsetMs = date.ToUnixTimeMilliseconds() - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1_000 }
+            : access;
     }
 
     public Task RenewTeacherShowAsync(Guid lessonId, Guid showId, CancellationToken cancellation = default) =>

@@ -38,9 +38,10 @@ Buyruqlar (repo ildizidan):
 nsdotnet() { docker run --rm --pull never --network "${NS_NETWORK:-none}" -v "$PWD:/repo" -v netschool-nuget:/root/.nuget/packages \
   -w /repo -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 mcr.microsoft.com/dotnet/sdk:10.0.405 dotnet "$@"; }
 nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
-  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e WINEDLLOVERRIDES='mscoree,mshtml=' \
-  -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 -v "$PWD:/repo:ro" -w /repo \
-  netschool-student-b04-wine timeout 300s xvfb-run -a /usr/lib/wine/wine64 "$@"; }
+  -e WINEPREFIX=/home/tester/.wine-ns -e WINEARCH=win64 -e WINEDEBUG=-all -e DOTNET_gcConcurrent=0 -e DOTNET_TieredCompilation=0 \
+  -v "$PWD:/repo:ro" -w /repo netschool-student-b04-wine timeout 300s sh -c \
+  'WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a /usr/lib/wine/wine64 wineboot -i >/dev/null 2>&1
+   WINEDLLOVERRIDES="mshtml=;mscoree=b;winedbg.exe=d" xvfb-run -a /usr/lib/wine/wine64 "$@"' sh "$@"; }
 # Birinchi tiklash:   NS_NETWORK=bridge nsdotnet restore <csproj>      (keyingi buyruqlarga --no-restore)
 # Portable sinov:     nsdotnet run -c Release --no-restore --project <checks.csproj> -- --portable   → har qatorda OK, kod 0
 # Wine sinovi:        nsdotnet publish <check.csproj> -c Release --no-restore -o <check>/bin/wine  (RID win-x64 csproj’da)
@@ -50,7 +51,7 @@ nswine() { docker run --rm --init --platform linux/amd64 --network none --cap-dr
 #                       pnpm exec vitest run --project migration <fayl>
 ```
 
-`nsdotnet` 2026-12-21 da sinab ko‘rildi. Tarmoq bilan restore, keyin `--network none` va `--no-restore` bilan win-x64 publish ishladi. `nswine` hali ishga tushmadi. Rosetta ostidagi Wine x64 da self-contained exe ichidagi `System.Runtime.dll` ni topa olmadi («Module not found»), garchi fayl joyida bo‘lsa ham. B04 dagi WPF sinovida ham xuddi shu xato chiqqan. Task 3 dan oldin bu ochiq savol 7 bo‘yicha hal qilinadi.
+`nsdotnet` 2026-12-21 da sinab ko‘rildi. Tarmoq bilan restore, keyin `--network none` va `--no-restore` bilan win-x64 publish ishladi. `nswine` ning dastlabki ko‘rinishi ishga tushmagan edi. Rosetta ostidagi Wine x64 da self-contained exe ichidagi `System.Runtime.dll` ni topa olmadi («Module not found»), garchi fayl joyida bo‘lsa ham. B04 dagi WPF sinovida ham xuddi shu xato chiqqan. Task 3 dan oldin bu ochiq savol 7 bo‘yicha hal qilinadi.
 
 `DOTNET_gcConcurrent=0` va `DOTNET_TieredCompilation=0` faqat Rosetta ostidagi Wine x64 sinovlarida ishlatiladi. B02 da shu sozlamalarsiz `SIGTRAP` chiqqan. Bu ikki sozlama paketga qo‘shilmaydi. Yangi Wine prefiksini yaratish Rosetta’da bir necha daqiqa davom etadi.
 
@@ -258,7 +259,7 @@ Quvur formati Task 3 da belgilanadi. Undagi xabar turlari keyingi vazifalarda qo
 
 **Files:** Modify `native/dotnet/NetSchool.Student.Windows/{Program.cs,README.md}`. Create `{ServiceLink,StatusWindow,MessageWindow,NoticeWindow,Strings,RenderConfirm}.cs`. `checks/windows/WindowCheck` ga `--message` va `--status` rejimlari qo‘shiladi, fake quvur serveri sinov ichida ishlaydi. Manba: `main/{windows,message-presentation}.ts`, `renderer/{status,message}.ts`, `core/i18n.ts` va testlari.
 
-- Jarayonda asosiy oyna yo‘q. B02 dagi tugmali forma olib tashlanadi. Sessiyada bitta nusxa ishlaydi (`Local\NetSchool.Student` mutex). Holat oynasi `RegisterHotKey(Ctrl+Alt+Y)` bilan ochiladi. Hotkey band bo‘lsa, holat `notice` ga yoziladi.
+- Jarayonda asosiy oyna yo‘q. B02 dagi tugmali forma olib tashlanadi. Bitta nusxani xizmat ta’minlaydi: u bitta UI ni tasodifiy quvur nomi bilan ishga tushiradi va faqat tekshirilgan PID ni qabul qiladi. Mutex ishlatilmaydi, chunki talaba uni oldindan egallab UI ni o‘chirib qo‘yishi mumkin (D Task 4 qarori, 2026-12-21). Holat oynasi `RegisterHotKey(Ctrl+Alt+Y)` bilan ochiladi. Hotkey band bo‘lsa, holat `notice` ga yoziladi.
 - Holat oynasi beshta hub holatini va «ro‘yxatdan o‘tmagan/buzilgan» holatini ko‘rsatadi. Unda dars, overlay darajasi, yordamni so‘rash/qaytarib olish, miniatura va yozuv holati bor. «Topshiriq yuborish» tugmasi Task 11 da qo‘shiladi.
 - Har xabar alohida, eng ustki oynada ochiladi. Matn faqat `Label.Text` orqali beriladi. Tasdiq tartibi: matnli oynaning birinchi `Paint` hodisasi tugaydi, keyin ikki marta `DwmFlush()` bajariladi, oyna ko‘rinib turgani va kichraytirilmagani tekshiriladi, so‘ng `rendered{ok:true}` yuboriladi. 10 s o‘tsa, oyna yopilsa yoki TTL tugasa, `ok:false` yuboriladi.
 - `Strings.For(CultureInfo ui)` `CurrentUICulture` bo‘yicha `ru`/`en` ni, qolgan hamma holatda `uz` ni tanlaydi. Kalitlar `i18n.ts` bilan bir xil.
@@ -486,7 +487,7 @@ Quvur formati Task 3 da belgilanadi. Undagi xabar turlari keyingi vazifalarda qo
 2. **D08 hajmi.** Windows Go helper taxminan 15 ming qatordan iborat. Jadvaldagi ikki haftalik o‘tish o‘rniga yettita vazifa (12–18) rejalashtirildi. Ish shu hajmda tasdiqlanishi yoki Windows’da Go helper vaqtincha saqlanishi kerak.
 3. **Xizmat hisobi.** B03 va B04 LocalService’da o‘lchangan. Helper vazifalari uchun SYSTEM kerak, shu sababli bo‘sh holat o‘lchovi SYSTEM’da qayta o‘tkaziladi.
 4. **Buyruq transporti.** Jadvaldagi D02←B01 va D05←C05 bog‘liqliklari WSS ga ishora qiladi. Lekin Go WSS yo‘li hozir faqat `message.show` ni tashiydi, README esa bitta qurilmada ikki transportni birga ishlatishni taqiqlaydi. Shuning uchun barcha turlar long-poll orqali olinadi va `ICommandSource` chegarasi qoldiriladi. WSS ga o‘tish uchun C barcha turlarni WSS orqali yetkazishi kerak. F bosqichida bir xona uchun 50 ms mezoni bajarilmasa, bu majburiy bo‘ladi.
-5. **Unix.** Electron olib tashlangach Unix’da Companion’ning sinf vazifalari yo‘qoladi (Task 19 ro‘yxati). Egasi buni tasdiqlashi kerak.
+5. **Unix.** Electron olib tashlangach Unix’da Companion’ning sinf vazifalari yo‘qoladi (Task 19 ro‘yxati). **Qaror (egasi, 2026-12-22):** Electron Linux/macOS’dan ham olib tashlanadi; o‘rnatish va yangilash yo‘li, onlayn holat va dars buyruqlari yo‘qolishi qabul qilindi.
 6. **O‘tish va imzo.** P2g o‘rnatuvchisi `WinVerifyTrust` talab qiladi. Paneldan Go helper → .NET o‘tishini fizik sinash E02 imzosidan yoki laboratoriya PC’siga qo‘yilgan sinov sertifikatidan oldin bo‘lmaydi.
 7. **Wine muhiti (lab, Task 3 dan oldin).** Tekshiriladigan ikki narsa bor. (a) `nswine` bilan oddiy .NET 10 self-contained win-x64 exe ishga tushadimi. Variantlar: fayllarni prefiks ichidagi `C:` ga nusxalash, `check-wine.sh` dagidek avval `wine cmd /c ver`, B02 da ishlagan Wine ARM64 obrazi va `win-arm64` publish. (b) Wine `GetNamedPipeClientProcessId`, `GetNamedPipeServerProcessId` va `FILE_FLAG_FIRST_PIPE_INSTANCE` ni haqiqatan bajaradimi. Usul: shu API’larni chaqiradigan kichik `PipeProbe` konsol dasturi. Biror API stub bo‘lsa, Review Focus 1 qoidasi portable soxta-peer sinovida tekshiriladi, haqiqiy API esa «Fizik Windows» qatoriga o‘tadi. Task 12 dagi SYSTEM peer tekshiruvi Wine’da umuman sinalmaydi.
 
@@ -501,3 +502,5 @@ Egasi «barcha bo‘limlarni yakunlash, fizik sinovlarni oxirida birga o‘tkazi
 5. **Unix:** laboratoriyalarda faqat Windows kompyuterlari bor (egasi, 2026-12-14). Unix sinf vazifalarining yo‘qolishi qabul qilinadi va yakuniy hisobotda egasiga alohida aytiladi.
 6. **Imzo:** helper → .NET o‘tishi oxirgi birgalikdagi sinovda E02 imzosi yoki laboratoriya sinov sertifikati bilan tekshiriladi.
 7. **Wine:** mahalliy funksional sinovlar `win-arm64` yig‘ilmasi bilan ARM64 Wine’da yoki framework-dependent x64 bilan o‘tkaziladi. x64 self-contained paket fayllar ro‘yxati va xeshlar bo‘yicha tekshiriladi, ishga tushishi esa fizik x64 sinovida tasdiqlanadi.
+
+**Wine yangilanishi (D Task 3, 2026-12-21):** «System.Runtime.dll Module not found» xatosi Rosetta’dan emas, `mscoree` o‘chirilganidan kelib chiqqan. Prefiks `mscoree` o‘chirilgan holda yaratiladi, sinov esa `mscoree=b;winedbg.exe=d` bilan ishga tushiriladi. Shunda self-contained x64 .NET exe Wine x64’da ishlaydi. Sarlavhadagi `nswine` shunga moslab yangilandi. 7-savol bo‘yicha qaror shu sababli yumshatildi: x64 paketlar Wine’da ham sinaladi, fizik sinov baribir alohida qoladi.

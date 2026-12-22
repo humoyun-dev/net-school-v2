@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/livekit/protocol/auth"
 	"github.com/pion/rtp"
 )
 
@@ -34,6 +36,54 @@ func TestScope(t *testing.T) {
 		change(&v)
 		if v.valid(now) {
 			t.Fatal("mos bo‘lmagan parametr qabul qilindi")
+		}
+	}
+}
+
+// Kompyuter soati hubdan orqada: hub bergan 600 s token `clockOffsetMs` bilan o‘tadi, muddat chegarasi esa o‘zgarmaydi.
+func TestClockSkew(t *testing.T) {
+	room := uuid.NewString()
+	token := func(ttl time.Duration) string {
+		v := auth.VideoGrant{Room: room, RoomJoin: true}
+		v.SetCanPublish(false)
+		v.SetCanSubscribe(true)
+		v.SetCanPublishData(false)
+		s, err := auth.NewAccessToken("b02test", "sinov-uchun-"+uuid.NewString()).SetIdentity("watch").SetValidFor(ttl).SetVideoGrant(&v).ToJWT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	read := func(token string, offset time.Duration) hello {
+		block := map[string]any{"origin": "https://hub.test", "url": "wss://hub.test", "room": room, "role": "watch", "fps": 15, "token": token}
+		if offset != 0 {
+			block["clockOffsetMs"] = offset.Milliseconds()
+		}
+		data, _ := json.Marshal(block)
+		var h hello
+		if !decode(data, &h) {
+			t.Fatal("birinchi blok o‘qilmadi")
+		}
+		return h
+	}
+	// Tokenlar `hub` vaqtidan oldin yaratiladi: sekin mashinada ham `hub` berilgan vaqtdan orqada qolmaydi.
+	full, long := token(10*time.Minute), token(11*time.Minute)
+	hub := time.Now()
+	for _, behind := range []time.Duration{0, time.Second, 5 * time.Second, 5 * time.Minute} {
+		local := hub.Add(-behind)
+		// C# xizmati kabi: soniyaga kesilgan `Date` minus mahalliy soat, ustiga 1 s.
+		offset := hub.Truncate(time.Second).Sub(local) + time.Second
+		h := read(full, offset)
+		if !h.valid(local) {
+			t.Fatal("orqada qolgan soat bilan token rad etildi", behind)
+		}
+		late := read(long, offset)
+		if late.valid(local) {
+			t.Fatal("10 daqiqadan uzun token qabul qilindi", behind)
+		}
+		h = read(full, 0)
+		if behind >= 5*time.Second && h.valid(local) {
+			t.Fatal("tuzatishsiz chegara bo‘shashgan", behind)
 		}
 	}
 }
