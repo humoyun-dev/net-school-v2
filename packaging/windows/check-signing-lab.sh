@@ -128,6 +128,7 @@ for role in $roles; do
     cp -R "$dir" "$work/$role-neg"
     # shellcheck disable=SC2086
     expect nz "$role: --tsa-ca o'rniga imzo CA si berilsa verify o'tmaydi" env NETSCHOOL_SIGN_LAB_DIR="$lab" node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$work/$role-neg" --tsa-ca "$lab/ca.pem" $allow
+    why "Timestamp Server Signature verification: failed"
     test ! -e "$work/$role-neg/release-manifest.json" || fail "$role: muvaffaqiyatsiz verify eski manifestni qoldirdi"
     # Boshqa noshir imzolagan Setup.
     rel lab-ca --dir "$work/$role-lab2" > /dev/null
@@ -315,6 +316,7 @@ if [ -d "$work/org-release" ] && [ -z "$tree" ]; then
     expect 2 "teacher: --release --tsa-ca siz 2" release "$org" --release --publisher-sha256 "$pin" --ca "$lab/ca.pem"
     why "tsa-ca"
     expect nz "teacher: --release noto'g'ri TSA ildizi bilan o'tmaydi" release "$org" --release --publisher-sha256 "$pin" --ca "$lab/ca.pem" --crl "$lab/crl.pem" --tsa-ca "$lab/ca.pem"
+    why "Timestamp Server Signature verification: failed"
     printf x > "$stray"
     expect 1 "teacher: --release untracked faylli daraxtda 1" release "$org" --release --publisher-sha256 "$pin" "$@"
     why "toza emas"

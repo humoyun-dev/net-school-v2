@@ -639,10 +639,15 @@ function inspect(c, snap, { prep, publisher }, t) {
     ];
     const run = spawnSync('osslsigncode', args, { encoding: 'utf8' });
     const text = `${run.stdout}${run.stderr}`;
-    if (run.status !== 0)
-      throw new Error(
-        `osslsigncode verify rad etdi (kod ${run.status}): ${basename(file)}\n${text.trim().split('\n').slice(-12).join('\n')}`,
+    if (run.status !== 0) {
+      // Sabab qatorlari CRL yuklash shovqini ostida qolib ketmasin.
+      const lines = text.trim().split('\n');
+      const why = lines.filter(
+        (line) => /error|failed|expired/i.test(line) && !/^HTTP failure|Failed to get CRL/.test(line),
       );
+      const shown = (why.length ? why : lines).slice(-8).join('\n');
+      throw new Error(`osslsigncode verify rad etdi (kod ${run.status}): ${basename(file)}\n${shown}`);
+    }
     if (!isTimestamped(text)) timestamped = false;
   }
   const signer = signerLeaf(snap.msi).subject.includes('NetSchool LAB') ? 'lab' : 'org';
