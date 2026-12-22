@@ -94,7 +94,7 @@ for pass in 1 2; do
     -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$sdk_image" sh -ec '
       export PATH="/work/goroot/bin:$PATH"
       mkdir /tmp/src
-      tar -C /work/src -cf - native packaging | tar -C /tmp/src -xf -
+      tar -C /work/src -cf - native packaging scripts/poc/applocker/rules.xml | tar -C /tmp/src -xf -
       sh /tmp/src/packaging/windows/student/publish-student.sh "/work/out/student-$1"
       dotnet publish /tmp/src/native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj -c Release -r win-x64 \
         --self-contained true -p:PathMap=/tmp/src=/_/src -o "/work/out/teacher-$1"' sh "$pass"
