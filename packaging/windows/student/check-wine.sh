@@ -31,7 +31,8 @@ cleanup() {
 trap cleanup EXIT
 # Faqat release-dotnet.mjs yozadigan ikki fazoli JSON ning yuqori darajadagi qiymati.
 field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$2"; }
-# release-manifest.json faqat verify (package-scan bilan) o‘tganda yoziladi; baytlar undan beri o‘zgarmagan bo‘lsin.
+# release-manifest.json faqat verify o‘tganda yoziladi; baytlar undan beri o‘zgarmagan bo‘lsin. Skan natijasi bu yerda
+# tekshirilmaydi: lab `verify --scan-allow` bilan ham manifest yozadi (package-scan alohida yurgiziladi).
 check_release() {
     m="$1/release-manifest.json"
     test -f "$m" || die "$1: release-manifest.json yo‘q (verify o‘tmagan)"

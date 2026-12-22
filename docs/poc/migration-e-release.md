@@ -116,7 +116,7 @@ sh scripts/migration/package-scan.sh \
   "$n/setup/NetSchool-Student-Setup.exe" "$n/staged/NetSchool-Student.msi"
 ```
 
-Kutilgani 0. **Bu daraxtda 1 chiqadi**: talaba paketida `NetSchool.Watch.exe` bor va D18 gacha qoladi. Lab relizi `verify --scan-allow NetSchool.Watch.exe` bilan o'tadi, `verify --release` esa rad etadi. Demak tashkilot relizi (S1) uchun D18 paketi kerak.
+Kutilgani 0. **Bu daraxtda 1 chiqadi**: talaba paketida `NetSchool.Watch.exe` bor va D18 gacha qoladi. Lab relizi `verify --scan-allow NetSchool.Watch.exe` bilan o'tadi, `verify --release` esa rad etadi. Demak tashkilot relizi (S1) uchun D18 paketi kerak. 2-qadamdagi `check-wine.sh` skan natijasini tekshirmaydi, shuning uchun bu buyruqni alohida yurgizing.
 
 **2. Talaba: o'rnatish, yangilash, olib tashlash** (tarmoqsiz x64 Wine):
 
@@ -162,7 +162,7 @@ Skan 0 bo'lishi kerak. O'qituvchining o'rnatish sikli Mac'da sinalmaydi.
 
 ### Fizik qadamlar (S1)
 
-Toza Windows 10/11 **Pro** va **Home** x64. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
+Toza Windows 10/11 **Pro** va **Home** x64. Har bir PC uchun `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e04-manual.md` ga to'ldiriladi (reliz versiyalari, sana, Windows nashri, qurilma ID si). Dalil JSON `scripts/migration/evidence.py` bilan `environment: windows-pc` da yoziladi. [Darvozalar](migration-gates.md) jadvalida E04 uchun alohida qator yo'q: bayonnomani `E07.imzo` bayonnomasiga havola qilish TAKLIF, egasi tasdiqlamagan. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
 
 Talaba (administrator):
 
@@ -177,4 +177,4 @@ O'qituvchi (joriy foydalanuvchi, administratorsiz):
 1. N−1 Setup, so'ng N Setup. Fayllar soni va `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` dagi qaydni (versiya) yozing. Ilova ochilishini belgilang.
 2. Olib tashlang: qayd va ilova fayllari qolmaydi.
 
-Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U `LocalService` va `NetSchool.Watch.exe` ni kutadi, D18 paketiga moslanishi kerak.
+Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U `LocalService` va `NetSchool.Watch.exe` ni kutadi, D18 paketiga moslanishi kerak. Release kataloglari bilan hali yurgizilmagan.
