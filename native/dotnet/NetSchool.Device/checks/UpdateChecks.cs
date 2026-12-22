@@ -151,11 +151,15 @@ internal static class UpdateChecks
         public readonly Host Host = new();
         public readonly FakeClock Clock = new();
         public int Prepared;
+        // Ishonchsiz (o'quvchi oldindan yaratgan) katalog: `prepare` uni ichidagilar bilan chetga oladi.
+        public bool Planted;
         public SelfUpdate Update(long own = Own, byte[]? key = null) =>
             new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () =>
             {
                 // Xizmatdagi kabi: himoyalangan kataloglar (`msi` bilan) yozishdan oldin yaratiladi.
                 Prepared++;
+                if (Planted) Directory.Delete(Path.Combine(Dir, "msi"), true);
+                Planted = false;
                 Directory.CreateDirectory(Path.Combine(Dir, "msi"));
             });
         public string BundleFile(byte[]? bytes = null)
@@ -184,7 +188,11 @@ internal static class UpdateChecks
             "kalit va raqamsiz yig'ilgan xizmat o'zini yangilamaydi");
         Check.Eq((await rig.Update(own: 0).ApplyAsync(Id, rig.BundleFile(), Yes))!.Code, "not_supported", "dev build: not_supported");
         Check.Eq((await rig.Update().ApplyAsync(Id, rig.BundleFile(), Yes))!.Code, "no_rollback_package", "N−1 paketi yo'q: yangilanmaydi");
-        Check.True(rig.Host.Launches == 0 && !Directory.Exists(Path.Combine(rig.Dir, "msi")), "rad etilganda drayver ham, paket ham yo'q");
+        Check.True(rig.Host.Launches == 0 && (!Directory.Exists(Path.Combine(rig.Dir, "msi")) || Directory.GetFiles(Path.Combine(rig.Dir, "msi")).Length == 0), "rad etilganda drayver ham, paket ham yo'q");
+        var planted = new Rig { Planted = true };
+        planted.SaveCurrent();
+        Check.Eq((await planted.Update().ApplyAsync(Id, planted.BundleFile(), Yes))?.Code, "no_rollback_package",
+            "ishonchsiz katalogdagi \"N−1\" qaytish nuqtasi deb olinmaydi (avval himoya, keyin tekshiruv)");
 
         rig.SaveCurrent();
         Check.Eq((await rig.Update().ApplyAsync(Id, rig.BundleFile(Bundle(Good(), sequence: Own)), Yes))!.Code, "not_newer", "eski paket rad etiladi");
@@ -243,7 +251,7 @@ internal static class UpdateChecks
         newer.Alive();
         Check.True(!File.Exists(alive), "qaytish boshlangach tasdiq yozilmaydi");
 
-        foreach (var (phase, outcome, code) in new[] { ("done", "done", (string?)null), ("failed", "failed", "install_failed"), ("rolled_back", "failed", "rolled_back") })
+        foreach (var (phase, outcome, code) in new[] { ("done", "done", (string?)null), ("rolled_back", "failed", "rolled_back") })
         {
             rig.Phase(phase);
             Check.Eq(older.Finished(), (Id, new SoftwareResult(outcome, code)), $"{phase} natijasi");
@@ -253,6 +261,16 @@ internal static class UpdateChecks
             rig.Phase(phase);
             Check.True(older.Finished() == null, $"{phase}: kutiladi");
         }
+        // Qaytish bajarilmaguncha natija yo'q va paketlar o'chmaydi: aks holda buzilgan reliz qolib, N−1 yo'qolardi.
+        rig.Phase("rollback");
+        foreach (var version in new[] { older, newer })
+        {
+            version.Finished();
+            rig.Clock.Advance(48 * 60 * 60_000);
+            Check.True(version.Finished() == null, "qaytish bosqichi hech qachon yakunlangan deb olinmaydi");
+        }
+        rig.Phase("confirm");
+        older.Finished();
         rig.Clock.Advance(2 * 60 * 60_000);
         Check.Eq(older.Finished(), (Id, new SoftwareResult("failed", "rolled_back")), "drayver yo'qolgan, eski versiya: rolled_back");
         Check.Eq(newer.Finished(), null, "muddat har jarayonda alohida");
@@ -322,6 +340,15 @@ internal static class UpdateChecks
         Check.True(hub.Downloads == downloads && rig.Host.Launches == 1, "drayver ishlayotganda qayta yuklanmaydi (xizmat qayta ishga tushsa ham)");
         Check.True(Directory.GetFiles(dir, "*.nsu").Length == 0, "yuklangan paket o'chirildi");
 
+        var waiting = new Rig();
+        waiting.Phase("rollback");
+        var said = new List<string>();
+        var blocked = new SoftwareAgent(hub, installer, () => dir, Path.Combine(Temp(), "software-journal.json"), said.Add, waiting.Update());
+        var fetches = hub.Fetches;
+        blocked.Hint(Id);
+        for (var i = 0; i < 3; i++) await Settle(blocked, i);
+        Check.True(hub.Fetches == fetches && said.Count(l => l.Contains("qaytish")) == 1, "qaytish kutilmoqda: amal olinmaydi, sabab bir marta yoziladi");
+
         // Yangi xizmat: hubga yetdi, drayver "done" yozdi.
         agent = New(rig.Update(own: Next));
         await Settle(agent, 0);
@@ -359,7 +386,8 @@ internal static class UpdateChecks
         File.WriteAllText(script, SelfUpdate.DriverScript().Replace("3010", "194").Replace("1618", "82"));
 
         // `codes`: ketma-ket chaqiruvlarning chiqish kodlari; `alive`: N o'rnatilgach yangi xizmat yozadigan matn.
-        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "")
+        // `during`: msiexec chaqirilganda bajariladigan qo'shimcha shell satri (`$DIR` — drayver katalogi).
+        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "")
         {
             var dir = Temp();
             var rig = new Rig();
@@ -368,7 +396,7 @@ internal static class UpdateChecks
             File.WriteAllText(Path.Combine(dir, "alive"), "2000");
             if (phase == "install") File.WriteAllText(Path.Combine(dir, "alive"), "eski urinish");
             var msiexec = Path.Combine(dir, "msiexec.sh");
-            File.WriteAllText(msiexec, "#!/bin/sh\necho \"$@\" >> " + dir + "/calls\nn=$(wc -l < " + dir + "/calls)\n" +
+            File.WriteAllText(msiexec, "#!/bin/sh\necho \"$@\" >> " + dir + "/calls\nn=$(wc -l < " + dir + "/calls)\n" + during.Replace("$DIR", dir) + "\n" +
                 (alive == null ? "" : $"printf '%s' '{alive}' > {dir}/alive\n") + $"set -- {string.Join(' ', codes)}\neval \"exit \\${{$n:-0}}\"\n");
             File.SetUnixFileMode(msiexec, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var start = new ProcessStartInfo("/usr/bin/pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
@@ -396,13 +424,21 @@ internal static class UpdateChecks
         await Expect("o'rnatildi va tasdiqlandi", await Run("install", [0], alive: "2000"), 0, "done", [.. install]);
         await Expect("tasdiq yo'q: N−1 qaytadi, eski urinish belgisi hisobga olinmaydi", await Run("install", [0, 0]), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
-        await Expect("o'rnatish yiqildi: MSI o'zi qaytaradi", await Run("install", [1603]), 0, "failed", [.. install]);
+        await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",
+            [.. install, .. rollback]);
         await Expect("3010: tasdiq yonishdan keyin, hozir qaytarilmaydi", await Run("install", [194]), 0, "confirm", [.. install]);
         await Expect("boshqa o'rnatish ketyapti: kutib qayta", await Run("install", [82, 82, 0], alive: "2000"), 0, "done", [.. install, .. install, .. install]);
         await Expect("qaytishda ham 3010 muvaffaqiyat", await Run("rollback", [194]), 0, "rolled_back", [.. rollback]);
         await Expect("elektr uzilgan (confirm): tasdiq bor", await Run("confirm", [0]), 0, "done");
         await Expect("elektr uzilgan (rollback): qayta bajariladi", await Run("rollback", [0]), 0, "rolled_back", [.. rollback]);
-        await Expect("qaytish yiqildi: vazifa qoladi", await Run("rollback", [1]), 1, "rollback", [.. rollback]);
+        await Expect("qaytish bir marta yiqildi: shu yurishda qayta", await Run("rollback", [1, 0]), 0, "rolled_back", [.. rollback, .. rollback]);
+        await Expect("qaytish qayta-qayta yiqildi: cheklangan urinishdan keyin vazifa qoladi", await Run("rollback", [1, 1, 1, 1, 1, 1, 1, 1]), 1, "rollback",
+            [.. rollback, .. rollback, .. rollback, .. rollback, .. rollback]);
+        // O'chirish (uninstall) reja faylini oladi: drayver uni qayta yozmaydi va hech narsa o'rnatmaydi.
+        await Expect("tasdiq kutilayotganda reja o'chirildi", await Run("install", [0], during: "(sleep 1; rm -f $DIR/plan.json) >/dev/null 2>&1 &"), 0, "",
+            [.. install]);
+        await Expect("band msiexec kutilayotganda reja o'chirildi", await Run("install", [82, 0], during: "rm -f $DIR/plan.json"), 0, "", [.. install]);
+        await Expect("qaytish urinishi orasida reja o'chirildi", await Run("rollback", [1, 0], during: "rm -f $DIR/plan.json"), 0, "", [.. rollback]);
         await Expect("reja yo'q", await Run("", [0]), 0, "");
         await Expect("yaroqsiz raqam buyruqqa tushmaydi",
             await Run("install", [0], plan: """{"id":"x","sequence":"2000 /x","previous":1000,"phase":"install"}"""), 0, "install");

@@ -15,7 +15,13 @@ function Stop-Driver {
     exit 0
 }
 
+# O'chirish (uninstall) reja faylini oladi: shundan keyin hech narsa o'rnatilmaydi va reja qayta yozilmaydi.
+function Assert-Plan {
+    if (-not (Test-Path -LiteralPath $planFile)) { Stop-Driver }
+}
+
 function Save-Phase([string]$phase) {
+    Assert-Plan
     $plan.phase = $phase
     [IO.File]::WriteAllText("$planFile.tmp", (ConvertTo-Json -InputObject $plan -Compress))
     Move-Item -Force -LiteralPath "$planFile.tmp" -Destination $planFile
@@ -29,13 +35,14 @@ function Install-Package([long]$sequence, [string[]]$extra) {
     $msi = Join-Path (Join-Path $Dir 'msi') "$sequence.msi"
     $arguments = @('/i', "`"$msi`"") + $extra + @('/qn', '/norestart')
     for ($attempt = 0; ; $attempt++) {
+        Assert-Plan
         $code = (Start-Process -FilePath $Msiexec -ArgumentList $arguments -Wait -PassThru).ExitCode
         if ($code -ne 1618 -or $attempt -ge 40) { return $code }
         Start-Sleep -Seconds $BusySeconds
     }
 }
 
-if (-not (Test-Path -LiteralPath $planFile)) { Stop-Driver }
+Assert-Plan
 $plan = [IO.File]::ReadAllText($planFile) | ConvertFrom-Json
 if ("$($plan.sequence)" -notmatch '^[0-9]+$' -or "$($plan.previous)" -notmatch '^[0-9]+$') { Stop-Driver }
 
@@ -48,12 +55,9 @@ if ($plan.phase -eq 'install') {
         Save-Phase 'confirm'
         exit 0
     }
-    if ($code -ne 0) {
-        # Windows Installer o'zi qaytaradi: eski xizmat joyida.
-        Save-Phase 'failed'
-        Stop-Driver
-    }
-    Save-Phase 'confirm'
+    # Boshqa har qanday xatoda ham qaytish: eski xizmat joyida bo'lsa u hech narsa o'zgartirmaydi, elektr uzilgan
+    # yangilashdan keyin esa eski xizmat allaqachon olingan bo'lishi mumkin.
+    if ($code -ne 0) { Save-Phase 'rollback' } else { Save-Phase 'confirm' }
 }
 if ($plan.phase -eq 'confirm') {
     $until = (Get-Date).AddSeconds($ConfirmSeconds)
@@ -63,13 +67,19 @@ if ($plan.phase -eq 'confirm') {
             Stop-Driver
         }
         Start-Sleep -Seconds 1
+        Assert-Plan
     } while ((Get-Date) -lt $until)
     Save-Phase 'rollback'
 }
 if ($plan.phase -eq 'rollback') {
     # Bitta tranzaksiya: MSI yangi versiyani o'zi olib tashlaydi, shuning uchun xizmatsiz oraliq va `/x` amali yo'q.
-    $code = Install-Package $plan.previous @('NETSCHOOLROLLBACK=1')
-    if ($code -ne 0 -and $code -ne 3010) { exit 1 }
+    # Vaqtincha band fayl yoki xizmat uchun shu yurishda bir necha marta; bo'lmasa vazifa qoladi va yonishda qayta uriniladi.
+    for ($try = 1; ; $try++) {
+        $code = Install-Package $plan.previous @('NETSCHOOLROLLBACK=1')
+        if ($code -eq 0 -or $code -eq 3010) { break }
+        if ($try -ge 5) { exit 1 }
+        Start-Sleep -Seconds $BusySeconds
+    }
     Save-Phase 'rolled_back'
 }
 Stop-Driver

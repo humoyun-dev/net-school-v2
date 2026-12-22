@@ -135,7 +135,8 @@ public interface IUpdateHost
     Task LaunchAsync();
 }
 
-// `plan.json`: xizmat va drayver o'rtasidagi yagona holat. Phase: install → confirm → done | rollback → rolled_back | failed.
+// `plan.json`: xizmat va drayver o'rtasidagi yagona holat. Phase: install → confirm → done | rollback → rolled_back.
+// O'rnatish yiqilsa ham rollback: elektr uzilgan yangilashda eski xizmat allaqachon olingan bo'lishi mumkin.
 public sealed record UpdatePlan(string Id, long Sequence, long Previous, string Phase);
 
 [JsonSerializable(typeof(UpdatePlan))]
@@ -175,9 +176,10 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
             try
             {
                 (manifest, var offset) = UpdateBundle.Verify(file, publicKey!, sequence, arch);
+                // Avval katalog himoyalanadi: ishonchsiz (oldindan yaratilgan) katalogdagi "N−1" bilan birga chetga olinadi.
+                prepare?.Invoke();
                 // Qaytish nuqtasisiz yangilanmaydi: buzilgan reliz kompyuterni boshqaruvsiz qoldirardi.
                 if (!File.Exists(Package(sequence))) return Failed("no_rollback_package");
-                prepare?.Invoke();
                 package = Package(manifest.Sequence);
                 UpdateBundle.ExtractPackage(file, offset, package);
             }
@@ -220,12 +222,14 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
         SoftwareResult? result = plan.Phase switch
         {
             "done" => new(SoftwareResult.Done),
-            "failed" => new(SoftwareResult.Failed, "install_failed"),
             "rolled_back" => new(SoftwareResult.Failed, "rolled_back"),
             _ => null,
         };
         if (result == null)
         {
+            // Qaytish bajarilmaguncha hech narsa hal qilinmaydi va o'chirilmaydi (drayver har yonishda qayta urinadi):
+            // aks holda ishlayotgan buzilgan reliz "done" deb yozilib, N−1 paketi o'chirilardi.
+            if (plan.Phase == "rollback") return null;
             if (clock.MonotonicMs - (_seenAt ??= clock.MonotonicMs) < StaleMs) return null;
             result = plan.Sequence == sequence ? new(SoftwareResult.Done) : new(SoftwareResult.Failed, "rolled_back");
         }
