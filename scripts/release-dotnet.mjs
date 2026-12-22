@@ -7,7 +7,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,11 +17,12 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { makeBundle, rawPublicKey } from './release/bundle.mjs';
 
@@ -33,28 +36,78 @@ const USAGE = `foydalanish: node scripts/release-dotnet.mjs <qadam> --role stude
   prepare --version X.Y.Z [--source-rev <rev>] [--update-pubkey <b64>]
   sign <fayl> --signer pkcs11|signtool|lab [--release]
   stage [--signed-msi <fayl>] [--publisher-sha256 <hex>]
-  verify [--ca <pem>] [--crl <pem>] [--release] [--scan-allow <nom>]
-  bundle [--release]            (faqat student)
+  verify [--ca <pem> --tsa-ca <pem>] [--crl <pem>] [--tsa-crl <pem>] [--scan-allow <nom>]
+  verify --release --publisher-sha256 <hex> --ca <pem> --tsa-ca <pem> [--crl <pem>] [--tsa-crl <pem>]
+  bundle [--release + verify --release argumentlari]   (faqat student)
   lab-ca --dir <mktemp katalogi>`;
 
 export class ConfigError extends Error {}
 
+function hasEntry(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+
 // Mavjud bo'lmagan yo'l uchun eng yaqin mavjud ota katalogning real yo'li (symlink va /tmp -> /private/tmp uchun).
+// native: macOS harf registrini diskdagicha qaytaradi. Osilib qolgan symlink xato beradi (fail closed).
 function realish(path) {
   let current = resolve(path);
   const rest = [];
-  while (!existsSync(current)) {
+  while (!hasEntry(current)) {
     rest.unshift(basename(current));
     current = dirname(current);
   }
-  return join(realpathSync(current), ...rest);
+  return join(realpathSync.native(current), ...rest);
 }
 
-export function assertOutsideRepo(path) {
-  const rel = relative(realpathSync(ROOT), realish(path));
-  if (rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel))) {
-    throw new ConfigError(`${path} repo ichida: kalit, sertifikat va PIN repodan tashqarida turadi`);
+function failClosed(path, check) {
+  try {
+    check(realish(path));
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError(`${path}: repo tashqarisida ekanini tekshirib bo'lmadi (${error.code ?? error.message})`);
   }
+}
+
+const insideRepo = (path) => new ConfigError(`${path} repo ichida: kalit, sertifikat va PIN repodan tashqarida turadi`);
+
+// Shu skript turgan repo ichida emas. PKCS#11 modulga faqat shu: u kalit emas va Homebrew'ning o'zi git katalogi.
+function assertOutsideRoot(path) {
+  failClosed(path, (real) => {
+    const rel = relative(realpathSync.native(ROOT), real);
+    if (rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel))) throw insideRepo(path);
+  });
+}
+
+// Kalit va sertifikat yo'li: hech qanday git nusxasi (asosiy checkout, boshqa worktree) ichida ham emas.
+export function assertOutsideRepo(path) {
+  assertOutsideRoot(path);
+  failClosed(path, (real) => {
+    for (let dir = real; ; dir = dirname(dir)) {
+      if (hasEntry(join(dir, '.git'))) throw insideRepo(path);
+      if (dir === dirname(dir)) return;
+    }
+  });
+}
+
+// HOME almashtirilsa ham akkauntning haqiqiy uyidagi kalit himoyada qoladi.
+export const fleetKeyPaths = () =>
+  [...new Set([homedir(), userInfo().homedir])].map((home) => join(home, '.netschool', 'update-signing.key'));
+
+// Lab rejimi flot kalitini ishlatmaydi: symlink, hardlink va boshqa harf registri ham o'sha inode.
+function assertNotFleetKey(path) {
+  const inode = (file) => {
+    const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+    return stat && `${stat.dev}:${stat.ino}`;
+  };
+  const id = inode(path);
+  if (id && fleetKeyPaths().some((key) => inode(key) === id))
+    throw new ConfigError(`${path} flot kaliti: u faqat --release bilan ishlatiladi`);
 }
 
 function need(env, names) {
@@ -75,7 +128,7 @@ export function signArgs(signer, file, { env = process.env, out = `${file}.signi
     if (/pin-value/i.test(uri))
       throw new ConfigError('PKCS#11 URI da pin-value bor: PIN argv ga tushadi, NETSCHOOL_SIGN_PIN dan foydalaning');
     assertOutsideRepo(chain);
-    assertOutsideRepo(module);
+    assertOutsideRoot(module);
     return [
       'sign',
       '-pkcs11module',
@@ -142,7 +195,8 @@ export const isTimestamped = (text) =>
   /Timestamp time:/.test(text) && /Timestamp Server Signature verification: ok/.test(text);
 
 export function releaseManifest(parts) {
-  const { role, version, commit, signer, setupSha256, msiSha256, publisherSha256, timestamped, nsuSha256 } = parts;
+  const { role, version, commit, signer, setupSha256, msiSha256, publisherSha256, timestamped, release, nsuSha256 } =
+    parts;
   if (!(role in ROLES)) throw new Error(`role: ${role}`);
   if (typeof version !== 'string' || !version) throw new Error('version');
   if (typeof commit !== 'string' || !/^[0-9a-f]{7,40}(\+dirty)?$/.test(commit)) throw new Error(`commit: ${commit}`);
@@ -151,6 +205,7 @@ export function releaseManifest(parts) {
     if (!HEX64.test(value)) throw new Error(`${name}: 64 ta kichik o'n oltilik belgi kerak`);
   }
   if (typeof timestamped !== 'boolean') throw new Error('timestamped: boolean kerak');
+  if (typeof release !== 'boolean') throw new Error('release: boolean kerak');
   if (nsuSha256 !== undefined && !HEX64.test(nsuSha256))
     throw new Error("nsuSha256: 64 ta kichik o'n oltilik belgi kerak");
   return {
@@ -162,6 +217,7 @@ export function releaseManifest(parts) {
     msiSha256,
     publisherSha256,
     timestamped,
+    release,
     ...(nsuSha256 ? { nsuSha256 } : {}),
   };
 }
@@ -184,31 +240,35 @@ function labCa(dir) {
   );
   file('index.txt', '');
   file('crlnumber', '01\n');
-  openssl(
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:3072',
-    '-nodes',
-    '-keyout',
-    'ca.key',
-    '-out',
-    'ca.pem',
-    '-days',
-    '30',
-    '-utf8',
-    '-subj',
-    subject(LAB_CN),
-    '-addext',
-    'basicConstraints=critical,CA:TRUE',
-    '-addext',
-    'keyUsage=critical,keyCertSign,cRLSign',
-  );
+  // Imzo va vaqt tamg'asi ildizlari alohida: haqiqiy ommaviy TSA ham tashkilot CA sidan boshqa zanjirda.
+  const authority = (name, cn) =>
+    openssl(
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:3072',
+      '-nodes',
+      '-keyout',
+      `${name}.key`,
+      '-out',
+      `${name}.pem`,
+      '-days',
+      '30',
+      '-utf8',
+      '-subj',
+      subject(cn),
+      '-addext',
+      'basicConstraints=critical,CA:TRUE',
+      '-addext',
+      'keyUsage=critical,keyCertSign,cRLSign',
+    );
+  authority('ca', LAB_CN);
+  authority('tsa-ca', `${LAB_CN} (timestamp CA)`);
   // Windows bekor qilish ro'yxatini CDP dan oladi; oflayn PC da CRL oldindan do'konga qo'yiladi (B04).
-  const leaf = (name, cn, usage) => {
+  const leaf = (name, cn, usage, ca) => {
     file(
       `${name}.ext`,
-      `basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,${usage}\ncrlDistributionPoints=URI:http://crl.lab.invalid/netschool-lab.crl\n`,
+      `basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,${usage}\ncrlDistributionPoints=URI:http://crl.lab.invalid/netschool-lab-${ca}.crl\n`,
     );
     openssl(
       'req',
@@ -230,9 +290,9 @@ function labCa(dir) {
       '-in',
       `${name}.csr`,
       '-CA',
-      'ca.pem',
+      `${ca}.pem`,
       '-CAkey',
-      'ca.key',
+      `${ca}.key`,
       '-CAcreateserial',
       '-days',
       '7',
@@ -241,11 +301,16 @@ function labCa(dir) {
       '-out',
       `${name}.crt`,
     );
-    file(`${name}.pem`, readFileSync(join(dir, `${name}.crt`), 'utf8') + readFileSync(join(dir, 'ca.pem'), 'utf8'));
+    file(`${name}.pem`, readFileSync(join(dir, `${name}.crt`), 'utf8') + readFileSync(join(dir, `${ca}.pem`), 'utf8'));
   };
-  leaf('leaf', `${LAB_CN} (code signing)`, 'codeSigning');
-  leaf('tsa', `${LAB_CN} (timestamp)`, 'timeStamping');
-  openssl('ca', '-config', 'ca.cnf', '-gencrl', '-out', 'crl.pem');
+  leaf('leaf', `${LAB_CN} (code signing)`, 'codeSigning', 'ca');
+  leaf('tsa', `${LAB_CN} (timestamp)`, 'timeStamping', 'tsa-ca');
+  for (const [ca, crl] of [
+    ['ca', 'crl.pem'],
+    ['tsa-ca', 'tsa-crl.pem'],
+  ]) {
+    openssl('ca', '-config', 'ca.cnf', '-gencrl', '-cert', `${ca}.pem`, '-keyfile', `${ca}.key`, '-out', crl);
+  }
   for (const name of readdirSync(dir)) {
     if (/\.(csr|crt|ext|cnf|srl|old|attr)$|^(index|crlnumber)/.test(name)) rmSync(join(dir, name), { force: true });
     else chmodSync(join(dir, name), 0o600);
@@ -312,19 +377,34 @@ function docker(img, { mounts, env = {}, cache = false, workdir }, command) {
   if (run.status !== 0) throw new Error(`docker (${img}) ${command[0]} kodi ${run.status}`);
 }
 
-// --source-rev berilsa shu revning `git archive` daraxti, aks holda joriy daraxt.
+// rev berilsa shu commitning `git archive` daraxti, aks holda (toza emas qurilish) joriy daraxt.
 function withSource(rev, action) {
   if (!rev) return action(ROOT);
   const temp = mkdtempSync(join(tmpdir(), 'ns-src-'));
   try {
-    execFileSync('sh', ['-c', 'git archive --format=tar "$1" | tar -x -C "$2"', 'sh', rev, temp], { cwd: ROOT });
-    return action(temp);
+    const tar = join(temp, 'source.tar');
+    const tree = join(temp, 'tree');
+    mkdirSync(tree);
+    git('archive', '--format=tar', '-o', tar, rev);
+    execFileSync('tar', ['-xf', tar, '-C', tree]);
+    return action(tree);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+const isCommit = (value) => /^[0-9a-f]{40}$/.test(value);
+const dirtyTree = () => git('status', '--porcelain', '--untracked-files=normal') !== '';
+
+// Ref surilishi mumkin: yozib qo'yiladigani va quriladigani ayni shu commit.
+function resolveCommit(rev) {
+  try {
+    return git('rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`);
+  } catch {
+    throw new ConfigError(`commit emas: ${rev}`);
+  }
+}
 
 // ---- qadamlar ----
 
@@ -348,12 +428,12 @@ function prepare(values) {
     throw new ConfigError('--update-pubkey: xom 32 baytli Ed25519 kalit (base64)');
   if (existsSync(join(c.dir, 'payload')) || existsSync(join(c.dir, 'unsigned')))
     throw new ConfigError(`${c.dir} da payload yoki unsigned bor: yangi katalog bering`);
-  mkdirSync(c.dir, { recursive: true });
   const rev = values['source-rev'];
-  const commit = rev
-    ? git('rev-parse', rev)
-    : git('rev-parse', 'HEAD') + (git('status', '--porcelain', '--untracked-files=no') ? '+dirty' : '');
-  withSource(rev, (source) => {
+  const resolved = resolveCommit(rev ?? 'HEAD');
+  const dirty = !rev && dirtyTree();
+  const commit = dirty ? `${resolved}+dirty` : resolved;
+  mkdirSync(c.dir, { recursive: true });
+  withSource(dirty ? null : resolved, (source) => {
     const script = `packaging/windows/${c.role}/publish-${c.role}.sh`;
     if (!existsSync(join(source, script))) throw new Error(`${script} bu revda yo'q`);
     docker(
@@ -384,7 +464,7 @@ function prepare(values) {
   });
   writeFileSync(
     join(c.dir, 'prepare.json'),
-    `${JSON.stringify({ role: c.role, version: values.version, commit, sourceRev: rev ?? null, updatePubkey: pubkey ?? null }, null, 2)}\n`,
+    `${JSON.stringify({ role: c.role, version: values.version, commit, updatePubkey: pubkey ?? null }, null, 2)}\n`,
   );
   console.log(
     `tayyor: ${join(c.dir, 'unsigned', c.msi)} (imzosiz). Keyingi qadam: nusxasini ${join(c.dir, 'signed')} ga qo'yib sign ni bajaring.`,
@@ -419,13 +499,16 @@ function stage(values) {
   if (!prep) throw new ConfigError(`${c.dir}/prepare.json yo'q: avval prepare`);
   if (existsSync(join(c.dir, 'staged')) || existsSync(join(c.dir, 'setup')))
     throw new ConfigError(`${c.dir} da staged yoki setup bor: stage qayta ishga tushmaydi, yangi prepare qiling`);
+  const rev = prep.commit?.endsWith('+dirty') ? null : prep.commit;
+  if (rev !== null && !isCommit(rev))
+    throw new ConfigError('prepare.json: commit 40 ta hex emas, prepare ni qaytaring');
   const signedMsi = resolve(values['signed-msi'] ?? join(c.dir, 'signed', c.msi));
   const publisher = leafSha256(signedMsi);
   const given = values['publisher-sha256']?.toLowerCase();
   if (given && given !== publisher)
     throw new Error(`noshir izi mos kelmadi: berilgan ${given}, MSI imzosida ${publisher}`);
   try {
-    withSource(prep.sourceRev, (source) => {
+    withSource(rev, (source) => {
       const recipe = [join(source, 'packaging/windows/teacher'), '/recipe', 'ro'];
       docker(
         PACK_IMAGE,
@@ -484,124 +567,196 @@ function stage(values) {
   );
 }
 
-function verify(values) {
-  const c = context(values);
+// Tekshiruv sozlamalari. --release: noshir izi paketlardan mustaqil beriladi, lab katalogi rad etiladi.
+function trust(values) {
+  const release = Boolean(values.release);
+  const lab = process.env.NETSCHOOL_SIGN_LAB_DIR;
+  const publisher = values['publisher-sha256']?.toLowerCase();
+  if (release) {
+    if (lab) throw new ConfigError('--release: NETSCHOOL_SIGN_LAB_DIR berilmaydi (muhitdan olib tashlang)');
+    if (values['scan-allow']) throw new ConfigError('--release --scan-allow bilan ishlamaydi');
+    if (!HEX64.test(publisher ?? ''))
+      throw new ConfigError('--release: --publisher-sha256 <64 hex> kerak (reliz egasi mustaqil bergan noshir izi)');
+  }
+  const ca = values.ca ?? (lab && join(lab, 'ca.pem'));
+  const tsaCa = values['tsa-ca'] ?? (lab && join(lab, 'tsa-ca.pem'));
+  const crl = values.crl ?? (lab && !values.ca ? join(lab, 'crl.pem') : undefined);
+  const tsaCrl = values['tsa-crl'] ?? (lab && !values['tsa-ca'] ? join(lab, 'tsa-crl.pem') : undefined);
+  if (!ca || !tsaCa)
+    throw new ConfigError("--ca <pem> va --tsa-ca <pem> kerak (imzo va vaqt tamg'asi ildizlari alohida)");
+  for (const path of [ca, crl, tsaCa, tsaCrl]) if (path) assertOutsideRepo(path);
+  return { release, publisher, ca, crl, tsaCa, tsaCrl, allow: values['scan-allow'] ?? [] };
+}
+
+// stage natijalari va ular bo'yicha umumiy darvozalar. Qaytadigan publisher imzolarda talab qilinadigan iz.
+function stageInputs(c, t) {
   const prep = c.read('prepare.json');
   const staged = c.read('stage.json');
   if (!prep || !staged) throw new ConfigError("prepare.json yoki stage.json yo'q: avval prepare va stage");
-  const release = values.release;
-  const allow = values['scan-allow'] ?? [];
-  if (release && allow.length) throw new ConfigError('--release --scan-allow bilan ishlamaydi');
-  const lab = process.env.NETSCHOOL_SIGN_LAB_DIR;
-  const ca = values.ca ?? (lab ? join(lab, 'ca.pem') : process.env.NETSCHOOL_SIGN_CERT_CHAIN);
-  const crl = values.crl ?? (lab && !values.ca ? join(lab, 'crl.pem') : undefined);
-  if (!ca) throw new ConfigError('--ca <pem> (yoki NETSCHOOL_SIGN_LAB_DIR / NETSCHOOL_SIGN_CERT_CHAIN) kerak');
-  const setup = join(c.dir, 'setup', c.setup);
-  const msi = join(c.dir, 'staged', c.msi);
-  const publisher = staged.publisherSha256;
+  const publisher = t.publisher ?? staged.publisherSha256;
+  if (publisher !== staged.publisherSha256)
+    throw new Error(`noshir izi mos kelmadi: berilgan ${publisher}, Setup ${staged.publisherSha256} bilan yig'ilgan`);
+  if (t.release) {
+    if (!isCommit(prep.commit))
+      throw new Error(`--release: toza commitdan qilingan prepare kerak (yozilgani ${prep.commit})`);
+    // Tekshiruv vositalarining o'zi (check-bundle.py, package-scan.sh) ham commitdagi bo'lsin.
+    if (dirtyTree()) throw new Error("--release: repo daraxti toza emas (o'zgargan yoki untracked fayl)");
+  }
+  return { prep, publisher };
+}
+
+// Tekshiriladigan, xeshlanadigan va zip qilinadigan baytlar bitta: staged/ va setup/ xususiy (0700) katalogga ko'chadi.
+function withSnapshot(c, action) {
+  const dir = mkdtempSync(join(tmpdir(), 'ns-snap-'));
+  try {
+    for (const part of ['staged', 'setup']) {
+      mkdirSync(join(dir, part));
+      for (const name of readdirSync(join(c.dir, part))) copyFileSync(join(c.dir, part, name), join(dir, part, name));
+    }
+    return action({ dir, msi: join(dir, 'staged', c.msi), setup: join(dir, 'setup', c.setup) });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// To'liq tekshiruv: noshir izi, zanjirlar, vaqt tamg'asi, versiya, Setup ichidagi MSI va M14 skani.
+function inspect(c, snap, { prep, publisher }, t) {
   let timestamped = true;
-  for (const file of [msi, setup]) {
-    if (leafSha256(file) !== publisher) throw new Error(`noshir izi mos kelmadi: ${file}`);
+  for (const file of [snap.msi, snap.setup]) {
+    if (leafSha256(file) !== publisher) throw new Error(`noshir izi mos kelmadi: ${basename(file)}`);
     const args = [
       'verify',
       '-in',
       file,
       '-CAfile',
-      ca,
+      t.ca,
       '-TSA-CAfile',
-      ca,
+      t.tsaCa,
       '-require-leaf-hash',
       `sha256:${publisher}`,
-      ...(crl ? ['-CRLfile', crl, '-TSA-CRLfile', crl] : []),
+      ...(t.crl ? ['-CRLfile', t.crl] : []),
+      ...(t.tsaCrl ? ['-TSA-CRLfile', t.tsaCrl] : []),
     ];
     const run = spawnSync('osslsigncode', args, { encoding: 'utf8' });
     const text = `${run.stdout}${run.stderr}`;
     if (run.status !== 0)
       throw new Error(
-        `osslsigncode verify rad etdi (kod ${run.status}): ${file}\n${text.trim().split('\n').slice(-6).join('\n')}`,
+        `osslsigncode verify rad etdi (kod ${run.status}): ${basename(file)}\n${text.trim().split('\n').slice(-12).join('\n')}`,
       );
     if (!isTimestamped(text)) timestamped = false;
   }
-  const leaf = signerLeaf(msi);
-  const signer = leaf.subject.includes('NetSchool LAB') ? 'lab' : 'org';
-  if (release && (signer !== 'org' || !timestamped))
-    throw new Error("--release: tashkilot imzosi va RFC 3161 vaqt tamg'asi kerak");
+  const signer = signerLeaf(snap.msi).subject.includes('NetSchool LAB') ? 'lab' : 'org';
+  if (t.release && signer !== 'org') throw new Error('--release: tashkilot imzosi kerak, bu lab imzosi');
+  if (t.release && !timestamped) throw new Error("--release: RFC 3161 vaqt tamg'asi yo'q yoki tasdiqlanmadi");
+  // manifest.json imzolangan Setup ichida (check-bundle.py), shuning uchun versiya prepare.json dan emas, shundan.
+  const { version } = JSON.parse(readFileSync(join(snap.dir, 'staged', 'manifest.json'), 'utf8'));
+  if (version !== prep.version) throw new Error(`versiya mos kelmadi: prepare ${prep.version}, paket ${version}`);
   docker(
     PACK_IMAGE,
     {
       mounts: [
         [join(ROOT, 'packaging/windows/teacher'), '/recipe', 'ro'],
-        [join(c.dir, 'staged'), '/staged', 'ro'],
-        [join(c.dir, 'setup'), '/setup', 'ro'],
+        [join(snap.dir, 'staged'), '/staged', 'ro'],
+        [join(snap.dir, 'setup'), '/setup', 'ro'],
       ],
     },
     ['python3', '/recipe/check-bundle.py', '--role', c.role, '/staged', '/setup'],
   );
   const scan = spawnSync(
     'sh',
-    [join(ROOT, 'scripts/migration/package-scan.sh'), ...allow.flatMap((name) => ['--allow', name]), setup, msi],
+    [
+      join(ROOT, 'scripts/migration/package-scan.sh'),
+      ...t.allow.flatMap((name) => ['--allow', name]),
+      snap.setup,
+      snap.msi,
+    ],
     { stdio: 'inherit' },
   );
-  if (scan.status !== 0) throw new Error(`package-scan kod ${scan.status}: Electron/WebView2 qoldig'i`);
-  const manifest = releaseManifest({
+  if (scan.status !== 0)
+    throw new Error(`package-scan kod ${scan.status}: Electron/WebView2 qoldig'i yoki tekshirilmagan`);
+  return releaseManifest({
     role: c.role,
-    version: prep.version,
+    version,
     commit: prep.commit,
     signer,
-    setupSha256: sha256File(setup),
-    msiSha256: sha256File(msi),
+    setupSha256: sha256File(snap.setup),
+    msiSha256: sha256File(snap.msi),
     publisherSha256: publisher,
     timestamped,
+    release: t.release,
   });
-  writeFileSync(join(c.dir, 'release-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  console.log(`verify o'tdi (signer ${signer}, timestamped ${timestamped}): ${join(c.dir, 'release-manifest.json')}`);
 }
 
+const writeManifest = (c, parts) =>
+  writeFileSync(join(c.dir, 'release-manifest.json'), `${JSON.stringify(releaseManifest(parts), null, 2)}\n`);
+
+function verify(values) {
+  const c = context(values);
+  // Muvaffaqiyatsiz verify dan oldingi manifest qolib ketmaydi.
+  rmSync(join(c.dir, 'release-manifest.json'), { force: true });
+  const t = trust(values);
+  const inputs = stageInputs(c, t);
+  const manifest = withSnapshot(c, (snap) => inspect(c, snap, inputs, t));
+  writeManifest(c, manifest);
+  console.log(
+    `verify o'tdi (signer ${manifest.signer}, timestamped ${manifest.timestamped}, release ${manifest.release}): ${join(c.dir, 'release-manifest.json')}`,
+  );
+}
+
+// release-manifest.json tahrirlanadigan fayl: unga ishonib imzolanmaydi. --release to'liq tekshiruvni qayta bajaradi.
 function bundle(values) {
   const c = context(values);
   if (c.role !== 'student') throw new ConfigError('.nsu faqat student uchun');
+  const t = values.release ? trust(values) : null;
+  const keyPath = t ? join(homedir(), '.netschool', 'update-signing.key') : process.env.NETSCHOOL_UPDATE_LAB_KEY;
+  if (!keyPath) throw new ConfigError("NETSCHOOL_UPDATE_LAB_KEY yo'q (lab kaliti; vaqtinchalik, repodan tashqarida)");
+  assertOutsideRepo(keyPath);
+  if (!t) assertNotFleetKey(keyPath);
   const manifest = c.read('release-manifest.json');
   if (!manifest) throw new ConfigError("release-manifest.json yo'q: avval verify");
-  const keyPath = values.release
-    ? join(homedir(), '.netschool', 'update-signing.key')
-    : process.env.NETSCHOOL_UPDATE_LAB_KEY;
-  if (!keyPath) throw new ConfigError("NETSCHOOL_UPDATE_LAB_KEY yo'q (lab kaliti; vaqtinchalik, repodan tashqarida)");
-  if (!values.release) assertOutsideRepo(keyPath);
-  if (values.release && (manifest.signer !== 'org' || !manifest.timestamped))
-    throw new ConfigError("--release: manifest tashkilot imzosi va vaqt tamg'asini talab qiladi");
-  if (!existsSync(keyPath)) throw new ConfigError(`kalit yo'q: ${keyPath}`);
-  const key = createPrivateKey(readFileSync(keyPath));
-  const msi = join(c.dir, 'staged', c.msi);
-  const temp = mkdtempSync(join(tmpdir(), 'ns-nsu-'));
-  try {
-    const zipPath = join(temp, 'update.zip');
+  if (t && manifest.release !== true)
+    throw new ConfigError('release-manifest.json --release siz yozilgan: avval verify --release');
+  withSnapshot(c, (snap) => {
+    const bytes = readFileSync(snap.msi);
+    const msiSha256 = createHash('sha256').update(bytes).digest('hex');
+    if (msiSha256 !== manifest.msiSha256 || sha256File(snap.setup) !== manifest.setupSha256)
+      throw new Error("verify dan keyin MSI yoki Setup o'zgargan (manifest xeshiga mos emas): verify ni qaytaring");
+    let checked = manifest;
+    if (t) {
+      checked = inspect(c, snap, stageInputs(c, t), t);
+      for (const [name, value] of Object.entries(checked)) {
+        if (manifest[name] !== value) throw new Error(`release-manifest.json ${name} tekshiruv natijasiga mos emas`);
+      }
+    }
+    // Kalit hamma darvozadan keyingina o'qiladi.
+    if (!existsSync(keyPath)) throw new ConfigError(`kalit yo'q: ${keyPath}`);
+    const key = createPrivateKey(readFileSync(keyPath));
+    const zipPath = join(snap.dir, 'update.zip');
     // Zip ichida imzolangan talaba MSI (D18 qabul qiluvchisi bu repoda yo'q: a'zo nomi NetSchool-Student.msi).
-    execFileSync('python3', [
-      '-I',
-      '-c',
-      'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED);z.write(sys.argv[2],sys.argv[3])',
-      zipPath,
-      msi,
-      c.msi,
-    ]);
-    const sequence = Math.floor(Date.now() / 1000);
+    // Baytlar stdin dan: zip qilinadigani aynan yuqorida xeshlangani.
+    execFileSync(
+      'python3',
+      [
+        '-I',
+        '-c',
+        'import sys,zipfile;zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED).writestr(sys.argv[2],sys.stdin.buffer.read())',
+        zipPath,
+        c.msi,
+      ],
+      { input: bytes },
+    );
     const nsu = makeBundle({
       zip: readFileSync(zipPath),
       privateKey: key,
-      version: manifest.version,
-      sequence,
+      version: checked.version,
+      sequence: Math.floor(Date.now() / 1000),
       arch: 'amd64',
     });
-    const out = join(c.dir, `netschool-${manifest.version}.nsu`);
+    const out = join(c.dir, `netschool-${checked.version}.nsu`);
     writeFileSync(out, nsu);
-    writeFileSync(
-      join(c.dir, 'release-manifest.json'),
-      `${JSON.stringify(releaseManifest({ ...manifest, nsuSha256: createHash('sha256').update(nsu).digest('hex') }), null, 2)}\n`,
-    );
+    writeManifest(c, { ...checked, nsuSha256: createHash('sha256').update(nsu).digest('hex') });
     console.log(`.nsu: ${out}\nochiq kalit (hub UPDATE_PUBLIC_KEY): ${rawPublicKey(key)}`);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+  });
 }
 
 const STEPS = { prepare, sign, stage, verify, bundle };
@@ -623,6 +778,8 @@ export function main(argv) {
         'publisher-sha256': { type: 'string' },
         ca: { type: 'string' },
         crl: { type: 'string' },
+        'tsa-ca': { type: 'string' },
+        'tsa-crl': { type: 'string' },
         'scan-allow': { type: 'string', multiple: true },
       },
     });
@@ -644,4 +801,6 @@ export function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+// Real yo'llar solishtiriladi: symlink orqali chaqirilganda skript jim 0 bilan chiqib ketmasin.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)))
+  main(process.argv.slice(2));

@@ -1,5 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,6 +101,42 @@ describe('assertOutsideRepo', () => {
     expect(() => assertOutsideRepo(join(work, 'link', 'org.pfx'))).toThrow(/repo/);
   });
 
+  test.each([
+    ['directory (main checkout)', (path: string) => mkdirSync(path)],
+    ['file (another worktree)', (path: string) => writeFileSync(path, 'gitdir: /x')],
+  ])('any checkout is refused: .git %s in an ancestor', (_kind, git) => {
+    git(join(work, '.git'));
+    mkdirSync(join(work, 'certs'));
+    expect(() => assertOutsideRepo(join(work, 'certs', 'org.pfx'))).toThrow(/repo/);
+  });
+
+  test('a dangling symlink cannot be checked, so it is refused', () => {
+    symlinkSync(join(REPO, 'packaging', 'missing.pfx'), join(work, 'dangling.pfx'));
+    expect(() => assertOutsideRepo(join(work, 'dangling.pfx'))).toThrow();
+  });
+
+  // Faqat registrni farqlamaydigan fayl tizimida ma'noli (macOS): Linux'da bunday yo'l boshqa katalog.
+  test.runIf(existsSync(REPO.toUpperCase()))('another letter case of a repo path is still the repo', () => {
+    const shouted = join(dirname(REPO), REPO.slice(dirname(REPO).length + 1).toUpperCase(), 'packaging');
+    expect(() => assertOutsideRepo(join(shouted, 'org.pfx'))).toThrow(/repo/);
+    const env = pkcs11({ NETSCHOOL_SIGN_PKCS11_MODULE: join(shouted, 'evil.so') });
+    expect(() => signArgs('pkcs11', '/x/a.msi', { env })).toThrow(/repo/);
+  });
+
+  test('a PKCS#11 module from a git-managed prefix (Homebrew) is not a key path', () => {
+    mkdirSync(join(work, '.git'));
+    const env = pkcs11({
+      NETSCHOOL_SIGN_PKCS11_MODULE: join(work, 'lib', 'opensc.so'),
+      NETSCHOOL_SIGN_CERT_CHAIN: join(tmpdir(), 'chain.pem'),
+    });
+    expect(() => signArgs('pkcs11', '/x/a.msi', { env })).not.toThrow();
+  });
+
+  test('.gitignore covers PKCS#12 key files', () => {
+    const run = spawnSync('git', ['check-ignore', '--no-index', 'x.pfx', 'a/b.p12'], { cwd: REPO, encoding: 'utf8' });
+    expect(run.stdout.trim().split('\n')).toEqual(['x.pfx', 'a/b.p12']);
+  });
+
   test('outside paths pass, including a sibling whose name starts with the repo name', () => {
     expect(() => assertOutsideRepo(join(work, 'org.pfx'))).not.toThrow();
     expect(() => assertOutsideRepo(`${REPO}-sibling/org.pfx`)).not.toThrow();
@@ -106,6 +153,7 @@ describe('releaseManifest', () => {
     msiSha256: 'b'.repeat(64),
     publisherSha256: 'c'.repeat(64),
     timestamped: false,
+    release: false,
   };
 
   test('keeps signer lab and timestamped false, nsuSha256 only when given', () => {
@@ -120,6 +168,7 @@ describe('releaseManifest', () => {
       'msiSha256',
       'publisherSha256',
       'timestamped',
+      'release',
     ]);
     expect(releaseManifest({ ...parts, nsuSha256: HEX }).nsuSha256).toBe(HEX);
   });
@@ -129,6 +178,7 @@ describe('releaseManifest', () => {
     expect(() => releaseManifest({ ...parts, role: 'admin' })).toThrow(/role/);
     expect(() => releaseManifest({ ...parts, msiSha256: 'xyz' })).toThrow(/msiSha256/);
     expect(() => releaseManifest({ ...parts, timestamped: 'yes' })).toThrow(/timestamped/);
+    expect(() => releaseManifest({ ...parts, release: undefined })).toThrow(/release/);
   });
 });
 
@@ -178,6 +228,19 @@ describe('sign command exit codes', () => {
   test('unknown step: exit 2', () => {
     expect(cli(['frobnicate']).status).toBe(2);
   });
+});
+
+describe('lab-ca', () => {
+  test('a separate TSA root with its own CRL, every file 0600', () => {
+    const dir = join(work, 'lab');
+    expect(cli(['lab-ca', '--dir', dir]).status).toBe(0);
+    const cert = (name: string) => new X509Certificate(readFileSync(join(dir, name)));
+    expect(cert('tsa.pem').checkIssued(cert('tsa-ca.pem'))).toBe(true);
+    expect(cert('tsa.pem').checkIssued(cert('ca.pem'))).toBe(false);
+    expect(cert('leaf.pem').checkIssued(cert('ca.pem'))).toBe(true);
+    expect(readdirSync(dir)).toEqual(expect.arrayContaining(['crl.pem', 'tsa-crl.pem']));
+    for (const name of readdirSync(dir)) expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
+  }, 30_000);
 });
 
 describe('isTimestamped', () => {
