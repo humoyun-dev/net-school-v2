@@ -21,7 +21,7 @@ type Deps struct {
 	Signal *Signal
 }
 
-// Routes media.controller.ts dan ko‘rsatuv yo‘llari va `GET /device/show` (qurilma).
+// Routes media.controller.ts dan ko‘rsatuv yo‘llari va `GET /device/show[/status]` (qurilma).
 func Routes(d Deps) []httpx.Route {
 	rooms := d.Rooms
 	if rooms == nil && d.Config != nil {
@@ -35,6 +35,7 @@ func Routes(d Deps) []httpx.Route {
 		{Method: "POST", Pattern: "/api/v1/lessons/{lessonId}/show/renew", Handle: showID(s.Renew)},
 		{Method: "DELETE", Pattern: "/api/v1/lessons/{lessonId}/show", Handle: showID(s.Stop)},
 		{Method: "GET", Pattern: "/api/v1/device/show", Device: true, Handle: watch(s)},
+		{Method: "GET", Pattern: "/api/v1/device/show/status", Device: true, Handle: status(s)},
 	}
 	if d.Config != nil {
 		signal := d.Signal
@@ -146,6 +147,24 @@ func watch(s *Service) func(*httpx.Ctx) {
 			return
 		}
 		httpx.SendJSON(c.W, c.R, http.StatusOK, granted)
+	}
+}
+
+func status(s *Service) func(*httpx.Ctx) {
+	return func(c *httpx.Ctx) {
+		device, ok := c.AuthenticateDevice()
+		if !ok {
+			return
+		}
+		noStore(c)
+		ctx, cancel := httpx.Work(c)
+		defer cancel()
+		current, err := s.Status(ctx, device)
+		if err != nil {
+			httpx.Respond(c, err)
+			return
+		}
+		httpx.SendJSON(c.W, c.R, http.StatusOK, current)
 	}
 }
 

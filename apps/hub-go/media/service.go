@@ -25,6 +25,12 @@ type ShowAccess struct {
 	Token string `json:"token"`
 }
 
+// ShowStatus contracts `WatchStatus`: mahalliy ko‘ruvchi holati (tokensiz).
+type ShowStatus struct {
+	LessonID string `json:"lessonId"`
+	ShowID   string `json:"showId"`
+}
+
 // StartedShow contracts `StartedShow`: `{ ...access, showId }`.
 type StartedShow struct {
 	Role   string `json:"role"`
@@ -293,27 +299,46 @@ func (s *Service) presentable(ctx context.Context, lessonID, deviceID string) er
 	return nil
 }
 
+// deviceShow qurilmaning faol darsidagi jonli ko‘rsatuv. teacherOnly (mahalliy ko‘ruvchi): o‘quvchi taqdimoti yoki overlay qulfida yopiq.
+func (s *Service) deviceShow(ctx context.Context, device deviceauth.Device, teacherOnly bool) (ShowStatus, sql.NullString, error) {
+	var out ShowStatus
+	var presenter sql.NullString
+	if _, err := s.media(); err != nil {
+		return out, presenter, err
+	}
+	var seen sql.NullTime
+	var locked bool
+	var show sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT l.id, l.show_id, l.show_seen_at, l.show_device_id, ld.overlay_locked FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
+		WHERE ld.device_id = $1 AND l.organization_id = $2 AND l.site_id = $3 AND ld.released_at IS NULL AND l.status = 'active'`,
+		device.ID, device.OrganizationID, device.SiteID).Scan(&out.LessonID, &show, &seen, &presenter, &locked)
+	if err != nil && err != sql.ErrNoRows {
+		return out, presenter, err
+	}
+	if err == sql.ErrNoRows || !show.Valid || !seen.Valid || s.now().Sub(seen.Time) >= showLease || teacherOnly && (locked || presenter.Valid) {
+		return out, presenter, notShowing
+	}
+	out.ShowID = show.String
+	return out, presenter, nil
+}
+
+// Status GET /device/show/status: tomoshabin token olmasdan joriy o‘qituvchi ko‘rsatuvini tekshiradi.
+func (s *Service) Status(ctx context.Context, device deviceauth.Device) (*ShowStatus, error) {
+	status, _, err := s.deviceShow(ctx, device, true)
+	if err != nil {
+		return nil, err
+	}
+	return &status, nil
+}
+
 // Watch GET /device/show: kompyuter joriy ko‘rsatuvga token oladi. expected berilsa (mahalliy mijoz) shu ko‘rsatuvga bog‘lanadi
 // va o‘qituvchi ekrani bo‘lmasa yoki overlay qulfi bo‘lsa yopiq.
 func (s *Service) Watch(ctx context.Context, device deviceauth.Device, expected *string) (*ShowAccess, error) {
-	if _, err := s.media(); err != nil {
+	status, presenter, err := s.deviceShow(ctx, device, expected != nil)
+	if err != nil {
 		return nil, err
 	}
-	var showID string
-	var seen sql.NullTime
-	var presenter sql.NullString
-	var locked bool
-	var show sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT l.show_id, l.show_seen_at, l.show_device_id, ld.overlay_locked FROM lesson_devices ld JOIN lessons l ON l.id = ld.lesson_id
-		WHERE ld.device_id = $1 AND l.organization_id = $2 AND l.site_id = $3 AND ld.released_at IS NULL AND l.status = 'active'`,
-		device.ID, device.OrganizationID, device.SiteID).Scan(&show, &seen, &presenter, &locked)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
-	}
-	if err == sql.ErrNoRows || !show.Valid || !seen.Valid || s.now().Sub(seen.Time) >= showLease || expected != nil && (locked || presenter.Valid) {
-		return nil, notShowing
-	}
-	showID = show.String
+	showID := status.ShowID
 	if expected != nil && *expected != showID {
 		return nil, notShowing
 	}
