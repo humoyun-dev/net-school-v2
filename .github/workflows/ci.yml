@@ -54,9 +54,12 @@ jobs:
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
       - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
         working-directory: apps/hub-go
+      - run: go build -o "$RUNNER_TEMP/netschool-admin" ./cmd/netschool-admin
+        working-directory: apps/hub-go
       - run: pnpm exec vitest run --project migration
         env:
           MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
+          MIGRATION_GO_ADMIN: ${{ runner.temp }}/netschool-admin
           PGSSLMODE: disable # Lokal test bazasi.
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos
@@ -83,6 +86,7 @@ jobs:
       TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
       MIGRATION_GO_CONTRACT: ${{ runner.temp }}/netschool-hub-contract
+      MIGRATION_GO_ADMIN: ${{ runner.temp }}/netschool-admin
       PGSSLMODE: disable
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +112,8 @@ jobs:
         working-directory: apps/hub-go
       # Sinov drayveri (`hub meshcentral-contract`) faqat shu teg bilan; ishlab chiqarish binarida yo‘q.
       - run: go build -tags contract -o "$RUNNER_TEMP/netschool-hub-contract" ./cmd/hub
+        working-directory: apps/hub-go
+      - run: go build -o "$RUNNER_TEMP/netschool-admin" ./cmd/netschool-admin
         working-directory: apps/hub-go
       - run: pnpm test:contract
 

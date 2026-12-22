@@ -41,13 +41,6 @@ const (
 	companionStale  = 30 * time.Second
 )
 
-// Config config.ts `campus`: markaz manzili, CA pin va kampus kaliti fayli.
-type Config struct {
-	CentralURL string
-	CA         []byte
-	KeyFile    string
-}
-
 // School kampus hub’ining markaz bilan ishi. Markaz amallari panel chaqiradigan xizmatlarning o‘zi orqali bajariladi.
 type School struct {
 	db       *sql.DB
@@ -255,7 +248,7 @@ func (s *School) synced(ctx context.Context, hubID string, now time.Time, batch 
 }
 
 // ensureServiceUser 1-bo‘lakda join qilingan kampus: xizmat foydalanuvchisi birinchi tick’da. Tashkilot hali yo‘q —
-// keyingi tick’da. Parolsiz ('!') va o‘chirilgan (login rad etiladi), kampus tashkiloti bo‘yicha IT admin.
+// keyingi tick’da.
 func (s *School) ensureServiceUser(ctx context.Context, l *link) error {
 	if l.serviceUserID.Valid {
 		return nil
@@ -273,31 +266,36 @@ func (s *School) ensureServiceUser(ctx context.Context, l *link) error {
 		return err
 	}
 	defer tx.Rollback()
-	var userID string
-	err = tx.QueryRowContext(ctx, `INSERT INTO users (organization_id, username, display_name, password_hash, disabled_at)
-		VALUES ($1, $2, 'Markaziy hub', '!', $3) ON CONFLICT DO NOTHING RETURNING id`, organizationID, serviceUsername, s.now()).Scan(&userID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = $1`, serviceUsername).Scan(&userID); err != nil {
-			return err
-		}
-	case err != nil:
+	userID, err := serviceUser(ctx, tx, organizationID, s.now())
+	if err != nil {
 		return err
-	default:
-		if _, err := tx.ExecContext(ctx, `INSERT INTO role_assignments (organization_id, user_id, role) VALUES ($1, $2, 'school_admin')`,
-			organizationID, userID); err != nil {
-			return err
-		}
-		if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &organizationID, Action: "campus.service_user_created",
-			TargetType: "user", TargetID: userID, Result: "succeeded"}, uuid.New()); err != nil {
-			return err
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE central_link SET service_user_id = $1 WHERE id = 1`, userID); err != nil {
 		return err
 	}
 	l.serviceUserID = sql.NullString{String: userID, Valid: true}
 	return tx.Commit()
+}
+
+// serviceUser campus-executor.service.ts `ensureServiceUser`: parolsiz ('!') va o‘chirilgan (login rad etiladi), kampus
+// tashkiloti bo‘yicha IT admin. Bor bo‘lsa o‘shaning id’si.
+func serviceUser(ctx context.Context, tx *sql.Tx, organizationID string, now time.Time) (string, error) {
+	var userID string
+	err := tx.QueryRowContext(ctx, `INSERT INTO users (organization_id, username, display_name, password_hash, disabled_at)
+		VALUES ($1, $2, 'Markaziy hub', '!', $3) ON CONFLICT DO NOTHING RETURNING id`, organizationID, serviceUsername, now).Scan(&userID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = $1`, serviceUsername).Scan(&userID)
+		return userID, err
+	case err != nil:
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO role_assignments (organization_id, user_id, role) VALUES ($1, $2, 'school_admin')`,
+		organizationID, userID); err != nil {
+		return "", err
+	}
+	return userID, audit.Write(ctx, tx, audit.Entry{OrganizationID: &organizationID, Action: "campus.service_user_created",
+		TargetType: "user", TargetID: userID, Result: "succeeded"}, uuid.New())
 }
 
 type snapshot struct {

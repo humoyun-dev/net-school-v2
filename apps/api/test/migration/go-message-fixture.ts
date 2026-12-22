@@ -67,6 +67,8 @@ export async function startEndpoint(
 }
 
 export const binary = process.env.MIGRATION_GO_HUB;
+// `go build ./cmd/netschool-admin`.
+export const adminBinary = process.env.MIGRATION_GO_ADMIN;
 
 export function requireLocalGoLoad() {
   if (!binary) throw new Error('MIGRATION_GO_HUB sinov binariga ishora qilishi kerak');

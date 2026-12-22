@@ -1,7 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { generateMeshPassword, MeshControlClient } from '@netschool/meshcentral-adapter';
 import { makeCert, tick } from '@netschool/test-support';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { migrationsFolder } from '../../apps/api/src/db/migrate.ts';
 import { organizations, remoteSessions, roomMemberships, sites } from '../../apps/api/src/db/schema.ts';
 import { createTestDb, type TestDb } from '../../apps/api/test/support/db.ts';
 import { makeDeviceKey, seedDevice } from '../../apps/api/test/support/device.ts';
@@ -10,6 +15,7 @@ import { cookieFrom, PASSWORD, seedRoom, seedUser } from '../../apps/api/test/su
 import {
   GoAdapter,
   type GoHub,
+  goAdminBinary,
   goBinary,
   goContractBinary,
   type MeshProxy,
@@ -336,6 +342,35 @@ describe.skipIf(!goBinary || !process.env.TEST_DATABASE_URL)(
         .filter((name) => name.startsWith('ns-sess-'))
         .map((name) => name.slice('ns-sess-'.length).toLowerCase());
     const sessionRow = async (id: string) => (await db.db.select().from(remoteSessions)).find((r) => r.id === id);
+    // C Task 17: `netschool-admin mesh-agent-installer` o‘rnatuvchini shu MeshCentral’dan CA tekshiruvi bilan oladi.
+    test.skipIf(!goAdminBinary)('netschool-admin downloads the Windows agent installer', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'ns-admin-'));
+      try {
+        const out = join(dir, 'agent.exe');
+        const cli = await promisify(execFile)(
+          goAdminBinary as string,
+          ['mesh-agent-installer', '--site', 'Bino A', '--arch', 'x64', '--out', out],
+          {
+            timeout: 90_000,
+            env: {
+              ...process.env,
+              DATABASE_URL: db.databaseUrl,
+              HUB_MIGRATIONS_DIR: migrationsFolder(),
+              MESHCENTRAL_URL: hubMc.url,
+              MESHCENTRAL_USERNAME: hubMc.admin.username,
+              MESHCENTRAL_PASSWORD: hubMc.admin.password,
+              MESHCENTRAL_CA: hubMc.ca,
+            },
+          },
+        );
+        const installer = await readFile(out);
+        expect(installer.subarray(0, 2).toString()).toBe('MZ');
+        expect(cli.stdout).toBe(`${out}: ${installer.length} bytes, group "NetSchool — Bino A", x64\n`);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
     const api = () => ({
       request: (method: string, path: string, init: { cookie?: string } = {}) => hub.api.request(method, path, init),
       gatewayOrigin: hub.gatewayOrigin,

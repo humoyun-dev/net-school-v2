@@ -1,10 +1,13 @@
+import { execFile } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
+import { migrationsFolder } from '../../src/db/migrate.ts';
 import { centralLink, rooms as roomsTable } from '../../src/db/schema.ts';
 import { CampusSyncWorker } from '../../src/modules/campus/campus-sync.worker.ts';
 import { startTestApp, type TestApp } from '../support/app.ts';
@@ -14,7 +17,7 @@ import { makeDeviceKey, seedDevice, signingInput } from '../support/device.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedUser } from '../support/seed.ts';
 import { seedCampusRooms } from './go-campus-fixture.ts';
-import { binary, migration } from './go-message-fixture.ts';
+import { adminBinary, binary, migration } from './go-message-fixture.ts';
 import { parity } from './parity.ts';
 
 // C06 (Task 14): kampus. Markaz va maktab hub’i alohida bazada; har yo‘nalishda (Go markaz ↔ Nest hub, Nest markaz ↔ Go hub)
@@ -36,7 +39,8 @@ async function centralWorld(db: Db) {
   return { orgId, siteId };
 }
 
-// `netschool-admin campus-join` (CLI Task 17 da Go’ga ko‘chadi): kalit, claim, central_link.
+// NestJS maktab hub'i uchun campus-join o'rnini bosuvchi (kalit, claim, central_link); Go maktab hub'i haqiqiy
+// `netschool-admin campus-join` bilan bog'lanadi.
 async function joinCampus(central: Endpoint, cookie: string, school: Db, keyFile: string) {
   const pairing = await central.request('POST', '/api/v1/campus-hubs/pairings', { body: { name: 'Kampus 2' }, cookie });
   expect(pairing.status, JSON.stringify(pairing.json)).toBe(201);
@@ -219,7 +223,7 @@ run('a Go central hub serves a NestJS school hub', { timeout: 90_000 }, async ({
   }
 });
 
-run('a Go school hub joins a NestJS central hub', { timeout: 90_000 }, async ({ hub }) => {
+run('a Go school hub joins a NestJS central hub', { timeout: 90_000, skip: !adminBinary }, async ({ hub }) => {
   const root = await mkdtemp(join(tmpdir(), 'ns-campus-b-'));
   const schoolDb = await createTestDb();
   // Faqat seed va taqqoslash uchun: ishchisiz va kampus sozlamasisiz.
@@ -233,7 +237,26 @@ run('a Go school hub joins a NestJS central hub', { timeout: 90_000 }, async ({ 
     await centralWorld(hub.nest.db.db);
     const cookie = await loginAs(hub.nest, 'org1');
     const ids = await seedSchool(seeder);
-    const hubId = await joinCampus(hub.nest, cookie, schoolDb.db, keyFile);
+    const pairing = await hub.nest.request('POST', '/api/v1/campus-hubs/pairings', {
+      body: { name: 'Kampus 2' },
+      cookie,
+    });
+    expect(pairing.status, JSON.stringify(pairing.json)).toBe(201);
+    // Asinxron: markaz shu jarayonda ishlaydi.
+    const cli = await promisify(execFile)(adminBinary as string, ['campus-join', '--token', pairing.json.token], {
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        DATABASE_URL: schoolDb.databaseUrl as string,
+        HUB_MIGRATIONS_DIR: migrationsFolder(),
+        CENTRAL_URL: hub.nest.origin,
+        CENTRAL_CA_FILE: caFile,
+        CAMPUS_KEY_FILE: keyFile,
+      },
+    });
+    const [joined] = await schoolDb.db.select().from(centralLink);
+    const hubId = joined?.hubId as string;
+    expect([cli.stdout, cli.stderr]).toEqual([`joined Universitet as campus hub ${hubId}\n`, '']);
     const env = {
       DATABASE_URL: schoolDb.databaseUrl as string,
       CENTRAL_URL: hub.nest.origin,

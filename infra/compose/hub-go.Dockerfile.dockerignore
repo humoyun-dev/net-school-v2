@@ -1,0 +1,16 @@
+# Ruxsat ro'yxati: sirlar, lab ma'lumotlari va boshqa hech narsa kontekstga kirmaydi.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages
+!apps/web
+!apps/hub-go
+!apps/api/drizzle
+!apps/*/package.json
+!tests/*/package.json
+!extensions/*/package.json
+**/node_modules
+**/dist
+**/.env*

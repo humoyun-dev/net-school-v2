@@ -253,3 +253,20 @@ func TestLoadSettingsWeb(t *testing.T) {
 		}
 	}
 }
+
+// DATABASE_URL `_FILE` (Docker secret) dan ham o‘qiladi; yaroqsiz manzil xato matniga (parol bilan) tushmaydi.
+func TestRunNeverEchoesDatabaseURL(t *testing.T) {
+	t.Setenv("TLS_CERT_FILE", "cert.pem")
+	t.Setenv("TLS_KEY_FILE", "key.pem")
+	t.Setenv("DATABASE_URL", "")
+	for _, dsn := range []string{"postgres://u:MAXFIY@host:notaport/db", "MAXFIY", "http://u:MAXFIY@h/d"} {
+		file := filepath.Join(t.TempDir(), "url")
+		if err := os.WriteFile(file, []byte(dsn+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DATABASE_URL_FILE", file)
+		if err := run(t.Context()); err == nil || err.Error() != "DATABASE_URL yaroqsiz" {
+			t.Fatalf("%v", err)
+		}
+	}
+}

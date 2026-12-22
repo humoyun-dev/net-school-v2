@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/campus"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/env"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/software"
@@ -85,25 +85,16 @@ func (s settings) eventsPoll() time.Duration {
 	return time.Second
 }
 
-// readEnv config.ts `read`: `NAME_FILE` (Docker secret) bo‘lsa fayldan o‘qiladi va JS trim qilinadi.
-func readEnv(getenv func(string) string, name string) (string, error) {
-	if file := getenv(name + "_FILE"); file != "" {
-		raw, err := os.ReadFile(file)
-		return httpx.JSTrim(string(raw)), err
-	}
-	return getenv(name), nil
-}
-
 func loadSettings(getenv func(string) string) (settings, error) {
 	s := settings{PublicOrigin: getenv("PUBLIC_ORIGIN")}
-	if !isHTTPSOrigin(s.PublicOrigin) {
+	if !env.IsHTTPSOrigin(s.PublicOrigin) {
 		return s, errors.New("PUBLIC_ORIGIN must be an https origin without a path")
 	}
 	// Konteyner ID si emas: jurnal tekshiruvi nomni qayta ishga tushishlar bo‘ylab bog‘laydi.
 	if s.HubName = cmp.Or(getenv("HUB_NAME"), "hub"); !hubName.MatchString(s.HubName) {
 		return s, errors.New("HUB_NAME must be 1-64 letters, digits, dots or -")
 	}
-	enabled, err := readEnv(getenv, "RECORDINGS_ENABLED")
+	enabled, err := env.Read(getenv, "RECORDINGS_ENABLED")
 	if err != nil {
 		return s, err
 	}
@@ -114,10 +105,10 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	default:
 		return s, errors.New("RECORDINGS_ENABLED must be true or false")
 	}
-	if s.FilesDir, err = readEnv(getenv, "FILES_DIR"); err != nil {
+	if s.FilesDir, err = env.Read(getenv, "FILES_DIR"); err != nil {
 		return s, err
 	}
-	if s.RecordingsDir, err = readEnv(getenv, "RECORDINGS_DIR"); err != nil {
+	if s.RecordingsDir, err = env.Read(getenv, "RECORDINGS_DIR"); err != nil {
 		return s, err
 	}
 	if s.RecordingsDir == "" {
@@ -146,7 +137,7 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		name string
 		dst  **string
 	}{{"NETSCHOOL_EXTENSION_ID_CHROME", &s.Extensions.Chrome}, {"NETSCHOOL_EXTENSION_ID_EDGE", &s.Extensions.Edge}} {
-		id, err := readEnv(getenv, field.name)
+		id, err := env.Read(getenv, field.name)
 		if err != nil {
 			return s, err
 		}
@@ -158,7 +149,7 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		}
 		*field.dst = &id
 	}
-	if s.WebDir, err = readEnv(getenv, "WEB_DIST_DIR"); err != nil {
+	if s.WebDir, err = env.Read(getenv, "WEB_DIST_DIR"); err != nil {
 		return s, err
 	}
 	if s.WebDir != "" {
@@ -166,10 +157,10 @@ func loadSettings(getenv func(string) string) (settings, error) {
 			return s, errors.New("WEB_DIST_DIR must contain index.html")
 		}
 	}
-	if s.GatewayOrigin, err = readEnv(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
+	if s.GatewayOrigin, err = env.Read(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
 		return s, err
 	}
-	if s.GatewayOrigin != "" && !isHTTPSOrigin(s.GatewayOrigin) {
+	if s.GatewayOrigin != "" && !env.IsHTTPSOrigin(s.GatewayOrigin) {
 		return s, errors.New("GATEWAY_PUBLIC_ORIGIN must be an https origin without a path")
 	}
 	if s.Software, err = loadSoftware(getenv); err != nil {
@@ -216,7 +207,7 @@ func loadSettings(getenv func(string) string) (settings, error) {
 		name string
 		dst  *string
 	}{{"LIVEKIT_URL", &url}, {"LIVEKIT_API_KEY", &key}, {"LIVEKIT_API_SECRET", &secret}} {
-		if *field.dst, err = readEnv(getenv, field.name); err != nil {
+		if *field.dst, err = env.Read(getenv, field.name); err != nil {
 			return s, err
 		}
 	}
@@ -230,31 +221,17 @@ var (
 )
 
 // loadSoftware config.ts: PACKAGES_DIR, SOFTWARE_MAX_BYTES, SOFTWARE_PUBLISHERS, UPDATE_PUBLIC_KEY (NestJS bilan bir xil ombor).
-// loadCampus config.ts `loadCampusConfig`: CENTRAL_URL berilsa CA (pin) va kalit fayli majburiy.
+// loadCampus config.ts `loadCampusConfig`; hub birinchi muammoni xabar qiladi.
 func loadCampus(getenv func(string) string) (*campus.Config, error) {
-	url, err := readEnv(getenv, "CENTRAL_URL")
-	if err != nil || url == "" {
-		return nil, err
+	config, problems, err := campus.LoadConfig(getenv)
+	if err == nil && len(problems) > 0 {
+		err = errors.New(problems[0])
 	}
-	if !isHTTPSOrigin(url) {
-		return nil, errors.New("CENTRAL_URL must be an https origin without a path")
-	}
-	ca, err := readEnv(getenv, "CENTRAL_CA")
-	if err != nil {
-		return nil, err
-	}
-	if ca == "" {
-		return nil, errors.New("CENTRAL_CA_FILE is required when CENTRAL_URL is set")
-	}
-	keyFile := getenv("CAMPUS_KEY_FILE")
-	if keyFile == "" {
-		return nil, errors.New("CAMPUS_KEY_FILE is required when CENTRAL_URL is set")
-	}
-	return &campus.Config{CentralURL: url, CA: []byte(ca), KeyFile: keyFile}, nil
+	return config, err
 }
 
 func loadSoftware(getenv func(string) string) (*software.Config, error) {
-	dir, err := readEnv(getenv, "PACKAGES_DIR")
+	dir, err := env.Read(getenv, "PACKAGES_DIR")
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +240,7 @@ func loadSoftware(getenv func(string) string) (*software.Config, error) {
 		return nil, errors.New("SOFTWARE_MAX_BYTES must be a positive integer up to 2147483648")
 	}
 	// Admin thumbprintlarni `certmgr` dan nusxalaydi: bo‘sh joy, ':' va ko‘rinmas belgilar olib tashlanadi.
-	raw, err := readEnv(getenv, "SOFTWARE_PUBLISHERS")
+	raw, err := env.Read(getenv, "SOFTWARE_PUBLISHERS")
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +260,7 @@ func loadSoftware(getenv func(string) string) (*software.Config, error) {
 		}
 		publishers = append(publishers, p)
 	}
-	key, err := readEnv(getenv, "UPDATE_PUBLIC_KEY")
+	key, err := env.Read(getenv, "UPDATE_PUBLIC_KEY")
 	if err != nil {
 		return nil, err
 	}
@@ -312,31 +289,6 @@ func positiveInt(raw string, fallback, max float64) (int64, error) {
 	return int64(value), nil
 }
 
-// isHTTPSOrigin config.ts `originSchema`: `z.url({ protocol: /^https$/ })` va `new URL(v).origin === v`, ya’ni qiymat o‘zining
-// kanonik origin’i: `https://host[:port]`, yo‘l, so‘rov, fragment, foydalanuvchi ma’lumoti yo‘q, host kichik harfli ASCII,
-// standart port (443) yozilmaydi va port sonining boshida nol yo‘q.
-// shortcut: Unicode host (WHATWG punycode’ga aylantiradi) rad etiladi; origin’ni punycode shaklda yozing.
-func isHTTPSOrigin(v string) bool {
-	host, ok := strings.CutPrefix(v, "https://")
-	if !ok || host == "" || host != strings.ToLower(host) {
-		return false
-	}
-	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "https" || u.Host != host || u.User != nil || u.Opaque != "" || strings.ContainsAny(host, "/?#@\\ ") {
-		return false
-	}
-	for _, r := range host {
-		if r > unicode.MaxASCII {
-			return false
-		}
-	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.Atoi(port)
-		return err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port && n != 443 && u.Hostname() != ""
-	}
-	return !strings.HasSuffix(host, ":") && u.Hostname() != ""
-}
-
 var (
 	meshURLPattern    = regexp.MustCompile(`^wss://[^/]+/.+`)
 	instanceIDPattern = regexp.MustCompile(`(?i)^[a-z0-9_-]{1,64}$`)
@@ -345,7 +297,7 @@ var (
 // loadMesh config.ts: MESHCENTRAL_URL berilsa login, parol va CA (PEM matni, `_FILE` ham) majburiy, shlyuz origin’i ham.
 // Xatolar config.ts dagi tartib va matnda; birinchisi qaytadi.
 func loadMesh(getenv func(string) string) (*meshSettings, error) {
-	raw, err := readEnv(getenv, "MESHCENTRAL_URL")
+	raw, err := env.Read(getenv, "MESHCENTRAL_URL")
 	if err != nil || raw == "" {
 		return nil, err
 	}
@@ -358,7 +310,7 @@ func loadMesh(getenv func(string) string) (*meshSettings, error) {
 		name string
 		dst  *string
 	}{{"MESHCENTRAL_USERNAME", &m.Username}, {"MESHCENTRAL_PASSWORD", &m.Password}, {"MESHCENTRAL_CA", &ca}} {
-		if *field.dst, err = readEnv(getenv, field.name); err != nil {
+		if *field.dst, err = env.Read(getenv, field.name); err != nil {
 			return nil, err
 		}
 		if *field.dst == "" {
@@ -372,13 +324,13 @@ func loadMesh(getenv func(string) string) (*meshSettings, error) {
 	if !instanceIDPattern.MatchString(m.InstanceID) {
 		return nil, errors.New("MESH_INSTANCE_ID must be 1-64 letters, digits, _ or -")
 	}
-	if m.GatewayOrigin, err = readEnv(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
+	if m.GatewayOrigin, err = env.Read(getenv, "GATEWAY_PUBLIC_ORIGIN"); err != nil {
 		return nil, err
 	}
 	if m.GatewayOrigin == "" {
 		return nil, errors.New("GATEWAY_PUBLIC_ORIGIN is required when MESHCENTRAL_URL is set")
 	}
-	if !isHTTPSOrigin(m.GatewayOrigin) {
+	if !env.IsHTTPSOrigin(m.GatewayOrigin) {
 		return nil, errors.New("GATEWAY_PUBLIC_ORIGIN must be an https origin without a path")
 	}
 	m.GatewayPort = 8444

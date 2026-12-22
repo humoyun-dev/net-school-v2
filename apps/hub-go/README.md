@@ -90,6 +90,19 @@ Sxema, jurnal jadvali va oxirgi `created_at` ni o‘qish tranzaksiya ichida, `pg
 
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 
+## Boshqaruv buyruqlari (netschool-admin)
+
+`cmd/netschool-admin` — `apps/api/src/cli` nusxasi: `migrate`, `bootstrap`, `reset-password`, `mesh-agent-installer`, `campus-join`. Parametrlar, chiqish matnlari va kodlari (0 muvaffaqiyat, 1 foydalanish xatosi yoki topilmadi, 2 holat ruxsat bermaydi) NestJS’niki; har buyruqdan oldin migratsiyalar qo‘llanadi.
+
+```sh
+DATABASE_URL_FILE=/run/secrets/netschool_database_url HUB_MIGRATIONS_DIR=apps/api/drizzle netschool-admin migrate
+```
+
+- Sozlama API bilan bir xil o‘zgaruvchilardan (`_FILE` ham); farqi: `HUB_MIGRATIONS_DIR` majburiy (image’da `/app/drizzle`). Hub ham `DATABASE_URL_FILE` ni o‘qiydi.
+- PostgreSQL drayveri (lib/pq) `sslmode` berilmasa TLS talab qiladi; NestJS esa TLS’siz ulanadi. TLS’siz ichki baza uchun `PGSSLMODE=disable` yoki DSN’da `sslmode=disable`.
+- Parity sinovlari: `apps/api/test/migration/go-cli.e2e.ts` va `go-campus.e2e.ts` (NestJS CLI bilan yonma-yon), `tests/contracts/go-meshcentral.contract.ts` (o‘rnatuvchi haqiqiy MeshCentral’dan) — `MIGRATION_GO_ADMIN` binar yo‘li va `TEST_DATABASE_URL` bilan.
+- DSN, parol va token xato matniga tushmaydi (NestJS’dan farq: ortiqcha yoki noto‘g‘ri argumentning qiymati qaytarilmaydi). `--token` ikkala CLI’da ham argv’da, `ps` ko‘radi; u bir martalik.
+
 ## Yo‘l sanog‘i jurnali (route_usage)
 
 Eski (NestJS) yo‘llarni o‘chirish darvozasi Go hub jurnaliga tayanadi: qator shartnomasi `scripts/migration/route_usage.py` da (H04). `routeusage` paketi hub qabul qilgan har so‘rovni (API, panel va uzatiladiganlar) kelgan zahoti sanaydi va har 5 daqiqada, so‘rov bo‘lmasa ham, yozadi:
@@ -220,7 +233,7 @@ shortcut: vaqt zonalari Go `time` bazasidan (NestJS’da ICU): eski tarixiy sana
 
 `campus` paketi (`modules/campus` nusxasi). Markaz tomoni: `POST /campus-hubs/pairings` (bir martalik token, 24 soat), `GET /campus-hubs`, `GET /campus-hubs/:id`, `/audit`, `GET|POST /campus-hubs/:id/actions`, `/actions/:actionId/cancel`, `/revoke`; kampus hub’lari uchun sessiyasiz `POST /campus/claim`, imzoli `POST /campus/sync` va `GET /campus/packages/:sha256`. Imzo — hub’ning Ed25519 kaliti va qurilma imzosi qoidasi (`NSDEV1`, ±30 s, har hub uchun qat’iy o‘suvchi vaqt; hisoblagich faqat imzo to‘g‘ri bo‘lsa siljiydi). Sync tanasi 8 MiB gacha, faqat jonli hub ID’si va oynadagi vaqt bilan (aks holda umumiy 64 KiB, `413`). Gibrid rejimda paket yuklab olish NestJS’ga uzatiladi (ombor o‘sha yerda).
 
-Maktab tomoni (`config.ts` bilan bir xil, uchalasi birga): `CENTRAL_URL` (yo‘lsiz https origin), `CENTRAL_CA` yoki `CENTRAL_CA_FILE` (markaz CA’si — faqat shu ildizga ishoniladi, TLS tekshiruvi o‘chirilmaydi, proxy va redirect yo‘q) va `CAMPUS_KEY_FILE`. Kalit va `central_link` qatorini `netschool-admin campus-join` yozadi (Go CLI Task 17 da). Markaz amallari (siyosat, quvvat, dastur) panel chaqiradigan xizmatlarning o‘zi orqali `_central` xizmat foydalanuvchisi nomidan bajariladi (audit `details.centralActor`); bitta amal bir marta (`campus_action_receipts`).
+Maktab tomoni (`config.ts` bilan bir xil, uchalasi birga): `CENTRAL_URL` (yo‘lsiz https origin), `CENTRAL_CA` yoki `CENTRAL_CA_FILE` (markaz CA’si — faqat shu ildizga ishoniladi, TLS tekshiruvi o‘chirilmaydi, proxy va redirect yo‘q) va `CAMPUS_KEY_FILE`. Kalit va `central_link` qatorini `netschool-admin campus-join` yozadi (yuqorida, «Boshqaruv buyruqlari»). Markaz amallari (siyosat, quvvat, dastur) panel chaqiradigan xizmatlarning o‘zi orqali `_central` xizmat foydalanuvchisi nomidan bajariladi (audit `details.centralActor`); bitta amal bir marta (`campus_action_receipts`).
 
 Sinxronlashni har sozlamada bitta jarayon bajaradi:
 

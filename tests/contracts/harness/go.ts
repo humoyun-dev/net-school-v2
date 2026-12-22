@@ -17,6 +17,8 @@ import { freePort, type MeshCentralInstance } from './meshcentral.ts';
 export const goBinary = process.env.MIGRATION_GO_HUB;
 // MeshCentral sinov drayveri bor binar: `go build -tags contract -o … ./cmd/hub` (ishlab chiqarish binarida bu rejim yo‘q).
 export const goContractBinary = process.env.MIGRATION_GO_CONTRACT;
+// `go build ./cmd/netschool-admin`.
+export const goAdminBinary = process.env.MIGRATION_GO_ADMIN;
 
 export interface GoReply {
   ok: boolean;

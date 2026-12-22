@@ -1,0 +1,25 @@
+# Go hub (HUB_IMPL=go, README): API va migratsiya NestJS o'rniga Go image'ida. Servis nomlari o'zgarmaydi, shuning uchun
+# IP (MeshCentral trustedProxy), portlar, sirlar va volume'lar compose.yaml va boshqa overlay'lardagidek qoladi.
+#   docker compose -f compose.yaml -f compose.go.yaml up -d --build      (yoki .env'da COMPOSE_FILE ga qo'shing)
+services:
+  api-migrate:
+    # Alohida nom: NestJS'dan qolgan image qayta ishlatilib ketmasin.
+    image: netschool-hub-go
+    build:
+      dockerfile: infra/compose/hub-go.Dockerfile
+    command: ["netschool-admin", "migrate"]
+    environment:
+      # Compose postgres'i ichki tarmoqda TLS'siz (NestJS ham shunday ulanadi); Go drayveri esa standart TLS talab qiladi.
+      PGSSLMODE: disable
+
+  api:
+    image: netschool-hub-go
+    build:
+      dockerfile: infra/compose/hub-go.Dockerfile
+    environment:
+      PGSSLMODE: disable
+      # NestJS yo'q: fon ishlari (buyruqlar, outbox, tozalash, kampus) Go'da. lesson-files va recordings volume'lari
+      # compose.yaml'dan ulangan bo'lishi shart.
+      HUB_WORKERS_OWNER: go
+      # route_usage jurnalidagi nom.
+      HUB_NAME: ${HUB_NAME:-hub}

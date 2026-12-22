@@ -308,3 +308,51 @@ describe('optional media overlay (P2a)', () => {
     expect(overlay.services.api?.ports).toBeUndefined();
   });
 });
+
+// HUB_IMPL=go overlay: faqat image va buyruq almashadi — tarmoq, portlar, sirlar va volume'lar asosiy fayldagidek.
+describe('Go hub overlay', () => {
+  const go: Record<string, Service & { image?: string; command?: string[]; build?: { dockerfile: string } }> = parse(
+    readFileSync(join(here, '..', 'compose.go.yaml'), 'utf8'),
+  ).services;
+  const dockerfile = readFileSync(join(here, '..', 'hub-go.Dockerfile'), 'utf8');
+
+  test('replaces only the api images and commands', () => {
+    expect(Object.keys(go).sort()).toEqual(['api', 'api-migrate']);
+    for (const service of Object.values(go)) {
+      expect(service).toMatchObject({
+        image: 'netschool-hub-go',
+        build: { dockerfile: 'infra/compose/hub-go.Dockerfile' },
+        environment: { PGSSLMODE: 'disable' },
+      });
+      for (const key of ['ports', 'volumes', 'secrets', 'networks', 'depends_on'] as const) {
+        expect(service[key]).toBeUndefined();
+      }
+    }
+    expect(go['api-migrate']?.command).toEqual(['netschool-admin', 'migrate']);
+    expect(go.api?.command).toBeUndefined();
+    expect(go.api?.environment?.HUB_WORKERS_OWNER).toBe('go');
+  });
+
+  test('the image prepares every archive directory the base file mounts, for the same user', () => {
+    const archives = ['packages', 'lesson-files', 'recordings'];
+    const mounts = (services.api?.volumes ?? []).map((v) => v.split(':'));
+    for (const name of archives) {
+      const target = mounts.find(([source]) => source === name)?.[1];
+      expect(target, name).toBeDefined();
+      expect(dockerfile.split('chown 1000:1000')[1]).toContain(target);
+    }
+    expect(dockerfile).toContain('USER 1000:1000');
+    expect(services.api?.environment).toMatchObject({
+      FILES_DIR: '/var/lib/netschool/files',
+      RECORDINGS_DIR: '/var/lib/netschool/recordings',
+    });
+  });
+
+  test('the build context is an allow-list', () => {
+    const ignore = readFileSync(join(here, '..', 'hub-go.Dockerfile.dockerignore'), 'utf8')
+      .split('\n')
+      .filter((line) => line && !line.startsWith('#'));
+    expect(ignore[0]).toBe('*');
+    expect(ignore.slice(-3)).toEqual(['**/node_modules', '**/dist', '**/.env*']);
+  });
+});

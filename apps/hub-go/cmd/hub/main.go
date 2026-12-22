@@ -34,6 +34,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/helprequests"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
+	"github.com/humoyun-dev/net-school/apps/hub-go/internal/env"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessonfiles"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
@@ -259,14 +260,19 @@ func nestFallback(upstream, caFile string) (http.Handler, error) {
 
 func run(ctx context.Context) error {
 	cert, key := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
-	dsn := os.Getenv("DATABASE_URL")
+	dsn, err := env.Read(os.Getenv, "DATABASE_URL")
+	if err != nil {
+		return err
+	}
 	if cert == "" || key == "" || dsn == "" {
 		return errors.New("TLS_CERT_FILE, TLS_KEY_FILE va DATABASE_URL talab qilinadi")
 	}
-	db, err := sql.Open("postgres", dsn)
+	// sql.Open parse xatosini birinchi ulanishga qoldiradi va u butun DSN’ni (parol bilan) logga yozardi.
+	connector, err := pq.NewConnector(dsn)
 	if err != nil {
 		return errors.New("DATABASE_URL yaroqsiz")
 	}
+	db := sql.OpenDB(connector)
 	defer db.Close()
 	// Standart o‘chiq: hozircha NestJS ishga tushishda migratsiya qiladi. Ikkala migrator bir xil jurnalni yuritadi.
 	if os.Getenv("HUB_MIGRATE") == "1" {
