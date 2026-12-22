@@ -377,10 +377,10 @@ Maqsad: 99 ta virtual xona LiveKit’ni yuklaydi, 1 ta haqiqiy xonada 30 PC namo
 
 ### Boshlashdan oldin (bajarilmasa 99 xonaga o‘tmang)
 
-- **SFU media portlari.** LiveKit har ishtirokchiga bitta UDP port oladi. `infra/compose/compose.media.yaml` dagi 50000–50100 oralig‘i 101 ta port, ya’ni ko‘pi bilan 3 to‘liq xona (93 ishtirokchi); 4-xona ulanmaydi (Mac mashqida o‘lchangan). 100 xona 3 100 ishtirokchi. Yo‘llar: LiveKit `rtc.udp_port` (bitta umumiy port; ichki mashqda 124 ishtirokchi shu bilan ishladi) yoki kamida 3 100 portli oraliq. `udp_port` faqat `rtc.port_range_start` va `rtc.port_range_end` olib tashlansa ishlaydi (LiveKit v1.13.11 `config-sample.yaml`). Ikkalasida ham compose `ports:` va maktab firewall’i o‘zgaradi: egasi hal qiladi.
+- **SFU media porti.** Hub hamma mediani bitta UDP mux portdan (`rtc.udp_port: 7882`, `infra/compose/compose.media.yaml`) beradi. 101 portli oraliqdagi 3 xonalik qattiq chegara yo‘q, lekin bitta port o‘tkazuvchanlikni cheklaydi: Mac mashqida 4 xona yo‘qotishsiz o‘tdi, 5 xonada 31–52 % kadr yo‘qoldi, `udp_port: 7882-7897` (16 port) va keng oraliq esa 5 xonada yo‘qotishsiz o‘tdi. **Shuning uchun egasi port qarorini o‘zgartirmaguncha 99 xonalik yuk o‘tmaydi deb hisoblang.** LiveKit vCPU sonidan kam bo‘lmagan port oralig‘ini tavsiya qiladi (v1.13.11 `config-sample.yaml`); bu compose va firewall’ni o‘zgartiradi. `rtc.port_range_start`/`port_range_end` qo‘shilsa `udp_port` ishlamaydi. Hubda va maktab tarmog‘ida media porti ochiq bo‘lsin.
 - **Tarmoq.** Har xona ≈ 3 Mbit/s × 30 = 90 Mbit/s SFU chiqishi; 100 xona ≈ 9 Gbit/s. SFU tugunining NIC’i shunga yetishi kerak. Yetmasa xonalar sonini kamaytiring va bayonnomaga yozing.
 - **Yuk mashinalari.** Linux x64, Docker, bash, shu repo, internet (birinchi yurishda image va Go modullari yuklanadi). Har xonaga ≈ 1 yadro va 0,5 GiB RAM (Mac Docker’da o‘lchangan: 4 xona 3,7 yadro, 1,8 GiB). 99 xona uchun bir nechta mashina kerak; xona nomlari UUID, mashinalar to‘qnashmaydi.
-- Yuk mashinasining CPU si 80 % dan oshsa, «kanal p95» SFU’niki emas, yuk mashinasiniki: mashina qo‘shing (mashqda 1 xona 62 ms, yadro tugaganda 4 xona 1,2 s).
+- Yuk mashinasining CPU si 80 % dan oshsa, «kanal p95» SFU’niki emas, yuk mashinasiniki: mashina qo‘shing (mashqda 4 xona 1,2 s gacha chiqqan; o‘shanda SFU ham bitta media portida edi, shuning uchun bu kechikishni faqat yuk mashinasi yadrosiga yozib bo‘lmaydi).
 - Vaqt: hubda jonli dars yo‘q. Yuk darslarga xalaqit beradi.
 
 ### 1. NetProbe: yig‘ish va tekshirish
@@ -535,4 +535,4 @@ Ichki LiveKit, vaqtinchalik CA, tashqariga chiqmaydigan tarmoq. Hech bir mezonni
 ./native/media/test-interop.sh --classroom --rooms 4
 ```
 
-Mac’da o‘lchangan (6 s yuk): 120/120 tomoshabin kadr oldi, eng yomon xonada birinchi kadr p95 1,0 s, kanal p95 0,36 s, yo‘qotish 0. 4 xonalik 45 s yurishda kanal p95 1,2 s (yuk mashinasining 4 yadrosi to‘lgan). Ichki SFU bitta umumiy UDP port ishlatadi, shuning uchun port cheklovini ko‘rsatmaydi.
+Mac’da o‘lchangan (6 s yuk): 120/120 tomoshabin kadr oldi, eng yomon xonada birinchi kadr p95 1,0 s, kanal p95 0,36 s, yo‘qotish 0. 4 xonalik 45 s yurishda kanal p95 1,2 s (yuk mashinasining 4 yadrosi to‘lgan edi; SFU’ning bitta porti ham sabab bo‘lishi mumkin). Ichki SFU ham hub kabi bitta UDP mux portdan (7882) ishlaydi, shuning uchun 5 va undan ko‘p xonada yo‘qotish kutiladi; hubning port ochilishi va firewall’i bu mashqda tekshirilmaydi.

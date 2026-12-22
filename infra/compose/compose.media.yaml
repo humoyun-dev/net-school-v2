@@ -11,8 +11,9 @@ services:
         port: 7880
         rtc:
           tcp_port: 7881
-          port_range_start: 50000
-          port_range_end: 50100
+          # Hamma media bitta UDP portdan (mux); port_range_* qo'shilsa udp_port ishlamaydi. 101 portli 3 xonalik qattiq chegara yo'q, lekin
+          # bitta soket o'tkazuvchanligi chegaralaydi: mashqda 4 xona yo'qotishsiz, 5 xonada 31-52 % kadr yo'qoldi (ADR 0020).
+          udp_port: 7882
           use_external_ip: false
         # O'chirilgan xonaga eski token bilan qayta kirib bo'lmasin: xonani faqat hub yaratadi.
         room:
@@ -23,7 +24,7 @@ services:
     networks: [hub]
     ports:
       - "7881:7881"
-      - "50000-50100:50000-50100/udp"
+      - "7882:7882/udp"
     restart: unless-stopped
 
   api:

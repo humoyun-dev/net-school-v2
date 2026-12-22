@@ -20,7 +20,7 @@ Sana: 2026-12-08 · Holat: qabul qilingan (egasi tekshiruvini kutmoqda) · Konte
 - Ovoz uzatilmaydi.
 - Haqiqiy Windows kompyuterida sinalmagan; tomosha oynasining bloklash overlay'iga nisbatan tartibi ham.
 - LiveKit kaliti `.env`da va `docker inspect`da ko'rinadi (`secrets/` + `key_file`ga o'tkazish mumkin).
-- Compose 101 ta UDP port ochadi; e2e bitta UDP port bilan ishlaydi — production sozlamasi sinalmagan.
+- Media bitta UDP mux portdan (7882) o'tadi (2026-12-22, egasining qarori; avval 50000–50100 oralig'i edi: har ishtirokchi bittadan port olardi va ko'pi bilan 3 to'liq xona sig'ardi). Mac mashqida (30 tomoshabinli xonalar, 3 Mbit/s): 4 xona yo'qotishsiz (kanal p95 0,4–0,6 s), 5 xonada ikki yurishda 31–52 % kadr yo'qoldi; `7882-7897` (16 port) va keng port oralig'i shu sharoitda 5 xonada yo'qotishsiz (kanal p95 ≈ 50 ms). `rtc.batch_io` yordam bermadi (81 %). Haqiqiy hub va maktab tarmog'ida sinalmagan.
 - Tomosha tokeni 10 daqiqalik, lekin ulangan sessiyani faqat xonani o'chirish uzadi.
 
 ## O'quvchi ekranini sinfga ko'rsatish (2026-12-08)
