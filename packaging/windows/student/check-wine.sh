@@ -366,7 +366,8 @@ if [ "$release" = 1 ] && [ "$rollback" = 0 ]; then
     echo "check-wine release: $old o‘rnatildi, $new ga yangilandi va olib tashlandi (Wine mashqi, fizik qabul emas)."
     exit 0
 fi
-if [ "$b04" = 0 ]; then
+# Operator yo‘li (`rollback`, E05 2-yo‘l) oddiy o‘rnatish bo‘lib qoladi: quyidagi uzilish holati faqat standart sinovda.
+if [ "$b04" = 0 ] && [ "$rollback" = 0 ]; then
     # Elektr yangilash o‘rtasida uzilgan holat: xizmat kaliti va buyruq belgisi yozilgan, mahsulot esa qayd etilmagan.
     command='"C:\Program Files\NetSchool Student\Service\NetSchool.Service.exe" --student-service'
     "$wine" reg add "$svc" /v Type /t REG_DWORD /d 16 /f > /dev/null
