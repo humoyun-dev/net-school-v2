@@ -39,6 +39,8 @@ mkdir -p "$fake/.netschool"
 openssl genpkey -algorithm ed25519 -out "$fake/.netschool/update-signing.key" 2> /dev/null
 chmod 600 "$fake/.netschool/update-signing.key"
 nsb() { env HOME="$fake" "$@"; }
+# audited KATALOG: lab nusxasidagi prepare.json ga `audit: true` (faqat mashq uchun).
+audited() { node -e 'const fs=require("fs"),p=process.argv[1]+"/prepare.json";fs.writeFileSync(p,JSON.stringify({...JSON.parse(fs.readFileSync(p)),audit:true}))' "$1"; }
 # --release musbat yo'li faqat toza daraxtda o'tadi.
 tree=$(git -C "$root" status --porcelain --untracked-files=normal)
 json() { node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(String(m[process.argv[2]]))' "$1" "$2"; }
@@ -94,7 +96,8 @@ for role in $roles; do
     dir="$work/$role"
     allow=""
     echo "== $role"
-    rel prepare --role "$role" --version "$version" --dir "$dir" > "$work/$role-prepare.log" 2>&1 || { tail -5 "$work/$role-prepare.log" >&2; fail "$role prepare"; }
+    # Lab tarmoqsiz: NuGet audit faqat shu yerda o'chiriladi (haqiqiy relizda `--no-audit` berilmaydi).
+    rel prepare --role "$role" --version "$version" --dir "$dir" --no-audit > "$work/$role-prepare.log" 2>&1 || { tail -5 "$work/$role-prepare.log" >&2; fail "$role prepare"; }
     ok "$role prepare: MSI va manifest (verify.py bilan)"
     if [ -z "$tree" ]; then
         [ "$(json "$dir/prepare.json" commit)" = "$(git -C "$root" rev-parse HEAD)" ] || fail "$role prepare.json commit HEAD emas"
@@ -227,6 +230,7 @@ PY
         if [ -z "$tree" ]; then
             # Qo'lda yozilgan manifest va MSI o'rnida matn fayli: --release to'liq tekshiruvni o'zi qiladi.
             printf 'just text' > "$work/student-changed/staged/NetSchool-Student.msi"
+            audited "$work/student-changed"
             node -e 'const fs=require("fs"),c=require("crypto");const [d]=process.argv.slice(1);const h=(f)=>c.createHash("sha256").update(fs.readFileSync(d+"/"+f)).digest("hex");const p=d+"/release-manifest.json";const m=JSON.parse(fs.readFileSync(p));fs.writeFileSync(p,JSON.stringify({...m,msiSha256:h("staged/NetSchool-Student.msi"),signer:"org",release:true}))' "$work/student-changed"
             expect 1 "student: soxta manifestli matn fayli --release da imzolanmaydi" nsb node "$root/scripts/release-dotnet.mjs" bundle --role student --dir "$work/student-changed" --release "$@"
             why "imzo yo'q"
@@ -303,6 +307,10 @@ if [ -d "$work/org-release" ] && [ -z "$tree" ]; then
     expect 0 "teacher: MSI bir martalik noshir imzosi" signed "$work/org" "$org/signed/NetSchool-Teacher.msi"
     rel stage --role teacher --dir "$org" --publisher-sha256 "$pin" > "$work/org-stage.log" 2>&1 || { tail -5 "$work/org-stage.log" >&2; fail "org stage"; }
     expect 0 "teacher: Setup ayni noshir imzosi" signed "$work/org" "$org/setup/NetSchool-Teacher-Setup.exe"
+    expect 1 "teacher: --release auditsiz prepare'ni rad etadi" release "$org" --release --publisher-sha256 "$pin" "$@"
+    why "NuGet auditsiz"
+    # Audit darvozasi yuqorida tekshirildi; qolgan darvozalarni tarmoqsiz sinash uchun lab nusxasi auditli deb belgilanadi.
+    audited "$org"
     expect 0 "teacher: verify --release 0" release "$org" --release --publisher-sha256 "$pin" "$@"
     m="$org/release-manifest.json"
     [ "$(json "$m" release)" = true ] && [ "$(json "$m" signer)" = org ] && [ "$(json "$m" timestamped)" = true ] &&

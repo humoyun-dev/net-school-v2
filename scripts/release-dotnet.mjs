@@ -33,7 +33,8 @@ const PACK_IMAGE = 'netschool-teacher-pack:b04';
 const LAB_CN = 'NetSchool LAB — not for release';
 const HEX64 = /^[0-9a-f]{64}$/;
 const USAGE = `foydalanish: node scripts/release-dotnet.mjs <qadam> --role student|teacher [--dir <katalog>]
-  prepare --version X.Y.Z [--source-rev <rev>] [--update-pubkey <b64>]
+  prepare --version X.Y.Z [--source-rev <rev>] [--update-pubkey <b64>] [--no-audit]
+          (--no-audit: faqat lab/oflayn mashq; bunday prepare verify --release dan o'tmaydi)
   sign <fayl> --signer pkcs11|signtool|lab [--release]
   stage [--signed-msi <fayl>] [--publisher-sha256 <hex>]
   verify [--ca <pem> --tsa-ca <pem>] [--crl <pem>] [--tsa-crl <pem>] [--scan-allow <nom>]
@@ -350,7 +351,7 @@ function image(name) {
   }
 }
 
-function docker(img, { mounts, env = {}, cache = false, workdir }, command) {
+function docker(img, { mounts, env = {}, cache = false, workdir, network = 'none' }, command) {
   image(img);
   const args = [
     'run',
@@ -358,7 +359,7 @@ function docker(img, { mounts, env = {}, cache = false, workdir }, command) {
     '--pull',
     'never',
     '--network',
-    'none',
+    network,
     '--user',
     `${process.getuid()}:${process.getgid()}`,
     '-e',
@@ -420,6 +421,17 @@ function context(values) {
   return { role, name, dir, msi: `NetSchool-${name}.msi`, setup: `NetSchool-${name}-Setup.exe`, read };
 }
 
+// NuGet audit: publish skripti yig'adigan loyihalar va Setup tarmoqli konteynerda faqat tiklanadi (yig'ish tarmoqsiz qoladi).
+// Audit ma'lumoti olinmasa (NU1900, NU1905) xato, aks holda audit jimgina o'tib ketardi. Zaifliklarda xatti-harakat loyihaniki
+// (talaba loyihalarida TreatWarningsAsErrors, o'qituvchida ogohlantirish).
+function audit(source, script) {
+  const published = [...readFileSync(join(source, script), 'utf8').matchAll(/dotnet publish (\S+\.csproj)/g)];
+  if (published.length === 0) throw new Error(`${script}: audit uchun "dotnet publish <loyiha>.csproj" topilmadi`);
+  const projects = [...published.map((match) => match[1]), 'NetSchool.Setup/NetSchool.Setup.csproj'];
+  const restore = `mkdir /tmp/src && tar -C /repo --exclude=bin --exclude=obj -cf - native | tar -C /tmp/src -xf - && for p in ${projects.join(' ')}; do dotnet restore /tmp/src/native/dotnet/$p -r win-x64 -p:NuGetAudit=true -p:NuGetAuditMode=all '-warnaserror:NU1900;NU1905' || exit 1; done`;
+  docker(SDK_IMAGE, { mounts: [[source, '/repo', 'ro']], cache: true, network: 'bridge' }, ['sh', '-ec', restore]);
+}
+
 function prepare(values) {
   const c = context(values);
   if (!/^\d+\.\d+\.\d+$/.test(values.version ?? '')) throw new ConfigError('--version X.Y.Z kerak');
@@ -436,6 +448,7 @@ function prepare(values) {
   withSource(dirty ? null : resolved, (source) => {
     const script = `packaging/windows/${c.role}/publish-${c.role}.sh`;
     if (!existsSync(join(source, script))) throw new Error(`${script} bu revda yo'q`);
+    if (!values['no-audit']) audit(source, script);
     docker(
       SDK_IMAGE,
       {
@@ -445,8 +458,7 @@ function prepare(values) {
         ],
         cache: true,
         workdir: '/repo',
-        // Tarmoqsiz konteynerda NuGet audit ma'lumoti yo'q: NU1900 `TreatWarningsAsErrors` li loyihada restore'ni yiqitadi.
-        // Audit tarmoqli yig'ishda (CI) qoladi; Setup publish ham shu sozlama bilan.
+        // Tarmoqsiz yig'ishda audit ma'lumoti yo'q: audit yuqorida tarmoqli restore bilan o'tgan (yoki --no-audit berilgan).
         env: { NuGetAudit: 'false', ...(pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey } : {}) },
       },
       ['sh', script, '/out/payload'],
@@ -466,7 +478,7 @@ function prepare(values) {
   });
   writeFileSync(
     join(c.dir, 'prepare.json'),
-    `${JSON.stringify({ role: c.role, version: values.version, commit, updatePubkey: pubkey ?? null }, null, 2)}\n`,
+    `${JSON.stringify({ role: c.role, version: values.version, commit, updatePubkey: pubkey ?? null, audit: !values['no-audit'] }, null, 2)}\n`,
   );
   console.log(
     `tayyor: ${join(c.dir, 'unsigned', c.msi)} (imzosiz). Keyingi qadam: nusxasini ${join(c.dir, 'signed')} ga qo'yib sign ni bajaring.`,
@@ -601,6 +613,10 @@ function stageInputs(c, t) {
   if (t.release) {
     if (!isCommit(prep.commit))
       throw new Error(`--release: toza commitdan qilingan prepare kerak (yozilgani ${prep.commit})`);
+    if (prep.audit !== true)
+      throw new Error(
+        '--release: NuGet auditsiz prepare (--no-audit yoki eski vosita): prepare ni --no-audit siz qiling',
+      );
     // Tekshiruv vositalarining o'zi (check-bundle.py, package-scan.sh) ham commitdagi bo'lsin.
     if (dirtyTree()) throw new Error("--release: repo daraxti toza emas (o'zgargan yoki untracked fayl)");
   }
@@ -779,6 +795,7 @@ export function main(argv) {
         version: { type: 'string' },
         'source-rev': { type: 'string' },
         'update-pubkey': { type: 'string' },
+        'no-audit': { type: 'boolean' },
         signer: { type: 'string' },
         release: { type: 'boolean' },
         'signed-msi': { type: 'string' },

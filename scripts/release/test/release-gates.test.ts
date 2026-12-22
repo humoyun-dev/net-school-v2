@@ -133,7 +133,10 @@ beforeEach(() => {
   ]) {
     inRepo(path, readFileSync(join(REPO, path), 'utf8'));
   }
-  inRepo('packaging/windows/student/publish-student.sh', '# stub\n');
+  inRepo(
+    'packaging/windows/student/publish-student.sh',
+    '# stub\ndotnet publish NetSchool.Student.Windows/NetSchool.Student.Windows.csproj\n',
+  );
   inRepo('marker.txt', 'v1\n');
   git('init', '-q', '-b', 'main');
   git('add', '.');
@@ -162,6 +165,7 @@ else {
     `if (argv[0] === 'run') {
   fs.appendFileSync(${JSON.stringify(log)}, argv.join(' ') + '\\n');
   if (process.env.BUNDLE_CHECK_FAILS && argv.includes('/recipe/check-bundle.py')) process.exit(1);
+  if (process.env.AUDIT_FAILS && argv.includes('bridge')) process.exit(1);
   // Tekshiruv davomida kimdir reliz katalogidagi MSI ni almashtiradi.
   if (process.env.SWAP_DURING_VERIFY) fs.appendFileSync(process.env.SWAP_DURING_VERIFY, 'swapped');
   const src = argv.find((a) => a.endsWith(':/repo:ro'));
@@ -177,7 +181,14 @@ const run = (args: string[], env: Record<string, string> = {}, script = join(rep
     encoding: 'utf8',
   });
 
-type Artifacts = { commit?: string; msiSig?: string; setupSig?: string; files?: string[]; msiExtra?: string };
+type Artifacts = {
+  commit?: string;
+  msiSig?: string;
+  setupSig?: string;
+  files?: string[];
+  msiExtra?: string;
+  audit?: boolean;
+};
 
 // stage qadamidan keyingi reliz katalogi.
 function staged({
@@ -186,10 +197,11 @@ function staged({
   setupSig = msiSig,
   files = ['NetSchool.Student.exe'],
   msiExtra = '',
+  audit = true,
 }: Artifacts = {}) {
   for (const part of ['staged', 'setup']) mkdirSync(join(rel, part), { recursive: true });
   const msiBytes = msi(files, `[sig=${msiSig}]${msiExtra}`);
-  writeFileSync(join(rel, 'prepare.json'), JSON.stringify({ role: 'student', version: '0.2.0', commit }));
+  writeFileSync(join(rel, 'prepare.json'), JSON.stringify({ role: 'student', version: '0.2.0', commit, audit }));
   writeFileSync(join(rel, 'stage.json'), JSON.stringify({ publisherSha256: pin[msiSig] }));
   writeFileSync(join(rel, 'staged', MSI), msiBytes);
   writeFileSync(join(rel, 'staged', 'manifest.json'), JSON.stringify({ version: '0.2.0' }));
@@ -543,6 +555,52 @@ describe('the recorded commit is what was built', () => {
 
   test('a ref that is not a commit: exit 2', () => {
     expect(prepare(['--source-rev', 'no-such-ref']).status).toBe(2);
+  });
+});
+
+describe('the NuGet audit', () => {
+  const prepare = (extra: string[] = [], env: Record<string, string> = {}) =>
+    run(['prepare', '--role', 'student', '--version', '0.2.0', '--dir', rel, ...extra], env);
+  const runs = () =>
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('run '));
+  const audited = () => JSON.parse(readFileSync(join(rel, 'prepare.json'), 'utf8')).audit;
+
+  test('prepare audits every published project with network before the offline build', () => {
+    expect(prepare().status).toBe(0);
+    const restore = runs().findIndex((line) => line.includes('--network bridge') && line.includes('dotnet restore'));
+    const publish = runs().findIndex((line) => line.includes('packaging/windows/student/publish-student.sh /out/'));
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(publish).toBeGreaterThan(restore);
+    for (const part of [
+      'NetSchool.Student.Windows/NetSchool.Student.Windows.csproj',
+      'NetSchool.Setup/NetSchool.Setup.csproj',
+      '-p:NuGetAudit=true',
+      '-warnaserror:NU1900;NU1905',
+    ])
+      expect(runs()[restore]).toContain(part);
+    expect(runs()[publish]).toContain('--network none');
+    expect(audited()).toBe(true);
+  });
+
+  test('a failed audit stops prepare before anything is built', () => {
+    expect(prepare([], { AUDIT_FAILS: '1' }).status).not.toBe(0);
+    expect(runs()).toHaveLength(1);
+    expect(existsSync(join(rel, 'prepare.json'))).toBe(false);
+  });
+
+  test('--no-audit stays offline and records it', () => {
+    expect(prepare(['--no-audit']).status).toBe(0);
+    expect(runs().some((line) => line.includes('--network bridge'))).toBe(false);
+    expect(audited()).toBe(false);
+  });
+
+  test('--release refuses an unaudited prepare; a lab verify still accepts it', () => {
+    staged({ audit: false });
+    refused(verify(), 1, 'NuGet auditsiz');
+    expect(hasManifest()).toBe(false);
+    expect(labVerify().status).toBe(0);
   });
 });
 

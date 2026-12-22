@@ -52,7 +52,7 @@ Quyidagi 1–4-qadamlarni [`scripts/release-dotnet.mjs`](../../../scripts/releas
 
 ```sh
 r="node scripts/release-dotnet.mjs"; d="$HOME/.netschool/releases/teacher-0.2.0"
-$r prepare --role teacher --version 0.2.0                  # 1: publish, MSI, manifest, verify.py (imzosiz)
+$r prepare --role teacher --version 0.2.0                  # 1: NuGet audit (tarmoqli restore), publish, MSI, manifest, verify.py (imzosiz)
 mkdir "$d/signed" && cp "$d/unsigned/NetSchool-Teacher.msi" "$d/signed/"
 $r sign "$d/signed/NetSchool-Teacher.msi"  --signer pkcs11 --release   # 2: MSI ni tashkilot sertifikati bilan
 $r stage --role teacher --dir "$d" --publisher-sha256 "$publisher_sha256"            # 2–3: stage-msi.py, PublisherSha256 bilan Setup, check-bundle.py
@@ -70,6 +70,7 @@ $r verify --role teacher --dir "$d" --release --publisher-sha256 "$publisher_sha
 - `--publisher-sha256`, `--ca` va `--tsa-ca` berilgan, `NETSCHOOL_SIGN_LAB_DIR` berilmagan. `--ca` kod imzolash ildizi, `--tsa-ca` vaqt tamg‘asi xizmatining ildizi (ommaviy TSA odatda boshqa zanjirda). Ikkalasi ham ildiz sertifikat: `NETSCHOOL_SIGN_CERT_CHAIN` (imzolash zanjiri) o‘rnini bosmaydi.
 - `prepare` toza daraxtda yoki `--source-rev` bilan qilingan. Tekshiruv paytida ham daraxt toza: o‘zgargan yoki untracked fayl bo‘lmasin.
 - Imzo lab imzosi emas va RFC 3161 vaqt tamg‘asi tasdiqlanadi.
+- `prepare` `--no-audit` siz bajarilgan. U publish loyihalari va Setup ni tarmoqli konteynerda faqat tiklab NuGet audit qiladi (audit ma’lumoti olinmasa to‘xtaydi), yig‘ish esa tarmoqsiz qoladi. `--no-audit` faqat lab yoki oflayn mashq uchun.
 
 `prepare` ref ni emas, uning commit SHA sini yozadi. Toza daraxtda ham `git archive` shu commitidan yig‘iladi. Toza emas daraxt `+dirty` bilan belgilanadi va reliz bo‘lmaydi.
 
