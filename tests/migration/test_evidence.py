@@ -239,6 +239,11 @@ def netprobe_run(pc, room="101", sent=30000, lost=0, p95=0.6, minute=0, **extra)
             "reordered": 0, "sendErrors": 0, "rttMs": {"p95": p95}, **extra}
 
 
+def rest_of_campus():
+    """101-xonaga qo'shilsa 100 xona: anomaliya himoyasisiz K01/K07 `passed` bo'lardi (kam xona o'zi `partial`)."""
+    return [netprobe_run(f"PC-{n}", room=str(n)) for n in range(102, 201)]
+
+
 class FromNetprobeTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -289,15 +294,15 @@ class FromNetprobeTest(unittest.TestCase):
 
     def test_one_broken_pc_is_not_averaged_into_a_passing_room(self):
         runs = [netprobe_run(f"PC-{n:02d}") for n in range(1, 30)] + [netprobe_run("PC-30", lost=600)]
-        done, _, steps = self.report(runs)
+        done, _, steps = self.report(runs + rest_of_campus())
         self.assertLessEqual(steps["K07"]["value"], 0.1)  # xona: 600 / 900 000
-        self.assertEqual(steps["K07"]["status"], "partial")
+        self.assertEqual((steps["K01"]["status"], steps["K07"]["status"]), ("partial", "partial"))
         self.assertEqual(steps["K07"]["details"]["pcsOverLossLimit"], ["PC-30"])
         self.assertEqual(done.returncode, 1)
         self.assertIn("PC-30", done.stderr)
 
     def test_reordering_keeps_the_steps_from_passing(self):
-        done, _, steps = self.report([netprobe_run("PC-01", reordered=2)])
+        done, _, steps = self.report([netprobe_run("PC-01", reordered=2), *rest_of_campus()])
         self.assertEqual(done.returncode, 1)
         self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
         self.assertEqual(steps["K01"]["details"]["reordered"], 2)
