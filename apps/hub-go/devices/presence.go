@@ -32,8 +32,7 @@ type Thumbnails struct {
 }
 
 // Presence presence.service.ts: heartbeat, capability va helper hisobotlari, helper bloklash holati.
-// AgentOnline MeshAgent holati (Nest AgentStatus); nil bo‘lsa `null` — hub bilmaydi.
-// shortcut: AgentOnline’ni MeshCentral adapteri (Task 15) beradi; ungacha lock-state `meshAgentOnline: null` (Nest’da MeshCentral’siz ham shunday).
+// AgentOnline MeshAgent holati (AgentStatus); nil bo‘lsa `null` — hub bilmaydi (MeshCentral sozlanmagan).
 type Presence struct {
 	DB               *sql.DB
 	Now              func() time.Time

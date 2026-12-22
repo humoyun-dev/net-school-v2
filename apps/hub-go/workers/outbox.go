@@ -54,8 +54,6 @@ type Handler func(ctx context.Context, p Payload) error
 // olinadi, handler’lar tranzaksiyasiz ishlaydi. Jarayon claim’dan keyin o‘lsa qator lease tugagach qayta olinadi.
 // Har claim urinish hisoblanadi: har safar yiqiladigan qator ham 10 urinishdan keyin to‘xtaydi (parked).
 // Faqat ro‘yxatdagi mavzular olinadi.
-// shortcut: remote.revoke (Task 15, MeshCentral adapteri va shlyuz) qatorlarini Go olmaydi: handler’i ko‘chguncha kutib turadi
-// (HUB_WORKERS_OWNER=go da hech kim bajarmaydi, shuning uchun Task 15 dan oldin egasi `go` ga o‘tkazilmaydi).
 type Outbox struct {
 	DB       *sql.DB
 	Now      func() time.Time
@@ -63,7 +61,7 @@ type Outbox struct {
 	kick     chan struct{}
 }
 
-// NewOutbox notify.* va media.close handler’lari bilan.
+// NewOutbox notify.* va media.close handler’lari bilan; remote.revoke faqat HandleRevoke bilan (shlyuzli Go).
 // notify.rooms ishorasini (ns_notify_rooms) Go /events long-poll’i (eventsapi) tinglaydi; boshqa nusxadagi kutuvchi ham uyg‘onadi.
 // rooms nil bo‘lsa ekran uzatish o‘chiq: media.close muvaffaqiyatli no‘l amal (Nest `closeRoom`: `if (config.media)`).
 func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
@@ -82,6 +80,23 @@ func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
 		},
 	}
 	return o
+}
+
+// HandleRevoke `remote.revoke` ni ro‘yxatga oladi: shlyuz soketlari (1008) va principal yopiladi (gateway.Gateway.Close).
+// Noma’lum yoki allaqachon yopilgan sessiya muvaffaqiyat; vaqt tugasa (handlerTimeout) keyingi urinish o‘sha revoke’ni kutadi.
+// Shlyuzsiz Go chaqirmaydi: qatorlar olinmaydi va MeshCentral’li NestJS egasi ularni bajara oladi (no‘l amal bilan
+// «bajarildi» deb belgilansa NestJS yaratgan principal hech qachon o‘chmasdi).
+func (o *Outbox) HandleRevoke(revoke func(ctx context.Context, sessionID string) error) {
+	o.Handlers["remote.revoke"] = func(ctx context.Context, p Payload) error {
+		if p.SessionID == "" {
+			return errors.New("remote.revoke without sessionId")
+		}
+		err := revoke(ctx, p.SessionID)
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("Revoke timed out after %d ms", handlerTimeout.Milliseconds())
+		}
+		return err
+	}
 }
 
 func notify(ctx context.Context, db *sql.DB, channel string, ids []string) error {

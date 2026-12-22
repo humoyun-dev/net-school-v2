@@ -1049,5 +1049,6 @@ profileMigration.skipIf(!binary)(
 
 // shortcut: quyidagilar hali ko'chirilmagan quyi tizimga tayanadi; har biri o'z vazifasida to'ldiriladi.
 // Task 10 (media.close, expireShows, muddati o'tgan darsni yopish) go-workers.e2e.ts da jonli sinaladi.
-test.todo('Task 15: ending a lesson drops the gateway sockets of its remote sessions (Outbox.sessionsClosed)');
+// Dars tugashi masofaviy sessiyalarning shlyuz soketlarini uzishi haqiqiy MeshCentral bilan tests/contracts/go-meshcentral.contract.ts da
+// ('ending the lesson closes viewer sockets within two seconds and deletes the principal').
 test.todo('Task 14: policy.lesson_changed carries centralActor when a campus action changes the policy');

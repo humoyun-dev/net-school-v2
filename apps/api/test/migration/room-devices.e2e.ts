@@ -204,9 +204,10 @@ test.each(['https', 'dotnet', 'go'] as const)('%s reads the v1 room device roste
   }
 });
 
-test.todo('Task 15: Go roster reports MeshAgent online/offline from the MeshCentral adapter');
+// Go roster’dagi MeshAgent online/offline holati haqiqiy MeshCentral bilan tests/contracts/go-meshcentral.contract.ts da
+// ('mesh nodes, binding and the roster agent state come from MeshCentral through the Go adapter').
 
-// Go hub MeshCentral’siz ishlaydi: bog‘langan qurilma `unknown`. Javob kutilganga va NestJS baytlariga (ETag bilan) teng.
+// Bu yerda Go hub MeshCentral’siz ishlaydi: bog‘langan qurilma `unknown`. Javob kutilganga va NestJS baytlariga (ETag bilan) teng.
 profileMigration.skipIf(!binary)(
   'the Go hub serves the room device roster with the same bytes as Nest',
   async ({ hub }) => {

@@ -1,9 +1,14 @@
 import { request as httpsRequest } from 'node:https';
+import type { PGlite } from '@electric-sql/pglite';
 import { remoteSessionSchema } from '@netschool/contracts';
 import { until } from '@netschool/test-support';
 import { and, eq } from 'drizzle-orm';
+import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { auditEvents, controlLeases, events, outbox, remoteSessions, sites } from '../src/db/schema.ts';
+import { AuditWriter } from '../src/modules/audit/audit.writer.ts';
+import { EventLog, Outbox } from '../src/modules/events/event-log.ts';
+import { closeRemoteSessions } from '../src/modules/remote-sessions/closing.ts';
 import { RemoteGateway } from '../src/modules/remote-sessions/remote-gateway.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { OutboxWorker, revokeRemoteSession } from '../src/modules/workers/outbox.worker.ts';
@@ -83,6 +88,27 @@ const gateway = () => app.get<RemoteGateway>(RemoteGateway);
 const auditCount = async () => (await app.db.db.select().from(auditEvents)).length;
 const ticket = (target: TestApp, cookie: string, sessionId: string) =>
   target.request('POST', `/api/v1/remote-sessions/${sessionId}/ticket`, { cookie });
+// ns_remote_closed tinglovchisi: PGlite’da shu klient, PostgreSQL’da alohida ulanish (LISTEN sessiyaga bog‘liq).
+async function listenClosed(): Promise<{ ids: string[]; stop(): Promise<void> }> {
+  const ids: string[] = [];
+  if (app.db.databaseUrl) {
+    const client = new pg.Client({ connectionString: app.db.databaseUrl });
+    await client.connect();
+    client.on('notification', (n) => {
+      if (n.channel === 'ns_remote_closed' && n.payload) ids.push(n.payload);
+    });
+    await client.query('listen ns_remote_closed');
+    return { ids, stop: () => client.end() };
+  }
+  const client = (app.db.db as unknown as { $client: PGlite }).$client;
+  const unlisten = await client.listen('ns_remote_closed', (payload) => ids.push(payload));
+  return { ids, stop: unlisten };
+}
+const closeDeps = () => ({
+  events: app.get<EventLog>(EventLog),
+  outbox: app.get<Outbox>(Outbox),
+  audit: app.get<AuditWriter>(AuditWriter),
+});
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const eventually = async (check: () => Promise<boolean>, ms = 2_000) => {
   const until = Date.now() + ms;
@@ -322,6 +348,29 @@ describe('closing remote sessions', () => {
 
     // Qurilma darhol bo'sh: boshqa controller lease oladi.
     expect((await open(app, admin, lesson.id, { deviceId: d, mode: 'control' })).status).toBe(201);
+  });
+
+  // Aralash rejim: Go shlyuzi NestJS yopgan sessiyani ham eshitadi (ns_remote_closed faqat commit’da yetkaziladi).
+  test('committed closes notify ns_remote_closed and rolled back closes do not', async () => {
+    const d = await device();
+    const lesson = await lessonIn();
+    const s = (await open(app, teacher, lesson.id, { deviceId: d, mode: 'view' })).json;
+    const heard = await listenClosed();
+    try {
+      await app.db.db
+        .transaction(async (tx) => {
+          await closeRemoteSessions(tx, { sessionId: s.id }, 'teacher', new Date(now), null, null, closeDeps());
+          throw new Error('rollback');
+        })
+        .catch(() => {});
+      await sleep(200);
+      expect(heard.ids).toEqual([]);
+      expect((await close(teacher, s.id)).status).toBe(204);
+      await eventually(async () => heard.ids.length === 1);
+      expect(heard.ids).toEqual([s.id]);
+    } finally {
+      await heard.stop();
+    }
   });
 
   test("admin closes another teacher's session", async () => {

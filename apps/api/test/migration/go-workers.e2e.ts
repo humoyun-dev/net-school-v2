@@ -113,7 +113,7 @@ run(
     ).toEqual(shows.map(() => ({ topic: 'media.close', attempts: 1, done: true })));
     expect(await holders(db, 'maintenance')).toHaveLength(1);
     expect(await holders(db, 'outbox')).toHaveLength(1);
-    // Nest ishchilari ishga tushmagan: remote.revoke (Task 15) qatorlariga ham tegmagan va Nest hech narsa yopmagan.
+    // Nest ishchilari ishga tushmagan: hech bir qator ikkinchi marta olinmagan.
     expect(await count(db, sql`select count(*) n from outbox where topic = 'media.close' and attempts > 1`)).toBe(0);
 
     // Maintenance egasi uzildi: qulfni boshqa (yoki o'sha) nusxa qayta oladi, keyingi dars baribir bir marta yopiladi.

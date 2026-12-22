@@ -10,7 +10,7 @@ import { EventLog, Outbox } from '../events/event-log.ts';
 import { closeRemoteSessions } from './closing.ts';
 import { REMOTE_UPSTREAM, type RemoteUpstream } from './remote-gateway.ts';
 
-// `workers` bayrog'i (HUB_WORKERS_OWNER=go dan mustaqil): reconciler Go'ga ko'chmaguncha NestJS'da ishlaydi.
+// `workers` bayrog'i; HUB_WORKERS_OWNER=go bo'lsa reconciler Go'da (remotesessions.Reconciler), NestJS'da ishlamaydi.
 export const RECONCILER_ENABLED = Symbol('RECONCILER_ENABLED');
 
 const INTERVAL_MS = 5 * 60_000;

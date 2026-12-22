@@ -26,6 +26,18 @@ func (s *Admin) now() time.Time {
 	return time.Now().UTC().Truncate(time.Millisecond)
 }
 
+func (s *Admin) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 type deviceRow struct {
 	id, organizationID, siteID string
 	roomID                     *string
