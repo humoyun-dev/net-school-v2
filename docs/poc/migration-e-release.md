@@ -419,7 +419,7 @@ MIGRATION_GO_HUB=$MIGRATION_GO_HUB_PREVIOUS pnpm exec vitest run --project migra
 
 `hub-rollback.e2e.ts` N−1 jurnali N jurnalining boshi ekanini tekshiradi va N−1 ni o'zi bilmaydigan yangiroq qator bor bazada ishga tushiradi. Reliz migratsiya qo'shmagan bo'lsa, shu qatorni sinovning o'zi yozadi (bunda sxema farqi yo'q). **Sinov yiqilsa, reliz eslatmasiga «N−1 ga qaytish bazani tiklashni talab qiladi» deb yoziladi.** Istisno: jurnal boshi mos kelmagani uchun yiqilsa, `<N−1 rev>` noto'g'ri tanlangan. `go-pipeline.e2e.ts` N−1 javoblarini N dagi NestJS bilan solishtiradi: u N da o'zgargan xatti-harakat tufayli ham yiqiladi, shuning uchun uning farqlari alohida o'qiladi.
 
-Hub kompyuterida, darsdan tashqari vaqtda, egasi bilan. Ikki shart:
+Hub kompyuterida, darsdan tashqari vaqtda (hub ishlamayotgan bo'lsa darhol), egasi bilan. Ikki shart:
 
 - shu juftlik uchun `hub-rollback.e2e.ts` o'tgan. O'tmagan bo'lsa, 3 va 4-bandlar orasida bazani N o'rnatilishidan **oldingi** zaxiradan (`secrets/backup-netschool-auto-*` yoki F07 zaxirasi) tiklang: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 5-banddagi tiklash blokining faqat baza qismi (`git reset` va oxirgi `up` siz). Zaxiradan keyingi yozuvlar yo'qoladi;
 - N−1 commit'ida Go image va `netschool-admin` bor: `git cat-file -e <N−1>:infra/compose/hub-go.Dockerfile && git cat-file -e <N−1>:apps/hub-go/cmd/netschool-admin/main.go && echo bor`. `bor` chiqmasa bu yo'l yo'q: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1), 1-band (NestJS'ga qaytish).
@@ -427,7 +427,7 @@ Hub kompyuterida, darsdan tashqari vaqtda, egasi bilan. Ikki shart:
 Buyruqlar `infra/compose` ichida. Avtomatik yangilash xizmati muhitida `COMPOSE_FILE` berilgan bo'lsa, avval ayni qiymatni `export COMPOSE_FILE=...` qiling.
 
 1. Avtomatik yangilash vazifasini to'xtating va o'chirib qo'ying: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1) boshidagi tartib. Aks holda u 5 daqiqada yana N ga o'tkazadi.
-2. Faol dars yo'q: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi `0`.
+2. Faol dars yo'q: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi `0`. Hub allaqachon ishlamayotgan bo'lsa ([G runbook](migration-g-rollout.md) §6, 8-band), darslar `active` bo'lib qoladi: kutilmaydi, sonni bayonnomaga yozib davom eting.
 3. N commit'ini yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-n1-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo'lsin.
 4. `git switch --detach <N−1>`, so'ng `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build`. `-f` bermang: u `COMPOSE_FILE` ni bekor qiladi va overlay'lar (`compose.go.yaml`, media) tushib qoladi.
 5. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xonaga xabar tasdig'i.
@@ -453,7 +453,7 @@ MIGRATION_ROLLBACK_LAB="$lab" pnpm exec vitest run --project migration apps/api/
 
 `device-recovery.e2e.ts` uchun `MIGRATION_DEVICE_HOST` ham kerak (Go varianti uchun `MIGRATION_GO_HUB`). Ikkala sinov M17 ro'yxatida: o'zgaruvchisiz o'tkazib yuboriladi va M17 da o'tmagan sanaladi.
 
-`check-wine.sh rollback` tekshiradi: E04 dagi hamma narsa, so'ng N−1 qayta o'rnatiladi; Companion profili va `helper\helper.key` baytlari o'zgarmagan; SCM da NetSchool xizmatlaridan faqat `NetSchoolStudent`; `NetSchool Companion` uninstall qaydi, `electron*.exe` va `app.asar` yo'q. Wine'ga o'rnatiladigan paket ishga tushirish biti olib tashlangan **nusxa**, imzolangan MSI ning o'zi emas.
+`check-wine.sh rollback` tekshiradi: E04 dagi hamma narsa, so'ng N−1 qayta o'rnatiladi; Companion profili va `helper\helper.key` baytlari o'zgarmagan; SCM da NetSchool xizmatlaridan faqat `NetSchoolStudent`; `NetSchool Companion` uninstall qaydi, `electron*.exe` va `app.asar` yo'q. Wine'ga o'rnatiladigan paket ishga tushirish biti olib tashlangan **nusxa**, imzolangan MSI ning o'zi emas. N−1 D18 dan oldingi reliz (`NetSchool.Watch.exe` li) bo'lsa, `rollback` rejimi uni o'rnatishdan oldin rad etadi.
 
 ### Fizik qadamlar (S1)
 
