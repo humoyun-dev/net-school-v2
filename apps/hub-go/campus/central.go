@@ -194,7 +194,7 @@ type Hub struct {
 	LastSyncAt   *httpx.Time `json:"lastSyncAt"`
 	Stale        bool        `json:"stale"`
 	Devices      HubDevices  `json:"devices"`
-	PolicyFailed int64       `json:"policyFailed"`
+	PolicyFailed float64     `json:"policyFailed"`
 }
 
 // HubDevices snapshot’dagi qurilmalar.
@@ -203,11 +203,12 @@ type HubDevices struct {
 	Online int `json:"online"`
 }
 
-// Sonlar SQL’da hisoblanadi: ko‘p MB’li snapshot ro‘yxat uchun o‘qilmaydi.
+// Sonlar SQL’da hisoblanadi: ko‘p MB’li snapshot ro‘yxat uchun o‘qilmaydi. policyFailed float8 (Nest’dagi kabi double):
+// bitta hub yuborgan sonlar yig‘indisi bigint’dan oshib butun panelni yiqitmaydi.
 const hubColumns = `id, name, claimed_at, revoked_at, last_sync_at,
 	jsonb_array_length(coalesce(snapshot->'devices', '[]'::jsonb)),
 	(SELECT count(*) FROM jsonb_array_elements(coalesce(snapshot->'devices', '[]'::jsonb)) d WHERE d->'online' = 'true'::jsonb),
-	(SELECT coalesce(sum((d->'policy'->>'failed')::bigint), 0)::bigint FROM jsonb_array_elements(coalesce(snapshot->'devices', '[]'::jsonb)) d)`
+	(SELECT coalesce(sum((d->'policy'->>'failed')::float8), 0) FROM jsonb_array_elements(coalesce(snapshot->'devices', '[]'::jsonb)) d)`
 
 type scanner interface{ Scan(dst ...any) error }
 

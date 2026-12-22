@@ -1,6 +1,9 @@
 package jsonord
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func roundTrip(t *testing.T, in string) string {
 	t.Helper()
@@ -52,5 +55,18 @@ func TestObjEditing(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"a":1} x`)); err == nil {
 		t.Fatal("ortiqcha matn rad etilishi kerak")
+	}
+}
+
+// Chuqur ichma-ich kiritma stekni to‘ldirib jarayonni o‘ldirmaydi (recover ham tuta olmaydi): oddiy xato qaytadi.
+func TestParseRejectsDeepNesting(t *testing.T) {
+	for _, c := range []struct{ name, text string }{
+		{"massiv", strings.Repeat("[", 20_000) + strings.Repeat("]", 20_000)},
+		{"obyekt", strings.Repeat(`{"a":`, 20_000) + "1" + strings.Repeat("}", 20_000)},
+		{"yopilmagan 8 MiB", strings.Repeat("[", 8<<20)},
+	} {
+		if _, err := Parse([]byte(c.text)); err == nil {
+			t.Errorf("%s: xato kutilgan", c.name)
+		}
 	}
 }

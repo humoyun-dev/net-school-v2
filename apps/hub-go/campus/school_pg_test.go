@@ -54,6 +54,7 @@ type world struct {
 	packages        string
 	catalog         string
 	seen            int
+	onDownload      func() // markaz paketni berishidan oldin
 }
 
 func (w *world) now() time.Time {
@@ -94,6 +95,9 @@ func newWorld(t *testing.T) *world {
 		w.mu.Lock()
 		w.seen++
 		w.mu.Unlock()
+		if w.onDownload != nil && strings.HasPrefix(r.URL.Path, "/api/v1/campus/packages/") {
+			w.onDownload()
+		}
 		mux.ServeHTTP(rw, r)
 	}))
 	t.Cleanup(w.server.Close)
@@ -369,23 +373,54 @@ func TestClaimThrottle(t *testing.T) {
 	}
 }
 
-func TestSoftwareDownloadFailures(t *testing.T) {
-	w := newWorld(t)
-	device := w.devices(1)[0]
+// software sinxronlangan bitta Windows kompyuter va markaz katalogidagi bitta paket.
+func (w *world) software() (device string, pkg *software.Package, content []byte, install func() string) {
+	w.t.Helper()
+	device = w.devices(1)[0]
 	w.exec(w.school.DB, `UPDATE devices SET helper_public_key = 'h' WHERE id = $1`, device)
 	w.exec(w.school.DB, `INSERT INTO device_capabilities (device_id, organization_id, report, reported_at)
 		VALUES ($1, $2, '{"os":"windows","architecture":"x64","capabilities":{}}', now())`, device, w.school.Org)
 	w.tick()
 	central := &software.Service{DB: w.central.DB, Config: &software.Config{Dir: w.packages, MaxBytes: 1 << 20, Publishers: publishers}}
-	content := append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, []byte("paket")...)
+	content = append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, []byte("paket")...)
 	pkg, err := central.Upload(context.Background(), w.admin, "c", software.Meta{Name: "7-Zip", Version: "1", FileName: "app.msi"}, bytes.NewReader(content))
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	install := func() string {
+	install = func() string {
 		return w.queue(`{"kind":"software","payload":{"type":"install","packageId":"` + pkg.ID + `","scope":{"kind":"devices","deviceIds":["` +
 			device + `"]},"batchSize":1,"confirmDeviceCount":1}}`)
 	}
+	return device, pkg, content, install
+}
+
+// Yuklash davomida xuddi shu fayl katalogga tushsa (qulf o‘tgan boshqa nusxa yoki admin), mavjud paket ishlatiladi:
+// aks holda markazga "rejected" ketadi, hubda esa o‘rnatish yurib turadi.
+func TestPackageAddedDuringDownload(t *testing.T) {
+	w := newWorld(t)
+	_, _, content, install := w.software()
+	local := &software.Service{DB: w.school.DB, Now: w.now, Config: &software.Config{Dir: w.catalog, MaxBytes: 1 << 20, Publishers: publishers}}
+	admin := &access.Actor{UserID: w.school.Admin, OrganizationID: w.school.Org,
+		Assignments: []access.Assignment{{Role: "school_admin", OrganizationID: w.school.Org}}}
+	var once sync.Once
+	w.onDownload = func() {
+		once.Do(func() {
+			if _, err := local.Upload(context.Background(), admin, "c", software.Meta{Name: "7-Zip", Version: "1", FileName: "app.msi"}, bytes.NewReader(content)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	id := install()
+	w.tick()
+	w.s.wait.Wait()
+	want(t, "amal", w.receipt(id), "running -")
+	want(t, "bitta paket", w.one(w.school.DB, `SELECT count(*) FROM software_packages`), "1")
+	want(t, "bitta rollout", w.one(w.school.DB, `SELECT count(*) FROM software_actions`), "1")
+}
+
+func TestSoftwareDownloadFailures(t *testing.T) {
+	w := newWorld(t)
+	_, pkg, content, install := w.software()
 	file := software.PackageFile(w.packages, pkg.SHA256, "msi")
 	rows := func() { w.tick(); w.s.wait.Wait() }
 	clean := func() {

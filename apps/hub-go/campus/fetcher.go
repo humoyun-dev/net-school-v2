@@ -27,14 +27,16 @@ func (s *School) fetch(ctx context.Context, actor *access.Actor, corr string, pk
 	lock, _ := s.fetches.LoadOrStore(pkg.sha256, &sync.Mutex{})
 	lock.(*sync.Mutex).Lock()
 	defer lock.(*sync.Mutex).Unlock()
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM software_packages WHERE organization_id = $1 AND sha256 = $2 AND retired_at IS NULL LIMIT 1`,
-		actor.OrganizationID, pkg.sha256).Scan(&id)
-	if err == nil {
-		return fetched{packageID: id}, nil
+	catalogued := func() (id string, err error) {
+		err = s.db.QueryRowContext(ctx, `SELECT id FROM software_packages WHERE organization_id = $1 AND sha256 = $2 AND retired_at IS NULL LIMIT 1`,
+			actor.OrganizationID, pkg.sha256).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return id, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return fetched{}, err
+	if id, err := catalogued(); err != nil || id != "" {
+		return fetched{packageID: id}, err
 	}
 	config := s.software.Config
 	if config == nil {
@@ -87,6 +89,12 @@ func (s *School) fetch(ctx context.Context, actor *access.Actor, corr string, pk
 	defer file.Close()
 	added, err := s.software.Upload(ctx, actor, corr, software.Meta{Name: pkg.name, Version: pkg.version, FileName: pkg.fileName}, file)
 	code, reason, refused := refusal(err)
+	// Yuklash davomida shu fayl katalogga tushgan (qulf o‘tgan boshqa nusxa yoki admin): mavjud paket bilan davom etiladi.
+	if reason == "package_exists" {
+		if id, err := catalogued(); err != nil || id != "" {
+			return fetched{packageID: id}, err
+		}
+	}
 	switch {
 	case refused:
 		// Kampus qoidasi rad etdi (fayl formati, imzo, hajm — validation_failed).
