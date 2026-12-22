@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { expect, test } from 'vitest';
-import { commandTargets, lessonFiles } from '../../src/db/schema.ts';
+import { commandTargets, lessonFiles, lessons } from '../../src/db/schema.ts';
 import { startTestApp, type TestApp } from '../support/app.ts';
 import { seedDevice } from '../support/device.ts';
-import { endLesson, startLesson } from '../support/lesson.ts';
+import { startLesson } from '../support/lesson.ts';
 import { deviceHost, makeHostKey, runHost, writeProfile } from './device-host.ts';
 import { classroom } from './go-message-fixture.ts';
 
@@ -215,7 +215,7 @@ test.skipIf(!deviceHost)(
 );
 
 test.skipIf(!deviceHost)(
-  '.NET agent drops a queued submission when its lesson is over and never sends it to the next lesson',
+  '.NET agent drops a queued submission once the device has left its lesson and never sends it to the next lesson',
   async () => {
     const t = await setup();
     let host: ReturnType<typeof runHost> | undefined;
@@ -230,7 +230,7 @@ test.skipIf(!deviceHost)(
       await sleep(1000);
       expect(await queued(t)).toHaveLength(1);
 
-      expect((await endLesson(t.nest, t.teacher, a.lessonId)).status).toBe(200);
+      // A darsi davom etadi: xonani almashtirish qurilmani darsdan chiqaradi.
       const moved = await t.nest.request('PUT', `/api/v1/devices/${t.id}/room`, {
         cookie: t.admin,
         body: { roomId: t.otherRoom },
@@ -238,6 +238,8 @@ test.skipIf(!deviceHost)(
       expect(moved.status).toBeLessThan(300);
       const b = await startLesson(t.nest, t.otherTeacher, t.otherRoom);
       expect(b.status).toBe(201);
+      const [lessonA] = await t.nest.db.db.select().from(lessons).where(eq(lessons.id, a.lessonId));
+      expect(lessonA?.status).toBe('active');
       t.proxy.up();
 
       const notice = await host.waitFor((l) => l.type === 'notice', 'dars tugagani');
