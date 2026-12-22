@@ -152,6 +152,16 @@ test('auto-update checks point at the real log and the read-only dry run', () =>
   expect(RUNBOOK).toContain('node scripts/auto-update/auto-update.mjs --dry-run');
 });
 
+test('wave rules never count an unreported PC as clean', () => {
+  const lines = `${RUNBOOK}\n${TEMPLATE_MD}`.split('\n');
+  for (const line of lines) expect(line).not.toMatch(/`legacy:found`[^.]{0,20}yo'q/);
+  const rules = lines.filter((l) => l.includes('legacy_found = 0'));
+  expect(rules.length).toBeGreaterThanOrEqual(4);
+  for (const rule of rules) expect(rule).toContain('unreported = 0');
+  expect(RUNBOOK).toContain('Go helper bunday belgi yubormaydi');
+  expect(RUNBOOK).toContain("qobig'i qanday joylashtirilganini egasi yoki IT");
+});
+
 test('pre-G01 checklist does not depend on a later gate or on work after G01', () => {
   const pre = RUNBOOK.slice(RUNBOOK.indexOf('## 1. Oldindan shartlar'), RUNBOOK.indexOf('### G02 oldidan'));
   const boxes = pre.split('\n').filter((l) => l.startsWith('- [ ]'));

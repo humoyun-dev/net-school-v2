@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { devices } from '../../src/db/schema.ts';
+import { chromeosEnrollmentTokens, devices } from '../../src/db/schema.ts';
 import { HELPER_STATUS_FRESH_MS } from '../../src/modules/devices/enforcement.ts';
 import { createTestDb, type TestDb } from '../support/db.ts';
-import { seedOrg, seedRoom } from '../support/seed.ts';
+import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 
 type Row = Record<string, string | number | null>;
 type Statement = { fields: { name: string }[]; rows: Row[] };
@@ -25,12 +25,30 @@ test('legacy-report.sql counts fresh tags per room and treats silence as unrepor
   const db = database.db;
   const org = await seedOrg(db);
   const room = await seedRoom(db, org.orgId, org.siteId, '101');
+  const userId = await seedUser(db, org.orgId, 'it', []);
+  async function token(platform: 'windows' | 'chromeos') {
+    const id = randomUUID();
+    await db.insert(chromeosEnrollmentTokens).values({
+      id,
+      organizationId: org.orgId,
+      siteId: org.siteId,
+      roomId: room,
+      tokenHash: Buffer.from(id),
+      createdBy: userId,
+      expiresAt: sql`now() + interval '1 day'`,
+      platform,
+    });
+    return id;
+  }
+  // Windows xona tokeni (nsk_) ham machine_id yozadi: Chromebook'dan faqat token platformasi ajratadi.
+  const windows = { machineId: 'guid-1', chromeosTokenId: await token('windows') };
+  const chromeos = { machineId: 'cros-1', chromeosTokenId: await token('chromeos') };
   async function device(
     hostname: string,
     roomId: string | null,
     features: unknown,
     ageSeconds: number | null,
-    extra: { retired?: boolean; machineId?: string } = {},
+    extra: { retired?: boolean; machineId?: string; chromeosTokenId?: string } = {},
   ) {
     const id = randomUUID();
     await db.insert(devices).values({
@@ -45,6 +63,7 @@ test('legacy-report.sql counts fresh tags per room and treats silence as unrepor
       helperStatusAt: ageSeconds === null ? null : sql`now() - make_interval(secs => ${ageSeconds})`,
       retiredAt: extra.retired ? sql`now()` : null,
       machineId: extra.machineId ?? null,
+      chromeosTokenId: extra.chromeosTokenId ?? null,
     });
   }
   await device('found-1', room, ['software', 'legacy:found'], 5);
@@ -55,7 +74,8 @@ test('legacy-report.sql counts fresh tags per room and treats silence as unrepor
   await device('old-helper', room, ['software'], 5);
   await device('no-status', room, undefined, null);
   await device('retired', room, ['legacy:found'], 5, { retired: true });
-  await device('chromebook', room, undefined, null, { machineId: 'cros-1' });
+  await device('chromebook', room, undefined, null, chromeos);
+  await device('room-token-pc', room, ['legacy:found'], 5, windows);
   await device('lobby', null, ['legacy:none'], 5);
 
   const text = (await source()).replace(/^\\.*$/gm, '');
@@ -69,7 +89,9 @@ test('legacy-report.sql counts fresh tags per room and treats silence as unrepor
     'legacy_none',
     'unreported',
     'hostnames',
+    'generated_at',
   ]);
+  expect(String(result?.rows[0]?.generated_at)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   const rows = new Map(
     result?.rows.map((r) => [
       r.room_id,
@@ -82,10 +104,10 @@ test('legacy-report.sql counts fresh tags per room and treats silence as unrepor
     ]),
   );
   expect(rows.get(room)).toEqual({
-    found: 1,
+    found: 2,
     none: 2,
     unreported: 4,
-    hostnames: ['found-1', 'no-status', 'none-1', 'none-2', 'old-helper', 'stale-found', 'stale-none'],
+    hostnames: ['found-1', 'no-status', 'none-1', 'none-2', 'old-helper', 'room-token-pc', 'stale-found', 'stale-none'],
   });
   expect(rows.get('')).toEqual({ found: 0, none: 1, unreported: 0, hostnames: ['lobby'] });
   expect(rows.size).toBe(2);

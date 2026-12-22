@@ -87,7 +87,7 @@ Xonalarni tanlash:
 5. «Bir partiyada nechta kompyuter» ni kichik qoldiring (xonadagi PC sonining yarmidan oshmasin). Partiya yiqilsa tarqatish o'zi «To'xtatilgan» bo'ladi.
 6. Tarqatishni boshlang va «Tarqatishlar» ro'yxatida kuzating. Hamma qurilma «Bajarildi» bo'lishi kerak. «Yiqildi» va «Muddati o'tdi» qurilmalarining ID si va xato kodi bayonnomaga yoziladi. Sababi tushuntirilmaguncha keyingi xonaga o'tilmaydi. Sabab noma'lum yoki bir nechta xonada takrorlansa, §6 bo'yicha to'xtatiladi.
 7. Go helper'dan .NET xizmatiga o'tish D18 bo'yicha avtomatik bo'ladi. Qaytaruvchi relizni tayyorlash (§1) shu bosqichdan oldin tugagan bo'lishi shart. PC'larning har biri 3 daqiqada hubga yetishi kerak, aks holda N−1 o'zi qaytadi (`rolled_back`).
-8. Keyingi xonaga o'ting. Hammasi tugagach `legacy-report.sql` bilan (H01 bo'limidagi buyruq) yangi xonalarda `legacy:found` yo'qligini ko'ring.
+8. Keyingi xonaga o'ting. Hammasi tugagach `legacy-report.sql` (H01 bo'limidagi buyruq) bilan yangi xonalarning har birida `legacy_found = 0` va `unreported = 0` ekanini ko'ring. Belgi yubormagan qurilma toza deb sanalmaydi. .NET mijozlari `legacy:*` belgisini yubormaguncha (D oqimi, hozir bajarilmagan) hech bir to'lqin bu shartdan o'tmaydi; Go helper bunday belgi yubormaydi.
 
 ### 4.2. To'lqin kuni ertalab (dars boshlanishidan oldin)
 
@@ -146,7 +146,7 @@ G01 kuzatuv kunidan keyin, darsdan tashqari vaqtda, G01 xonasida qaytish bir mar
 `G0n` qadami «bajarilmagan shartlar soni»: `stat: "count"`, `unit: "ta"`, `value`, `limit: 0`. Qadam [`templates/migration-evidence.json`](templates/migration-evidence.json) nusxasidan qo'lda to'ldiriladi (`id: "G0n"`, `environment: "campus"`). Raqamlar `details` ga yoziladi: xonalar, PC soni, kuzatilgan kun, har xona p95 va p99, oxirgi javob, javobsiz qurilmalar, `offlineAtIssue`. Shartlar (har bajarilmagani `value` ni 1 ga oshiradi):
 
 1. Tarqatish oldidan «Mos qurilmalar» soni har xonada PC soniga teng bo'lgan.
-2. Hamma qurilma .NET relizida, `legacy:found` yo'q (§7).
+2. Hamma qurilma .NET relizida va `legacy-report.sql` da to'lqin xonalarining har birida `legacy_found = 0` va `unreported = 0` (§7). .NET mijozlari belgi yubormaguncha bu shart bajarilmaydi.
 3. Kamida bir to'liq ish kuni dars bilan kuzatilgan.
 4. `campus_report.py` va `wave-day.sh` kod 0 bilan tugagan (kod 2 va 3 emas). Kod 2 yoki 3 bo'lsa `G0n` `passed` bo'lmaydi.
 5. K10, K11, K12 (to'lqin miqyosida) 0, va `observed == expected` (kvitansiyasi yo'q nishon yo'qotish hisoblanadi, `offlineAtIssue` maxrajga kirmaydi).
@@ -173,7 +173,7 @@ Qadamlar:
    - Qaror: aralash xona **butunlay N−1 ga qaytariladi**, qisman N holatida qoldirilmaydi. Nishon faqat oldingi .NET relizi, hech qachon Electron emas (§7).
    - **«Davom ettirish» tugmasini sabab topilmaguncha BOSMANG.** Bu qo'lda bekor qilinganlarga ham, panel yiqilgan partiyadan keyin o'zi qo'ygan «To'xtatilgan» holatiga ham tegishli: «Davom ettirish» yiqilayotgan tarqatishni davom ettiradi. Sabab topilgandan keyin ham tarqatish davom ettirilmaydi: to'lqin yangidan o'tkaziladi (6-band).
    - «Mos qurilmalar» = PC soni qoidasidan (§4.1) istisno: aralash xonada qaytaruvchi relizni tarqatishda son PC sonidan farq qilishi mumkin. Farqning har qurilmasi ID si bilan bayonnomaga yoziladi va Operator hamda egasi tasdiqlaydi. Tushuntirilmagan farq bilan tarqatilmaydi.
-4. Zararlangan xonalar [E05](migration-e-release.md) ning 3-yo'li bilan qaytariladi. Qaytishdan keyin har xonada xabar tasdig'i tekshiriladi va `legacy-report.sql` da `legacy:found` yo'qligi ko'riladi.
+4. Zararlangan xonalar [E05](migration-e-release.md) ning 3-yo'li bilan qaytariladi. Qaytishdan keyin har xonada xabar tasdig'i tekshiriladi va `legacy-report.sql` da `legacy_found = 0` va `unreported = 0` ekani ko'riladi.
 5. Voqea bayonnomasi yoziladi (`templates/g-wave-day.md` dagi «Voqea» bo'limi): nima bo'ldi, qaysi xona va qurilma ID si, qaysi mezon, sabab, qaror (egasi). O'quvchi ismi va kadr yozilmaydi.
 6. **Qayta o'tkazish.** Tuzatish tayyor bo'lgach QA va egasi bayonnomada rol bilan imzolaydi. Shundan keyingina o'sha to'lqin kuni qayta o'tkaziladi. Shu paytda qaror egasi vakolatli to'xtatish yozuvini (`rollout-stop/<G0n>-<sana>-stop.json`) va dalil yonidagi nusxasini qo'lda o'chiradi; qayta o'tkazish kuni boshqa sana bo'lsa yozuv uni to'smaydi, lekin eski kun dalili qayta ishlatilmaydi. Qayta o'tkazish relizi qaytaruvchi relizdan **yuqori** versiya: qaytarish uchun N+1 ishlatilgan bo'lsa, qayta o'tkazish N+2 yoki undan yuqori bilan. Eski kun dalili qayta ishlatilmaydi.
 7. **Tizimli xato.** K12 (xato manzil), K11 yoki yo'qolgan xabar G0n da topilsa, xato oldingi to'lqin xonalariga ham tegishli deb olinadi. Oldingi xonalar o'sha kuni `rooms-file` (kumulyativ) bilan qayta hisobotga olinadi. Sabab dastur yoki hubda bo'lsa (bitta xonaning o'ziga xos holati emas), oldingi `G0m` (m < n) dalillari yaroqsiz deb olinadi: fayllar tarix sifatida o'chirilmaydi, lekin egasi ularning indeks katagini `not_tested` ga (yoki yiqilgan dalil faylini ko'rsatib `failed (…)` ga) qaytaradi va keyingi darvozalar ham ochiq bo'ladi. Qaytarilgan xonaning to'lqin dalili ham xuddi shunday tiklanadi: xona qayta o'tkazilmaguncha o'sha to'lqin `passed` hisoblanmaydi.
@@ -187,7 +187,7 @@ Qadamlar:
 - Bitta PC (E05 2-yo'l): B04 tartibi, N olib tashlanadi va imzolangan N−1 Setup o'rnatiladi.
 - Avtomatik (E05 1-yo'l): N 3 daqiqada hubga yetmasa D18 N−1 ni o'zi qaytaradi (`rolled_back`).
 
-Istisno (D18): PC birinchi o'tishda .NET egallashidan oldin yiqilsa, eski stek o'chirilmagan bo'ladi. Bu Electron'ni qayta o'rnatish hisoblanmaydi, lekin PC `legacy:found` bo'lib qoladi va **to'lqin o'sha xona uchun muvaffaqiyatsiz sanaladi**. Xona bayonnomada ko'rsatiladi, tuzatiladi va to'lqin kuni qayta o'tkaziladi.
+Istisno (D18): PC birinchi o'tishda .NET egallashidan oldin yiqilsa, eski stek o'chirilmagan bo'ladi. Bu Electron'ni qayta o'rnatish hisoblanmaydi, lekin PC eski stekda qoladi: Go helper belgi yubormaydi, shuning uchun hisobotda `unreported` (.NET xizmati yubora olsa `legacy_found`) bo'lib ko'rinadi va **to'lqin o'sha xona uchun muvaffaqiyatsiz sanaladi**. Xona bayonnomada ko'rsatiladi, tuzatiladi va to'lqin kuni qayta o'tkaziladi.
 
 Hub'ni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Egasi va Hub mas'uli qiladigan ish (§6, 8-band), odatiy qadam emas.
 
@@ -215,7 +215,7 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
    psql -X -q --csv -f scripts/migration/legacy-report.sql > legacy.csv
    ```
 
-   Ulanish `sslmode=verify-full`, CA fayl bilan. Har xona uchun `legacy_found`, `legacy_none`, `unreported` va qurilma nomlari chiqadi.
+   Ulanish `sslmode=verify-full`, CA fayl bilan. Har xona uchun `legacy_found`, `legacy_none`, `unreported`, qurilma nomlari va so'rov vaqti (`generated_at`) chiqadi. Faqat Chromebook tokeni bilan ro'yxatdan o'tganlar kirmaydi; Windows xona tokeni (`nsk_`) bilan o'tgan PC'lar sanaladi.
 
 2. IT har xonadagi kamida bitta talaba PC'sida va barcha 100 o'qituvchi PC'sida skanni ishga tushiradi. Foydalanuvchi kirgan paytda, administrator sifatida (dars paytida qo'lda) yoki IT'ning SYSTEM vazifasi bilan. GPO startup skripti (hali hech kim kirmagan) va logon skripti (administrator emas) mos kelmaydi: natija «to'liq emas» chiqadi.
 
@@ -224,17 +224,22 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
    powershell.exe -NoProfile -File legacy-scan.ps1 -Role Teacher -Out <katalog>\<PC nomi>.json
    ```
 
+   64 bitli Windows'da 64 bitli PowerShell kerak: 32 bitlisida natija «to'liq emas» chiqadi (32 bitli agentdan `%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe`).
+
    Skript faqat o'qiydi: hech narsani o'chirmaydi yoki to'xtatmaydi. Kod 0 toza, 1 eski iz topildi, 2 tekshiruv to'liq emas (masalan, administrator emas yoki hech kim kirmagan) yoki skript yiqildi. Mavjud faylni ustidan yozmaydi: qayta skanda eski faylni olib tashlang, har PC uchun bitta natija qoladi. `-Out` fayli yo'q bo'lsa natija yo'q. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi.
 
-3. O'qituvchi PC'lari ro'yxati `teachers.txt` ga yoziladi: har qatorda bitta PC nomi. Skan natijalari bitta katalogga yig'iladi. `legacy.csv` shu yurishdan oldin qayta olinadi (dalilda uning vaqti `reportModified` yoziladi). Ikki xonada bir xil nomli PC xonani qoplamaydi (`ambiguousHostnames`): o'sha xonada boshqa nomli PC'ni skan qiling. Keyin:
+   O'qituvchi qobig'i qanday joylashtirilganini egasi yoki IT S9 dan oldin tasdiqlaydi: repoda uning o'rnatuvchisi yo'q. Skan `%APPDATA%\@netschool\desktop` papkasini va `NetSchool Desktop` / `netschool-desktop` nomli jarayon, yorliq va o'rnatma qaydlarini biladi; boshqa usulda tarqatilgan nusxa ko'rinmasligi mumkin.
+
+3. O'qituvchi PC'lari ro'yxati `teachers.txt` ga yoziladi: har qatorda bitta PC nomi. Hamma xona ID lari `rooms.txt` ga: har qatorda bittadan. Skan natijalari bitta katalogga yig'iladi. `--since` S9 boshlangan vaqt (`Z` yoki mintaqa bilan): undan eski skan yoki `legacy.csv` rad etiladi, shuning uchun eski natijalar qayta ishlatilmaydi. Har sessiya yangi bo'sh katalog bilan boshlanadi. Ikki xonada bir xil nomli PC xonani qoplamaydi (`ambiguousHostnames`): o'sha xonada boshqa nomli PC'ni skan qiling. Keyin:
 
    ```
    python3 scripts/migration/legacy_collect.py --report legacy.csv --scans <katalog> --teacher-hosts teachers.txt \
+     --rooms-file rooms.txt --expect-devices <talaba PC soni> --since <S9 boshlanishi, masalan 2027-01-11T03:00:00Z> \
      --environment campus --protocol results/<sana>-h01-manual.md --out docs/poc/results/<sana>-h01.json \
      --hub <versiya> --student <versiya> --teacher <versiya>
    ```
 
-   Kod 0: ochiq shart yo'q. Kod 1: dalil yozildi, lekin ochiq shart bor (iz, to'liq bo'lmagan skan, hisobotsiz qurilma, skansiz xona yoki o'qituvchi PC'si); `details` da qaysilari ko'rsatiladi. Kod 2: kirish yaroqsiz, hech narsa yozilmaydi (masalan, 100 dan kam xona yoki o'qituvchi PC'si, bitta PC uchun ikki natija). `M13` va `H01` qadamlarida `expected` = qurilmalar + xonalar + o'qituvchi PC'lari, `observed` = hisobot yoki skani borlar. Bilinmagan qurilma «0» emas.
+   Kod 0: ochiq shart yo'q. Kod 1: dalil yozildi, lekin ochiq shart bor (iz, to'liq bo'lmagan skan, yetishmagan yoki hisobotsiz qurilma, skansiz xona yoki o'qituvchi PC'si); `details` da qaysilari ko'rsatiladi. Kod 2: kirish yaroqsiz, hech narsa yozilmaydi (masalan, 100 dan kam xona yoki o'qituvchi PC'si, `--since` dan eski fayl, bitta PC uchun ikki natija). `M13` va `H01` qadamlarida `expected` = qurilmalar (kamida `--expect-devices`) + xonalar + o'qituvchi PC'lari + to'liq bo'lmagan skanlar, `observed` = hisobot yoki skani borlar. Bilinmagan qurilma «0» emas.
 4. M14: `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan. Muhit `release`.
 5. Bayonnoma imzolanadi (`- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlari to'ldiriladi). `M13`, `M14` va `H01` kataklari faqat checker xatosiz o'tgandan keyin yangilanadi.
 

@@ -43,7 +43,7 @@ $NetSchoolDir = '(?i)[\\/]NetSchool[^\\/]*[\\/]|[\\/]netschool-[^\\/]+[\\/]|[\\/
 function New-Facts {
     return @{
         hostname = ''; probeErrors = @(); processes = @(); files = @(); runValues = @(); uninstall = @(); services = @()
-        tasks = @(); shortcuts = @(); updaterDirs = @(); recordingDirs = @()
+        tasks = @(); shortcuts = @(); updaterDirs = @(); recordingDirs = @(); shellDirs = @()
     }
 }
 
@@ -55,6 +55,9 @@ function Test-Elevated {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
+
+# WOW64 da ProgramFiles va HKLM\SOFTWARE 32 bitli nusxaga yo'naltiriladi va 64 bitli o'rnatmalar "toza" o'qiladi.
+function Test-Wow64 { return [Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess }
 
 # Katalog ro'yxati. O'qib bo'lmagan joy "bo'sh" emas: xato nomi probeErrors'ga tushadi.
 function Get-Entries([hashtable]$Facts, [string]$Probe, [string]$Path, [switch]$File, [int]$Depth = 0) {
@@ -119,6 +122,7 @@ function Get-LiveFacts {
     # Ro'yxatdan o'tishda yozilgan nom bilan bir xil API (Node os.hostname()), 15 belgiga qisqarmaydi.
     $facts.hostname = [Net.Dns]::GetHostName()
     try { if (-not (Test-Elevated)) { Add-ProbeError $facts 'not-elevated' } } catch { Add-ProbeError $facts 'not-elevated' }
+    if (Test-Wow64) { Add-ProbeError $facts '32-bit-process' }
     try { [Diagnostics.Process]::GetCurrentProcess().PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
 
     try {
@@ -132,6 +136,12 @@ function Get-LiveFacts {
 
     $roots = @()
     try { $roots = @(Get-NetSchoolRoots $facts) } catch { Add-ProbeError $facts 'roots' }
+    # apps/desktop qobig'ining userData papkasi (%APPDATA%\@netschool\desktop). Paketlovchisi yo'q, shuning uchun papkaning
+    # o'zi iz sanaladi.
+    try {
+        $facts.shellDirs = @($roots | Where-Object { $_ -match '(?i)[\\/]@netschool$' -and (Test-Path -LiteralPath (Join-Path $_ 'desktop')) } |
+            ForEach-Object { @{ name = 'desktop' } })
+    } catch { Add-ProbeError $facts 'shell' }
     try {
         $found = @()
         foreach ($root in $roots) {
@@ -302,6 +312,7 @@ function ConvertTo-LegacyScan($Facts, [string]$ScanRole, [string]$Source) {
     foreach ($d in @($Facts.recordingDirs)) { $recBytes += [long](Get-Prop $d 'bytes') }
 
     if ($ScanRole -eq 'Teacher') { $desktopShell += $shellFiles }
+    $desktopShell += Get-Count $Facts.shellDirs
     $companion = ($companionFiles -gt 0) -or ($shellFiles -gt 0) -or ($uninstall -gt 0)
     $legacy = ($electron -gt 0) -or $companion -or ($updater -gt 0) -or ($autostart -gt 0) -or $service -or ($tasks -gt 0) -or
         ($desktopShell -gt 0) -or ($webview -gt 0)

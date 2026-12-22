@@ -78,7 +78,7 @@ Dalil fayli: `results/<sana>-<g0n>-<nom>.json#G0n`
 Shartlar (har bajarilmagani qiymatni 1 ga oshiradi):
 
 - [ ] «Mos qurilmalar» soni har xonada PC soniga teng
-- [ ] Hamma qurilma .NET relizida, `legacy:found` yo'q
+- [ ] Hamma qurilma .NET relizida; to'lqin xonalarida `legacy_found = 0` va `unreported = 0` (belgi yubormagan qurilma toza emas)
 - [ ] Kamida bir to'liq ish kuni dars bilan kuzatilgan
 - [ ] `campus_report.py` va `wave-day.sh` kod 0
 - [ ] K10 = K11 = K12 = 0 (`observed == expected`)

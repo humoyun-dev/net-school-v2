@@ -47,6 +47,7 @@ CASES = {
     "service_task": ("Student", {"services": ["NetSchoolHelper"],
                                  "tasks": [{"name": "NetSchool Update", "execute": r"C:\NetSchool\Update.exe"}]}, 1),
     "incomplete": ("Student", {"probeErrors": ["files"]}, 2),
+    "teacher_userdata": ("Teacher", {"shellDirs": [{"name": "desktop"}]}, 1),
 }
 
 FIXTURE_DRIVER = r'''
@@ -95,6 +96,8 @@ $env:LOCALAPPDATA = Join-Path $pc 'Users/system/AppData/Local'
 $env:APPDATA = Join-Path $pc 'Users/system/AppData/Roaming'
 $RecordingRoot = Join-Path $pc 'D/NetSchool/yozuvlar'
 function Test-Elevated { $env:FAKE_ELEVATED -eq '1' }
+# FAKE_ELEVATED=1 yurishida haqiqiy Test-Wow64 ishlaydi (64-bit: false), 0 da WOW64 taqlid qilinadi.
+if ($env:FAKE_ELEVATED -eq '0') { function Test-Wow64 { $true } }
 function Get-CimInstance {
     [pscustomobject]@{ Name = 'NetSchool Companion.exe'; ExecutablePath = 'C:\Program Files\NetSchool\companion\NetSchool Companion.exe' }
     # FAKE_ELEVATED=0 yurishida hech kim kirmagan PC ham taqlid qilinadi.
@@ -125,7 +128,10 @@ PC_FILES = {
     "Users/u1/AppData/Local/netschool-companion-updater/pending": 1,
     "Users/u1/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/NetSchool.lnk": 1,
     "D/NetSchool/yozuvlar/ali-abc/recordings-spool/b.webm": 5,
+    "Users/u1/AppData/Roaming/@netschool/desktop/config.json": 1,
 }
+# Sinovdagi skan va CSV vaqti hamda ularni qabul qiladigan chegara.
+SCANNED, SINCE = "2026-12-01T08:00:00Z", "2026-12-01T00:00:00Z"
 
 
 def pwsh_command(work):
@@ -198,14 +204,15 @@ class ScanScriptTest(unittest.TestCase):
         self.assertEqual(scan["found"], {
             "electronProcesses": 1, "webView2InNetSchoolDirs": 0, "companionInstalled": True, "updaterPresent": True,
             "autostartPresent": True, "helperService": True, "uninstallEntries": 1, "scheduledTasks": 0,
-            "desktopShell": 0})
+            "desktopShell": 1})
         self.assertEqual(scan["legacyRecordings"], {"dirs": 2, "bytes": 12})
         # Natijada foydalanuvchi nomi va yo'l yo'q.
         self.assertNotRegex(json.dumps(scan), r"ali-abc|u1|webm|[\\/]Users")
 
     def test_not_elevated_or_nobody_signed_in_is_incomplete(self):
         scan = self.read("live-0.json")
-        self.assertEqual((scan["complete"], scan["probeErrors"]), (False, ["not-elevated", "no-user-session"]))
+        self.assertEqual((scan["complete"], scan["probeErrors"]),
+                         (False, ["not-elevated", "32-bit-process", "no-user-session"]))
 
     def test_only_read_commands(self):
         allowed = {"Set-StrictMode", "Test-Path", "Join-Path", "Get-ChildItem", "Get-ItemProperty", "Get-CimInstance",
@@ -240,21 +247,25 @@ class StaticTest(unittest.TestCase):
             self.assertIsNone(re.search(pattern, code), pattern)
 
 
-def scan(role, hostname, *, legacy=False, complete=True, processes=0, source="system"):
+def scan(role, hostname, *, legacy=False, complete=True, processes=0, source="system", scanned=SCANNED):
     return {"schema": "netschool-legacy-scan/1", "role": role, "hostname": hostname, "source": source,
-            "legacy": legacy, "complete": complete, "scannedAt": "2026-12-22T08:00:00Z",
+            "legacy": legacy, "complete": complete, "scannedAt": scanned,
             "found": {"electronProcesses": processes}, "legacyRecordings": {"dirs": 0, "bytes": 0}}
 
 
-def collect(tmp, scans, report, teachers, environment="lab"):
-    (tmp / "legacy.csv").write_text("room_id,legacy_found,legacy_none,unreported,hostnames\n" + "".join(
-        f'{room},{found},{none},{unreported},"{json.dumps(hosts).replace(chr(34), chr(34) * 2)}"\n'
+def collect(tmp, scans, report, teachers, environment="lab", rooms=None, devices=None, since=SINCE, generated=SCANNED):
+    (tmp / "legacy.csv").write_text("room_id,legacy_found,legacy_none,unreported,hostnames,generated_at\n" + "".join(
+        f'{room},{found},{none},{unreported},"{json.dumps(hosts).replace(chr(34), chr(34) * 2)}",{generated}\n'
         for room, found, none, unreported, hosts in report))
     (tmp / "teachers.txt").write_text("\n".join(teachers) + "\n")
+    rooms = [row[0] for row in report if row[0]] if rooms is None else rooms
+    devices = max(sum(sum(row[1:4]) for row in report), 1) if devices is None else devices
+    (tmp / "rooms.txt").write_text("# xonalar\n" + "".join(f"{room}\n" for room in rooms))
     lab = tmp / "lab"
     return subprocess.run(
         ["python3", str(COLLECT), "--report", str(tmp / "legacy.csv"), "--scans", str(scans),
          "--teacher-hosts", str(tmp / "teachers.txt"), "--environment", environment,
+         "--rooms-file", str(tmp / "rooms.txt"), "--expect-devices", str(devices), "--since", since,
          "--protocol", "results/2026-12-22-h01-manual.md", "--out", str(lab / "h01.json"),
          "--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0"],
         capture_output=True, text=True, env={**os.environ, "NETSCHOOL_LAB_EVIDENCE": str(lab)})
@@ -267,11 +278,11 @@ class CollectTest(unittest.TestCase):
         self.tmp = Path(scratch.name).resolve()
         (self.tmp / "scans").mkdir()
 
-    def run_cli(self, scans, report=None, teachers=("T-1",), environment="lab"):
+    def run_cli(self, scans, report=None, teachers=("T-1",), environment="lab", **options):
         for index, item in enumerate(scans):
             (self.tmp / "scans" / f"{index}.json").write_text(json.dumps(item))
         report = [("r1", 0, 2, 0, ["S-1", "S-2"])] if report is None else report
-        return collect(self.tmp, self.tmp / "scans", report, list(teachers), environment)
+        return collect(self.tmp, self.tmp / "scans", report, list(teachers), environment, **options)
 
     def steps(self):
         doc = json.loads((self.tmp / "lab/h01.json").read_text())
@@ -287,19 +298,20 @@ class CollectTest(unittest.TestCase):
 
     def test_gaps_are_never_zero(self):
         cases = {
-            "room without a scan": ([scan("Teacher", "T-1")], None, 1, 3),
-            "missing teacher": ([scan("Student", "S-1")], None, 1, 3),
-            "unreported device": ([scan("Student", "S-1"), scan("Teacher", "T-1")], [("r1", 0, 1, 1, ["S-1"])], 1, 3),
-            "incomplete scan": ([scan("Student", "S-1", complete=False), scan("Teacher", "T-1")], None, 2, 3),
+            "room without a scan": ([scan("Teacher", "T-1")], None, 1, 3, 4),
+            "missing teacher": ([scan("Student", "S-1")], None, 1, 3, 4),
+            "unreported device": ([scan("Student", "S-1"), scan("Teacher", "T-1")], [("r1", 0, 1, 1, ["S-1"])], 1, 3, 4),
+            # To'liq bo'lmagan skan o'zi ham kutilgan o'lchov: xona yo'qligiga qo'shimcha.
+            "incomplete scan": ([scan("Student", "S-1", complete=False), scan("Teacher", "T-1")], None, 2, 3, 5),
         }
-        for name, (scans, report, value, observed) in cases.items():
+        for name, (scans, report, value, observed, expected) in cases.items():
             with self.subTest(name):
                 shutil.rmtree(self.tmp)
                 (self.tmp / "scans").mkdir(parents=True)
                 run = self.run_cli(scans, report)
                 self.assertEqual(run.returncode, 1, run.stderr)
                 step = self.steps()["H01"]
-                self.assertEqual((step["value"], step["observed"], step["expected"]), (value, observed, 4))
+                self.assertEqual((step["value"], step["observed"], step["expected"]), (value, observed, expected))
                 self.assertFalse(step["details"]["withinLimit"])
 
     def test_a_name_used_in_two_rooms_covers_neither(self):
@@ -308,6 +320,42 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         details = self.steps()["H01"]["details"]
         self.assertEqual((details["roomsWithoutScan"], details["ambiguousHostnames"]), (["r1", "r2"], ["pc-01"]))
+
+    def test_scans_and_report_older_than_the_cutoff_are_rejected(self):
+        old = "2020-01-01T00:00:00Z"
+        cases = {
+            "old scans and report": ([scan("Student", "S-1", scanned=old), scan("Teacher", "T-1", scanned=old)], old),
+            "one old scan": ([scan("Student", "S-1"), scan("Teacher", "T-1", scanned=old)], SCANNED),
+            "old report": ([scan("Student", "S-1"), scan("Teacher", "T-1")], old),
+            # Soati oldinga surilgan PC'ning eski fayli chegaradan o'tib ketmasin.
+            "future scan": ([scan("Student", "S-1", scanned="2099-01-01T00:00:00Z"), scan("Teacher", "T-1")], SCANNED),
+        }
+        for name, (scans, generated) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.tmp)
+                (self.tmp / "scans").mkdir(parents=True)
+                run = self.run_cli(scans, generated=generated)
+                self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                self.assertFalse((self.tmp / "lab/h01.json").exists())
+        self.assertEqual(self.run_cli([], since="2026-12-01T00:00:00").returncode, 2)  # mintaqasiz
+
+    def test_expected_devices_and_rooms_file_are_the_denominator(self):
+        scans = [scan("Student", "S-1"), scan("Teacher", "T-1")]
+        run = self.run_cli(scans, devices=30)  # CSV da 2 qurilma
+        self.assertEqual(run.returncode, 1, run.stderr)
+        step = self.steps()["M13"]
+        self.assertEqual((step["expected"] - step["observed"], step["details"]["withinLimit"]), (28, False))
+        self.assertEqual(self.steps()["H01"]["details"]["devicesMissing"], 28)
+        (self.tmp / "lab/h01.json").unlink()
+        run = self.run_cli([], rooms=["r1", "r2"])  # r2 CSV da umuman yo'q: faol qurilmasi yo'q xona
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(self.steps()["H01"]["details"]["roomsWithoutScan"], ["r2"])
+
+    def test_an_incomplete_extra_scan_fails_m13_too(self):
+        run = self.run_cli([scan("Student", "S-1"), scan("Student", "S-2", complete=False), scan("Teacher", "T-1")])
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for step in self.steps().values():
+            self.assertFalse(step["details"]["withinLimit"], step["id"])
 
     def test_traces_count(self):
         run = self.run_cli([scan("Student", "S-1", legacy=True, processes=2), scan("Teacher", "T-1")],
