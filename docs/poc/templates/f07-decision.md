@@ -32,7 +32,7 @@ Imzo egasi shartni o‘qiganini va uni yo bajarilganini tekshirganini, yo «Qach
 | 3 | Nishon fayllari **maqsadli serverning o‘zida** tekshirildi. E03 runbook’i manba nusxasini ko‘chiradi, bu maqsadli serverni isbotlamaydi. `data-check.sh` MeshCentral bazasi va volume’larini, sirlarni, sertifikatlarni va kampus hub kalitini **solishtirmaydi**: ular §2 jadvalida alohida tekshirildi. | `F07.tiklash` yopilishidan oldin | ochiq | | |
 | 4 | `compose.go.yaml` avtomatik yangilash xizmatining `COMPOSE_FILE` ida (launchd `EnvironmentVariables` yoki systemd `Environment=`) va `.env` da bor. Xizmat muhiti `.env` dan ustun: bo‘lmasa keyingi yangilanish NestJS’ga qaytaradi. | Hubni Go’ga o‘tkazishda | ochiq | | |
 | 5 | `scripts/release/bundle.mjs` `PC_PATHS` ichida (`scripts/release/`). `prep/f07-rollout` da unit sinovi bor, qo‘llanmaguncha shart ochiq. | `prep/f07-rollout` qo‘llanganda | ochiq | | |
-| 6 | F06 trend qoidasi kech boshlangan oqishni o‘tkazib yuboradi: oqish 3-soatdan ancha keyin (taxminan 3,5-soatdan) boshlansa, 1 soatlik bo‘laklarda ketma-ket 6 ta o‘suvchi mediana yig‘ilmaydi va natija `passed` bo‘lishi mumkin. F06 medianalari ko‘zdan kechirildi. Qo‘shimcha «oflayn PC yo‘q» qoidasi (`offlineAtIssue` = 0) bo‘yicha qaror: [ ] F06 sharti bo‘lib qoladi · [ ] olib tashlanadi. | `F07.resurs` yopilishidan oldin | ochiq | | |
+| 6 | F06 trend qoidasi 3-soatdan keyin boshlangan oqishni `passed` deyishi mumkin (1 soatlik bo‘laklarda ketma-ket 6 ta o‘suvchi mediana yig‘ilmay qoladi). F06 medianalari ko‘zdan kechirildi. Qo‘shimcha «oflayn PC yo‘q» qoidasi (`offlineAtIssue` = 0) bo‘yicha qaror: [ ] F06 sharti bo‘lib qoladi · [ ] olib tashlanadi. | `F07.resurs` yopilishidan oldin | ochiq | | |
 | 7 | Compose fayllari `org.opencontainers.image.revision: ${NETSCHOOL_REVISION:-}` yorlig‘ini `api` obrazini yig‘adigan **har bir** servisda (`api`, `api-migrate`) `build.labels` ga yozadi. Hozir hech bir shoxda yozmaydi: busiz `prep/f07-rollout` har yangilanishni orqaga qaytaradi (migratsiyalar esa yurib bo‘lgan bo‘ladi). | `prep/f07-rollout` ni qo‘llashdan oldin | ochiq | | |
 | 8 | `prep/f07-rollout` F07 §4 tartibida qo‘llanadi: avtomatik yangilash vazifasi avval to‘xtatiladi. Aks holda diskdagi eski skript merge’ni deploy qilib, shu tsiklning o‘zida butun tashkilotga PC relizi yuboradi. | `main` ga merge’dan oldin | ochiq | | |
 | 9 | `NETSCHOOL_AUTO_UPDATE_PC` hech bir hubda `on` emas. `on` bo‘lsa `pnpm release` **Electron Companion** paketini (.NET paketini emas) butun tashkilotga yuboradi. | `gate G05` va `gate H01` yopilguncha | ochiq | | |
@@ -121,6 +121,8 @@ Qaror va sababi:
 - [ ] G01 boshlanmaydi. Sabab:
 
 Kuzatuvlar va og‘ishlar:
+
+Quyidagi ikki qatorni faqat §1 dagi hamma shart imzolangandan keyin to‘ldiring: tekshiruvchi shartlar jadvalini o‘qimaydi.
 
 Imzo yoki tasdiq (rol):
 QA tasdig‘i (rol):

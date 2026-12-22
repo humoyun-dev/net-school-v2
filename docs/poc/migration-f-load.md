@@ -766,7 +766,7 @@ Agentlar soketi 4 035 marta qayta ulandi. Hub WSS sessiyasini 5 daqiqada yopadi 
 
 Maqsad: G01 oldidan zaxiradan tiklash, N−1 ga qaytish, resurs va tarqatish rejasini dalil bilan tasdiqlash. Sessiya S3, maqsadli server. Qaror va bayonnoma: [`templates/f07-decision.md`](templates/f07-decision.md). Uning nusxasi `results/<sana>-f07-manual.md` bo‘ladi, egasi §1 dagi har shartni imzolaydi.
 
-**Hozir `F07.*` qatorlarining hammasi ochiq: bu bo‘lim yurgizilmagan, haqiqiy uskunada hech narsa o‘lchanmagan.** Kirish sharti: `node scripts/poc/criteria.mjs gate E07` kod 0 va F01–F06 dalillari. `data-check.sh`, `compose.go.yaml`, `release-dotnet.mjs`, `migration-e-release.md` va `migration-g-rollout.md` birlashgan shoxda.
+**Hozir `F07.*` qatorlarining hammasi ochiq: bu bo‘lim yurgizilmagan, haqiqiy uskunada hech narsa o‘lchanmagan.** Kirish sharti: `node scripts/poc/criteria.mjs gate E07` kod 0 va F01–F06 dalillari. `data-check.sh`, `compose.go.yaml`, `release-dotnet.mjs`, `legacy-scan.ps1`, `migration-e-release.md` va `migration-g-rollout.md` birlashgan shoxda.
 
 ### 1. Zaxiradan tiklash (`F07.tiklash`, M18)
 
@@ -805,4 +805,4 @@ Egasi to‘lqin rejasini, hubning Go’ga o‘tish yo‘lini va auto-update qaro
 
 ### Dalil va yopish
 
-`docs/poc/templates/migration-evidence.json` dan `results/<sana>-f07.json`: `F07.tiklash`, `F07.n-1`, `F07.resurs` (`environment: staging`, `conditions.hosts`) va alohida faylda `F07.reja` (`environment: decision`). Har qadam `stat: count`, `unit: ta`, `limit: 0`, `value` = bajarilmagan shartlar soni. [Darvozalar](migration-gates.md) katagi faqat `value` 0 va imzolangan bayonnoma bilan `passed (results/<sana>-f07.json#<qator ID>)` qilinadi. So‘ng `node scripts/poc/criteria.mjs gate F07` kod 0.
+`docs/poc/templates/migration-evidence.json` dan `results/<sana>-f07.json`: `F07.tiklash`, `F07.n-1`, `F07.resurs` (`environment: staging`, `conditions.hosts`) va alohida `results/<sana>-f07-reja.json` da `F07.reja` (`environment: decision`). Har qadam `stat: count`, `unit: ta`, `limit: 0`, `value` = bajarilmagan shartlar soni. [Darvozalar](migration-gates.md) katagi faqat `value` 0 va imzolangan bayonnoma bilan `passed (results/<sana>-f07.json#<qator ID>)` (`F07.reja` uchun `results/<sana>-f07-reja.json#F07.reja`) qilinadi. So‘ng `node scripts/poc/criteria.mjs gate F07` kod 0.
