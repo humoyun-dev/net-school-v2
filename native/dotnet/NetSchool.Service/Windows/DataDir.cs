@@ -107,7 +107,8 @@ internal static partial class DataDir
     // o'zgarmasdan Private'ga o'tkaziladi. Boshqa holat (yozish huquqi, begona ega, reparse point, ko'p nomli fayl) da hech
     // narsa o'zgartirilmaydi va false (ADR 0014 §7: ishonchsiz, qayta ro'yxatdan o'tiladi).
     // `readOnly` — sinov uchun (Wine fayl DACL'ini saqlamaydi); ishlab chiqarishda `ReadOnlyForUsers`.
-    public static bool TightenInPlace(string path, Func<RawSecurityDescriptor?, bool>? readOnly = null)
+    // `apply: false` — faqat tekshiruv (o'qish dastagi, hech narsa yozilmaydi).
+    public static bool TightenInPlace(string path, Func<RawSecurityDescriptor?, bool>? readOnly = null, bool apply = true)
     {
         readOnly ??= ReadOnlyForUsers;
         path = Path.GetFullPath(path);
@@ -118,7 +119,7 @@ internal static partial class DataDir
             var pending = new Stack<string>([path]);
             while (pending.TryPop(out var item))
             {
-                if (Open(item, ReadControl | WriteDac | WriteOwner) is not { } handle) return false;
+                if (Open(item, apply ? ReadControl | WriteDac | WriteOwner : ReadControl) is not { } handle) return false;
                 held.Add((handle, false, item));
                 if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastPInvokeError(), item);
                 var directory = (info.Attributes & AttributeDirectory) != 0;
@@ -129,6 +130,7 @@ internal static partial class DataDir
                 if (directory)
                     foreach (var child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
             }
+            if (!apply) return true;
             // Birinchi bo'lib katalogning o'zi yopiladi.
             foreach (var (handle, directory, item) in held) Set(handle, directory ? PrivateDir : PrivateFile, item);
             return true;

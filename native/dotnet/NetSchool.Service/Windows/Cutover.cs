@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.ServiceProcess;
 using Microsoft.Win32;
 using NetSchool.Device;
@@ -18,6 +19,8 @@ internal interface ICutoverHost
     bool Leftovers();
     // Helper katalogidagi device.json va helper.key o'qiladi: .NET boshqaruvni ola oladi.
     bool HasIdentity();
+    // Companion profili yangi agentni to'smaydi: yo'q (ro'yxatdan o'tilmagan) yoki ishonchli va o'qiladi. Hech narsa yozilmaydi.
+    bool ProfileUsable();
     // Hub pinlangan CA bilan javob beradi (imzosiz so'rov).
     Task<bool> HubReachableAsync();
     // Windows Installer o'rnatish bajarmoqda (`Global\_MSIExecute`).
@@ -73,6 +76,13 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
             Note("o'tish boshlanmadi: helper katalogida device.json yoki helper.key o'qilmadi, eski stek qoladi");
             // Go helper yo'q (faqat Electron): kutiladigan narsa yo'q, unga tegilmaydi.
             return registered ? CutoverState.Blocked : CutoverState.Done;
+        }
+        // Yangi agent ishga tusha olmaydigan profil bilan eski mijoz olib tashlanmaydi. Disabled: oldingi urinish bu
+        // tekshiruvdan o'tgan, Go helper endi boshqarmaydi va o'tish yakunlanishi kerak.
+        if ((!registered || !host.HelperDisabled()) && !host.ProfileUsable())
+        {
+            Note("o'tish boshlanmadi: companion profili yaroqsiz, eski stek qoladi; qurilmani qayta ro'yxatdan o'tkazing");
+            return CutoverState.Blocked;
         }
         if (host.InstallerBusy())
         {
@@ -165,6 +175,29 @@ internal sealed partial class CutoverHost(string helperService, string dataRoot,
         catch (Exception e)
         {
             log($"helper shaxsi o'qilmadi: {e.Message}");
+            return false;
+        }
+    }
+
+    public bool ProfileUsable() => ProfileUsable(Path.Combine(dataRoot, "companion"), log);
+
+    // `CreateAgent` bilan bir xil tartib, faqat yozmasdan: "buzilgan" deydigan holatda false. `readOnly`: `TightenInPlace` dagidek.
+    internal static bool ProfileUsable(string companion, Action<string> log, Func<RawSecurityDescriptor?, bool>? readOnly = null)
+    {
+        try
+        {
+            if (!Directory.Exists(companion)) return true;
+            if (!DataDir.TightenInPlace(companion, readOnly, apply: false) && !DataDir.IsTrusted(companion))
+            {
+                log($"profil katalogi ishonchsiz: {companion}");
+                return false;
+            }
+            DeviceProfile.Load(companion);
+            return true;
+        }
+        catch (Exception e)
+        {
+            log($"companion profili o'qilmadi: {e.Message}");
             return false;
         }
     }

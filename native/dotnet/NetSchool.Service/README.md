@@ -91,7 +91,7 @@ Go helper’dan farqli, `companion` va `helper` kataloglari (kalitlar) o‘chiri
 
 Go helper panelning P2g «o‘rnatish» amali bilan talaba MSI’sini o‘rnatadi. MSI `NetSchoolStudent` ni ishga tushiradi, qolganini xizmat o‘zi bajaradi (`Windows/Cutover.cs`). `NetSchoolHelper` qayd etilgan ekan, .NET agent, UI, bloklash, web quvuri va imzolangan so‘rov yo‘q.
 
-1. Tekshiruv: `%ProgramData%\NetSchool\helper` dagi `device.json` va `helper.key` o‘qiladi. Bo‘lmasa hech narsaga tegilmaydi.
+1. Tekshiruv: `%ProgramData%\NetSchool\helper` dagi `device.json` va `helper.key` o‘qiladi. Bo‘lmasa hech narsaga tegilmaydi. So‘ng `companion` profili faqat o‘qib tekshiriladi (ega va ACL: `TightenInPlace` yozmasdan, keyin `DeviceProfile.Load`): yangi agent uni «buzilgan» deydigan bo‘lsa, eski stek qoladi. Profil yo‘qligi (ro‘yxatdan o‘tilmagan) to‘smaydi. `NetSchoolHelper` allaqachon disabled bo‘lsa (uzilgan urinish), tekshiruv faqat qayd olingandan keyin, qoldiqlarni o‘chirishdan oldin takrorlanadi.
 2. Windows Installer (`Global\_MSIExecute`) bo‘shagach yana 30 s kutiladi: Go o‘rnatish natijasini jurnalga yozib yuboradi.
 3. Hub pinlangan CA bilan javob berishi tekshiriladi (imzosiz so‘rov). Javob bo‘lmasa Go helper boshqarishda davom etadi.
 4. `NetSchoolHelper`: disabled, to‘xtatish (90 s da to‘xtamasa jarayon tugatiladi), `%ProgramFiles%\NetSchool` jarayonlari tugatiladi, qayd olib tashlanadi.
@@ -119,6 +119,7 @@ N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInsta
 | Belgi | Sabab va amal |
 | --- | --- |
 | EventLog: «hubga TLS bilan yetib bo‘lmadi», Go helper ishlayapti | Hub yoki `hub-ca.pem`. Tuzatilgach o‘tish 60 s ichida davom etadi |
+| EventLog: «companion profili yaroqsiz», Go helper yoki Electron ishlayapti | `companion` ishonchsiz yoki fayllari buzilgan. Qurilmani qayta ro‘yxatdan o‘tkazing; o‘tish 60 s ichida davom etadi |
 | EventLog: «helper katalogida device.json yoki helper.key o‘qilmadi» | Helper ro‘yxatdan o‘tmagan yoki katalog ishonchsiz. Go helper qoladi |
 | Qayd «o‘chirish uchun belgilangan» bo‘lib qoldi | `services.msc` yoki boshqa dastak ochiq. Kompyuterni qayta yuklang |
 | Panelda agent oflayn, holat oynasi «buzilgan» | `companion` Readable qoidasiga mos emas edi: qayta ro‘yxatdan o‘tkazing |
