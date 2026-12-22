@@ -457,6 +457,8 @@ O‘tkazib yuborilgan yagona test: `apps/companion/test/pack-mac.test.ts` (haqiq
 
 To‘liq regressiya `b203f55` da yugurildi. Shundan keyin faqat ikkita solishtirish sinovi qo‘shildi (`07ad42e`: oboi va tarqatishni davom ettirishning muvaffaqiyatli javoblari), `migration` to‘plami shu commit holatida qayta yugurildi.
 
+Tuzatishdan keyin (`e0233d7`: quvvat jadvali vaqt zonalari) faqat tegishli qismlar qayta yugurildi: `go test -race` (`power`, `workers`, `cmd/hub`), `go vet ./power`, migratsiyaning `routes`, `go-admin-actions`, `go-workers` fayllari, `power-vectors` sinovi, `pnpm typecheck`, `pnpm lint` — hammasi o‘tdi. Yuqoridagi jadvaldagi sonlar `b203f55` holatiga tegishli.
+
 ### C08. Mezon
 
 «Majburiy ssenariylardan o‘tmaganlari 0»: yugurilgan §15.1, migratsiya va shartnoma ssenariylarida yiqilgani **0**. Bu NestJS va Go to‘liq bir xil degani emas: quyidagi farqlar bor va C bosqichida tuzatilmadi. Muvaffaqiyatli javob 141 amalning hammasida ham yonma-yon solishtirilmagan ([amallar jadvali](#c08-har-amal-boyicha)).
@@ -472,10 +474,12 @@ So‘rov yoki chaqiruv bilan tasdiqlangan:
 | 3 | `POST /api/v1/auth/login`, `Content-Encoding: gzip`, tana `{"username":"nobody","password":"x"}` | 401 | 500 `internal` | Go siqilgan tanani ochmaydi (`httpx/body.go`) |
 | 4 | Shu tana UTF-16LE baytlarda, `Content-Type: application/json; charset=utf-16` | 401 | 500 `internal` | Go faqat UTF-8 o‘qiydi |
 | 5 | `GET /api/v1/device/messages/ws` (imzosiz) | 404 | 400 | C05 WSS yo‘li faqat Go’da (ataylab) |
-| 6 | `POST /api/v1/power-schedules`, `rule.timezone` = `PST`, `SystemV/EST5` yoki `IST` | 201 | 400 | Go vaqt bazasida ICU taxalluslari yo‘q |
+| 6 | 2027-yilgi offset (HTTP emas, `LoadZone` Node bilan solishtirilgan): `America/Vancouver`, `America/Edmonton`, `America/Winnipeg`, `America/Inuvik`, `America/Yellowknife`, `America/Rainy_River`, `Africa/Casablanca`, `Africa/El_Aaiun` va ularning taxalluslari | Node 26.13.1 (tzdata 2026e) bo‘yicha | 1 soat farq qiladi: quvvat jadvali bir soat boshqa vaqtda ishlaydi | Go image’ida (`alpine:3`) `zoneinfo` yo‘q, ichki tzdata 2025c ishlatiladi. NestJS image’idagi tzdata versiyasi tekshirilmadi |
 | 7 | `уб` va `ўа` nomlarini saralash (HTTP emas, ikkala funksiya to‘g‘ridan-to‘g‘ri) | `ўа`, `уб` | `уб`, `ўа` | `x/text` CLDR eski |
+| 21 | JSON satrida uzilgan ko‘p baytli UTF-8: `E2 82`; `F0 9F 98` (HTTP emas, `encoding/json` va `Buffer.toString`) | bitta `U+FFFD`; bitta | ikkita; uchta | Dekoderlar uzilgan ketma-ketlikni boshqacha sanaydi |
+| 22 | So‘rov satrida ketma-ket yaroqsiz baytlar: `%FF%FE` (HTTP emas, `querystring.parse` va `strings.ToValidUTF8`) | ikkita `U+FFFD` | bitta | `httpx/query.go` ketma-ket yaroqsiz baytlarni bitta belgiga yig‘adi |
 
-Go egaligiga o‘tishdan oldin 6-farq uchun `power_schedules.timezone` qiymatlarini tekshirish kerak: bunday zonali eski jadval Go ishchisida ishlamasligi mumkin.
+Oldingi 6-farq (`PST`, `IST`, `SystemV/*` kabi ICU taxalluslarini Go 400 bilan rad etardi; bazadagi shunday jadval Go ishchisida hech qachon ishlamasdi va 20 tasi hamma jadvalni to‘sardi) `e0233d7` da tuzatildi: Go endi Node 26.13.1 qabul qiladigan 637 nomning hammasini qabul qiladi (jadval Node’dan `scripts/migration/gen-zones.mjs` bilan olinadi). Go egaligiga o‘tishdan oldin [Compose qo‘llanmasidagi](../../../infra/compose/README.md#go-hub-hub_implgo) `power_schedules` tekshiruvi bajarilsin.
 
 Kodda o‘qilgan yoki oldingi hisobotlardan olingan, **bu tekshiruvda so‘rov bilan qayta ko‘rsatilmagan**:
 
@@ -494,8 +498,10 @@ Kodda o‘qilgan yoki oldingi hisobotlardan olingan, **bu tekshiruvda so‘rov b
 | 18 | URL’da buzuq foiz-kodlash (`/%zz`) | Go server ishlovchigacha 400 matn beradi |
 | 19 | Sozlama | `MESHCENTRAL_URL` faqat `HUB_WORKERS_OWNER=go` bilan; `PUBLIC_ORIGIN` va bo‘sh `SOFTWARE_MAX_BYTES` talqini biroz boshqa |
 | 20 | Eski tarixiy sanalardagi vaqt zonasi | Go vaqt bazasi ICU’dan farq qilishi mumkin |
+| 23 | Keyingi vaqti hisoblanmaydigan quvvat jadvali (bazada qo‘lda buzilgan mintaqa) | Go amal yaratmaydi, `next_run_at` ni `NULL` qiladi va logga yozadi (`enabled` o‘zgarmaydi; tiklash: `PATCH` da to‘g‘ri mintaqali `rule`). NestJS har tikda qayta urinadi, 20 ta shunday qator boshqa jadvallarni to‘sadi. Ataylab; Go tomoni PG sinovida tekshirilgan |
+| 24 | `GATEWAY_PUBLIC_ORIGIN` berilgan, `MESHCENTRAL_URL` yo‘q | Panel CSP’si: NestJS `frame-src 'none'`, Go `frame-src <origin>`. Yaroqsiz qiymatda Go ishga tushmaydi, NestJS e’tiborsiz qoldiradi |
 
-Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201), yaroqsiz UTF-8 li xona nomi (almashtirish belgilari bir xil), `GET /users` da takrorlangan `siteId` (ikkalasi 403).
+Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201), `E2 28 A1 F0 80 80` baytli xona nomi (almashtirish belgilari bir xil; uzilgan ketma-ketliklar — 21-farq), `GET /users` da takrorlangan `siteId` (ikkalasi 403).
 
 ### C08. Har amal bo‘yicha
 
@@ -506,7 +512,12 @@ Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201)
 - **Go + MeshCentral** (5): 2xx faqat Go hubida haqiqiy MeshCentral bilan ko‘rildi, NestJS bilan yonma-yon emas;
 - **Go PG sinovi** (4): muvaffaqiyatli yo‘l faqat soxta MeshCentral’li Go testida o‘tdi; bular HTTP so‘rovi emas, servis chaqiruvlari (`mesh-agent` da ishlovchi to‘g‘ridan-to‘g‘ri).
 
-1, 2 va 18-farqlar hamma amallarga, 3 va 4 tanali amallarga tegishli; ular jadvalda takrorlanmaydi.
+1, 2 va 18-farqlar hamma amallarga, 3, 4 va 21 tanali amallarga, 22 so‘rov satrli amallarga tegishli; ular jadvalda takrorlanmaydi.
+
+Ikki cheklov:
+
+- 9 ta `/api/v1/device/helper/*` amalida «Rad etish» faqat 401 ni 401 bilan solishtiradi: yurish helper tokenini yubormaydi;
+- yonma-yon sinovlarda ikkala server bitta `FILES_DIR` dan foydalanadi, shuning uchun oboi solishtiruvi Go’ning faylni yozish yo‘lini isbotlamaydi (Go o‘qigan faylni NestJS yozgan bo‘lishi mumkin).
 
 <details>
 <summary>141 amal</summary>
@@ -659,7 +670,7 @@ Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201)
 
 ### C bosqichida qilinmagan tekshiruvlar
 
-Fizik Windows, amd64 image yig‘ish, MeshCentral’li Compose to‘plamini ishga tushirish, yuk sinovi va NestJS zaxirasisiz veb-panel sinovi bajarilmadi. Go’da kechikkan audit qatorini markazga qayta yuborish uchun alohida test yo‘q (NestJS’da bor). B06 va 18 ta qabul mezoni ochiq qoladi.
+Fizik Windows, amd64 image yig‘ish, MeshCentral’li Compose to‘plamini ishga tushirish, yuk sinovi va NestJS zaxirasisiz veb-panel sinovi bajarilmadi. Electron Companion (`companion-e2e`), desktop (`desktop-e2e`) va ChromeOS (`chromeos-e2e`) sinovlarida Go rejimi yo‘q: ular Go hubiga qarshi yugurilmagan. Go’da kechikkan audit qatorini markazga qayta yuborish uchun alohida test yo‘q (NestJS’da bor). B06 va 18 ta qabul mezoni ochiq qoladi.
 
 ## Navbatdagi qabul
 
