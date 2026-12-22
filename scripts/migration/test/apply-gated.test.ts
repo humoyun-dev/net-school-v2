@@ -53,7 +53,7 @@ const table = (head: string, ids: string[], closed: string[]) =>
 function closeB06() {
   const ids = Object.keys(GATE_ROWS).filter((id) => id.startsWith('B06.'));
   put(
-    'docs/poc/results/p-manual.md',
+    'docs/poc/results/o‘lchov-manual.md',
     "- Reliz: hub `1`, talaba `1`, o'qituvchi `1`\n\nImzo yoki tasdiq (rol): QA muhandisi\n",
   );
   for (const id of ids) {
@@ -65,7 +65,7 @@ function closeB06() {
         environment: 'windows-pc',
         release: { hub: '1', student: '1', teacher: '1' },
         conditions: { devices: ['PC-01'] },
-        protocol: 'results/p-manual.md',
+        protocol: 'results/o‘lchov-manual.md',
         steps: [{ id, status: 'passed', stat: 'count', value: 0, limit: 0, unit: 'ta' }],
       }),
     );
@@ -87,6 +87,20 @@ beforeEach(() => {
   git('switch', '-q', 'main');
 });
 afterEach(() => rmSync(repo, { recursive: true, force: true }));
+
+/** HEAD: B06 dalili bor, indeks esa ochiq. Yopiq jadval repodan tashqariga chiqmaydigan .git/closed.md ga yoziladi. */
+function openHeadWithClosedTable() {
+  closeB06();
+  const closed = readFileSync(join(repo, 'docs/poc/migration-gates.md'), 'utf8');
+  put('docs/poc/migration-gates.md', table('Darvoza', Object.keys(GATE_ROWS), []));
+  put('.git/closed.md', closed);
+  commit('evidence, gate still open');
+  return closed;
+}
+const refused = (status = 1) => {
+  expect(git('status', '--porcelain')).toBe('');
+  unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), status);
+};
 
 const unchanged = (result: ReturnType<typeof apply>, head: string, status: number) => {
   expect(result.status, result.stdout + result.stderr).toBe(status);
@@ -188,6 +202,52 @@ describe('apply-gated.sh', () => {
     commit('evidence');
     put('docs/poc/migration-gates.md', table('Darvoza', Object.keys(GATE_ROWS), []));
     unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+  });
+
+  // Quyidagi holatlarda HEAD da darvoza ochiq va `git status` toza, faqat eksport boshqa matn olishi mumkin edi.
+  test('a smudge filter cannot close a gate that is open in HEAD', () => {
+    openHeadWithClosedTable();
+    git('config', 'filter.x.smudge', `cat >/dev/null; cat "${join(repo, '.git/closed.md')}"`);
+    put('.git/info/attributes', 'docs/poc/migration-gates.md filter=x\n');
+    refused();
+  });
+
+  test('git replace cannot close a gate that is open in HEAD', () => {
+    openHeadWithClosedTable();
+    const open = git('rev-parse', 'HEAD:docs/poc/migration-gates.md');
+    git('replace', open, git('hash-object', '-w', '.git/closed.md'));
+    refused();
+  });
+
+  test('export-subst cannot close a gate that is open in HEAD', () => {
+    const closed = openHeadWithClosedTable();
+    put('docs/poc/migration-gates.md', '$Format:%b$\n');
+    put('.gitattributes', 'docs/poc/migration-gates.md export-subst\n');
+    git('add', '-A');
+    git('commit', '-qm', 'subst', '-m', closed);
+    refused();
+  });
+
+  test('a case-variant evidence file cannot overwrite the real one', () => {
+    closeB06();
+    const path = 'docs/poc/results/B06.video.json';
+    const passed = readFileSync(join(repo, path), 'utf8');
+    put('.git/passed.json', passed);
+    put(path, passed.replace('"status":"passed"', '"status":"failed"'));
+    commit('failed evidence');
+    const variant = 'docs/poc/results/b06.video.json';
+    git('update-index', '--add', '--cacheinfo', `100644,${git('hash-object', '-w', '.git/passed.json')},${variant}`);
+    git('commit', '-qm', 'variant');
+    git('update-index', '--skip-worktree', variant);
+    refused();
+  });
+
+  test('a tag literally named refs/heads/<name> is not a branch', () => {
+    closeB06();
+    commit('evidence');
+    git('tag', 'refs/heads/prep/y', 'prep/x');
+    const head = git('rev-parse', 'HEAD');
+    unchanged(apply('prep/y', 'B06'), head, 2);
   });
 
   test('a tag with the same name as the branch is not what gets merged', () => {
