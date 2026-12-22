@@ -23,7 +23,7 @@ import { startLesson } from '../test/support/lesson.ts';
 
 const requested = process.env.D05_AGENTS;
 const outageMs = Number(process.env.D05_OUTAGE_MS ?? 4000);
-// Standart 1 s (tez sinov). Ishlab chiqarishdagi 10 s bilan qisqa uzilishda poll yoyilishi (`PollFailureSpread`, 3 s) to'liq ko'rinadi.
+// Standart 1 s (tez sinov). Ishlab chiqarishdagi 10 s bilan qisqa uzilishda poll yoyilishi (`PollFailureSpread`, 2 s) to'liq ko'rinadi.
 const heartbeatMs = process.env.D05_HEARTBEAT_MS ?? '1000';
 if (requested !== undefined && !/^[1-9][0-9]*$/.test(requested))
   throw new Error('D05_AGENTS musbat butun son bo‘lishi kerak');

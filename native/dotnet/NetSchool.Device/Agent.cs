@@ -45,7 +45,7 @@ public sealed record AgentOptions
     public TimeSpan HeartbeatDeepDegradeMax { get; init; } = TimeSpan.FromSeconds(10);
     // Poll yiqilganda heartbeat shu oraliqda tasodifiy vaqtdan keyin tekshiriladi (hub o'lgan zahoti hamma agentning poll'i bir vaqtda uziladi).
     // `HeartbeatBackoffMax` dan mustaqil: backoff'ni o'zgartirish podaning yuk mezonini jimgina o'zgartirmasin.
-    public TimeSpan PollFailureSpread { get; init; } = TimeSpan.FromSeconds(3);
+    public TimeSpan PollFailureSpread { get; init; } = TimeSpan.FromSeconds(2);
     // Tarmoq hodisalari shu oynada ko'pi bilan bir marta qayta urinishni boshlaydi (VPN/Hyper-V/Wi-Fi tez-tez manzil o'zgartiradi).
     public TimeSpan NetworkEventWindow { get; init; } = TimeSpan.FromSeconds(2);
     public TimeSpan BackoffMin { get; init; } = TimeSpan.FromSeconds(1);
@@ -175,10 +175,10 @@ public sealed class Agent
         stop.Dispose();
     }
 
-    // Poll yiqilganda heartbeat `[0, PollFailureSpread)` (3 s) ichida tasodifiy vaqtdan keyin tekshiriladi. 300 agent uchun 100 ms oraliqqa
-    // tushadigan urinish 2000 ta urug'ning hammasida <= 10% (eng ko'pi 29/300; `ReconnectChecks.KickSpread`); [0, 1,5 s) da urug'larning 62% i 10%
-    // dan oshardi, backoff'ning birinchi [0, 250 ms) tanlovi esa ~40%. Narxi: hub o'chib-yonishi spread dan qisqa bo'lsa poll tiklanishi
-    // `spread - uzilish` gacha kechikadi (p95 ~ 0,95 * spread - uzilish).
+    // Poll yiqilganda heartbeat `[0, PollFailureSpread)` (2 s) ichida tasodifiy vaqtdan keyin tekshiriladi. Yuqori chegara: xona p95 <= 2 s ichida
+    // tiklanishi kerak (ishlab chiqarishdagi 10 s heartbeat bilan 3 s yoyilish 0,5 s uzilishda buni buzardi). Pastki chegara: 300 agentda 100 ms
+    // oraliqqa <= 10% urinish 2000 urug'ning 97,75% ida bajariladi (eng yomoni 35/300; `ReconnectChecks.KickSpread`), 1,5 s da esa ancha kam.
+    // Qisqa uzilishda poll tiklanishi `spread - uzilish` gacha kechikadi (p95 ~ 0,95 * spread - uzilish).
     internal static TimeSpan KickDelay(AgentOptions o) => TimeSpan.FromTicks((long)(o.Rng.NextDouble() * o.PollFailureSpread.Ticks));
 
     // Kabel qaytdi yoki manzil o'zgardi: kutayotgan sikllar uyg'onadi, backoff qaytadan boshlanadi. Hodisalar birlashtiriladi: yaqinda muvaffaqiyatli
