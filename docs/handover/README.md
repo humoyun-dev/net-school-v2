@@ -34,7 +34,7 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 | .NET talaba xizmatining `legacy:none` yoki `legacy:found` belgisi | Yuborilmaydi, shuning uchun M13 va `H01` yopilmaydi ([G runbook, 9-bo'lim](../poc/migration-g-rollout.md)) | D oqimi |
 | D bosqichining fizik runbook'i | D Task 20 yozilmoqda | D oqimi |
 | Hubni N−1 ga qaytarishning avtomatik sinovi va E05 runbook bo'limi | [E release runbook'ida](../poc/migration-e-release.md) E05 bo'limi yo'q | E oqimi |
-| Volume'lar uchun zaxira va tiklash buyruqlari | Repoda skript yo'q, ularsiz yangi serverga tiklash tugamaydi. `meshcentral` bazasining `pg_dump` va `psql` qatorlari [tiklash](tiklash.md) da bor, lekin yurgizilmagan | egasi, hub mas'uli |
+| Zaxira va tiklashni haqiqiy hubda (Windows, WSL2) mashq qilish | Buyruqlar [tiklash](tiklash.md) da, faqat Mac lab'ida yurgizilgan | IT mas'uli, hub mas'uli |
 | Rejali zaxira: davriylik va mas'ul | Repoda jadvalli zaxira vazifasi yo'q | egasi, hub mas'uli |
 | TLS sertifikatini qayta chiqarish buyrug'i | `init.sh` faqat yangi hubda ishlaydi | hub mas'uli |
 | Internetsiz hubni qayta yig'ish | Yig'ish Docker imijlari va paketlarni tarmoqdan oladi | egasi |

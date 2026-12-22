@@ -4,7 +4,7 @@ IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari h
 
 - Buyruqlar Electron (H02) va NestJS yo'li (H04) hali olib tashlanmagan daraxt uchun yozilgan. O'chirishlar qo'llangach tegishli qadamlar va compose servis nomlari qayta tekshiriladi.
 - Buyruqlar boshqacha aytilmasa `infra/compose` ichida yuritiladi. Bu katalogdagi har `docker compose` buyrug'i `netschool` loyihasiga tegadi, shuning uchun staging alohida kompyuter bo'lsin.
-- `docker compose down -v` va volume o'chirish taqiqlanadi.
+- `docker compose down -v` va volume o'chirish taqiqlanadi (yagona istisno: 3-bo'lim 3-qadamdagi yarim ochilgan volume).
 - Jonli zaxiradan tiklangan staging hubida (4-bo'limni bajarganda ham) 3-bo'limdagi qoidalar amal qiladi: ajratilgan tarmoq, kampus overlay'i va kalitisiz, jonli IP'siz.
 - Zaxirada o'quvchi va o'qituvchi ma'lumotlari bor. U faqat hub kompyuterida yoki ajratilgan staging serverda ochiladi: noutbukka, repoga, bulutga va chatga tushmaydi. Tashuvchi shifrlangan bo'ladi.
 
@@ -12,21 +12,61 @@ IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari h
 
 | Narsa | Qanday |
 | --- | --- |
-| `netschool` bazasi | `pg_dump` (quyida) |
-| `meshcentral` bazasi | `pg_dump` (quyida) |
-| Volume'lar: `packages`, `lesson-files`, `recordings`, `meshcentral-data`, `meshcentral-files` | **Repoda zaxira skripti yo'q, tartib hali belgilanmagan.** [E03](../poc/migration-e-release.md) 5-qadamida dastlabki uchtasini faqat o'qib nusxalash namunasi bor |
-| `infra/compose/secrets/` va `.env` | Fayl nusxasi, shifrlangan tashuvchida |
+| `netschool` va `meshcentral` bazalari | `pg_dump` |
+| Volume'lar: `pgdata`, `meshcentral-data`, `meshcentral-files`, `meshcentral-ca`, `packages`, `lesson-files`, `recordings` (compose fayllaridagi hamma nomli volume, ular `compose.yaml` da) | `tar`, servislar to'xtatilgan holda |
+| `infra/compose/secrets/` (kampus kaliti ham) va `.env` | Fayl nusxasi |
 | Kalitlar | 6-bo'lim |
 
-Darsdan tashqari vaqtda. `<media>` shifrlangan tashuvchidagi katalog:
+Darsdan tashqari vaqtda: zaxira davomida hub ishlamaydi. `<media>` shifrlangan tashuvchidagi katalogning mutlaq yo'li. Hamma qadam bitta terminalda, bash yoki zsh da (Windows hubda WSL Ubuntu, PowerShell emas).
+
+1. Avtomatik yangilash yoqilgan bo'lsa, to'xtating (4-bo'lim boshidagi buyruqlar): aks holda u zaxira o'rtasida servislarni qayta ko'taradi.
+2. Yozuvchi servislar to'xtatiladi, baza dump'lari olinadi, so'ng hamma servis to'xtatiladi:
 
 ```sh
 stamp=$(date +%Y%m%d%H%M%S)
+docker compose stop api meshcentral &&
 git rev-parse HEAD > secrets/backup-commit-$stamp.txt &&
 docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-$stamp.sql &&
 docker compose exec -T postgres pg_dump -U postgres -d meshcentral > secrets/backup-meshcentral-$stamp.sql &&
+docker compose stop &&
 cp -Rp secrets .env <media>/ || echo "TO'XTANG"
 ```
+
+3. Volume'lar, hamma servis to'xtagan holda. Jonli nusxa olinmaydi: yozilayotgan PostgreSQL va MeshCentral fayllari yaroqsiz nusxa berishi mumkin. Har arxiv yozilgach undagi yozuvlar soni volume'dagi bilan solishtiriladi va SHA-256 yoziladi:
+
+```sh
+out=<media>/volumes-$stamp
+mkdir -p "$out" &&
+for v in pgdata meshcentral-data meshcentral-files meshcentral-ca packages lesson-files recordings; do
+  docker volume inspect "netschool_$v" > /dev/null &&
+  docker run --rm -v "netschool_$v:/from:ro" -v "$out:/out" postgres:17 sh -ec '
+    umask 077
+    tar -C /from --numeric-owner -cf "/out/$1.tar" .
+    [ "$(find /from | wc -l)" = "$(tar -tf "/out/$1.tar" | wc -l)" ]
+    cd /out && sha256sum "$1.tar" >> SHA256SUMS' sh "$v" ||
+  { echo "TO'XTANG: $v"; break; }
+done
+docker run --rm -v "$out:/out:ro" postgres:17 sh -ec 'cd /out && [ "$(wc -l < SHA256SUMS)" -eq 7 ] && sha256sum -c SHA256SUMS' || echo "TO'XTANG: zaxira to'liq emas"
+```
+
+4. Hubni qayta yoqing va `healthz` ni tekshiring:
+
+```sh
+docker compose start
+curl --cacert secrets/hub-ca.pem https://<IP>/api/v1/healthz
+```
+
+Avtomatik yangilash oldin yoqilgan bo'lsa, qayta yoqing:
+
+```sh
+# macOS
+launchctl enable gui/$(id -u)/uz.netschool.auto-update
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/uz.netschool.auto-update.plist
+# Linux
+sudo systemctl enable --now netschool-auto-update.timer
+```
+
+`TO'XTANG` chiqsa zaxira yaroqsiz. Arxivlarda MeshCentral va PostgreSQL maxfiy ma'lumotlari bor: faqat shifrlangan tashuvchi. Linux'da fayllar `root` egaligida yoziladi. `recordings` alohida diskka yoki NAS'ga ulangan bo'lsa ([compose README](../../infra/compose/README.md)), `docker volume inspect netschool_recordings` bilan uning haqiqiy joyini tekshiring.
 
 Har `.sql` fayli oxirida `PostgreSQL database dump complete` bo'lsin. `backup-commit-<vaqt>.txt` shu ma'lumotni yaratgan commit: tiklash aynan shu commit'dan boshlanadi.
 
@@ -93,7 +133,25 @@ docker compose pull --ignore-buildable && docker compose build || echo "TO'XTANG
 
 Shundan keyin staging ajratilgan tarmoqqa o'tkaziladi.
 
-3. Volume'lar. **Buyrug'i hali belgilanmagan** (1-bo'lim). **Volume'lar tiklanmaguncha davom etmang:** bo'sh `meshcentral-data` yangi sertifikat yaratadi va hamma agent hubdan uziladi.
+3. Volume'lar (`pgdata` dan tashqari: baza 4-qadamda dump'dan tiklanadi). `docker compose up` yoki `create` hali yurgizilmagan bo'lsin: ular volume'ni imijdagi fayllar bilan to'ldirishi mumkin. Avval hamma arxiv tekshiriladi, keyin volume yaratiladi (yoki borligi `docker volume inspect` bilan ko'riladi) va arxiv faqat **bo'sh** volume'ga ochiladi:
+
+```sh
+src=<media>/volumes-<vaqt>
+docker run --rm -v "$src:/in:ro" postgres:17 sh -ec 'cd /in && [ "$(wc -l < SHA256SUMS)" -eq 7 ] && sha256sum -c SHA256SUMS' &&
+for v in meshcentral-data meshcentral-files meshcentral-ca packages lesson-files recordings; do
+  { docker volume inspect "netschool_$v" > /dev/null 2>&1 ||
+    docker volume create --label com.docker.compose.project=netschool --label com.docker.compose.volume="$v" "netschool_$v" > /dev/null; } &&
+  docker run --rm -v "netschool_$v:/to" -v "$src:/in:ro" postgres:17 sh -ec '
+    if [ -n "$(ls -A /to)" ]; then echo "netschool_$1 bo‘sh emas, tegilmadi" >&2; exit 1; fi
+    tar -C /to --numeric-owner -xpf "/in/$1.tar"' sh "$v" ||
+  { echo "TO'XTANG: $v"; break; }
+done
+```
+
+**`TO'XTANG` chiqsa yoki volume'lar tiklanmagan bo'lsa davom etmang:** bo'sh `meshcentral-data` yangi sertifikat yaratadi va hamma agent hubdan uziladi. Ochish yarmida uzilsa, o'sha volume bo'sh emas deb rad etiladi. Faqat shu holatda, yangi yoki staging serverda, nomini tekshirib o'zingiz tiklayotgan volume'ni `docker volume rm netschool_<nom>` bilan o'chiring va blokni qayta yurgizing.
+
+`pgdata.tar` ikkinchi yo'l: dump tiklanmasa, ro'yxatga `pgdata` qo'shiladi va 4-qadam o'tkazib yuboriladi (faqat ayni `postgres:17` imiji va protsessor arxitekturasi).
+
 4. Faqat bazani ko'taring va bo'sh bazalarga tiklang:
 
 ```sh
@@ -112,6 +170,12 @@ curl --cacert secrets/hub-ca.pem --connect-to <jonli IP>:443:<staging IP>:443 ht
 ```
 
 Haqiqiy almashtirishda boshqa LAN kompyuteridan `curl --cacert hub-ca.pem https://<IP>/api/v1/healthz`, so'ng bitta PC'ga xabar yuborib tasdiq kelganini ko'ring.
+
+### Nima mashq qilingan
+
+2026-12-22, bitta Mac (Docker Desktop), bir martalik `nsmig-` loyihalari, haqiqiy MeshCentral va PostgreSQL, NestJS hubining tayyor imijlari. 1-bo'limning 2–4-qadamlari (zsh) va 3-bo'limning 3, 4, 6-qadamlari (bash) shu yerdagi matn bilan yurgizildi: faqat loyiha nomi, yo'l, manzil va port almashtirildi. 7 arxiv tekshiruvdan o'tdi, tiklangan volume'larda fayllar, egalik va ruxsatlar manbadagidek, MeshCentral sertifikatlari o'sha, `healthz` da `db` va `mesh` `ok`. Bo'sh bo'lmagan volume, buzilgan arxiv va mavjud bo'lmagan volume nomi rad etildi. `pgdata.tar` yo'li ham ishladi.
+
+**Sinalmagan:** haqiqiy hub; Windows'dagi WSL2 (tashuvchining `/mnt/...` yo'li, fayl egaligi, tirnoqlar; PowerShell'da bu buyruqlar ishlamaydi); Go hub; katta hajmdagi yozuvlar va zaxira davomiyligi; ajratilgan tarmoq; 3-bo'limning 1, 2 va 5-qadamlari.
 
 ## 4. Hubni N−1 ga qaytarish
 
