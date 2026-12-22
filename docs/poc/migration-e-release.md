@@ -179,10 +179,34 @@ function Get-Installed {
         Where-Object DisplayName -eq 'NetSchool Student' | ForEach-Object { "$($_.DisplayVersion) $($_.PSChildName)" }
     "fayllar: $(@(Get-ChildItem "$env:ProgramFiles\NetSchool Student" -Recurse -File -Force -ErrorAction SilentlyContinue).Count)"
 }
-function Get-DataHash {
-    Get-ChildItem "$env:ProgramData\NetSchool" -Recurse -File -Force | Get-FileHash | Select-Object Path, Hash
+$identity = 'companion\device.json', 'companion\device.key', 'companion\hub-ca.pem',
+    'helper\device.json', 'helper\helper.key', 'helper\hub-ca.pem'
+$required = 'companion\device.json', 'companion\device.key', 'helper\helper.key'
+function Get-Identity {
+    $h = @{}
+    foreach ($f in $identity) {
+        $p = "$env:ProgramData\NetSchool\$f"
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $h[$f] = (Get-FileHash -LiteralPath $p -ErrorAction Stop).Hash }
+    }
+    $h
+}
+function Test-Identity($before) {
+    $ErrorActionPreference = 'Stop'
+    if (-not $before.Count) { throw "PROFIL: O'TMADI, 2-qadam xeshlari yo'q" }
+    $after = Get-Identity
+    $bad = 0
+    foreach ($f in $identity) {
+        if ($required -contains $f -and -not $after[$f]) { "$f yo'q"; $bad++ }
+        elseif ($before[$f] -ne $after[$f]) { "$f farq qiladi"; $bad++ }
+        elseif ($after[$f]) { "$f bir xil" }
+    }
+    if ($bad) { "PROFIL: O'TMADI" } else { "PROFIL: O'TDI" }
 }
 ```
+
+Profil tekshiruvi qurilma shaxsi fayllarini solishtiradi. `companion\device.json`, `companion\device.key` va `helper\helper.key` bo'lishi shart. `helper\device.json` va ikkala katalogdagi `hub-ca.pem` 2-qadamda bor bo'lsa, o'zgarmay qoladi (`hub-ca.pem` faqat enroll'ga CA berilganda yoziladi). `helper\` dagi boshqa fayllar (`lock.json`, `baseline.json`, `os-state.json`, jurnallar, yangilash belgilari) ish holati: yaxshi yangilashda o'zgarishi mumkin, solishtirilmaydi.
+
+2, 3 va 5-qadam `PROFIL: O'TDI` chiqmasa o'tmadi. Talaba qadamlarida qizil xato chiqsa ham qadam o'tmadi.
 
 1. N−1 ni o'rnating va «Ha» ni bosing. Chiqish kodi 0. `Get-Installed` bitta qayd beradi: versiya, mahsulot kodi va fayllar soni `Get-Expected $m1` bilan bir xil. `sc.exe qc NetSchoolStudent` da hisob SYSTEM.
 
@@ -193,30 +217,30 @@ Get-Expected $m1
 sc.exe qc NetSchoolStudent
 ```
 
-2. Qurilmani hubga ulang, qurilma ID sini yozing. Self-contained x64 ilova va xizmat ishga tushishini belgilang (D qarori 7). So'ng profil xeshlarini oling. Ro'yxatda `companion\` yoki `helper\` fayllari bo'lmasa, profil topilmagan: qadam o'tmadi.
+2. Qurilmani hubga ulang, qurilma ID sini yozing. Self-contained x64 ilova va xizmat ishga tushishini belgilang (D qarori 7). So'ng profil xeshlarini oling. Shart fayllardan biri yo'q bo'lsa, `PROFIL: O'TMADI` chiqadi.
 
 ```powershell
-$before = Get-DataHash
-$before | Format-List
+$before = Get-Identity
+Test-Identity $before
 ```
 
-3. N ni o'rnating. Chiqish kodi 0. `Get-Installed` faqat N qaydini beradi, `Get-Expected $m2` bilan bir xil. N−1 versiyasi yoki kodi ko'rinsa, yangilash bo'lmagan. `Compare-Object` natijasida `companion\` va `helper\` fayllari bo'lmasin, boshqa farqni yozing. Qurilma ID si o'zgarmaydi.
+3. N ni o'rnating. Chiqish kodi 0. `Get-Installed` faqat N qaydini beradi, `Get-Expected $m2` bilan bir xil. N−1 versiyasi yoki kodi ko'rinsa, yangilash bo'lmagan. `Test-Identity` `PROFIL: O'TDI` yozadi. Qurilma ID si o'zgarmaydi.
 
 ```powershell
 (Start-Process "$new\setup\NetSchool-Student-Setup.exe" -Wait -PassThru).ExitCode
 Get-Installed
 Get-Expected $m2
-Compare-Object $before (Get-DataHash) -Property Path, Hash
+Test-Identity $before
 ```
 
 4. Panelda shu qurilmaga «Xabar yuborish». Birinchi xabar tasdiqlanganini yozing.
-5. Olib tashlang. Chiqish kodi 0, `Get-Installed` qayd bermaydi va fayllar 0, `sc.exe query NetSchoolStudent` 1060 qaytaradi. `Compare-Object` da yana `companion\` va `helper\` fayllari bo'lmasin.
+5. Olib tashlang. Chiqish kodi 0, `Get-Installed` qayd bermaydi va fayllar 0, `sc.exe query NetSchoolStudent` 1060 qaytaradi. `Test-Identity` yana `PROFIL: O'TDI` yozadi.
 
 ```powershell
 (Start-Process msiexec.exe -ArgumentList '/x', $m2.productCode, '/qn', '/norestart' -Wait -PassThru).ExitCode
 Get-Installed
 sc.exe query NetSchoolStudent
-Compare-Object $before (Get-DataHash) -Property Path, Hash
+Test-Identity $before
 ```
 
 O'qituvchi (joriy foydalanuvchi, administratorsiz):
