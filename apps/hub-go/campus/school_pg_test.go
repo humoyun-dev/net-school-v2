@@ -414,6 +414,20 @@ func TestSoftwareDownloadFailures(t *testing.T) {
 	sum := sha256.Sum256(content)
 	want(t, "sha", pkg.SHA256, hex.EncodeToString(sum[:]))
 	want(t, "amal", w.receipt(good), "running -")
+
+	// Rollout yakuni, keyin kechikkan helper natijasi: markazda yangiroq sonlar, holat o‘sha.
+	central2 := func() string {
+		return w.one(w.central.DB, `SELECT status || ' ' || (result->'summary'->>'done') || '/' || (result->'summary'->>'failed') FROM campus_actions WHERE id = $1`, good)
+	}
+	w.exec(w.school.DB, `UPDATE software_action_targets SET status = 'failed', finished_at = now(), updated_at = now()`)
+	w.exec(w.school.DB, `UPDATE software_actions SET status = 'completed'`)
+	rows()
+	want(t, "yakun", central2(), "done 0/1")
+	w.exec(w.school.DB, `UPDATE software_action_targets SET status = 'done'`)
+	// software.Report kech natijada shunday belgilaydi.
+	w.exec(w.school.DB, `UPDATE campus_action_receipts SET needs_refresh = true, result_version = result_version + 1 WHERE id = $1`, good)
+	rows()
+	want(t, "kech natija", central2(), "done 1/0")
 }
 
 // selfSigned CA o‘rnida boshqa o‘z-o‘zini imzolagan sertifikat.
