@@ -679,9 +679,10 @@ python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f06
 
 ```sh
 T0=$(date +%s); FROM=$(date -u +%FT%TZ)
+: > f06-oynalar.txt
 for h in 1 2 3 4 5 6 7 8; do
   H_FROM=$(date -u +%FT%TZ)
-  ./fanout fanout < fanout-input.json > f06-sends-$h.csv || { echo "soat $h: fanout yiqildi"; rm -f f06-sends-$h.csv; }
+  ./fanout fanout < fanout-input.json > f06-sends-$h.csv || { echo "F06 YAROQSIZ: soat $h da fanout yiqildi"; rm -f f06-sends-$h.csv; break; }
   echo "$h $H_FROM $(date -u +%FT%TZ)" >> f06-oynalar.txt
   sleep $((T0 + h * 3600 + 1 - $(date +%s)))   # har soat boshidan hisoblanadi: TO - FROM 8 soatdan kam chiqmaydi
 done
@@ -689,6 +690,12 @@ TO=$(date -u +%FT%TZ); echo "FROM=$FROM TO=$TO"
 ```
 
 Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
+
+`F06 YAROQSIZ` chiqsa butun yurish hisoblanmaydi:
+
+1. `fanout` kirish yoki dars ochish xatosida o‘zi ochgan darslarni tugatmaydi. Panelda har ochiq darsni **Darsni tugatish** → **Faqat tugatish** bilan yoping (**Tugatish va qayta yuklash** emas). Aks holda keyingi urinish 90 daqiqagacha «dars ochilmadi» beradi.
+2. Sababini bayonnomaga yozing, yozuvchilarni to‘xtating.
+3. 8 soatni boshidan boshlang: yozuvchi fayllari va `<katalog>` yangi bo‘lsin (eski hisobot ustidan yozilmaydi va yangi urinishniki bo‘lib ko‘rinadi).
 
 ### Hisobot
 
@@ -729,12 +736,16 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 
 ### F06 o‘tdi, agar
 
-- har soatlik hisobotda `failed` qadam yo‘q (K10 = K11 = K12 = 0);
-- har server jarayonining RSS trendi va outbox trendi kod 0, chiqishdagi `hours` kamida 8. RSS fayllari soni jarayonlar soniga teng bo‘lsin: yozilmagan jarayonni buyruq o‘zi sezmaydi;
-- `f06-host.json` da `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
-- hech bir jarayon qayta ishga tushmagan. Tushgan bo‘lsa sababini yozing va 8 soatni boshidan boshlang.
+Hamma band bitta urinishdan. Bittasi bajarilmasa yoki o‘lchanmagan bo‘lsa, F06 o‘tmagan.
 
-`passed` bo‘lsa ham medianalarni ko‘ring. Qoida ketma-ket o‘sishni talab qiladi: o‘rtada bitta pasaygan bo‘lak ketma-ketlikni uzadi. Oxirgi mediana birinchisidan sezilarli katta bo‘lsa, bayonnomaga izoh yozing.
+- `f06-oynalar.txt` da 8 qator (8 ta muvaffaqiyatli `fanout`);
+- 8 ta `<sana>-f06-<h>-campus.json` (h = 1…8) bor, hech birida `failed` qadam yo‘q va har birida K10 `details.offlineAtIssue` = 0 (aks holda o‘sha soatda yuk to‘liq qo‘llanmagan);
+- `<sana>-f06-host.json` bor, unda K08 ham, K09 ham `failed` emas (`--stage` bilan `partial` kutiladi) va `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
+- har server jarayonining RSS trendi va outbox trendida: `result` `passed` (kod 0), `bucket` `1h`, `hours` kamida 8, `from`/`to` — siklning `FROM`/`TO` si;
+- RSS chiqishlari soni server jarayonlari soniga teng (yozilmagan jarayonni buyruq o‘zi sezmaydi); har birida `command` kutilgan jarayon (shlyuz binari, `haproxy`, `livekit-server`; `sh` yoki `tini` kabi o‘rama emas) va bitta `pid` ikki faylda uchramaydi;
+- hech bir jarayon (yuk generatori ham) to‘xtamagan yoki qayta ishga tushmagan.
+
+Qoida chegarasi: atigi 5 bo‘lak davom etgan o‘sish yoki o‘rtadagi bitta pasaygan bo‘lak `passed` beradi, shuning uchun medianalarni ko‘ring va oxirgisi birinchisidan sezilarli katta bo‘lsa bayonnomaga izoh yozing.
 
 ### Mashq (Mac, lab)
 

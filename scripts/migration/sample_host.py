@@ -25,6 +25,8 @@ bo'lmagan qoldiq oxirgi bo'lakka qo'shiladi). Medianalar ketma-ket 6 va undan ko
 1,10 martadan katta bo'lsa (o'sgan qismning o'zida yoki butun yurishda), `failed` (kod 1), aks holda `passed` (kod 0). `rss` faqat
 `ps:<pid>`, `outbox_depth` faqat `pg` jurnalidan. O'lchanmagan yurish 2 kodi bilan tugaydi va hech narsa chiqarmaydi: 6 tadan kam
 to'liq bo'lak, namunalarda uzilish (yo'qolgan yoki qayta ishga tushgan jarayon), `#end` yo'q, oynani qoplamaydigan jurnal, RSS 0.
+`ps:` jurnalining `#start` qatorida `pid` va `command` bor va `trend` ularni chiqaradi. `passed` faqat berilgan oyna va bo'lak
+haqida: F06 o'tishi uchun `--bucket 1h` va kamida 8 soat shartini runbook qo'yadi.
 """
 import argparse
 import csv
@@ -181,7 +183,10 @@ def run_text(command, timeout=15):
 
 def ps_source(pid):
     cores, mem_kib = host_totals()
-    meta = {"cores": cores, "memTotalKiB": mem_kib}
+    # Qaysi jarayon o'lchangani jurnalda qoladi: o'rama pid i yoki bitta jarayonning ikki yozuvi ko'rinsin. Faqat fayl nomi:
+    # to'liq yo'lda foydalanuvchi nomi bo'lishi mumkin. Jarayon yo'q bo'lsa yozuv boshlanmaydi (PollError).
+    command = os.path.basename(run_text(["ps", "-o", "comm=", "-p", str(pid)]).strip())
+    meta = {"cores": cores, "memTotalKiB": mem_kib, "pid": pid, "command": command}
     previous = []
 
     def cpu_seconds():
@@ -475,7 +480,8 @@ def trend(args):
     runs = list(rising_runs(medians))
     steady = [run for run in runs if len(run) >= MIN_RISE]
     failed = bool(steady) and (grew(medians[0], medians[-1]) or any(grew(run[0], run[-1]) for run in steady))
-    print(json.dumps({"result": "failed" if failed else "passed", "column": args.column, "host": file["host"],
+    process = {key: file["meta"].get(key) for key in ("pid", "command")} if source == "ps" else {}
+    print(json.dumps({"result": "failed" if failed else "passed", "column": args.column, "host": file["host"], **process,
                       "from": iso(low), "to": iso(high), "hours": int((high - low).total_seconds() // 36) / 100,  # pastga: 7,996 soat "8" emas
                       "bucket": args.bucket, "longestRise": max(map(len, runs)), "medians": medians}))
     return 1 if failed else 0

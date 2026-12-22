@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,6 +116,23 @@ class RecordTest(unittest.TestCase):
     def test_baseline_poll_without_metrics_writes_no_sample(self):
         rows = self.record([[], [("cpu_pct", 5.0)]])
         self.assertEqual([r[2] for r in rows[2:]], ["cpu_pct", "#end"])
+
+
+class PsSourceTest(unittest.TestCase):
+    def test_ps_source_records_which_process_it_measures(self):
+        child = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        _, meta = sample_host.make_source(f"ps:{child.pid}")
+        self.assertEqual((meta["pid"], meta["command"]), (child.pid, "sleep"))  # to'liq yo'l emas
+
+    def test_recording_a_process_that_is_not_there_exits_2(self):
+        child = subprocess.Popen(["true"])
+        child.wait()
+        # `record` mock: yozuv boshlansa sinov cheksiz kutmaydi, yiqiladi.
+        with unittest.mock.patch.object(sample_host, "record") as record, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sample_host.run(["record", "--source", f"ps:{child.pid}", "--out", "x.csv"]), 2)
+        record.assert_not_called()
 
 
 class SummarizeTest(unittest.TestCase):
@@ -338,7 +356,6 @@ class SummarizeTest(unittest.TestCase):
             self.assertIn(flag, out.getvalue())
 
     def test_isolated_interpreter_can_run_the_script(self):
-        import subprocess
         run = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/migration/sample_host.py"), "summarize", "--help"],
                              capture_output=True, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -360,7 +377,8 @@ class TrendTest(unittest.TestCase):
         with path.open("w", encoding="utf-8", newline="") as out:
             writer = csv.writer(out)
             writer.writerow(["at", "source", "metric", "value"])
-            writer.writerow([iso(0), source, "#start", json.dumps({"host": "hub-1", "interval": 10})])
+            process = {"pid": 4242, "command": "hub"} if source == "ps" else {}
+            writer.writerow([iso(0), source, "#start", json.dumps({"host": "hub-1", "interval": 10, **process})])
             for t in range(10, seconds + 1, 10):
                 if skip(t):
                     continue
@@ -389,6 +407,11 @@ class TrendTest(unittest.TestCase):
     def test_trend_flat_passes(self):
         doc = self.trend(self.series([5000] * 6))
         self.assertEqual((doc["medians"], doc["longestRise"], doc["hours"], doc["host"]), ([5000] * 6, 1, 1.0, "hub-1"))
+
+    def test_trend_prints_which_process_the_rss_file_measured(self):
+        doc = self.trend(self.series([5000] * 6))
+        self.assertEqual((doc["pid"], doc["command"]), (4242, "hub"))
+        self.assertNotIn("pid", self.trend(self.series([0] * 6, source="pg"), column="outbox_depth"))
 
     def test_trend_monotonic_fails(self):
         doc = self.trend(self.series([1000, 1050, 1100, 1150, 1200, 1250]), expect=1)

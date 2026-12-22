@@ -43,6 +43,7 @@ jobs:
       - run: python3 tests/migration/test_campus_report.py
       - run: python3 tests/migration/test_f03_runbook.py
       - run: python3 tests/migration/test_f04_runbook.py
+      - run: python3 tests/migration/test_f06_runbook.py
       - run: python3 tests/migration/test_clock_collect.py
       - run: python3 tests/migration/test_sample_host.py
       - uses: actions/setup-go@v5
