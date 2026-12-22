@@ -2,7 +2,7 @@
 
 Maktab yoki universitet IT mas'uli uchun. Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md), Task 23.
 
-**Holat (2026-12-22): hujjatlar tayyor, topshirish bo'lmagan.** Haqiqiy uskunada hech narsa qabul qilinmagan. [18 mezon](../poc/migration-criteria.md) va [darvozalar](../poc/migration-gates.md) ning hammasi `not_tested`.
+**Holat (2026-12-23): hujjatlar tayyor, topshirish bo'lmagan.** Haqiqiy uskunada hech narsa qabul qilinmagan. [18 mezon](../poc/migration-criteria.md) va [darvozalar](../poc/migration-gates.md) ning hammasi `not_tested`.
 
 | Hujjat | Nima beradi |
 | --- | --- |
@@ -29,11 +29,10 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 
 | Nima | Sabab | Kim |
 | --- | --- | --- |
-| .NET mijozida ro'yxatdan o'tkazish buyrug'i | D Task 17 yozilmoqda | D oqimi |
-| .NET yangilanishi (`.nsu`), Go helper'dan o'tish, PC'ning o'zi N−1 ga qaytishi | D Task 18 yozilmoqda | D oqimi |
+| .NET ro'yxatdan o'tkazish, yangilanish (`.nsu`), Go helper'dan o'tish va PC'ning o'zi N−1 ga qaytishi haqiqiy PC'da | Kod birlashgan (D Task 17 va 18), faqat Mac va Wine'da sinalgan | QA, IT mas'uli |
 | .NET talaba xizmatining `legacy:none` yoki `legacy:found` belgisi | Yuborilmaydi, shuning uchun M13 va `H01` yopilmaydi ([G runbook, 9-bo'lim](../poc/migration-g-rollout.md)) | D oqimi |
-| D bosqichining fizik runbook'i | D Task 20 yozilmoqda | D oqimi |
-| Hubni N−1 ga qaytarishning avtomatik sinovi va E05 runbook bo'limi | [E release runbook'ida](../poc/migration-e-release.md) E05 bo'limi yo'q | E oqimi |
+| D bosqichining fizik runbook'i (`migration-d-windows.md`) | Yozilmagan (D Task 20), S1 dan oldin kerak | D oqimi |
+| Hubni N−1 ga qaytarish haqiqiy hubda | [E05](../poc/migration-e-release.md) va lab sinovi bor, haqiqiy hubda yurgizilmagan | hub mas'uli |
 | Zaxira va tiklashni haqiqiy hubda (Windows, WSL2) mashq qilish | Buyruqlar [tiklash](tiklash.md) da, faqat Mac lab'ida yurgizilgan | IT mas'uli, hub mas'uli |
 | Rejali zaxira: davriylik va mas'ul | Repoda jadvalli zaxira vazifasi yo'q | egasi, hub mas'uli |
 | TLS sertifikatini qayta chiqarish buyrug'i | `init.sh` faqat yangi hubda ishlaydi | hub mas'uli |

@@ -25,8 +25,7 @@ source ~/.netschool/migration-lab/env.sh
 REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh <nom>
 export MIGRATION_GO_HUB=~/.netschool/migration-lab/bin/hub-<nom>
 export MIGRATION_DEVICE_HOST=<.NET DeviceHost binari>   # band 18 uchun, bo'lmasa o'tkazilmaydi (ochiq)
-# DeviceHost D daraxtida yig'iladi: sh scripts/migration/build-device-host.sh <katalog>, so'ng MIGRATION_DEVICE_HOST=<katalog>/NetSchool.DeviceHost
-# (bu daraxtda skript yo'q; `device-host.ts` dagi izoh unga ishora qiladi)
+# DeviceHost: sh scripts/migration/build-device-host.sh <katalog>, so'ng MIGRATION_DEVICE_HOST=<katalog>/NetSchool.DeviceHost
 REPO=<daraxt> python3 scripts/migration/e01_audit.py run --apply
 scripts/migration/e01-band12.sh                         # band 12 (docker, nsmig-e01), run'dan oldin
 python3 scripts/migration/e01_audit.py check            # hujjat va test nomlari mosligi
@@ -438,7 +437,7 @@ MIGRATION_GO_HUB=$MIGRATION_GO_HUB_PREVIOUS pnpm exec vitest run --project migra
 
 Hub kompyuterida, darsdan tashqari vaqtda (hub ishlamayotgan bo'lsa darhol), egasi bilan. Ikki shart:
 
-- shu juftlik uchun `hub-rollback.e2e.ts` o'tgan. O'tmagan bo'lsa, 3 va 4-bandlar orasida bazani N o'rnatilishidan **oldingi** zaxiradan (`secrets/backup-netschool-auto-*` yoki F07 zaxirasi) tiklang: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 5-banddagi tiklash blokining faqat baza qismi (`git reset` va oxirgi `up` siz). Zaxiradan keyingi yozuvlar yo'qoladi;
+- shu juftlik uchun `hub-rollback.e2e.ts` o'tgan. O'tmagan bo'lsa, 3 va 4-bandlar orasida [bazani zaxiradan tiklang](#bazani-zaxiradan-tiklash);
 - N−1 commit'ida Go image va `netschool-admin` bor: `git cat-file -e <N−1>:infra/compose/hub-go.Dockerfile && git cat-file -e <N−1>:apps/hub-go/cmd/netschool-admin/main.go && echo bor`. `bor` chiqmasa bu yo'l yo'q: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1), 1-band (NestJS'ga qaytish).
 
 Buyruqlar `infra/compose` ichida. Avtomatik yangilash xizmati muhitida `COMPOSE_FILE` berilgan bo'lsa, avval ayni qiymatni `export COMPOSE_FILE=...` qiling.
@@ -446,8 +445,20 @@ Buyruqlar `infra/compose` ichida. Avtomatik yangilash xizmati muhitida `COMPOSE_
 1. Avtomatik yangilash vazifasini to'xtating va o'chirib qo'ying: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1) boshidagi tartib. Aks holda u 5 daqiqada yana N ga o'tkazadi.
 2. Faol dars yo'q: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi `0`. Hub allaqachon ishlamayotgan bo'lsa ([G runbook](migration-g-rollout.md) §6, 8-band), darslar `active` bo'lib qoladi: kutilmaydi, sonni bayonnomaga yozib davom eting.
 3. N commit'ini yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-n1-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo'lsin.
-4. `git switch --detach <N−1>`, so'ng `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build`. `-f` bermang: u `COMPOSE_FILE` ni bekor qiladi va overlay'lar (`compose.go.yaml`, media) tushib qoladi.
-5. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xonaga xabar tasdig'i.
+4. `git switch --detach <N−1>`, so'ng `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build`. `-f` bermang: u `COMPOSE_FILE` ni bekor qiladi va overlay'lar (`compose.go.yaml`, media) tushib qoladi. N−1 hubida NestJS ishlagan yoki unda `compose.go.yaml` yo'q bo'lsa, oldin `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang.
+5. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xonaga xabar tasdig'i. N−1 da qolinsa, avtomatik yangilash egasining qarorisiz qayta yoqilmaydi.
+
+#### Bazani zaxiradan tiklash
+
+Faqat `hub-rollback.e2e.ts` shu juftlikda yiqilgan yoki N−1 hub bu bazada ishlamagan bo'lsa. **Zaxiradan keyingi yozuvlar yo'qoladi.** `infra/compose` ichida, avtomatik yangilash to'xtatilgan holda. `<fayl>` N o'rnatilishidan **oldingi** zaxira: `secrets/backup-netschool-auto-*.sql`, F07 zaxirasi yoki [tiklash](../handover/tiklash.md) 1-bo'limidagi dump (yurgizilmagan):
+
+```sh
+docker compose stop api &&
+docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public' &&
+docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/<fayl> || echo "TO'XTANG"
+```
+
+Birinchi xatoda to'xtang va `up` qilmang. Tiklash bitta tranzaksiya: u yiqilsa yangi `netschool` bo'sh qoladi, sababni tuzatib faqat oxirgi qatorni qayta yuriting. `alter database ... rename` ni qayta yurgizmang: `netschool_failed` asl ma'lumot.
 
 **N ga qaytish.** `git switch main`, `git rev-parse HEAD` 3-banddagi commit'ga teng bo'lsin (teng bo'lmasa `git switch --detach <N>`). Ayni `up -d --build`, `healthz` va xabar tasdig'i. So'ng vazifani qayta yoqing: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 6 va 7-bandlar.
 

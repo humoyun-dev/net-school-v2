@@ -812,14 +812,7 @@ Egasi to‘lqin rejasini, hubning Go’ga o‘tish yo‘lini va auto-update qaro
    3. Eski commit’ni yozib oling (`git rev-parse HEAD`) va baza zaxirasini vaqt tamg‘ali nom bilan oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-f07-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo‘lsin. 5-band takrorlansa yangi fayl hosil bo‘ladi: qaytish uchun migratsiyadan oldingi, ya’ni **birinchi** zaxira va birinchi urinishdagi commit kerak.
    4. `git pull --ff-only`, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` (`COMPOSE_FILE` da kerakli overlay’lar bilan), `/api/v1/healthz` 200 (`status=ok`, `db=ok`).
    - Yig‘ish yoki `healthz` yiqilsa, **vazifani yoqmang**: eski commit’ga qaytilgan checkout’da eski skript turadi va PC relizi yuboradi. `docker compose ps` va `logs` dan sababni toping.
-   - Merge bilan `0043`–`0047` migratsiyalari keladi va ular faqat oldinga yuradi. Ular yurgan bo‘lsa, yo xatoni tuzatib oldinga boring, yo bazani zaxiradan tiklang (zaxiradan keyingi yozuvlar yo‘qoladi). Tiklash, `infra/compose` ichida (yurgizilmagan):
-     ```sh
-     docker compose stop api
-     docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public'
-     docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-f07-<birinchi zaxira vaqti>.sql
-     git reset --keep <eski commit>
-     docker compose up -d --build   # COMPOSE_FILE dan compose.go.yaml olib tashlangan holda
-     ```
+   - Merge bilan `0043`–`0047` migratsiyalari keladi va ular faqat oldinga yuradi. Ular yurgan bo‘lsa, yo xatoni tuzatib oldinga boring, yo [bazani zaxiradan tiklang](migration-e-release.md#bazani-zaxiradan-tiklash) (`<fayl>` — 3-banddagi birinchi zaxira), so‘ng `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlab `git switch --detach <eski commit>` va `docker compose up -d --build`.
 6. Vazifani yoqishdan oldin hammasi bajarilsin: `git rev-parse HEAD` merge qilingan commit’ga (`git rev-parse origin/main`) teng; `grep -c pcReleaseEnabled scripts/auto-update/lib.mjs` 0 emas (diskda yangi skript); `state.json` da `release` va `pendingDeploy` yo‘q; plist yoki unit muhitida `NETSCHOOL_AUTO_UPDATE_PC` berilmagan (yoqadigan yagona qiymat `on`).
 7. Yoqing. macOS: `launchctl enable gui/$(id -u)/uz.netschool.auto-update`, so‘ng `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/uz.netschool.auto-update.plist`. Linux: `sudo systemctl enable --now netschool-auto-update.timer`.
 

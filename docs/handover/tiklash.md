@@ -19,7 +19,19 @@ IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari h
 
 Darsdan tashqari vaqtda: zaxira davomida hub ishlamaydi. `<media>` shifrlangan tashuvchidagi katalogning mutlaq yo'li. Hamma qadam bitta terminalda, bash yoki zsh da (Windows hubda WSL Ubuntu, PowerShell emas).
 
-1. Avtomatik yangilash yoqilgan bo'lsa, to'xtating (4-bo'lim boshidagi buyruqlar): aks holda u zaxira o'rtasida servislarni qayta ko'taradi.
+1. Avtomatik yangilash yoqilgan bo'lsa, to'xtating: aks holda u zaxira o'rtasida servislarni qayta ko'taradi.
+
+```sh
+# macOS
+launchctl disable gui/$(id -u)/uz.netschool.auto-update
+launchctl bootout gui/$(id -u)/uz.netschool.auto-update
+# Linux
+sudo systemctl disable --now netschool-auto-update.timer
+sudo systemctl stop netschool-auto-update.service
+# tekshiruv: hech narsa chiqmasin
+pgrep -fl auto-update.mjs
+```
+
 2. Yozuvchi servislar to'xtatiladi, baza dump'lari olinadi, so'ng hamma servis to'xtatiladi:
 
 ```sh
@@ -230,43 +242,7 @@ Rad etilgani ko'rilgan: ishlayotgan konteyner ulagan volume'ni arxivlash, ayni v
 
 ## 4. Hubni N−1 ga qaytarish
 
-Migratsiyalar faqat oldinga yuradi. **N−1 hub N sxemasida ishlashi sinalmagan.**
-
-Avval avtomatik yangilashni to'xtating va o'chirib qo'ying, aks holda u 5 daqiqada N ni qayta joylaydi:
-
-```sh
-# macOS
-launchctl disable gui/$(id -u)/uz.netschool.auto-update
-launchctl bootout gui/$(id -u)/uz.netschool.auto-update
-# Linux
-sudo systemctl disable --now netschool-auto-update.timer
-sudo systemctl stop netschool-auto-update.service
-# tekshiruv: hech narsa chiqmasin
-pgrep -fl auto-update.mjs
-```
-
-**A. Go'dan NestJS'ga** (faqat H04 qo'llanguncha; keyin N−1 faqat Go N−1 yoki bazani tiklash bilan). `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang, `docker compose up -d --build`. Quvvat jadvallari bo'yicha ogohlantirishlar: [compose README, «Go hub»](../../infra/compose/README.md).
-
-**B. Oldingi commit'ga.** `git reset --keep <eski commit>`, `docker compose up -d --build`.
-
-Migratsiyalar yurgan bo'lsa va eski hub ishlamasa, bazani migratsiyadan **oldingi** zaxiradan tiklang. Zaxiradan keyingi yozuvlar yo'qoladi.
-
-```sh
-docker compose stop api &&
-docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public' &&
-docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-<vaqt>.sql &&
-git reset --keep <eski commit> || echo "TO'XTANG"
-```
-
-Birinchi xatoda to'xtang va `up` qilmang. Tiklash bitta tranzaksiya: u yiqilsa yangi `netschool` bo'sh qoladi. Sababni tuzatib tiklash qatoridan davom eting. `alter database ... rename` ni qayta yurgizmang: `netschool_failed` asl ma'lumot.
-
-Blok xatosiz tugagach: eski commit NestJS'da ishlagan yoki unda `compose.go.yaml` yo'q bo'lsa, `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang (NestJS'ga qaytiladi). So'ng:
-
-```sh
-docker compose up -d --build
-```
-
-Keyin `healthz` 200 (`status=ok`, `db=ok`) va bitta xabar tasdig'i. Avtomatik yangilash egasining qarorisiz qayta yoqilmaydi.
+Tartib faqat bitta joyda: [E05, «Hubni N−1 ga qaytarish»](../poc/migration-e-release.md). Shartlar (shu N va N−1 juftligida `hub-rollback.e2e.ts`, darsdan tashqari vaqt), avtomatik yangilashni to'xtatish, zaxira, `git switch --detach`, bazani zaxiradan tiklash, `healthz` va N ga qaytish o'sha yerda. Go'dan NestJS'ga qaytish (faqat H04 qo'llanguncha): [F07 §2, 1-band](../poc/migration-f-load.md); quvvat jadvallari bo'yicha ogohlantirishlar: [compose README, «Go hub»](../../infra/compose/README.md). Lab sinovi bor, haqiqiy hubda yurgizilmagan.
 
 ## 5. PC'ni qaytarish: uch yo'l
 
@@ -274,9 +250,11 @@ Keyin `healthz` 200 (`status=ok`, `db=ok`) va bitta xabar tasdig'i. Avtomatik ya
 
 ### 5.1. PC o'zi qaytadi
 
-N 3 daqiqada hubga yetmasa, xizmat N−1 ni o'zi qaytaradi va natija `rolled_back` bo'ladi. **.NET xizmatida bu hali belgilanmagan (D Task 18).**
+N 3 daqiqada hubga yetmasa, .NET xizmati N−1 ni o'zi qaytaradi va natija `rolled_back` bo'ladi (D Task 18, haqiqiy PC'da sinalmagan). Saqlangan N−1 paketi yo'q PC yangilanmaydi (`no_rollback_package`, [xizmat README](../../native/dotnet/NetSchool.Service/README.md)).
 
 ### 5.2. Bitta PC, qo'lda
+
+N−1 D18 yoki undan keyingi reliz bo'lsin: undan oldingisi (`NetSchool.Watch.exe` li) bu tartibda sinalmaydi.
 
 1. Ikkala juftlikni [`paketlar.md`](paketlar.md) dagi `check-signed.ps1` bilan tekshiring.
 2. N ni olib tashlang (Windows dasturlar ro'yxati yoki `msiexec /x {ProductCode} /qn /norestart`).
@@ -285,7 +263,7 @@ N 3 daqiqada hubga yetmasa, xizmat N−1 ni o'zi qaytaradi va natija `rolled_bac
 
 ### 5.3. Butun xona yoki park
 
-MSI quyi versiyani ustidan o'rnatmaydi, shuning uchun N−1 manbasidan **hozirgidan katta** versiyali reliz yig'iladi. Egasi ishtirokida; `$d` yangi reliz katalogi:
+MSI quyi versiyani ustidan o'rnatmaydi, shuning uchun N−1 manbasidan **hozirgidan katta** versiyali reliz yig'iladi. N−1 manbasi o'zini yangilaydigan (D18 va keyingi) bo'lishi shart. Egasi ishtirokida; `$d` yangi reliz katalogi:
 
 ```sh
 node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --dir "$d" \
@@ -296,9 +274,9 @@ node scripts/release-dotnet.mjs stage --role student --dir "$d" --publisher-sha2
 node scripts/release-dotnet.mjs sign "$d/setup/NetSchool-Student-Setup.exe" --signer pkcs11 --release
 ```
 
-`$update_pubkey` hubdagi `UPDATE_PUBLIC_KEY` qiymati (ochiq kalit). Uni .NET xizmatiga kiritish D Task 18 ishi, hali belgilanmagan.
+`$update_pubkey` hubdagi `UPDATE_PUBLIC_KEY` qiymati (ochiq kalit). `prepare` uni .NET xizmatiga kiritadi; imzolash kaliti unga mos kelmasa `bundle` `.nsu` yasamaydi.
 
-So'ng `verify --release` va `bundle --release` ([`paketlar.md`](paketlar.md)). `.nsu` panelda **Dasturlar** → «Katalogga yuklash», keyin «Tarqatish», tur «NetSchool'ni yangilash», faqat zararlangan xona. **`.nsu` ni .NET xizmati qabul qilishi hali belgilanmagan (D Task 18).** Tarqatishni to'xtatish tartibi: G runbook, 6-bo'lim («Davom ettirish» sabab topilmaguncha bosilmaydi).
+So'ng `verify --release` va `bundle --release` ([`paketlar.md`](paketlar.md)). `.nsu` panelda **Dasturlar** → «Katalogga yuklash», keyin «Tarqatish», tur «NetSchool'ni yangilash», faqat zararlangan xona. `.nsu` ni .NET xizmati qabul qiladi (D Task 18), lekin haqiqiy PC'da sinalmagan; dars paytida o'rnatmaydi. Tarqatishni to'xtatish tartibi: G runbook, 6-bo'lim («Davom ettirish» sabab topilmaguncha bosilmaydi).
 
 ## 6. Kalitlarni saqlash
 
@@ -324,6 +302,11 @@ Qachon: kompyuter qayta o'rnatilgan yoki diski almashtirilgan, qurilma shaxsi fa
 1. Panel → **Kompyuterlar**: eski yozuvni **chiqaring**. Windows xona tokeni faol qurilmani qayta kalitlamaydi (`409 conflict already_enrolled`).
 2. **Kompyuterlar → Ro'yxatdan o'tkazish tokenlari → Windows xona tokeni** (`nsk_`): qisqa muddat, cheklangan son. Ish tugagach tokenni bekor qiling.
 3. Kompyuterda:
-   - .NET mijozi: **buyruq hali belgilanmagan (D Task 17).**
+   - .NET mijozi: administrator PowerShell'da, token muhit o'zgaruvchisida (buyruq satrida ko'rinmasin). Haqiqiy PC'da sinalmagan. Chiqish kodlari: [talaba paketi](../../packaging/windows/student/README.md).
+
+     ```powershell
+     $env:NETSCHOOL_ENROLL_TOKEN = Read-Host 'Token'
+     .\NetSchool-Student-Setup.exe --hub https://<hub> --ca hub-ca.pem --force
+     ```
    - Hali Go helper va Companion'da turgan PC: [o'rnatish qo'llanmasi](../install/windows.md) (`setup.cmd ... --force`; faqat H02 qo'llanguncha).
 4. Panelda **Bog'lash** holatini tekshiring va xabar tasdig'ini ko'ring.
