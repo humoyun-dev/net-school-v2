@@ -310,11 +310,13 @@ internal static class AgentChecks
         var healthy = Environment.TickCount64 + 600;
         late.Sim.Heartbeat = () => Environment.TickCount64 < healthy ? new TestReply(503, []) : TestReply.Json(200, HubSim.NoLesson);
         late.Agent.Start();
+        Check.True(!late.Agent.HeartbeatSeen, "muvaffaqiyatli heartbeat'gacha HeartbeatSeen false");
         await Checks.Eventually(() => late.Sim.Count("GET /api/v1/device/commands") >= 1 && late.Sim.Count("POST /api/v1/device/heartbeat 200") >= 1, "poll heartbeat tiklangach boshlanadi");
         var log = late.Sim.Log;
         Check.True(log.FindIndex(l => l.StartsWith("GET /api/v1/device/commands", StringComparison.Ordinal)) > log.FindIndex(l => l == "POST /api/v1/device/heartbeat 200"),
             "birinchi muvaffaqiyatli heartbeat'dan oldin buyruq so'ralmaydi");
         Check.True(late.Has(s => s.Hub == HubState.Offline), "heartbeat xatosi: offline holat");
+        Check.True(late.Agent.HeartbeatSeen, "heartbeat o'tgach HeartbeatSeen");
 
         // Buzuq 200 javob (null maydon) agentni qulatmaydi: offline, keyin to'g'ri javob bilan online.
         await using var broken = AgentRig.Create();

@@ -15,6 +15,20 @@ internal static class UpdateServiceChecks
     {
         await Keep();
         await Cleanup();
+        Confirm();
+    }
+
+    // Yangilanishni tasdiqlash sharti: ro'yxatdan o'tgan kompyuterda agentning heartbeat'i kerak.
+    private static void Confirm()
+    {
+        var companion = Directory.CreateTempSubdirectory("netschool-confirm-").FullName;
+        try
+        {
+            Check.True(UpdateConfirm.Ready(companion, null), "ro'yxatdan o'tilmagan: helperning o'zi yetarli");
+            File.WriteAllText(Path.Combine(companion, "device.json"), "{}");
+            Check.True(!UpdateConfirm.Ready(companion, null), "ro'yxatdan o'tgan, agent yo'q: tasdiqlanmaydi");
+        }
+        finally { Directory.Delete(companion, true); }
     }
 
     private sealed class Tracked : MemoryStream

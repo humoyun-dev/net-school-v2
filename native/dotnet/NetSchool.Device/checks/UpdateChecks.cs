@@ -153,7 +153,7 @@ internal static class UpdateChecks
         public int Prepared;
         // Ishonchsiz (o'quvchi oldindan yaratgan) katalog: `prepare` uni ichidagilar bilan chetga oladi.
         public bool Planted;
-        public SelfUpdate Update(long own = Own, byte[]? key = null) =>
+        public SelfUpdate Update(long own = Own, byte[]? key = null, Func<bool>? deviceReady = null) =>
             new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () =>
             {
                 // Xizmatdagi kabi: himoyalangan kataloglar (`msi` bilan) yozishdan oldin yaratiladi.
@@ -161,7 +161,7 @@ internal static class UpdateChecks
                 if (Planted) Directory.Delete(Path.Combine(Dir, "msi"), true);
                 Planted = false;
                 Directory.CreateDirectory(Path.Combine(Dir, "msi"));
-            });
+            }, deviceReady: deviceReady);
         public string BundleFile(byte[]? bytes = null)
         {
             var path = Path.Combine(Dir, "in.nsu");
@@ -352,6 +352,22 @@ internal static class UpdateChecks
         await Settle(agent, 2_000_000);
         Check.True(hub.Downloads == downloads && rig.Host.Launches == 1, "drayver ishlayotganda qayta yuklanmaydi (xizmat qayta ishga tushsa ham)");
         Check.True(Directory.GetFiles(dir, "*.nsu").Length == 0, "yuklangan paket o'chirildi");
+
+        // Ro'yxatdan o'tgan kompyuter: qurilma heartbeat'isiz tasdiq ham, drayversiz yo'ldagi "done" ham yo'q.
+        var alive = Path.Combine(rig.Dir, "alive");
+        File.Delete(alive);
+        var ready = false;
+        var gated = rig.Update(own: Next, deviceReady: () => ready);
+        rig.Phase("confirm");
+        gated.Alive();
+        Check.True(!File.Exists(alive), "qurilma heartbeat'isiz tasdiq yozilmaydi");
+        gated.Finished();
+        rig.Clock.Advance(48 * 60 * 60_000);
+        Check.True(gated.Finished() == null, "qurilma heartbeat'isiz drayver yo'qolsa ham done emas");
+        ready = true;
+        gated.Alive();
+        Check.Eq(File.ReadAllText(alive), "2000", "heartbeat o'tgach tasdiq yoziladi");
+        Check.Eq(gated.Finished(), (Id, new SoftwareResult("done", null)), "heartbeat o'tgach drayversiz yo'l done beradi");
 
         var waiting = new Rig();
         waiting.Phase("rollback");

@@ -126,7 +126,10 @@ internal static class StudentHost
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
-            var update = CreateUpdate(programData, log);
+            // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
+            var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
+            var device = new DeviceHub(wallpaper);
+            var update = CreateUpdate(programData, log, () => UpdateConfirm.Ready(companion, device.Agent));
             // Yozuv papkalari va saqlash muddati agent (profil) holatiga bog'liq emas va faqat eski stek yo'q bo'lganda (`StudentService`) ishga
             // tushadi. Papkalar tayyorlanmasa (masalan, ProgramData ishonchsiz) istisno `StudentService` da jurnalga yoziladi va agent yozuvsiz
             // ishlaydi: xizmat yiqilmaydi.
@@ -155,9 +158,6 @@ internal static class StudentHost
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), new DeviceClock(),
                 message => log.LogWarning("{Message}", message)), new DeviceClock(), message => log.LogWarning("{Message}", message));
             var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
-            // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
-            var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
-            var device = new DeviceHub(wallpaper);
             var images = new WallpaperImages(device.DownloadAsync, wallpaper, new DeviceClock(), message => log.LogWarning("{Message}", message));
             return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, device, web, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
                 startMaintenance: StartMaintenance, helper: helper, images: images, web: web, cutover: cutover);
@@ -209,7 +209,7 @@ internal static class StudentHost
         new LogLimiter(() => Environment.TickCount64).Wrap(message => log.LogWarning("{Message}", message));
 
     // Yangilanish holati `%ProgramData%\NetSchool\service\update` da (faqat SYSTEM/Administrators; drayver ham shu yerdan).
-    private static SelfUpdate CreateUpdate(string programData, ILogger log)
+    private static SelfUpdate CreateUpdate(string programData, ILogger log, Func<bool>? deviceReady = null)
     {
         var service = Path.Combine(programData, "NetSchool", "service");
         var directory = Path.Combine(service, "update");
@@ -217,7 +217,7 @@ internal static class StudentHost
         {
             foreach (var dir in new[] { service, directory, Path.Combine(directory, "msi") })
                 if (DataDir.EnsureProtected(dir) is { } aside) log.LogWarning("Ishonchsiz yangilanish katalogi chetga olindi: {Dir}", aside);
-        }, message => log.LogWarning("{Message}", message));
+        }, message => log.LogWarning("{Message}", message), deviceReady);
     }
 
     // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
@@ -307,7 +307,7 @@ internal static class StudentHost
             // Quvur agentdan uzoq yashaydi: to'xtagan agentning controller'iga chaqiruv ketmasin.
             (pipe.ShowFailed, pipe.ShowResume, pipe.ViewerLost, pipe.ShowLog) = (null, null, null, null);
             web.Policy = null;
-            device.Client = null;
+            (device.Client, device.Agent) = (null, null);
             network.Dispose();
             thumbnails.Dispose();
             hub.Dispose();
@@ -390,7 +390,8 @@ internal static class StudentHost
         var network = new SystemNetworkSignal();
         // Veb siyosati (qurilma kaliti): kengaytma quvuri shu nusxadan oladi va unga hisobot beradi.
         var sync = web.Policy = PolicySync.ForHub(hub, Path.Combine(state, "policy-baseline.json"), clock, message => log.LogWarning("{Message}", message));
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show }), new Owned(device, web, hub, thumbnails, network, pipe));
+        var agent = device.Agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show });
+        return (agent, new Owned(device, web, hub, thumbnails, network, pipe));
     }
 }
 
@@ -398,6 +399,8 @@ internal static class StudentHost
 internal sealed class DeviceHub(string wallpaperDirectory)
 {
     public volatile HubClient? Client;
+    // Yangilanish tasdig'i (`UpdateConfirm`) shu agentning heartbeat'ini so'raydi.
+    public volatile Agent? Agent;
 
     public async Task DownloadAsync(string path, string tempFile, long size, CancellationToken ct)
     {

@@ -145,9 +145,10 @@ internal sealed partial class UpdateJson : JsonSerializerContext;
 
 // Yangilanish holati. MSI ni xizmat emas, drayver o'rnatadi: u xizmat almashtirilganda ham, elektr uzilishidan keyin ham
 // davom etadi va yangi xizmat 3 daqiqada hubga yetmasa saqlangan N−1 MSI ni qaytaradi.
-// `directory` faqat SYSTEM/Administrators yozadigan katalog, uni `prepare` tayyorlaydi.
+// `directory` faqat SYSTEM/Administrators yozadigan katalog, uni `prepare` tayyorlaydi. `deviceReady`: helper hubga yetishidan
+// tashqari qurilma agenti ham ishlayotganmi (ro'yxatdan o'tgan kompyuterda); false bo'lsa yangilanish tasdiqlanmaydi.
 public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequence, string arch, IUpdateHost host, IClock clock,
-    Action? prepare = null, Action<string>? log = null)
+    Action? prepare = null, Action<string>? log = null, Func<bool>? deviceReady = null)
 {
     public const string Family = "{A0AF4B52-604D-4CE8-BAEE-00CE3F927D38}";
     // Drayver shuncha vaqtda yakuniy holat yozmasa (vazifa o'chirilgan), natija ishlayotgan versiyadan aniqlanadi.
@@ -232,6 +233,8 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
             // yozilib, N−1 paketi o'chirilardi.
             if (plan.Phase is "rollback" or "reboot") return null;
             if (clock.MonotonicMs - (_seenAt ??= clock.MonotonicMs) < StaleMs) return null;
+            // Drayver yo'qolganda ham `done` qurilma heartbeat'isiz aytilmaydi.
+            if (plan.Sequence == sequence && deviceReady?.Invoke() == false) return null;
             result = plan.Sequence == sequence ? new(SoftwareResult.Done) : new(SoftwareResult.Failed, "rolled_back");
         }
         return (plan.Id, result);
@@ -252,6 +255,7 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
     // Yangi xizmat hubga yetdi: drayver shuni kutadi. Raqam har kimnikida o'ziniki (yig'ilgan).
     public void Alive()
     {
+        if (deviceReady?.Invoke() == false) return;
         if (!Supported || Plan() is not { Phase: "install" or "confirm" } plan || plan.Sequence != sequence) return;
         var text = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (HelperFiles.Read(AliveFile) is { } old && Encoding.ASCII.GetString(old) == text) return;
