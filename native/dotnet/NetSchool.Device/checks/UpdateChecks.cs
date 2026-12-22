@@ -274,6 +274,11 @@ internal static class UpdateChecks
         }
         newer.Alive();
         Check.True(!File.Exists(alive), "qayta yuklash kutilayotganda tasdiq yozilmaydi");
+        foreach (var boot in new[] { "5000", "null" })
+        {
+            File.WriteAllText(Path.Combine(rig.Dir, "plan.json"), $$"""{"id":"{{Id}}","sequence":{{Next}},"previous":{{Own}},"phase":"reboot","boot":{{boot}}}""");
+            Check.Eq(older.Plan(), new UpdatePlan(Id, Next, Own, "reboot"), $"drayver qo'shgan boot={boot} rejani buzmaydi");
+        }
         rig.Phase("confirm");
         older.Finished();
         rig.Clock.Advance(2 * 60 * 60_000);
@@ -397,15 +402,21 @@ internal static class UpdateChecks
         }
         // Linux chiqish kodi 8 bit: 3010 va 1618 sinov nusxasida 194 va 82 bilan almashtiriladi (mantiq o'sha).
         var script = Path.Combine(Temp(), "driver.ps1");
-        File.WriteAllText(script, SelfUpdate.DriverScript().Replace("3010", "194").Replace("1618", "82"));
+        // Standart o'quvchi ham ishlasin: WMI o'rnida qat'iy vaqtli obyekt (`current: "wmi"` da `-BootFile` berilmaydi).
+        File.WriteAllText(script, SelfUpdate.DriverScript().Replace("3010", "194").Replace("1618", "82")
+            .Replace("Get-CimInstance Win32_OperatingSystem", "[pscustomobject]@{ LastBootUpTime = [datetime]::SpecifyKind('2026-01-01T08:00:00', 'Utc') }"));
 
         // `codes`: ketma-ket chaqiruvlarning chiqish kodlari; `alive`: N o'rnatilgach yangi xizmat yozadigan matn.
         // `during`: msiexec chaqirilganda bajariladigan qo'shimcha shell satri (`$DIR` — drayver katalogi).
-        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "", bool confirms = false)
+        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "", bool confirms = false,
+            string? current = "5000", string? recorded = null)
         {
             var dir = Temp();
             var rig = new Rig();
-            if (plan.Length == 0) plan = $$"""{"id":"{{Id}}","sequence":{{Next}},"previous":{{Own}},"phase":"{{phase}}"}""";
+            var boot = Path.Combine(dir, "boot");
+            if (current != null) File.WriteAllText(boot, current);
+            var waits = recorded == null ? "" : $",\"boot\":{recorded}";
+            if (plan.Length == 0) plan = $$"""{"id":"{{Id}}","sequence":{{Next}},"previous":{{Own}},"phase":"{{phase}}"{{waits}}}""";
             if (phase.Length != 0) File.WriteAllText(Path.Combine(dir, "plan.json"), plan);
             File.WriteAllText(Path.Combine(dir, "alive"), "2000");
             if (phase == "install") File.WriteAllText(Path.Combine(dir, "alive"), "eski urinish");
@@ -416,6 +427,11 @@ internal static class UpdateChecks
             var start = new ProcessStartInfo("/usr/bin/pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", script, "-Dir", dir, "-Msiexec", msiexec, "-ConfirmSeconds", "2", "-BusySeconds", "0" })
                 start.ArgumentList.Add(argument);
+            if (current != "wmi")
+            {
+                start.ArgumentList.Add("-BootFile");
+                start.ArgumentList.Add(boot);
+            }
             using var process = Process.Start(start)!;
             var error = process.StandardError.ReadToEndAsync();
             while (confirms && !process.HasExited)
@@ -430,9 +446,12 @@ internal static class UpdateChecks
             await process.StandardOutput.ReadToEndAsync();
             await process.WaitForExitAsync();
             if ((await error).Trim() is { Length: > 0 } text) Console.WriteLine($"drayver stderr: {text}");
-            var saved = File.Exists(Path.Combine(dir, "plan.json"))
-                ? JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "plan.json"))).RootElement.GetProperty("phase").GetString()!
-                : "";
+            var saved = "";
+            if (File.Exists(Path.Combine(dir, "plan.json")))
+            {
+                var root = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "plan.json"))).RootElement;
+                saved = root.GetProperty("phase").GetString()! + (root.TryGetProperty("boot", out var at) ? $"@{at.GetRawText()}" : "");
+            }
             var calls = File.Exists(Path.Combine(dir, "calls"))
                 ? File.ReadAllLines(Path.Combine(dir, "calls")).Select(l => l.Replace(dir + "/", "")).ToArray()
                 : [];
@@ -449,11 +468,21 @@ internal static class UpdateChecks
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",
             [.. install, .. rollback]);
-        await Expect("3010: yonishgacha na tasdiq, na qaytish", await Run("install", [194]), 0, "reboot", [.. install]);
-        // Drayver navbatdagi marta faqat yonishda ishlaydi: yonishgacha yozilgan tasdiq yangi fayllarniki emas.
-        await Expect("yonishdan keyin eski tasdiq hisobga olinmaydi", await Run("reboot", [0]), 0, "rolled_back", [.. rollback]);
-        await Expect("yonishdan keyin tasdiq keldi", await Run("reboot", [], confirms: true), 0, "done");
-        await Expect("qaytishda 3010: yonishgacha `rollback` da qoladi", await Run("rollback", [194]), 0, "rollback", [.. rollback]);
+        // 3010: vazifa ishga tushgani qayta yuklash bo'ldi degani emas (tez ishga tushirish). Yuklanish vaqti o'zgarguncha kutiladi.
+        await Expect("3010: yuklanish vaqti yoziladi", await Run("install", [194]), 0, "reboot@5000", [.. install]);
+        await Expect("standart o'quvchi: Unix sekund", await Run("install", [194], current: "wmi"), 0, "reboot@1767254400", [.. install]);
+        await Expect("o'sha yuklanish: kutadi", await Run("reboot", [], recorded: "5000"), 0, "reboot@5000");
+        await Expect("soat 30 s surildi: yangi yuklanish emas", await Run("reboot", [], current: "5030", recorded: "5000"), 0, "reboot@5000");
+        await Expect("vaqt o'qilmaydi: kutadi", await Run("reboot", [], current: "xato", recorded: "5000"), 0, "reboot@5000");
+        await Expect("vaqt fayli yo'q: kutadi", await Run("reboot", [], current: null, recorded: "5000"), 0, "reboot@5000");
+        await Expect("rejada vaqt yo'q: yoziladi va kutadi", await Run("reboot", []), 0, "reboot@5000");
+        await Expect("3010 da vaqt o'qilmadi: reja vaqtsiz kutadi", await Run("install", [194], current: null), 0, "reboot@null", [.. install]);
+        await Expect("yangi yuklanish: eski tasdiq hisobga olinmaydi", await Run("reboot", [0], current: "9000", recorded: "5000"), 0, "rolled_back", [.. rollback]);
+        await Expect("yangi yuklanishdan keyin tasdiq", await Run("reboot", [], confirms: true, current: "9000", recorded: "5000"), 0, "done");
+        await Expect("qaytishda 3010: vaqt yoziladi", await Run("rollback", [194]), 0, "rollback@5000", [.. rollback]);
+        await Expect("qaytish, o'sha yuklanish: buyruq qayta berilmaydi", await Run("rollback", [0], recorded: "5000"), 0, "rollback@5000");
+        await Expect("qaytish, vaqt yozilmagan: buyruqsiz yoziladi", await Run("rollback", [0], recorded: "null"), 0, "rollback@5000");
+        await Expect("qaytish, yangi yuklanish", await Run("rollback", [0], current: "9000", recorded: "5000"), 0, "rolled_back", [.. rollback]);
         await Expect("boshqa o'rnatish ketyapti: kutib qayta", await Run("install", [82, 82, 0], alive: "2000"), 0, "done", [.. install, .. install, .. install]);
         await Expect("elektr uzilgan (confirm): tasdiq bor", await Run("confirm", [0]), 0, "done");
         await Expect("elektr uzilgan (rollback): qayta bajariladi", await Run("rollback", [0]), 0, "rolled_back", [.. rollback]);

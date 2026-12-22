@@ -2,7 +2,8 @@ param(
     [string]$Dir = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NetSchool\service\update'),
     [string]$Msiexec = (Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'),
     [int]$ConfirmSeconds = 180,
-    [int]$BusySeconds = 30
+    [int]$BusySeconds = 30,
+    [string]$BootFile = ''  # sinov uchun; bo'sh bo'lsa yuklanish vaqti WMI'dan
 )
 # NetSchool o'zini yangilash drayveri (SYSTEM, Task Scheduler: hozir va har yonishda). Holat faqat plan.json da:
 # har bosqich elektr uzilishidan keyin qayta bajarilishi xavfsiz. Matn o'zgarmas, buyruqqa faqat raqam qo'shiladi.
@@ -27,6 +28,26 @@ function Save-Phase([string]$phase) {
     Move-Item -Force -LiteralPath "$planFile.tmp" -Destination $planFile
 }
 
+# Oxirgi yuklanish vaqti (Unix sekund). Yonishda WMI hali tayyor bo'lmasligi mumkin: bir necha urinish. $null: o'qilmadi.
+function Read-Boot {
+    for ($try = 1; $try -le 5; $try++) {
+        try {
+            $text = if ($BootFile) { [IO.File]::ReadAllText($BootFile) }
+                else { "$(([DateTimeOffset](Get-CimInstance Win32_OperatingSystem).LastBootUpTime).ToUnixTimeSeconds())" }
+            if ($text -match '^[0-9]+$') { return [long]$text }
+        } catch { }
+        Start-Sleep -Seconds $BusySeconds
+    }
+    return $null
+}
+
+# 3010: reja shu yuklanishni eslab qoladi va keyingisini kutadi (vazifa o'chirilmaydi).
+function Wait-Reboot([string]$phase) {
+    $plan | Add-Member -Force -NotePropertyName boot -NotePropertyValue (Read-Boot)
+    Save-Phase $phase
+    exit 0
+}
+
 # msiexec chiqish kodi. 1618 (boshqa o'rnatish ketyapti): kutib qayta.
 function Install-Package([long]$sequence, [string[]]$extra) {
     # Brauzer ochgan native host (o'quvchi sessiyasi) MSI katalogidagi fayllarni ushlab turadi: aks holda 3010.
@@ -46,20 +67,28 @@ Assert-Plan
 $plan = [IO.File]::ReadAllText($planFile) | ConvertFrom-Json
 if ("$($plan.sequence)" -notmatch '^[0-9]+$' -or "$($plan.previous)" -notmatch '^[0-9]+$') { Stop-Driver }
 
-if ($plan.phase -eq 'reboot') {
-    # Vazifaning yagona triggeri yonish: qayta yuklash bo'ldi. Undan oldin yozilgan tasdiq yangi fayllarniki emas.
-    Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $aliveFile
-    Save-Phase 'confirm'
+# 3010 dan keyin (`reboot`; qaytishda `rollback` + `boot`) vazifa ishga tushgani qayta yuklash bo'ldi degani emas: tez ishga
+# tushirishda yonish triggeri yuklanishsiz ham ishlashi mumkin. Faqat yuklanish vaqti o'zgarsa davom etiladi; Windows soat
+# to'g'rilanganda uni ham suradi, shuning uchun 60 s dan ko'proq keyinga siljishi kerak.
+if ($plan.phase -eq 'reboot' -or $plan.PSObject.Properties['boot']) {
+    if ("$($plan.boot)" -notmatch '^[0-9]+$') { Wait-Reboot $plan.phase }
+    if (-not ((Read-Boot) -gt [long]$plan.boot + 60)) { exit 0 }
+    $plan.PSObject.Properties.Remove('boot')
+    if ($plan.phase -eq 'reboot') {
+        # Qayta yuklashdan oldin yozilgan tasdiq yangi fayllarniki emas.
+        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $aliveFile
+        $plan.phase = 'confirm'
+    }
+    Save-Phase $plan.phase
 }
 if ($plan.phase -eq 'install') {
     Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $aliveFile
     $code = Install-Package $plan.sequence @()
     if ($code -eq 1618) { exit 1 }
     if ($code -eq 3010) {
-        # Fayllar qayta yonganda almashadi: tasdiq shundan keyin kutiladi (vazifa yonishda qayta ishlaydi). Ungacha
-        # xizmat natijani hal qilmaydi va N−1 paketini o'chirmaydi.
-        Save-Phase 'reboot'
-        exit 0
+        # Fayllar qayta yonganda almashadi: tasdiq shundan keyin kutiladi. Ungacha xizmat natijani hal qilmaydi va N−1
+        # paketini o'chirmaydi.
+        Wait-Reboot 'reboot'
     }
     # Boshqa har qanday xatoda ham qaytish: eski xizmat joyida bo'lsa u hech narsa o'zgartirmaydi, elektr uzilgan
     # yangilashdan keyin esa eski xizmat allaqachon olingan bo'lishi mumkin.
@@ -86,9 +115,9 @@ if ($plan.phase -eq 'rollback') {
         if ($try -ge 5) { exit 1 }
         Start-Sleep -Seconds $BusySeconds
     }
-    # 3010: N−1 fayllari qayta yonganda almashadi. Reja `rollback` da qoladi; yonishda shu buyruq qayta beriladi (N−1
-    # o'rnatilgan, o'zgarish yo'q) va 0 bilan yakunlanadi.
-    if ($code -eq 3010) { exit 0 }
+    # 3010: N−1 fayllari qayta yonganda almashadi. Reja `rollback` da qoladi; yangi yuklanishda shu buyruq qayta beriladi
+    # (N−1 o'rnatilgan, o'zgarish yo'q) va 0 bilan yakunlanadi.
+    if ($code -eq 3010) { Wait-Reboot 'rollback' }
     Save-Phase 'rolled_back'
 }
 Stop-Driver
