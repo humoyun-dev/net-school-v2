@@ -23,3 +23,12 @@ test('tests/migration/power-vectors.json matches the domain rules', () => {
   for (const c of vectors.next)
     expect(new Date(nextOccurrence(c, Date.parse(c.after))).toISOString(), JSON.stringify(c)).toBe(c.at);
 });
+
+// Node yangilanib yangi mintaqa qo'shilsa, Go jadvali qayta yozilishi kerak (node scripts/migration/gen-zones.mjs).
+test('the Go hub zone table lists every zone Node accepts', () => {
+  const zones = JSON.parse(
+    readFileSync(new URL('../../../../tests/migration/zone-offsets.json', import.meta.url), 'utf8'),
+  );
+  const listed = new Set(Object.keys(zones).map((n) => n.toLowerCase()));
+  expect(Intl.supportedValuesOf('timeZone').filter((n) => !listed.has(n.toLowerCase()))).toEqual([]);
+});

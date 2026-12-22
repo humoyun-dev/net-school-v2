@@ -3,6 +3,7 @@
 package power
 
 import (
+	"encoding/binary"
 	"errors"
 	"regexp"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // konteyner obrazida /usr/share/zoneinfo bo‘lmasa ham vaqt zonalari ishlaydi
+	"unicode/utf8"
 )
 
 const (
@@ -90,10 +92,18 @@ func Platform(os *string) string {
 
 var offsetRE = regexp.MustCompile(`^([+-])([01]\d|2[0-3])(?::?([0-5]\d))?$`)
 
-// LoadZone `new Intl.DateTimeFormat('en-US', { timeZone })` qabul qiladigan nom: IANA nomi (registrga qaramay) yoki
+// zones NestJS (Node Intl) qabul qiladigan har bir nom (kichik harfda) → tzdata nomi yoki "posix:<qoida>" (SystemV,
+// tzdata’da yo‘q). Jadval zones_gen.go da.
+var zones = func() map[string]string {
+	out, fields := map[string]string{}, strings.Fields(zoneTable)
+	for i := 0; i < len(fields); i += 2 {
+		out[strings.ToLower(fields[i])] = fields[i+1]
+	}
+	return out
+}()
+
+// LoadZone `new Intl.DateTimeFormat('en-US', { timeZone })` qabul qiladigan nom: zones jadvalidagi (registrga qaramay) yoki
 // `+HH`, `+HHMM`, `+HH:MM`.
-// shortcut: ICU’ning eski taxalluslari (PST, IST, ACT, SystemV/…) tzdata’da yo‘q va rad etiladi; "of"/"au"/"es" kabi kichik
-// bo‘lakli nomlar (America/Port_of_Spain) faqat to‘g‘ri registrda o‘tadi. Panel kanonik IANA nomini yuboradi.
 func LoadZone(name string) (*time.Location, bool) {
 	if m := offsetRE.FindStringSubmatch(name); m != nil {
 		hours, _ := strconv.Atoi(m[2])
@@ -104,31 +114,40 @@ func LoadZone(name string) (*time.Location, bool) {
 		}
 		return time.FixedZone(name, seconds), true
 	}
-	for _, candidate := range []string{name, strings.ToUpper(name), titleCase(name)} {
-		switch lower := strings.ToLower(candidate); {
-		// Go qabul qiladigan, ICU rad etadigan nomlar.
-		case lower == "" || lower == "local" || lower == "localtime" || lower == "factory" || lower == "posixrules" ||
-			strings.HasPrefix(lower, "posix/") || strings.HasPrefix(lower, "right/"):
-			return nil, false
-		}
-		if loc, err := time.LoadLocation(candidate); err == nil {
-			return loc, true
-		}
+	// ICU faqat ASCII registrni farqlamaydi; ToLower esa Kelvin belgisini ham "k" qiladi.
+	target, ok := zones[strings.ToLower(name)]
+	if !ok || len(name) != utf8.RuneCountInString(name) {
+		return nil, false
 	}
-	return nil, false
+	if rule, posix := strings.CutPrefix(target, "posix:"); posix {
+		return posixZone(name, rule)
+	}
+	loc, err := time.LoadLocation(target)
+	return loc, err == nil
 }
 
-// titleCase "america/new_york" → "America/New_York".
-func titleCase(name string) string {
-	out := []byte(strings.ToLower(name))
-	start := true
-	for i, c := range out {
-		if start && c >= 'a' && c <= 'z' {
-			out[i] = c - 'a' + 'A'
-		}
-		start = c == '/' || c == '_' || c == '-'
+// posixZone faqat POSIX qoidasidan iborat TZif: bitta o‘tish (1970), undan keyin footer’dagi qoida ishlaydi.
+func posixZone(name, rule string) (*time.Location, bool) {
+	digits := rule[3:]
+	if i := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
+		digits = digits[:i]
 	}
-	return string(out)
+	hours, err := strconv.Atoi(digits)
+	if err != nil {
+		return nil, false
+	}
+	header := func(times, types, chars byte) []byte {
+		h := append([]byte("TZif2"), make([]byte, 39)...)
+		h[35], h[39], h[43] = times, types, chars
+		return h
+	}
+	data := append(header(0, 0, 0), header(1, 1, 4)...)
+	data = append(data, make([]byte, 9)...) // o‘tish vaqti 0, turi 0
+	data = binary.BigEndian.AppendUint32(data, uint32(int32(-hours*3600)))
+	data = append(data, 0, 0)
+	data = append(data, rule[:3]+"\x00\n"+rule+"\n"...)
+	loc, err := time.LoadLocationFromTZData(name, data)
+	return loc, err == nil
 }
 
 // Rule haftalik jadval: DaysOfWeek 1 = dushanba … 7 = yakshanba, TimeOfDay "HH:MM".

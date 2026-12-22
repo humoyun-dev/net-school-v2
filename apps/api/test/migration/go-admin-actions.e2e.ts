@@ -226,6 +226,9 @@ const powerSteps = async (r: Rec, w: World) => {
   await patch('patch off', s.json.id, { enabled: false });
   await patch('patch rule', s.json.id, { enabled: true, rule: { ...rule, daysOfWeek: [7] } });
   await patch('patch unknown', randomUUID(), { enabled: false });
+  // ICU taxalluslari NestJS'da (Node Intl) qabul qilinadi: Go ham qabul qilishi shart (hisoblangan vaqt power-vectors.json da).
+  for (const timezone of ['PST', 'IST', 'SystemV/EST5EDT', 'america/port_of_spain'])
+    await patch(`patch zone ${timezone}`, s.json.id, { rule: { ...rule, timezone } });
   await r.as('delete teacher', 'teacher', 'DELETE', `/api/v1/power-schedules/${s.json.id}`);
   await r.as('delete', 'it', 'DELETE', `/api/v1/power-schedules/${s.json.id}`);
   await r.as('delete again', 'admin', 'DELETE', `/api/v1/power-schedules/${s.json.id}`);
@@ -492,6 +495,10 @@ migration.skipIf(!binary)(
       'create scheduled': 202,
       'cancel scheduled': 200,
       schedule: 201,
+      'patch zone PST': 200,
+      'patch zone IST': 200,
+      'patch zone SystemV/EST5EDT': 200,
+      'patch zone america/port_of_spain': 200,
       delete: 204,
       result: 204,
       'pending companion key': 401,

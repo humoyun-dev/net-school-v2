@@ -3,6 +3,7 @@ package power
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,6 +113,44 @@ func TestRuleVectors(t *testing.T) {
 		got, err := NextOccurrence(Rule{DaysOfWeek: c.DaysOfWeek, TimeOfDay: c.TimeOfDay, Timezone: c.Timezone}, after)
 		if err != nil || got.UTC().Format("2006-01-02T15:04:05.000Z") != c.At {
 			t.Errorf("next[%d] %s %s after %s: %v %v, kutilgan %s", i, c.Timezone, c.TimeOfDay, c.After, got.UTC(), err, c.At)
+		}
+	}
+}
+
+// tests/migration/zone-offsets.json: NestJS (Node Intl) qabul qiladigan har bir nom va uning offsetlari (gen-zones.mjs).
+func TestEveryNodeZoneResolvesWithNodeOffsets(t *testing.T) {
+	raw, err := os.ReadFile("../../../tests/migration/zone-offsets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string][]int
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) < 600 {
+		t.Fatalf("nomlar kam: %d", len(want))
+	}
+	var instants []time.Time
+	for _, day := range []string{"2025-01-15", "2025-03-20", "2025-04-28", "2025-07-15", "2025-10-29", "2025-12-15"} {
+		at, err := time.Parse(time.RFC3339, day+"T12:00:00Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		instants = append(instants, at)
+	}
+	for name, offsets := range want {
+		for _, spelled := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
+			loc, ok := LoadZone(spelled)
+			if !ok {
+				t.Errorf("%q: yuklanmadi", spelled)
+				continue
+			}
+			for i, at := range instants {
+				if got := int(offsetAt(loc, at) / time.Minute); got != offsets[i] {
+					t.Errorf("%q %s: %d, Node %d", spelled, at.Format(time.DateOnly), got, offsets[i])
+					break
+				}
+			}
 		}
 	}
 }

@@ -250,6 +250,16 @@ func runSchedule(ctx context.Context, db *sql.DB, id string, now time.Time) erro
 	if err != nil {
 		return err
 	}
+	next, err := NextOccurrence(row.Rule, now)
+	if err != nil {
+		// Keyingi vaqti hisoblanmaydigan jadval (qo‘lda buzilgan mintaqa): amal yaratilmaydi (NestJS kabi), ammo navbatdan
+		// chiqadi — aks holda har tikda qaytib, duePerTick o‘rinlarini egallaydi va boshqa jadvallar ishlamay qoladi.
+		log.Printf("power schedule %s stopped: %v", row.ID, err)
+		if _, err := tx.ExecContext(ctx, `UPDATE power_schedules SET next_run_at = NULL, updated_at = $2 WHERE id = $1`, row.ID, now); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	runAt := row.next.Time
 	sites := row.sites
 	// Ko‘lam ishga tushish paytidagi holatda olinadi.
@@ -280,10 +290,6 @@ func runSchedule(ctx context.Context, db *sql.DB, id string, now time.Time) erro
 		if err := Materialize(ctx, tx, actionID, now, nil); err != nil {
 			return err
 		}
-	}
-	next, err := NextOccurrence(row.Rule, now)
-	if err != nil {
-		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE power_schedules SET next_run_at = $2, updated_at = $3 WHERE id = $1`, row.ID, next, now); err != nil {
 		return err
