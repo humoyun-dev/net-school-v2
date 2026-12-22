@@ -647,3 +647,91 @@ python3 tests/migration/test_reconnect_watch.py
 ```
 
 `db` mashqi `docker pause` qiladi (javobsiz baza), fizik sinovdagi to‘xtatilgan xizmat emas. Mashq natijasi doim `partial` va `docs/poc/results/` ga yozilmaydi.
+
+## F06 · 8 soatlik sinov
+
+Maqsad: F03 da tanlangan quvvatda hub 8 soat ishlaydi. Mezonlar har soatda saqlanishi, server jarayonlarining RAM’i (RSS) va outbox navbati barqaror o‘smasligi kerak. Muhit `staging`: F06 hech bir mezon qatorini yopmaydi (K02–K12 ni G05 yopadi).
+
+### Kerak
+
+- F03 da tanlangan topologiya, yuk mashinasida `load-agents.mjs run` (`ready` chiqsin), 30 ta haqiqiy PC (F01 xonasi).
+- F02 dagi `ns_report` roli (`outbox` va `pg_read_all_stats` bilan). Hamma hostda `chrony`: boshida va oxirida `clock_collect.py` (F01).
+- Namuna yozuvchi o‘lchanadigan jarayonning o‘z hostida yuradi. SSH uzilsa o‘lmasligi uchun `tmux` ichida ishga tushiring.
+
+### Yozuvchilar (yukdan oldin boshlanadi, `TO` dan keyin to‘xtatiladi)
+
+```sh
+# Har server xosti (K08, K09):
+python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f06-host-hub-1.csv
+# Har server jarayoni alohida fayl (RSS): har shlyuz, HAProxy, LiveKit (o‘z tugunida).
+python3 scripts/migration/sample_host.py record --source ps:<pid> --interval 10 --host gw-1 --out f06-rss-gw-1.csv
+# Baza (outbox):
+python3 scripts/migration/sample_host.py record --source pg --interval 10 --host pg-1 --out f06-pg.csv
+# Yuk mashinasida heartbeat jurnali:
+python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f06-heartbeats.csv
+```
+
+`<pid>`: `gateways/run.sh` shlyuz va HAProxy pid larini chiqaradi; LiveKit uchun `pgrep -x livekit-server`. Konteynerdagi jarayonning xost pid i: `docker inspect -f '{{.State.Pid}}' <konteyner>`. `docker:<nom>` manbasi RSS trendiga qabul qilinmaydi: konteyner qayta ishga tushsa buni ko‘rsatmaydi.
+
+### 8 soat (yuk mashinasida)
+
+`fanout-input.json` (F01): hamma xona, `"messages":20`, `"intervalMs":150000` (xabarlar ~50 daqiqaga yoyiladi), `"endLessons":true`. Har soatga alohida `sends` fayli kerak: `campus_report.py` oynadan tashqaridagi buyrug‘i bor `sends` ni rad etadi.
+
+```sh
+FROM=$(date -u +%FT%TZ)
+for h in 1 2 3 4 5 6 7 8; do
+  start=$(date +%s); H_FROM=$(date -u +%FT%TZ)
+  ./fanout fanout < fanout-input.json > f06-sends-$h.csv || { echo "soat $h: fanout yiqildi"; rm -f f06-sends-$h.csv; }
+  echo "$h $H_FROM $(date -u +%FT%TZ)" >> f06-oynalar.txt
+  sleep $((3600 - ($(date +%s) - start)))
+done
+TO=$(date -u +%FT%TZ); echo "FROM=$FROM TO=$TO"
+```
+
+Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
+
+### Hisobot
+
+1. Har soatlik oyna (F01 hisoboti):
+   ```sh
+   while read -r h H_FROM H_TO; do
+     psql -X -q --csv -v from="$H_FROM" -v to="$H_TO" -f scripts/migration/campus-report.sql > f06-report-$h.csv
+     python3 scripts/migration/campus_report.py f06-report-$h.csv --heartbeats f06-heartbeats.csv --sends f06-sends-$h.csv \
+       --scope campus --clock chrony.json --environment staging --protocol results/<sana>-f06-manual.md \
+       --conditions '{"hosts":["hub-1","load-1"]}' --hub <v> --student <v> --teacher <v> --out <katalog>/<sana>-f06-$h-campus.json
+   done < f06-oynalar.txt
+   ```
+2. Butun yurish uchun K08, K09 (`ps` fayllari bu buyruqqa berilmaydi):
+   ```sh
+   python3 scripts/migration/sample_host.py summarize f06-host-hub-1.csv f06-pg.csv --server hub-1 --central \
+     --from "$FROM" --to "$TO" --stage F06 --environment staging --protocol results/<sana>-f06-manual.md \
+     --conditions '{"hosts":["hub-1","load-1"]}' --clock chrony.json --hub <v> --student <v> --teacher <v> \
+     --out <katalog>/<sana>-f06-host.json
+   ```
+3. Trend: har RSS fayli va outbox. Chiqishni bayonnomaga qo‘ying.
+   ```sh
+   for f in f06-rss-*.csv; do
+     python3 scripts/migration/sample_host.py trend "$f" --column rss --bucket 1h --from "$FROM" --to "$TO"; echo "$f: kod $?"
+   done
+   python3 scripts/migration/sample_host.py trend f06-pg.csv --column outbox_depth --bucket 1h --from "$FROM" --to "$TO"; echo "outbox: kod $?"
+   ```
+
+`trend` oynani `--bucket` bo‘laklariga bo‘lib, har bo‘lak medianasini oladi. Kod 0 — `passed`. Kod 1 — `failed`: mediana ketma-ket 6 va undan ko‘p bo‘lakda qat’iy o‘sgan va oxirgisi birinchisidan 1,10 martadan katta (o‘sgan qismda yoki butun yurishda). Kod 2 — **o‘lchanmagan**, natija chiqmaydi:
+
+| Holat | Sabab |
+| --- | --- |
+| 6 tadan kam to‘liq bo‘lak | `FROM`–`TO` 6 soatdan qisqa (`--bucket 1h`) |
+| jurnal oynani qoplamaydi | yozuvchi kech boshlangan yoki erta to‘xtagan (`FROM`–`TO` ni toraytirmang) |
+| namunalarda uzilish (10 s oraliqda 30 s dan katta) | jarayon yo‘qolgan yoki qayta ishga tushgan (yangi pid), `psql` yiqilgan, host uxlagan |
+| `#end` yo‘q yoki ikkita `#start` | yozuvchi majburan o‘ldirilgan yoki fayllar ulangan |
+| RSS 0 | jarayon tugagan (zombi) |
+| manba mos emas | `rss` faqat `ps:`, `outbox_depth` faqat `pg` |
+
+### F06 o‘tdi, agar
+
+- har soatlik hisobotda `failed` qadam yo‘q (K10 = K11 = K12 = 0);
+- har server jarayonining RSS trendi va outbox trendi kod 0, chiqishdagi `hours` kamida 8;
+- `f06-host.json` da `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
+- hech bir jarayon qayta ishga tushmagan. Tushgan bo‘lsa sababini yozing va 8 soatni boshidan boshlang.
+
+`passed` bo‘lsa ham medianalarni ko‘ring. Qoida ketma-ket o‘sishni talab qiladi: o‘rtada bitta pasaygan bo‘lak ketma-ketlikni uzadi. Oxirgi mediana birinchisidan sezilarli katta bo‘lsa, bayonnomaga izoh yozing.

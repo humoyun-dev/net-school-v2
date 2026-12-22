@@ -344,5 +344,131 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
+class TrendTest(unittest.TestCase):
+    """F06: 6 ta 10 daqiqalik bo'lak = 1 soat, namuna har 10 s."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+
+    def series(self, levels, *, source="ps", metric=None, skip=lambda t: False, end=None, drop_end=False, value=None, tail=0):
+        """levels[i]: i-bo'lakdagi qiymat. value(i, t) berilsa o'sha; tail: oxirgi bo'lakdan keyingi qo'shimcha soniyalar."""
+        metric = metric or ("outbox_depth" if source == "pg" else "proc_rss_kib")
+        seconds = len(levels) * 600 + tail
+        path = self.dir / f"trend-{len(list(self.dir.iterdir()))}.csv"
+        with path.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["at", "source", "metric", "value"])
+            writer.writerow([iso(0), source, "#start", json.dumps({"host": "hub-1", "interval": 10})])
+            for t in range(10, seconds + 1, 10):
+                if skip(t):
+                    continue
+                i = min((t - 1) // 600, len(levels) - 1)
+                writer.writerow([iso(t), source, metric, value(i, t) if value else levels[i]])
+            if not drop_end:
+                writer.writerow([iso(seconds if end is None else end), source, "#end", ""])
+        return path
+
+    def trend(self, path, *, column="rss", bucket="10m", start=0, stop=3600, expect=0, argv=None):
+        argv = argv or ["trend", str(path), "--column", column, "--bucket", bucket, "--from", iso(start), "--to", iso(stop)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
+            try:
+                code = sample_host.run(argv)
+            except SystemExit as error:
+                code = error.code
+        self.assertEqual(code, expect, stderr.getvalue() + stdout.getvalue())
+        if expect == 2:
+            self.assertEqual(stdout.getvalue(), "")  # o'lchanmagan yurishdan natija chiqmaydi
+            return stderr.getvalue()
+        doc = json.loads(stdout.getvalue())
+        self.assertEqual(doc["result"], "failed" if expect else "passed")
+        return doc
+
+    def test_trend_flat_passes(self):
+        doc = self.trend(self.series([5000] * 6))
+        self.assertEqual((doc["medians"], doc["longestRise"], doc["hours"], doc["host"]), ([5000] * 6, 1, 1.0, "hub-1"))
+
+    def test_trend_monotonic_fails(self):
+        doc = self.trend(self.series([1000, 1050, 1100, 1150, 1200, 1250]), expect=1)
+        self.assertEqual((doc["longestRise"], doc["column"], doc["bucket"]), (6, "rss", "10m"))
+
+    def test_trend_spike_then_flat_passes(self):
+        # Oxirgi bo'lak birinchisidan 30 % katta, lekin ketma-ket o'sish yo'q.
+        self.trend(self.series([1000, 4000, 1300, 1300, 1300, 1300]))
+
+    def test_trend_five_rising_buckets_are_not_enough(self):
+        self.assertEqual(self.trend(self.series([1000, 1200, 1400, 1600, 1800, 1000]))["longestRise"], 5)
+
+    def test_trend_exactly_ten_percent_passes(self):
+        self.trend(self.series([1000, 1020, 1040, 1060, 1080, 1100]))
+        self.trend(self.series([1000, 1020, 1040, 1060, 1080, 1101]), expect=1)
+
+    def test_trend_a_high_warm_up_bucket_does_not_hide_a_later_climb(self):
+        self.trend(self.series([2000, 1000, 1100, 1200, 1300, 1400, 1500]), stop=4200, expect=1)
+
+    def test_trend_step_then_slow_climb_fails_on_the_whole_run(self):
+        self.trend(self.series([1000, 3000, 2000, 2001, 2002, 2003, 2004, 2005]), stop=4800, expect=1)
+
+    def test_trend_outbox_from_zero(self):
+        self.trend(self.series([0, 1, 2, 3, 4, 5], source="pg"), column="outbox_depth", expect=1)
+        self.trend(self.series([0] * 6, source="pg"), column="outbox_depth")
+
+    def test_trend_uses_the_median_not_the_peaks(self):
+        peaks = lambda i, t: 100000 * (i + 1) if t % 600 == 100 else 5000  # noqa: E731
+        self.assertEqual(self.trend(self.series([0] * 6, value=peaks))["medians"], [5000] * 6)
+
+    def test_trend_remainder_joins_the_last_bucket_and_outside_the_window_is_ignored(self):
+        path = self.series([1000] * 6, tail=900, value=lambda i, t: 9000 if t > 3350 else 1000)
+        self.assertEqual(self.trend(path, stop=3900)["medians"], [1000] * 5 + [9000])  # 3000-3900 bitta bo'lak
+        self.assertEqual(self.trend(path, stop=3600)["medians"], [1000] * 6)  # 3351-3600 yarimdan kam: mediana 1000
+
+    def refused(self, because, path, **kwargs):
+        self.assertIn(because, self.trend(path, expect=2, **kwargs))
+
+    def test_trend_fewer_than_six_whole_buckets_exits_2(self):
+        path = self.series([1000] * 6)
+        self.refused("kamida 6", path, stop=3590)
+        self.refused("kamida 6", path, bucket="1h")
+
+    def test_trend_a_csv_shorter_than_the_claimed_run_exits_2(self):
+        path = self.series([1000] * 6)
+        self.refused("qoplamaydi", path, stop=8 * 3600)
+        self.refused("qoplamaydi", path, start=-600)
+        self.refused("uzilish", self.series([1000] * 6, skip=lambda t: t > 1800))  # #end to'liq, namunalar yo'q
+
+    def test_trend_a_gap_or_a_vanished_process_exits_2(self):
+        self.refused("uzilish", self.series([1000] * 6, skip=lambda t: 1800 < t < 1900))
+        self.refused("uzilish", self.series([1000] * 6, skip=lambda t: t > 3500))
+        self.refused("#end", self.series([1000] * 6, drop_end=True))
+        self.refused("zombi", self.series([1000] * 6, value=lambda i, t: 0 if t > 3000 else 1000))
+
+    def test_trend_two_recordings_in_one_file_exit_2(self):
+        path = self.series([1000] * 6)
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text("".join(lines + lines[1:]))
+        self.refused("#start", path)
+
+    def test_trend_a_corrupt_csv_is_unmeasured_not_failed(self):
+        path = self.series([1000] * 6)
+        path.write_text(path.read_text() + '"yarim')
+        self.refused("sample_host:", path)
+
+    def test_trend_wrong_source_for_the_column_exits_2(self):
+        # docker: konteyner qayta ishga tushsa uzilish qolmaydi, RSS esa noldan boshlanadi.
+        self.refused("faqat `ps`", self.series([1000] * 6, source="docker"))
+        self.refused("faqat `ps`", self.series([1000] * 6, source="proc", metric="mem_used_pct"))
+        self.refused("faqat `ps`", self.series([1] * 6, source="pg"))
+        self.refused("faqat `pg`", self.series([1000] * 6), column="outbox_depth")
+
+    def test_trend_bad_arguments_exit_2(self):
+        path = self.series([1000] * 6)
+        for bucket in ("1d", "0m", "soat"):
+            self.refused("--bucket", path, bucket=bucket)
+        self.refused("bo'sh bo'lak", path, bucket="1s")  # namunadan mayda bo'lak
+        self.refused("--from", path, argv=["trend", str(path), "--column", "rss", "--bucket", "10m"])  # da'vo qilingan oyna yo'q
+
+
 if __name__ == "__main__":
     unittest.main()
