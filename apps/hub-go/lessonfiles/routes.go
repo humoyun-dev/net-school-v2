@@ -174,17 +174,21 @@ func send(c *httpx.Ctx, file *Opened, err error) {
 	httpx.SendStream(c.W, c.R, f, meta)
 }
 
-// parseDeclare contracts `declareFileRequestSchema` (qat’iy): lessonId, name, size (musbat butun), sha256.
+// parseDeclare contracts `declareFileRequestSchema` (qat’iy): lessonId (ixtiyoriy, yuborilsa UUID), name, size (musbat butun), sha256.
 func parseDeclare(b httpx.Body) (DeclareInput, bool) {
 	var in DeclareInput
-	if !b.Exactly([]string{"lessonId", "name", "size", "sha256"}) {
+	if !b.Within("lessonId", "name", "size", "sha256") {
 		return in, false
 	}
-	lesson, ok1 := b.Str("lessonId")
+	lesson, ok1 := "", true
+	if _, sent := b["lessonId"]; sent {
+		lesson, ok1 = b.Str("lessonId")
+		ok1 = ok1 && httpx.StrictUUID(lesson)
+	}
 	name, ok2 := b.Str("name")
 	sha, ok3 := b.Str("sha256")
 	size, ok4 := httpx.Int(json.RawMessage(b["size"]))
-	if !ok1 || !ok2 || !ok3 || !ok4 || !httpx.StrictUUID(lesson) || !validName(name) || !httpx.IsSHA256Hex(sha) || size < 1 {
+	if !ok1 || !ok2 || !ok3 || !ok4 || !validName(name) || !httpx.IsSHA256Hex(sha) || size < 1 {
 		return in, false
 	}
 	return DeclareInput{LessonID: lesson, Name: name, SHA256: sha, Size: size}, true

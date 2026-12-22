@@ -233,6 +233,30 @@ func TestSubmissionDeclareReceiveAndRetries(t *testing.T) {
 }
 
 // Audit #04: yuklash o‘rtasida dars tugasa yoki a’zolik uzilsa tayyor fayl qolmaydi; e’lon boshqa darsga o‘tmaydi.
+// dbb4a09 Companion `lessonId` yubormaydi: qurilmaning faol darsi olinadi, darsda bo‘lmasa rad etiladi.
+func TestSubmissionWithoutLessonIDUsesTheActiveLesson(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	in, ok := parseDeclare(httpx.Body{"name": []byte(`"ish.zip"`), "size": []byte(`3`), "sha256": []byte(`"` + sum([]byte("abc")) + `"`)})
+	if !ok || in.LessonID != "" {
+		t.Fatalf("eski tana: %+v %v", in, ok)
+	}
+	declared, err := f.svc.Declare(ctx, f.device, in)
+	if err != nil || declared.Status != "created" {
+		t.Fatalf("e’lon: %+v %v", declared, err)
+	}
+	if err := f.svc.Receive(ctx, f.device, declared.ID, 3, strings.NewReader("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files WHERE id = $1 AND lesson_id = $2 AND device_id = $3 AND status = 'ready'`, declared.ID, f.lesson, f.device.ID); n != 1 {
+		t.Fatalf("yozuv: %d", n)
+	}
+	outside := deviceauth.Device{ID: f.Device(t, f.OtherRoom, &clock), OrganizationID: f.Org, SiteID: f.Site}
+	if _, err := f.svc.Declare(ctx, outside, in); code(err) != "scope_denied" {
+		t.Fatalf("darssiz qurilma: %v", err)
+	}
+}
+
 func TestSubmissionDoesNotSurviveTheLessonOrMembership(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()

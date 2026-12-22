@@ -270,6 +270,10 @@ const DECLARE_FILES: unknown[] = [
   { lessonId: U1, name: 'ish.zip', size: 10 },
   {},
   null,
+  // dbb4a09 Companion tanasi; kalit bor, lekin qiymati yo'q bo'lsa rad etiladi.
+  { name: 'ish.zip', size: 10, sha256: sha('a') },
+  { lessonId: null, name: 'ish.zip', size: 10, sha256: sha('a') },
+  { lessonId: '', name: 'ish.zip', size: 10, sha256: sha('a') },
 ];
 
 const T = '2026-12-01T09:00:00.123Z';

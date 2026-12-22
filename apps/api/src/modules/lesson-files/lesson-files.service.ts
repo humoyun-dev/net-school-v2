@@ -208,9 +208,11 @@ export class LessonFilesService {
   async declare(device: AuthenticatedDevice, input: DeclareFileRequest): Promise<DeclareFileResponse> {
     const { maxBytes } = this.#store();
     if (input.size > maxBytes) throw new ApiError('validation_failed', 'File is too large');
+    const lessonId = input.lessonId ?? (await this.#activeLesson(device.id));
+    if (!lessonId) throw new ApiError('scope_denied');
     return this.db.transaction(async (tx) => {
       await lockQuota(tx, device.organizationId);
-      const lesson = await this.#requireMember(tx, device.id, input.lessonId);
+      const lesson = await this.#requireMember(tx, device.id, lessonId);
       const [existing] = await tx
         .select()
         .from(lessonFiles)

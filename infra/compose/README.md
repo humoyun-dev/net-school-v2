@@ -112,6 +112,8 @@ Yangi yozuvni o‘chirish uchun `RECORDINGS_ENABLED=false` qo‘ying. Arxiv volu
 
 Yangilashda hubni va barcha Companion’larni yangilang. Yangi hub eski klientga yozuv ruxsatini bermaydi. **Yangilanish paytida oflayn qolgan eski Companion** avval keshlangan yo‘riqnoma bilan mahalliy yozishni davom ettirishi yoki qayta kirishda boshlashi mumkin. Hub bunday kompyuterni oflayn paytida masofadan to‘xtata olmaydi. U yangi hubga qayta ulanganda eski klient ruxsatni tozalaydi. Yangi Companion eski keshni ishga tushishda olib tashlaydi va oflayn yozishni boshlamaydi.
 
+**Eski Companion buferida qolgan, hali yuklanmagan bo‘laklar** (`dbb4a09`) yangi hubga qabul qilinmaydi: ularda ko‘rinadigan belgi tasdig‘i (`captureMode`) yo‘q, javob `400`. Eski Companion bunday javobdan keyin bo‘lakni kompyuterdan o‘chiradi. Bu yozuvlar kerak bo‘lsa, hubni yangilashdan **oldin** eski hub ishlab turganda yuklanib bo‘lsin.
+
 - **Kvota:** `.env`da `RECORDINGS_QUOTA_BYTES` (bayt, hub bo'yicha jami; bo'sh — 1 TiB). Hub diskidan kichik qiling, masalan 50 GiB: `RECORDINGS_QUOTA_BYTES=53687091200`, keyin `docker compose up -d`.
 - **Boshqa standart qiymatlar** (o'zgartirish uchun `api` `environment`ga qo'shing): `RECORDINGS_RETENTION_DAYS` — 7 kun, `RECORDINGS_MAX_SEGMENT_BYTES` — 32 MiB. Muddati o'tgan va kvotadan oshgan eng eski segmentlarni maintenance worker o'chiradi.
 - Dars tugagach ham spool’dagi tayyor bo‘laklar yuklanishi mumkin. Hub bo‘lakning butun davomiyligini qurilmaga bergan uzluksiz ruxsat, a’zolik, darsning yakuni va saqlash muddatiga nisbatan tekshiradi. Hubda yozuv vaqtincha o‘chirilganida yuklash keyinga qoladi.
