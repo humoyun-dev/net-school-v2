@@ -10,6 +10,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
+	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 )
 
 const maxListedVersions = 100
@@ -144,14 +145,6 @@ func (s *Service) deviceCount(ctx context.Context, sc scope) (int, error) {
 	return n, err
 }
 
-// requireConfirmation power.service.ts: ko‘p qurilmali amal uchun admin ko‘rgan son joriy songa aynan teng bo‘lishi shart.
-func requireConfirmation(count int, confirmed *int) error {
-	if count > 1 && (confirmed == nil || *confirmed != count) {
-		return &httpx.APIError{Code: "confirmation_required"}
-	}
-	return nil
-}
-
 // confirmAppBlocking faqat joriy versiyada o‘chiq, yangisida yoqiq bo‘lganda (R24): ommaviy xavfli amal — son tasdiqlanadi.
 func (s *Service) confirmAppBlocking(ctx context.Context, sc scope, document *jsonord.Obj, confirmed *int) error {
 	if !BlocksAppInstall(document) {
@@ -165,7 +158,7 @@ func (s *Service) confirmAppBlocking(ctx context.Context, sc scope, document *js
 	if err != nil {
 		return err
 	}
-	return requireConfirmation(n, confirmed)
+	return power.RequireConfirmation(n, confirmed)
 }
 
 // storedWallpaper assertWallpaperStored: bu hub’da yo‘q rasmga ishora qiluvchi siyosat qurilmalarga 404 beradi, shuning uchun saqlanmaydi.

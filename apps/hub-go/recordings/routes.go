@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
-	"regexp"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
@@ -120,25 +119,14 @@ func Routes(d Deps) []httpx.Route {
 }
 
 // zod `z.iso.datetime({ offset: true })` (4.6): sana (kabisa yil bilan), soniyali vaqt va `Z` yoki `±HH:MM`.
-var datetimeRE = regexp.MustCompile(`^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$`)
-
-// ParseDateTime sxema regex’i va JS `new Date(...)` (millisekundgacha kesiladi).
-func ParseDateTime(s string) (time.Time, bool) {
-	if !datetimeRE.MatchString(s) {
-		return time.Time{}, false
-	}
-	t, err := time.Parse(time.RFC3339, s)
-	return t.UTC().Truncate(time.Millisecond), err == nil
-}
-
 // parseRange `rangeSchema`: from < to va ko‘pi bilan 2 kun. Takroriy kalit massiv bo‘ladi, ya’ni satr emas.
 func parseRange(r *http.Request) (from, to time.Time, ok bool) {
 	q := httpx.ParseQuery(r.URL.RawQuery)
 	if len(q["from"]) != 1 || len(q["to"]) != 1 {
 		return from, to, false
 	}
-	from, ok1 := ParseDateTime(q["from"][0])
-	to, ok2 := ParseDateTime(q["to"][0])
+	from, ok1 := httpx.ParseDateTime(q["from"][0])
+	to, ok2 := httpx.ParseDateTime(q["to"][0])
 	return from, to, ok1 && ok2 && to.After(from) && to.Sub(from) <= rangeMax
 }
 
@@ -155,7 +143,7 @@ func ParseDeclare(b httpx.Body) (DeclareInput, bool) {
 	seq, ok5 := httpx.Int(b["seq"])
 	duration, ok6 := httpx.Int(b["durationMs"])
 	size, ok7 := httpx.Int(b["size"])
-	at, ok8 := ParseDateTime(started)
+	at, ok8 := httpx.ParseDateTime(started)
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !httpx.StrictUUID(lesson) || mode != "visible-lesson" ||
 		!httpx.IsSHA256Hex(sha) || seq < 0 || seq > int32Max || duration < 1 || duration > int32Max || size < 1 || size > int32Max {
 		return in, false

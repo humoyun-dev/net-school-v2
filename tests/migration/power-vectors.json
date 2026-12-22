@@ -1,0 +1,465 @@
+{
+  "judge": [
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1005000,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1005000,
+      "want": { "status": "succeeded", "offlineSeenAt": null }
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "off" },
+      "now": 1005000,
+      "want": { "status": "succeeded", "offlineSeenAt": null }
+    },
+    {
+      "type": "sleep",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "sleep" },
+      "now": 1000001,
+      "want": { "status": "succeeded", "offlineSeenAt": null }
+    },
+    {
+      "type": "sleep",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1000001,
+      "want": { "status": "succeeded", "offlineSeenAt": null }
+    },
+    {
+      "type": "sleep",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1000001,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1005000,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1010000,
+      "want": { "status": "sent", "offlineSeenAt": 1010000 }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": 1010000,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1015000,
+      "want": { "status": "sent", "offlineSeenAt": 1010000 }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": 1010000,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1040000,
+      "want": { "status": "succeeded", "offlineSeenAt": 1010000 }
+    },
+    {
+      "type": "wake",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1000001,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "wake",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1000001,
+      "want": { "status": "succeeded", "offlineSeenAt": null }
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": null,
+      "now": 1179999,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": null,
+      "now": 1180000,
+      "want": { "status": "unknown", "offlineSeenAt": null }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1599999,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1600000,
+      "want": { "status": "unknown", "offlineSeenAt": null }
+    },
+    {
+      "type": "wake",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1299999,
+      "want": { "status": "sent", "offlineSeenAt": null }
+    },
+    {
+      "type": "wake",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1300000,
+      "want": { "status": "unknown", "offlineSeenAt": null }
+    },
+    {
+      "type": "sleep",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1180000,
+      "want": { "status": "unknown", "offlineSeenAt": null }
+    }
+  ],
+  "force": [
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1059999,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": true
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": true
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": 1060000,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1065000,
+      "want": false
+    },
+    {
+      "type": "sleep",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "wake",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": false, "powerState": "unknown" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": null,
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "off" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": 1010000,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": 1010000,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "powerState": "on" },
+      "now": 1060000,
+      "want": true
+    }
+  ],
+  "platform": [
+    { "os": "Microsoft Windows 11 Pro - 23H2/22631", "want": "windows" },
+    { "os": "Ubuntu 24.04 LTS", "want": "posix" },
+    { "os": "macOS Sequoia 15.1", "want": "posix" },
+    { "os": "WINDOWS", "want": "windows" },
+    { "os": null, "want": null },
+    { "os": "  ", "want": null },
+    { "os": "", "want": null }
+  ],
+  "timezones": [
+    { "tz": "Asia/Tashkent", "valid": true },
+    { "tz": "asia/tashkent", "valid": true },
+    { "tz": "ASIA/TASHKENT", "valid": true },
+    { "tz": "america/new_york", "valid": true },
+    { "tz": "europe/berlin", "valid": true },
+    { "tz": "UTC", "valid": true },
+    { "tz": "utc", "valid": true },
+    { "tz": "gmt", "valid": true },
+    { "tz": "Etc/UTC", "valid": true },
+    { "tz": "Etc/GMT+5", "valid": true },
+    { "tz": "US/Pacific", "valid": true },
+    { "tz": "Asia/Calcutta", "valid": true },
+    { "tz": "Europe/Kyiv", "valid": true },
+    { "tz": "+05:00", "valid": true },
+    { "tz": "+0500", "valid": true },
+    { "tz": "+05", "valid": true },
+    { "tz": "-00:00", "valid": true },
+    { "tz": "+24:00", "valid": false },
+    { "tz": "GMT+5", "valid": false },
+    { "tz": "Mars/Base", "valid": false },
+    { "tz": "", "valid": false },
+    { "tz": "Local", "valid": false },
+    { "tz": "localtime", "valid": false },
+    { "tz": "Z", "valid": false },
+    { "tz": "Factory", "valid": false },
+    { "tz": "Etc/Unknown", "valid": false },
+    { "tz": "posixrules", "valid": false },
+    { "tz": "EAST", "valid": false },
+    { "tz": "../etc/passwd", "valid": false },
+    { "tz": "/etc/localtime", "valid": false },
+    { "tz": "posix/Asia/Tashkent", "valid": false },
+    { "tz": "right/UTC", "valid": false },
+    { "tz": "Asia/Tashkent ", "valid": false },
+    { "tz": "Asia", "valid": false }
+  ],
+  "next": [
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5],
+      "timeOfDay": "19:00",
+      "timezone": "Asia/Tashkent",
+      "after": "2026-11-02T13:00:00Z",
+      "at": "2026-11-02T14:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5],
+      "timeOfDay": "19:00",
+      "timezone": "Asia/Tashkent",
+      "after": "2026-11-06T14:00:00Z",
+      "at": "2026-11-09T14:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:30",
+      "timezone": "Europe/Berlin",
+      "after": "2027-03-28T00:00:00Z",
+      "at": "2027-03-28T01:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [7],
+      "timeOfDay": "20:15",
+      "timezone": "Europe/Berlin",
+      "after": "2027-06-01T00:00:00Z",
+      "at": "2027-06-06T18:15:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:30",
+      "timezone": "Europe/Berlin",
+      "after": "2027-10-31T00:00:00Z",
+      "at": "2027-10-31T01:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:30",
+      "timezone": "Europe/Berlin",
+      "after": "2027-10-31T00:30:00Z",
+      "at": "2027-10-31T01:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:30",
+      "timezone": "Europe/Berlin",
+      "after": "2027-10-31T01:30:00Z",
+      "at": "2027-11-01T01:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:00",
+      "timezone": "America/New_York",
+      "after": "2027-03-14T00:00:00Z",
+      "at": "2027-03-14T07:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:30",
+      "timezone": "America/New_York",
+      "after": "2027-03-14T00:00:00Z",
+      "at": "2027-03-14T07:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "01:30",
+      "timezone": "America/New_York",
+      "after": "2027-11-07T00:00:00Z",
+      "at": "2027-11-07T05:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "01:30",
+      "timezone": "America/New_York",
+      "after": "2027-11-07T05:30:00Z",
+      "at": "2027-11-08T06:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "02:15",
+      "timezone": "Australia/Lord_Howe",
+      "after": "2027-10-02T12:00:00Z",
+      "at": "2027-10-02T15:45:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "00:00",
+      "timezone": "America/Santiago",
+      "after": "2027-09-04T12:00:00Z",
+      "at": "2027-09-05T04:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "00:30",
+      "timezone": "America/Havana",
+      "after": "2019-03-09T12:00:00Z",
+      "at": "2019-03-10T05:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "23:30",
+      "timezone": "Asia/Kathmandu",
+      "after": "2027-01-01T00:00:00Z",
+      "at": "2027-01-01T17:45:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "12:00",
+      "timezone": "Pacific/Apia",
+      "after": "2027-04-03T12:00:00Z",
+      "at": "2027-04-03T23:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [3],
+      "timeOfDay": "08:00",
+      "timezone": "asia/tashkent",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-23T03:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [3],
+      "timeOfDay": "08:00",
+      "timezone": "+05:00",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-23T03:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [3],
+      "timeOfDay": "08:00",
+      "timezone": "-0330",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-23T11:30:00.000Z"
+    },
+    {
+      "daysOfWeek": [3],
+      "timeOfDay": "08:00",
+      "timezone": "UTC",
+      "after": "2026-12-22T10:00:00.123Z",
+      "at": "2026-12-23T08:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [1, 2, 3, 4, 5, 6, 7],
+      "timeOfDay": "10:00",
+      "timezone": "UTC",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-23T10:00:00.000Z"
+    },
+    {
+      "daysOfWeek": [2],
+      "timeOfDay": "23:59",
+      "timezone": "Pacific/Kiritimati",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-29T09:59:00.000Z"
+    },
+    {
+      "daysOfWeek": [2],
+      "timeOfDay": "00:00",
+      "timezone": "Pacific/Pago_Pago",
+      "after": "2026-12-22T10:00:00Z",
+      "at": "2026-12-22T11:00:00.000Z"
+    }
+  ]
+}

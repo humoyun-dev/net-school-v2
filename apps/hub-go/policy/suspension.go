@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
@@ -14,6 +13,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/idempotency"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/jsonord"
+	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 	"github.com/lib/pq"
 )
 
@@ -109,81 +109,8 @@ func (in SuspensionInput) request() map[string]any {
 	return out
 }
 
-// scopeSummary power-scope.ts `scopeSummary`: audit uchun ixcham ko‘lam (500 ta id audit hajmidan oshmasin).
-func (in SuspensionInput) scopeSummary() map[string]any {
-	return map[string]any{"kind": in.Kind, "count": len(in.IDs), "ids": in.IDs[:min(20, len(in.IDs))]}
-}
-
-// authorizeScope power-scope.ts `authorizeScope(…, 'policy.manage')` faqat rooms/devices ko‘lami uchun: ko‘lamning har site’iga ruxsat;
-// noma’lum yoki begona id — ruxsatsizlik kabi audit qilingan 403. Ko‘lam site’larini qaytaradi.
-// shortcut: organization/sites ko‘lami va power.manage/software.deploy Task 13 (quvvat) da shu funksiyani umumlashtiradi.
-func (s *Service) authorizeScope(ctx context.Context, a *access.Actor, corr string, in SuspensionInput) ([]string, error) {
-	on := audit.Target{TargetType: "app_block_suspension", TargetID: "create"}
-	query, targetType := `SELECT id, site_id FROM rooms WHERE organization_id = $1 AND id = ANY($2::uuid[])`, "room"
-	if in.Kind == "devices" {
-		query, targetType = `SELECT id, site_id FROM devices WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND retired_at IS NULL`, "device"
-	}
-	rows, err := s.DB.QueryContext(ctx, query, a.OrganizationID, pq.Array(in.IDs))
-	if err != nil {
-		return nil, err
-	}
-	found := map[string]string{}
-	for rows.Next() {
-		var id, site string
-		if err := rows.Scan(&id, &site); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		found[id] = site
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, id := range in.IDs {
-		if _, ok := found[id]; !ok {
-			return nil, access.Deny(ctx, s.DB, a, corr, "policy.manage", audit.Target{TargetType: targetType, TargetID: id}, nil)
-		}
-	}
-	var sites []string
-	for _, site := range found {
-		if !slices.Contains(sites, site) {
-			sites = append(sites, site)
-		}
-	}
-	slices.Sort(sites)
-	for _, site := range sites {
-		if err := access.Require(ctx, s.DB, a, corr, "policy.manage", access.Target{OrganizationID: a.OrganizationID, SiteID: &site}, on); err != nil {
-			return nil, err
-		}
-	}
-	return sites, nil
-}
-
-type scopeDevice struct{ id, siteID string }
-
-// resolveScope power-scope.ts `resolveScope`: joriy holat bo‘yicha qurilmalar (retired chiqariladi), id tartibida.
-func (s *Service) resolveScope(ctx context.Context, organizationID string, in SuspensionInput) ([]scopeDevice, error) {
-	column := "room_id"
-	if in.Kind == "devices" {
-		column = "id"
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, site_id FROM devices WHERE organization_id = $1 AND retired_at IS NULL AND `+column+` = ANY($2::uuid[]) ORDER BY id`,
-		organizationID, pq.Array(in.IDs))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []scopeDevice
-	for rows.Next() {
-		var d scopeDevice
-		if err := rows.Scan(&d.id, &d.siteID); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
+// powerScope istisno ko‘lami (rooms yoki devices) umumiy ko‘lam qoidalari uchun.
+func (in SuspensionInput) powerScope() power.Scope { return power.Scope{Kind: in.Kind, IDs: in.IDs} }
 
 const suspensionColumns = `id, organization_id, site_id, scope::text, created_by, created_at, ends_at, cancelled_at`
 
@@ -221,7 +148,7 @@ func (s *Service) CreateSuspension(ctx context.Context, a *access.Actor, corr, k
 	if a == nil {
 		return 0, nil, access.ErrUnauthenticated
 	}
-	sites, err := s.authorizeScope(ctx, a, corr, in)
+	sites, err := power.Authorize(ctx, s.DB, a, corr, "policy.manage", in.powerScope(), audit.Target{TargetType: "app_block_suspension", TargetID: "create"})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -238,14 +165,14 @@ func (s *Service) CreateSuspension(ctx context.Context, a *access.Actor, corr, k
 		}
 		return 0, nil, err
 	}
-	found, err := s.resolveScope(ctx, a.OrganizationID, in)
+	found, err := power.Resolve(ctx, s.DB, a.OrganizationID, in.powerScope())
 	if err != nil {
 		return 0, nil, err
 	}
 	if len(found) == 0 {
 		return 0, nil, &httpx.APIError{Code: "conflict", Message: "No devices in scope"}
 	}
-	if err := requireConfirmation(len(found), in.Confirm); err != nil {
+	if err := power.RequireConfirmation(len(found), in.Confirm); err != nil {
 		return 0, nil, err
 	}
 	now := s.now()
@@ -264,7 +191,7 @@ func (s *Service) CreateSuspension(ctx context.Context, a *access.Actor, corr, k
 			chunk := found[i:min(i+insertChunk, len(found))]
 			ids, sitesOf := make([]string, len(chunk)), make([]string, len(chunk))
 			for j, d := range chunk {
-				ids[j], sitesOf[j] = d.id, d.siteID
+				ids[j], sitesOf[j] = d.ID, d.SiteID
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO app_block_suspension_devices (suspension_id, device_id, organization_id, site_id)
 				SELECT $1, d, $2, s FROM unnest($3::uuid[], $4::uuid[]) AS x(d, s)`, row.ID, a.OrganizationID, pq.Array(ids), pq.Array(sitesOf)); err != nil {
@@ -274,7 +201,7 @@ func (s *Service) CreateSuspension(ctx context.Context, a *access.Actor, corr, k
 		org := a.OrganizationID
 		if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &org, SiteID: &site, ActorUserID: &a.UserID, Action: "policy.app_block_suspended",
 			TargetType: "app_block_suspension", TargetID: row.ID, Result: "succeeded",
-			Details: map[string]any{"minutes": in.Minutes, "endsAt": isoTime(row.endsAt), "deviceCount": len(found), "scope": in.scopeSummary()}}, corr); err != nil {
+			Details: map[string]any{"minutes": in.Minutes, "endsAt": isoTime(row.endsAt), "deviceCount": len(found), "scope": in.powerScope().Summary()}}, corr); err != nil {
 			return nil, err
 		}
 		row.DeviceCount = len(found)

@@ -6,55 +6,24 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { expect } from 'vitest';
-import type { Db } from '../../src/db/client.ts';
-import { commands } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
 import { setCapabilities, setHeartbeat } from '../support/caps.ts';
-import { type DeviceKey, makeDeviceKey, seedDevice, signingInput } from '../support/device.ts';
+import { makeDeviceKey, seedDevice, signingInput } from '../support/device.ts';
 import { startLesson } from '../support/lesson.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 import { binary, migration } from './go-message-fixture.ts';
+import { compare, OCTET, type Pc, recorder, type Step, sha } from './go-two-world.ts';
 
 const run = migration.skipIf(!binary);
-type Endpoint = Pick<TestApp, 'request' | 'origin' | 'ca'>;
-type Step = { label: string; status: number; headers: Record<string, string | null>; body: string };
-
-const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g;
-// Ikki tashkilotning identifikatorlari, vaqti va muddat soniyalari farq qiladi; baytlarning qolgani aynan bir xil bo'lishi shart.
-const scrub = (text: string) =>
-  text
-    .replace(UUID, '<uuid>')
-    .replace(TIME, '<time>')
-    .replace(/"remainingSeconds":\d+/g, '"remainingSeconds":<n>')
-    .replace(/"(seq|cursor)":"\d+"/g, '"$1":"<n>"'); // voqealar seq'i ikki dunyo uchun umumiy hisoblagichdan
-
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(600, 7)]);
 const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(300, 5)]);
 const MP4 = Buffer.concat([
   Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
   Buffer.alloc(300, 6),
 ]);
-const OCTET = { 'content-type': 'application/octet-stream' };
-const SHOWN = [
-  'content-type',
-  'content-disposition',
-  'content-length',
-  'accept-ranges',
-  'content-range',
-  'cache-control',
-];
-
-interface Pc {
-  id: string;
-  key: DeviceKey;
-  helper: DeviceKey;
-}
-
 // Bitta tashkilot: admin, o'qituvchi, begona o'qituvchi, ikkita xona va qurilmalar.
 async function world(app: TestApp, tag: string) {
   const db = app.db.db;
@@ -85,83 +54,7 @@ async function world(app: TestApp, tag: string) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-// Bitta so'rovlar ketma-ketligi; har javob scrub qilinib yozib olinadi.
-function recorder(endpoint: Endpoint, w: World, db: Db) {
-  const steps: Step[] = [];
-  let ts = Date.now();
-  const stamp = () => {
-    ts = Math.max(ts + 1, Date.now());
-    return ts;
-  };
-  // `sequence` buyruqning global commands.seq'i (qurilma eskirgan buyruqni shu bo'yicha tashlaydi): ikki dunyoda qiymat farq qiladi,
-  // shuning uchun u dunyoning o'z buyruqlari ichidagi o'rniga (`#k`) almashtiriladi; DB'da yo'q yoki boshqa tartibdagi qiymat `#-1`/boshqa k beradi.
-  const ranked = async (text: string) => {
-    if (!text.includes('"sequence":"')) return text;
-    const rows = await db
-      .select({ seq: commands.seq })
-      .from(commands)
-      .where(eq(commands.organizationId, w.orgId))
-      .orderBy(commands.seq);
-    const seqs = rows.map((row) => String(row.seq));
-    return text.replace(/"sequence":"(\d+)"/g, (_m, n: string) => `"sequence":"#${seqs.indexOf(n)}"`);
-  };
-  const record = async (label: string, res: Awaited<ReturnType<Endpoint['request']>>) => {
-    const json = (res.headers.get('content-type') ?? '').startsWith('application/json');
-    const text = res.bytes.toString('utf8');
-    steps.push({
-      label,
-      status: res.status,
-      headers: {
-        ...Object.fromEntries(SHOWN.map((h) => [h, res.headers.get(h)])),
-        // JSON ETag'i va uzunligi tanadagi identifikatorlar va raqamlarga bog'liq (tana baytlari scrub qilinib solishtiriladi);
-        // fayl javoblarida ETag umuman bo'lmasligi shart.
-        etag: json ? null : res.headers.get('etag'),
-        'content-length': json ? null : res.headers.get('content-length'),
-      },
-      body: json || res.status === 400 ? await ranked(scrub(text)) : `bin:${res.bytes.length}:${sha(res.bytes)}`,
-    });
-    return res;
-  };
-  return {
-    steps,
-    stamp,
-    async as(
-      label: string,
-      who: keyof World['cookies'] | null,
-      method: string,
-      path: string,
-      init: Parameters<Endpoint['request']>[2] = {},
-    ) {
-      return record(label, await endpoint.request(method, path, { cookie: who ? w.cookies[who] : undefined, ...init }));
-    },
-    async dev(
-      label: string,
-      pc: Pc,
-      method: string,
-      path: string,
-      init: { body?: unknown; raw?: Buffer; helper?: boolean; headers?: Record<string, string> } = {},
-    ) {
-      const t = stamp();
-      const key = init.helper ? pc.helper : pc.key;
-      const signed = init.raw ? '' : init.body === undefined ? '' : JSON.stringify(init.body);
-      const res = await endpoint.request(method, path, {
-        body: init.body,
-        raw: init.raw,
-        origin: null,
-        headers: {
-          'x-ns-device-id': pc.id,
-          'x-ns-timestamp': String(t),
-          'x-ns-signature': key.sign(signingInput(method, path, t, signed)),
-          ...(init.helper ? { 'x-ns-signer': 'helper' } : {}),
-          ...(init.raw ? OCTET : {}),
-          ...init.headers,
-        },
-      });
-      return record(label, res);
-    },
-  };
-}
-type Rec = ReturnType<typeof recorder>;
+type Rec = ReturnType<typeof recorder<World>>;
 
 const policySteps = async (r: Rec, w: World) => {
   const site = `siteId=${w.siteId}`;
@@ -744,8 +637,3 @@ migration.extend({ files: { maxBytes: 250 * MIB, quotaBytes: 1024 * MIB } }).ski
     expect((await stat(join(hub.dirs.files, declared.json.id))).size).toBe(total);
   },
 );
-
-function compare(nest: Step[], go: Step[]) {
-  expect(go.map((s) => s.label)).toEqual(nest.map((s) => s.label));
-  for (const [i, step] of nest.entries()) expect(go[i], step.label).toEqual(step);
-}

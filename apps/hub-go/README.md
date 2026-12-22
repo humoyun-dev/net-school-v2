@@ -45,7 +45,7 @@ Mijoz IP manzili: Go mijozning `X-Forwarded-For` sarlavhasini olib tashlaydi va 
 
 Login cheklovi (IP bo‘yicha 60 soniyada 30 urinish) jarayon xotirasida, Nest’dagi kabi: ikki Go nusxasi alohida sanaydi. Hub oldida PROXY protokolisiz L4 balansirovshchik tursa, hamma mijoz bitta kalitga tushadi. Hisob qulfi (10 xato, 15 daqiqa) bazada, shuning uchun nusxalar orasida umumiy. Bir vaqtda scrypt’lar soni 4 ta bilan cheklangan (Node libuv havzasi kabi, har biri 32 MiB). Login va parol amallari mijoz uzilsa ham tugaydi, aks holda uzib yuborilgan urinish xatolar hisoblagichiga tushmay qolardi.
 
-Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i ham shu bayroqqa bo‘ysunadi: `go` bo‘lsa NestJS uni ishga tushirmaydi va Go yuritadi (pastda, «MeshCentral va masofaviy sessiyalar»). Go ayni o‘zgaruvchini o‘qiydi: `go` bo‘lsa Go nusxalari outbox ishchisini yuritadi (pastda, «Buyruqlar va outbox»). Go outbox’da `notify.*`, `media.close` va (MeshCentral sozlangan bo‘lsa) `remote.revoke` ni, maintenance’ni to‘liq bajaradi (pastda, «Maintenance»). MeshCentral’li Go hub faqat `HUB_WORKERS_OWNER=go` bilan ishga tushadi (pastda, «MeshCentral va masofaviy sessiyalar»; quvvat va kampus sinxronlash ishchilari Task 13/14 gacha NestJS’da) (`/events` endi Go’da va `nest` rejimida ham kechikmaydi, pastdagi «Hodisalar»).
+Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i ham shu bayroqqa bo‘ysunadi: `go` bo‘lsa NestJS uni ishga tushirmaydi va Go yuritadi (pastda, «MeshCentral va masofaviy sessiyalar»). Go ayni o‘zgaruvchini o‘qiydi: `go` bo‘lsa Go nusxalari outbox, maintenance va quvvat ishchilarini yuritadi (pastda, «Buyruqlar va outbox», «Maintenance», «Quvvat, dasturlar va hisoblar»). Go outbox’da `notify.*`, `media.close` va (MeshCentral sozlangan bo‘lsa) `remote.revoke` ni, maintenance’ni to‘liq bajaradi (pastda, «Maintenance»). MeshCentral’li Go hub faqat `HUB_WORKERS_OWNER=go` bilan ishga tushadi (pastda, «MeshCentral va masofaviy sessiyalar»; kampus sinxronlash ishchisi Task 14 gacha NestJS’da) (`/events` endi Go’da va `nest` rejimida ham kechikmaydi, pastdagi «Hodisalar»).
 
 ## Tashkilot, saytlar, xonalar va audit jurnali
 
@@ -169,7 +169,7 @@ Sozlamalar (`config.ts` bilan bir xil nom, qoida va standart): `FILES_DIR` (bo�
 
 Dastur taqiqi istisnosi tugashi (`policy.ExpireSuspensions`), dars fayllari (`lessonfiles.Store.Purge`) va yozuvlar (`recordings.Store.Purge`) tozalashi o‘z paketlarida; ishchi faqat ularni tick tartibida chaqiradi (`workers/maintenance_pg_test.go` bilan Nest tengligi saqlanadi).
 
-shortcut: hisob, rollout va kampus qadamlarining SQL’i hozircha `workers/maintenance_*.go` da (modul paketlari Task 13–14 da keladi); o‘sha vazifalar ularni modul paketiga ko‘chiradi, tick tartibi o‘zgarmaydi. Quvvat (`power.worker.ts`) va kampus sinxronlash ishchilari Task 13/14 da.
+Hisob amali muddati `accounts.ExpireDue`, rollout `software.AdvanceAll` da. shortcut: kampus qadamining SQL’i hozircha `workers/maintenance_admin.go` da (modul paketi Task 14 da keladi). Kampus sinxronlash ishchisi Task 14 da.
 
 ### Siyosat, fayllar, yordam va yozuvlar (Task 12)
 
@@ -184,6 +184,23 @@ shortcut: hisob, rollout va kampus qadamlarining SQL’i hozircha `workers/maint
 
 Hub arxiv hajmisiz (volume ulanmay) ishga tushsa `FILES_DIR` va `RECORDINGS_DIR` bo‘sh, lekin mavjud papka bo‘ladi (Dockerfile yaratadi). Nest’dagidek "fayl yo‘q (ENOENT) = o‘chgan" deb o‘qilsa, tozalash `deleting` qatorlarini (fayllarda esa muddati o‘tgan qatorlarni) o‘chirib yuboradi, haqiqiy fayllar esa hajmda yetim bo‘lib qoladi. Shuning uchun Go tozalashi belgi fayliga tayanadi: papkada `.netschool-archive` bo‘lsa ENOENT "o‘chgan" hisoblanadi (Nest bilan bir xil). Belgi yo‘q bo‘lsa: bazada fayli bo‘lishi kerak qatorlar (yozuvlar: `ready` yoki `deleting`; fayllar: `ready`) yo‘q bo‘lsa yoki papkada arxiv fayllari (UUID yoki `.upload-<UUID>`) bor bo‘lsa belgi tozalash o‘tishida yoziladi; qatorlar bor-u papka bo‘sh bo‘lsa belgi yozilmaydi, yo‘q fayllar uchun qatorlar o‘chirilmaydi (dars fayllari tozalashi o‘sha o‘tishda to‘liq o‘tkazib yuboriladi), logda har o‘tishga bir ogohlantirish chiqadi. Fayl mavjud bo‘lsa o‘chirish belgidan qat’i nazar ishlaydi. Hajm haqiqatan bo‘sh bo‘lsa (fayllar yo‘qolgan) egasi `touch <papka>/.netschool-archive` qiladi. Belgi `HUB_WORKERS_OWNER=go` ga o‘tishdan oldin hajm ulanishining o‘rnini bosmaydi, faqat himoya.
 
+## Quvvat, dasturlar va hisoblar
+
+`power` (`modules/power` va `packages/domain/src/power.ts`), `software` va `accounts` paketlari NestJS bilan bayt-ma-bayt bir xil javob beradi; preview tokeni va idempotency hashlari umumiy, shuning uchun bir serverda boshlangan tasdiq ikkinchisida ham o‘tadi. Umumiy domen vektorlari: `tests/migration/power-vectors.json`. Qabul: `apps/api/test/migration/go-admin-actions.e2e.ts`.
+
+Quvvat ishchisi (`workers.Power`) `HUB_WORKERS_OWNER=go` bo‘lsa `hashtext('netschool.worker.power')` qulfi ostida har 1 s tick qiladi (`power.worker.ts` bilan bir xil); MeshCentral sozlanmagan bo‘lsa bog‘langan qurilmalar 10 daqiqadan so‘ng `upstream_unavailable` bo‘ladi.
+
+| Sozlama | Qoida (`config.ts` bilan bir xil) |
+| --- | --- |
+| `PACKAGES_DIR` | paket ombori (NestJS bilan bir xil papka/volume); bo‘sh bo‘lsa yuklash `409 capability_unavailable`, yuklab olish `403` |
+| `SOFTWARE_MAX_BYTES` | bitta paket chegarasi, standart 2 GiB |
+| `SOFTWARE_PUBLISHERS` | ruxsat berilgan noshir thumbprint’lari (40 hex), vergul bilan |
+| `UPDATE_PUBLIC_KEY` | `.nsu` yangilanishini tekshiradigan Ed25519 ochiq kaliti (base64) |
+
+Egasini `go` ga o‘tkazishdan oldin Go hubga shu to‘rt qiymat NestJS’dagidek berilishi shart.
+
+shortcut: vaqt zonalari Go `time` bazasidan (NestJS’da ICU): eski tarixiy sanalar va IANA taxalluslarining ayrimlari farq qilishi mumkin; nomlar tartibidagi `x/text` CLDR eski (masalan `ў`).
+
 ## MeshCentral va masofaviy sessiyalar
 
 `meshcentral` paketi MeshCentral protokolida gaplashadigan yagona Go kodi (`packages/meshcentral-adapter` nusxasi): `control.ashx` ulanishi (`x-meshauth`, `responseid`/`tag` bo‘yicha javob, 30 s heartbeat, eksponensial qayta ulanish va `resync`), `Port` (Nest `DeviceManagementPort`: inventar, enrollment tekshiruvi, guruh qidiruvi, hodisalar, quvvat va qat’iy majburiy buyruq), sessiya principal’lari (`ns-sess-<id>`, faqat bitta node va desktop huquqi), viewer siyosati (ruxsat ro‘yxati), principal login va MeshAgent o‘rnatuvchisi. TLS faqat `MESHCENTRAL_CA` bilan tekshiriladi, `InsecureSkipVerify` yo‘q. `meshcentral.Fake` sinovlar va keyingi modullar (quvvat, dasturlar) uchun.
@@ -197,9 +214,9 @@ Hub arxiv hajmisiz (volume ulanmay) ishga tushsa `FILES_DIR` va `RECORDINGS_DIR`
 
 Egasi qoidasi: shlyuz registry’si Go xotirasida, shuning uchun uning sessiyalarini yopadigan `remote.revoke` va qayta ishga tushishdagi reconciler ham Go’da bo‘lishi shart. `MESHCENTRAL_URL` `HUB_WORKERS_OWNER=go` siz berilsa hub ishga tushmaydi (`MESHCENTRAL_URL requires HUB_WORKERS_OWNER=go`); NestJS bu egada o‘z reconciler’ini ishga tushirmaydi. `go` egasi MeshCentral’siz bo‘lsa Go startda ogohlantiradi va `remote.revoke` qatorlarini olmaydi (no‘l amal bilan «bajarildi» deb belgilanmaydi), shuning uchun NestJS’da MeshCentral sozlab qo‘ymang. NestJS yopgan sessiya ham `ns_remote_closed` ishorasini beradi (closing.ts), Go shlyuzi uning soketlarini uzadi.
 
-Gibrid rejim: `HUB_NEST_UPSTREAM` berilgan, `MESHCENTRAL_URL` yo‘q va egasi `nest` bo‘lsa, Go MeshCentral va masofaviy sessiya yo‘llarini (`/device/mesh-agent`, `mesh-binding`, `mesh-domain`, `mesh-nodes`, `remote-sessions`) ro‘yxatga olmaydi va NestJS’ga uzatadi: MeshCentral, shlyuz va `remote.revoke` o‘sha yerda. `go` egasida uzatilmaydi (`409`), chunki uzatilgan sessiyaning `remote.revoke` qatorini hech kim bajarmasdi.
+Gibrid rejim: `HUB_NEST_UPSTREAM` berilgan, `MESHCENTRAL_URL` yo‘q va egasi `nest` bo‘lsa, Go MeshCentral va masofaviy sessiya yo‘llarini (`/device/mesh-agent`, `mesh-binding`, `mesh-domain`, `mesh-nodes`, `remote-sessions`), quvvat (`power-actions`, `power-schedules`) va dastur (`software/*`, helper `software-action` va `packages/:sha256`) yo‘llarini ro‘yxatga olmaydi va NestJS’ga uzatadi: MeshCentral, shlyuz, `remote.revoke`, quvvat ishchisi, paket fayllari va reliz sozlamalari o‘sha yerda. Hisob amallari (`account-actions`, helper `account-action`) har rejimda Go’da: ular faqat bazaga tayanadi, muddatini maintenance egasi tugatadi. `go` egasida uzatilmaydi (`409`), chunki uzatilgan sessiyaning `remote.revoke` qatorini hech kim bajarmasdi.
 
-**Ishlab chiqarish holati:** Task 13 (quvvat ishchisi) va Task 14 (kampus sinxronlash) Go’ga ko‘chmaguncha `HUB_WORKERS_OWNER=go` ularni hech kim bajarmaydigan holatda qoldiradi, `nest` esa MeshCentral’li Go hubini rad etadi. Shuning uchun Task 13/14 tugaguncha MeshCentral’li Go hubining xavfsiz ishlab chiqarish sozlamasi yo‘q: ishlab chiqarishda MeshCentral va shlyuz NestJS’da qoladi (Go `MESHCENTRAL_URL` siz).
+**Ishlab chiqarish holati:** Task 14 (kampus sinxronlash) Go’ga ko‘chmaguncha `HUB_WORKERS_OWNER=go` uni hech kim bajarmaydigan holatda qoldiradi (quvvat ishchisi Go’da), `nest` esa MeshCentral’li Go hubini rad etadi. Shuning uchun kampusga ulangan o‘rnatishda MeshCentral’li Go hubining xavfsiz ishlab chiqarish sozlamasi hali yo‘q.
 
 Yo‘llar: `PUT|DELETE /devices/:deviceId/mesh-binding`, `POST /device/mesh-binding/auto`, `PUT /sites/:siteId/mesh-domain`, `GET /sites/:siteId/mesh-nodes` (`devices`), `POST /lessons/:lessonId/remote-sessions`, `POST /devices/:deviceId/remote-sessions`, `GET|DELETE /remote-sessions/:sessionId`, `POST /remote-sessions/:sessionId/renew|ticket` (`remotesessions`). Darvoza tartibi, `control_busy` (lease tranzaksiyasi rollback bo‘ladi, MeshCentral’ga murojaat yo‘q), `device_offline`, idempotency va auditlar Nest bilan bir xil.
 

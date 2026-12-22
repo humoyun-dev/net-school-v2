@@ -31,8 +31,9 @@ type Fake struct {
 	power         []PowerRequest
 	forced        []ForcedPowerRequest
 	listCalls     int
-	BeforeList    func() // berilsa ListDevices javobidan oldin (poyga sinovlari)
-	BeforeEnroll  func() // berilsa ReconcileEnrollment boshida
+	down          map[string]bool // domen bo‘yicha listDevices xatosi
+	BeforeList    func()          // berilsa ListDevices javobidan oldin (poyga sinovlari)
+	BeforeEnroll  func()          // berilsa ReconcileEnrollment boshida
 	FindGroupHits int
 }
 
@@ -47,6 +48,16 @@ func (f *Fake) SetNode(id string, n FakeNode) {
 		f.order = append(f.order, id)
 	}
 	f.nodes[id] = n
+}
+
+// SetFailingDomain bitta domen (bino) uchun listDevices xatosi.
+func (f *Fake) SetFailingDomain(domain string, v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down == nil {
+		f.down = map[string]bool{}
+	}
+	f.down[domain] = v
 }
 
 func (f *Fake) SetFailing(v bool)      { f.mu.Lock(); f.failing = v; f.mu.Unlock() }
@@ -100,6 +111,9 @@ func (p *fakePort) ListDevices(_ context.Context, siteID string) ([]DeviceSnapsh
 	scope, ok := p.sites[siteID]
 	if !ok {
 		return nil, errors.New("no scope for " + siteID)
+	}
+	if f.down[scope.DomainID] {
+		return nil, errFakeDown
 	}
 	out := []DeviceSnapshot{}
 	for _, id := range f.order {

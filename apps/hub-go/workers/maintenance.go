@@ -37,9 +37,8 @@ type Result struct{ ExpiredTargets, ExpiredAccountTargets, EndedLessons, Expired
 // Maintenance maintenance.worker.ts: muddat va tozalash. Eskirgan nishonlar (buyruq va hisob amali), tugagan taqiq istisnolari
 // va yetkazilmagan kampus amallari (audit), rollout partiyalari, yangilanmagan ko‘rsatuvlar, vaqti tugagan darslar,
 // yangilanmagan masofaviy sessiyalar va eski yozuvlar. Ishchi `workers.Run` qulfi ostida bitta nusxada yuradi.
-// shortcut: hisob, rollout va kampus qadamlari tegishli modul (Task 13–14) ko‘chguncha shu yerda SQL ko‘rinishida turadi; modul paketi
-// paydo bo‘lganda shu funksiyalar o‘sha yerga ko‘chiriladi, tick tartibi o‘zgarmaydi. Dastur taqiqi istisnosi (`policy`), dars fayllari
-// (`lessonfiles`) va yozuvlar (`recordings`) tozalashi o‘z paketlarida.
+// Hisob amali (`accounts`), rollout (`software`), dastur taqiqi istisnosi (`policy`), dars fayllari (`lessonfiles`) va yozuvlar
+// (`recordings`) qadamlari o‘z paketlarida. shortcut: kampus qadami modul (Task 14) ko‘chguncha shu yerda SQL ko‘rinishida.
 type Maintenance struct {
 	DB  *sql.DB
 	Now func() time.Time

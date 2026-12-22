@@ -46,21 +46,26 @@ func TestRouteCoverage(t *testing.T) {
 	}
 }
 
-// Gibrid rejimda (Go’da MeshCentral yo‘q, orqada NestJS, egasi nest) MeshCentral va masofaviy sessiya yo‘llari NestJS’ga
-// uzatiladi. `go` egasida Go o‘zi javob beradi: uzatilsa ochilgan sessiyaning remote.revoke qatorini hech kim bajarmasdi.
-func TestMeshRoutesForwardToNest(t *testing.T) {
+// Gibrid rejimda (Go’da MeshCentral yo‘q, orqada NestJS, egasi nest) MeshCentral’ga yoki NestJS sozlamasidagi paket
+// omboriga bog‘liq yo‘llar NestJS’ga uzatiladi. `go` egasida Go o‘zi javob beradi: uzatilsa ochilgan sessiyaning
+// remote.revoke qatorini hech kim bajarmasdi. go-routes.txt dagi HAR yo‘l tekshiriladi.
+func TestHybridRoutesForwardToNest(t *testing.T) {
 	raw, err := os.ReadFile("../../../../tests/migration/go-routes.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mesh []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if strings.Contains(line, "/mesh-") || strings.Contains(line, "remote-sessions") {
-			mesh = append(mesh, line)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	// Shartning o‘zi (nestOwned emas): yangi yo‘l qo‘shilsa son o‘zgaradi va guruhi ongli tanlanadi.
+	nestPath := regexp.MustCompile(`/mesh-|remote-sessions|/power-(actions|schedules)|/software(/|-action)|/helper/packages/`)
+	forwarded := 0
+	for _, line := range lines {
+		if nestPath.MatchString(line) {
+			forwarded++
 		}
 	}
-	if len(mesh) != 12 {
-		t.Fatalf("MeshCentral yo‘llari: %d, kutilgan 12: %v", len(mesh), mesh)
+	// 12 mesh/remote, 9 quvvat, 9 software, 3 helper (software-action, natija, paket).
+	if forwarded != 33 {
+		t.Fatalf("NestJS’ga uzatiladigan yo‘llar: %d, kutilgan 33", forwarded)
 	}
 	db, err := sql.Open("postgres", "")
 	if err != nil {
@@ -86,8 +91,9 @@ func TestMeshRoutesForwardToNest(t *testing.T) {
 			mux.ServeHTTP(w, httptest.NewRequest(method, param.ReplaceAllString(path, "sample"), nil))
 			return w.Code
 		}
-		for _, line := range mesh {
-			if code := serve(line); (code == forwardedStatus) != owner.forwarded || code == http.StatusNotFound {
+		for _, line := range lines {
+			want := owner.forwarded && nestPath.MatchString(line)
+			if code := serve(line); (code == forwardedStatus) != want || code == http.StatusNotFound {
 				t.Errorf("workersGo=%v %s: HTTP %d", owner.workersGo, line, code)
 			}
 		}

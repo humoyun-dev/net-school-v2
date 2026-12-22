@@ -16,6 +16,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/software"
 )
 
 // settings NestJS config.ts dan Go ko‘chirgan yo‘llar kerak qiladigan qismi.
@@ -49,6 +50,8 @@ type settings struct {
 	EventsPoll time.Duration
 	// Mesh MeshCentral va masofaviy sessiya shlyuzi (config.ts mesh, meshInstanceId, gateway); nil — MESHCENTRAL_URL berilmagan.
 	Mesh *meshSettings
+	// Software paket ombori (config.ts `software`); nil — PACKAGES_DIR berilmagan.
+	Software *software.Config
 }
 
 type meshSettings struct {
@@ -155,6 +158,9 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	if s.GatewayOrigin != "" && !isHTTPSOrigin(s.GatewayOrigin) {
 		return s, errors.New("GATEWAY_PUBLIC_ORIGIN must be an https origin without a path")
 	}
+	if s.Software, err = loadSoftware(getenv); err != nil {
+		return s, err
+	}
 	if s.TrustedProxies, err = httpx.ParseTrustedProxies(getenv("TRUSTED_PROXY_ADDRESSES")); err != nil {
 		return s, err
 	}
@@ -192,6 +198,55 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	}
 	s.Media, err = media.ParseConfig(url, key, secret)
 	return s, err
+}
+
+var (
+	thumbprint = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	updateKey  = regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`)
+)
+
+// loadSoftware config.ts: PACKAGES_DIR, SOFTWARE_MAX_BYTES, SOFTWARE_PUBLISHERS, UPDATE_PUBLIC_KEY (NestJS bilan bir xil ombor).
+func loadSoftware(getenv func(string) string) (*software.Config, error) {
+	dir, err := readEnv(getenv, "PACKAGES_DIR")
+	if err != nil {
+		return nil, err
+	}
+	maxBytes, err := positiveInt(getenv("SOFTWARE_MAX_BYTES"), 1<<31, 1<<31)
+	if err != nil {
+		return nil, errors.New("SOFTWARE_MAX_BYTES must be a positive integer up to 2147483648")
+	}
+	// Admin thumbprintlarni `certmgr` dan nusxalaydi: bo‘sh joy, ':' va ko‘rinmas belgilar olib tashlanadi.
+	raw, err := readEnv(getenv, "SOFTWARE_PUBLISHERS")
+	if err != nil {
+		return nil, err
+	}
+	var publishers []string
+	for _, entry := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' }) {
+		p := strings.ToLower(strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) || r == ':' || r == '\u200e' || r == '\ufeff' {
+				return -1
+			}
+			return r
+		}, entry))
+		if p == "" {
+			continue
+		}
+		if !thumbprint.MatchString(p) {
+			return nil, errors.New("SOFTWARE_PUBLISHERS must be certificate thumbprints (40 hex digits), separated by commas")
+		}
+		publishers = append(publishers, p)
+	}
+	key, err := readEnv(getenv, "UPDATE_PUBLIC_KEY")
+	if err != nil {
+		return nil, err
+	}
+	if key != "" && !updateKey.MatchString(key) {
+		return nil, errors.New("UPDATE_PUBLIC_KEY must be a base64 Ed25519 public key")
+	}
+	if dir == "" {
+		return nil, nil
+	}
+	return &software.Config{Dir: dir, MaxBytes: min(maxBytes, 1<<31-1), Publishers: publishers, UpdateKey: key}, nil
 }
 
 // positiveInt config.ts `number`: `Number(env || fallback)` butun, 0 dan katta va max dan oshmaydigan son.

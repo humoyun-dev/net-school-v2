@@ -22,7 +22,7 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
   const { siteId, admin } = await classroom(nest);
   const origin = nest.origin;
   await parity({ nest, go }, [
-    // Task 11 dan keyin qurilmalar va yozilish ham Go'da: proksi namunasi sifatida hali ko'chirilmagan quvvat va siyosat yo'llari.
+    // Proksi namunasi: hibrid rejimda (MeshCentral'siz, ishchilar Nest'da) NestJS'ga uzatiladigan quvvat yo'llari.
     {
       name: 'authenticated read',
       method: 'GET',

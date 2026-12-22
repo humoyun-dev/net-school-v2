@@ -94,6 +94,8 @@ export const migration = test.extend<{
   recordings: boolean;
   // Dars fayllari (FILES_DIR, ikkala serverda bir papka); false — o'chiq.
   files: false | { maxBytes?: number; quotaBytes?: number };
+  // Dastur paketlari ombori (PACKAGES_DIR, ikkala serverda bir papka); false — o'chiq.
+  software: false | { publishers: string[]; maxBytes: number; updateKey: string };
   // Do'kondagi NetSchool extension ID'lari (ikkala serverda bir xil).
   extensionIds: { chrome: string | null; edge: string | null } | undefined;
   // HUB_EVENTS_POLL_MS (Go /events kutish paytidagi zaxira o'qish oralig'i); undefined — standart (1 s).
@@ -106,12 +108,13 @@ export const migration = test.extend<{
   media: undefined,
   recordings: false,
   files: false,
+  software: false,
   extensionIds: undefined,
   eventsPoll: undefined,
   web: undefined,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ fallback, workersGo, media, recordings, files, extensionIds, eventsPoll, web }, use) => {
+  hub: async ({ fallback, workersGo, media, recordings, files, software, extensionIds, eventsPoll, web }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -124,6 +127,7 @@ export const migration = test.extend<{
       await writeFile(join(recordingsDir, '.netschool-archive'), '');
       const filesDir = await mkdtemp(join(tmpdir(), 'ns-go-files-'));
       await writeFile(join(filesDir, '.netschool-archive'), '');
+      const packagesDir = await mkdtemp(join(tmpdir(), 'ns-go-packages-'));
       const fileLimits = {
         maxBytes: files ? (files.maxBytes ?? 2 ** 20) : 0,
         quotaBytes: files ? (files.quotaBytes ?? 2 ** 28) : 0,
@@ -137,6 +141,7 @@ export const migration = test.extend<{
         ...(extensionIds ? { extensionIds } : {}),
         ...(web ? { webDistDir: web.dir, ...(web.gatewayOrigin ? { gatewayOrigin: web.gatewayOrigin } : {}) } : {}),
         ...(files ? { files: { dir: filesDir, ...fileLimits, retentionDays: 30 } } : {}),
+        ...(software ? { software: { dir: packagesDir, ...software } } : {}),
         ...(recordings
           ? {
               recordings: {
@@ -189,6 +194,14 @@ export const migration = test.extend<{
                         FILES_DIR: filesDir,
                         FILES_MAX_BYTES: String(fileLimits.maxBytes),
                         FILES_QUOTA_BYTES: String(fileLimits.quotaBytes),
+                      }
+                    : {}),
+                  ...(software
+                    ? {
+                        PACKAGES_DIR: packagesDir,
+                        SOFTWARE_MAX_BYTES: String(software.maxBytes),
+                        SOFTWARE_PUBLISHERS: software.publishers.join(','),
+                        UPDATE_PUBLIC_KEY: software.updateKey,
                       }
                     : {}),
                   ...(extensionIds?.chrome ? { NETSCHOOL_EXTENSION_ID_CHROME: extensionIds.chrome } : {}),
@@ -281,6 +294,7 @@ backend shared
         await nest.close();
         await rm(recordingsDir, { recursive: true, force: true });
         await rm(filesDir, { recursive: true, force: true });
+        await rm(packagesDir, { recursive: true, force: true });
       }
     } finally {
       await db.close();

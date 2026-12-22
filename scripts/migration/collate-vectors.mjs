@@ -39,6 +39,25 @@ const names = [
   'Z',
   '3f2a9c1e-0b7d-4a55-8c1e-aa00bb11cc22',
   '3F2A9C1E-0B7D-4A55-8C1E-AA00BB11CC22',
+  // Lokal Windows hisob nomlari (account-actions): kirill, o‘zbek kirill va lotin urg‘ulari.
+  'анна',
+  'Анна',
+  'борис',
+  'Борис',
+  'ёлка',
+  'елка',
+  'жасур',
+  'Ученик',
+  'учитель',
+  'қодир',
+  'Ali',
+  'ali',
+  'Éva',
+  'eva',
+  'o‘quvchi',
+  'oquvchi',
+  'Ученик-1',
+  'user',
 ];
 const pairs = names.flatMap((a) => names.map((b) => [a, b, Math.sign(a.localeCompare(b))]));
 writeFileSync(

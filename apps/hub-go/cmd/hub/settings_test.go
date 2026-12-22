@@ -89,3 +89,34 @@ func TestGatewayServerIsHTTP1(t *testing.T) {
 		t.Fatalf("%+v", srv)
 	}
 }
+
+// config.ts `software`: PACKAGES_DIR bo‘lmasa ombor yo‘q; noshirlar ro‘yxati normallashtiriladi; yaroqsiz qiymat rad etiladi.
+func TestLoadSettingsSoftware(t *testing.T) {
+	env := func(over map[string]string) func(string) string {
+		over["PUBLIC_ORIGIN"] = "https://hub"
+		return func(k string) string { return over[k] }
+	}
+	const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	if s, err := loadSettings(env(map[string]string{})); err != nil || s.Software != nil {
+		t.Fatalf("%+v %v", s.Software, err)
+	}
+	s, err := loadSettings(env(map[string]string{"PACKAGES_DIR": "/p", "UPDATE_PUBLIC_KEY": key,
+		"SOFTWARE_PUBLISHERS": " 01:23 456789012345678901234567890123456789 ; \u200eABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD ,"}))
+	want := "0123456789012345678901234567890123456789 abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	if err != nil || s.Software.Dir != "/p" || s.Software.MaxBytes != 1<<31-1 || s.Software.UpdateKey != key ||
+		strings.Join(s.Software.Publishers, " ") != want {
+		t.Fatalf("%+v %v", s.Software, err)
+	}
+	for name, c := range map[string]struct {
+		env map[string]string
+		err string
+	}{
+		"hajm":   {map[string]string{"SOFTWARE_MAX_BYTES": "0"}, "SOFTWARE_MAX_BYTES must be a positive integer up to 2147483648"},
+		"nashir": {map[string]string{"SOFTWARE_PUBLISHERS": "abc"}, "SOFTWARE_PUBLISHERS must be certificate thumbprints (40 hex digits), separated by commas"},
+		"kalit":  {map[string]string{"UPDATE_PUBLIC_KEY": "xyz"}, "UPDATE_PUBLIC_KEY must be a base64 Ed25519 public key"},
+	} {
+		if _, err := loadSettings(env(c.env)); err == nil || err.Error() != c.err {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

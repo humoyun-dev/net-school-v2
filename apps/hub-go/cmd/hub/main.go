@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/accounts"
 	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
@@ -39,8 +40,10 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/nestproxy"
 	"github.com/humoyun-dev/net-school/apps/hub-go/organization"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
+	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
+	"github.com/humoyun-dev/net-school/apps/hub-go/software"
 	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
 	"github.com/humoyun-dev/net-school/apps/hub-go/web"
 	"github.com/humoyun-dev/net-school/apps/hub-go/workers"
@@ -154,14 +157,31 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms})...)
 	list = append(list, thumbnails.Routes(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin, Hub: svc.thumbs})...)
 	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
-	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. MeshCentral va masofaviy sessiya yo‘llari
-	// ro‘yxatga olinmaydi va NestJS’ga uzatiladi. `go` egasida uzatilmaydi: sessiyaning remote.revoke qatori bajarilmay qolardi.
+	list = append(list, power.Routes(power.Deps{DB: db, Mesh: svc.mesh})...)
+	list = append(list, accounts.Routes(accounts.Deps{DB: db})...)
+	list = append(list, software.Routes(software.Deps{DB: db, Config: cfg.Software})...)
+	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. nestOwned yo‘llari ro‘yxatga olinmaydi va
+	// NestJS’ga uzatiladi. `go` egasida uzatilmaydi: masalan sessiyaning remote.revoke qatori bajarilmay qolardi.
 	if fallback != nil && cfg.Mesh == nil && !cfg.WorkersGo {
-		list = slices.DeleteFunc(list, func(r httpx.Route) bool {
-			return strings.Contains(r.Pattern, "/mesh-") || strings.Contains(r.Pattern, "remote-sessions")
-		})
+		list = slices.DeleteFunc(list, nestOwned)
 	}
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
+}
+
+// nestOwned gibrid rejimda (ishchilar egasi nest) NestJS xizmat qiladigan yo‘llar:
+//   - mesh-* va remote-sessions: MeshCentral faqat NestJS’da;
+//   - power-actions va power-schedules: preview onlayn sonlari va ijro (PowerWorker) MeshCentral’ga bog‘liq;
+//   - software/* va helper software-action/packages: paket fayllari, noshirlar va reliz kaliti NestJS sozlamasida,
+//     rollout’ni NestJS maintenance suradi.
+//
+// Qolganlari (jumladan account-actions) Go’da: faqat baza, muddatini NestJS maintenance tugatadi.
+func nestOwned(r httpx.Route) bool {
+	for _, part := range []string{"/mesh-", "remote-sessions", "/power-", "/software", "/device/helper/packages/"} {
+		if strings.Contains(r.Pattern, part) {
+			return true
+		}
+	}
+	return false
 }
 
 // filesStore dars fayllari ombori; FILES_DIR bo‘sh bo‘lsa nil (fayl yo‘llari `capability_unavailable`, tozalash o‘tkazib yuboriladi).
@@ -271,8 +291,8 @@ func run(ctx context.Context) error {
 		}
 	} else if cfg.WorkersGo {
 		// NestJS’ning MeshCentral sozlamasini Go bilmaydi: shlyuzsiz Go remote.revoke qatorlarini olmaydi, ular kutib qoladi.
-		log.Print("WARNING: HUB_WORKERS_OWNER=go without MESHCENTRAL_URL: remote.revoke rows stay unprocessed; " +
-			"do not configure MeshCentral on NestJS while Go owns the workers")
+		log.Print("WARNING: HUB_WORKERS_OWNER=go without MESHCENTRAL_URL: remote.revoke rows stay unprocessed and power targets " +
+			"fail as upstream_unavailable; do not configure MeshCentral on NestJS while Go owns the workers")
 	}
 	if err := listen(listener, 10*time.Second, channelNames...); err != nil {
 		return err
@@ -320,11 +340,16 @@ func run(ctx context.Context) error {
 			defer func() { stopRec(); <-recDone }()
 		}
 		maintenance := newMaintenance(db, cfg, rooms)
+		powerWorker := &workers.Power{DB: db, Mesh: svc.mesh}
+		if svc.client != nil {
+			powerWorker.Connected = svc.client.Connected
+		}
 		workerCtx, stopWorkers := context.WithCancel(ctx)
-		done := make(chan struct{}, 2)
+		done := make(chan struct{}, 3)
 		go func() { defer func() { done <- struct{}{} }(); outbox.Run(workerCtx) }()
 		go func() { defer func() { done <- struct{}{} }(); maintenance.Run(workerCtx) }()
-		defer func() { stopWorkers(); <-done; <-done }() // qulf ulanishi yopilgach baza yopiladi
+		go func() { defer func() { done <- struct{}{} }(); powerWorker.Run(workerCtx) }()
+		defer func() { stopWorkers(); <-done; <-done; <-done }() // qulf ulanishi yopilgach baza yopiladi
 	}
 	go func() {
 		for n := range listener.Notify {
