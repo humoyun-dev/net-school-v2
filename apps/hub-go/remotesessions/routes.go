@@ -47,6 +47,7 @@ func Routes(s *Service) []httpx.Route {
 				httpx.Respond(c, httpx.Validation)
 				return
 			}
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			status, view, err := s.Open(ctx, c.Actor, c.CorrelationID, c.R.PathValue("lessonId"), key, device, mode)
@@ -64,6 +65,7 @@ func Routes(s *Service) []httpx.Route {
 				httpx.Respond(c, httpx.Validation)
 				return
 			}
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			status, view, err := s.OpenForDevice(ctx, c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), key, mode)

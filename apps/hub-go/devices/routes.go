@@ -52,6 +52,7 @@ func Routes(d Deps) []httpx.Route {
 	agents := NewMeshAgent(d.DB, d.Now, d.MeshAgents)
 	roster := func(list func(context.Context, *access.Actor, string, string) ([]Device, error), param string) func(*httpx.Ctx) {
 		return func(c *httpx.Ctx) {
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			devices, err := list(ctx, c.Actor, c.CorrelationID, c.R.PathValue(param))
@@ -221,6 +222,7 @@ func meshRoutes(m *MeshBinding) []httpx.Route {
 			send(c, site, err)
 		}},
 		{Method: "GET", Pattern: "/api/v1/sites/{siteId}/mesh-nodes", Handle: func(c *httpx.Ctx) {
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			nodes, err := m.Nodes(c.R.Context(), c.Actor, c.CorrelationID, c.R.PathValue("siteId"))
 			send(c, struct {
 				Nodes []MeshNode `json:"nodes"`
@@ -234,6 +236,7 @@ func meshRoutes(m *MeshBinding) []httpx.Route {
 				httpx.Respond(c, httpx.Validation)
 				return
 			}
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			device, err := m.Bind(ctx, c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), node)
@@ -254,6 +257,7 @@ func meshRoutes(m *MeshBinding) []httpx.Route {
 			if !ok {
 				return
 			}
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			node, err := m.AutoBind(ctx, device, c.CorrelationID)

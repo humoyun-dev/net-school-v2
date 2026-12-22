@@ -34,6 +34,10 @@ func (c *Ctx) AuthenticateDeviceUpload() (deviceauth.Device, bool) {
 	return deviceauth.Device{}, false
 }
 
+// MeshWindow MeshCentral javobini kutadigan so‘rovning muddati: serverning 10 s yozish muddati MeshCentral so‘rovining 10 s
+// chegarasidan oldin tugaydi va javob (yoki 503) mijozga yetmaydi. `WorkTimeout` (30 s) va javobni yozishni qoplaydi.
+const MeshWindow = time.Minute
+
 // Stretch katta yuklash yoki yuklab olish uchun server o‘qish va yozish muddatini d gacha uzaytiradi (server standarti 10 s).
 // Faqat imzo yoki sessiya tekshirilgandan keyin chaqiriladi.
 func Stretch(w http.ResponseWriter, d time.Duration) {

@@ -27,6 +27,7 @@ func Routes(d Deps) []httpx.Route {
 			if !ok {
 				return
 			}
+			httpx.Stretch(c.W, httpx.MeshWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			out, err := s.Preview(ctx, c.Actor, c.CorrelationID, in)

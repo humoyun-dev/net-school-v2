@@ -27,6 +27,8 @@ const (
 	installerCacheTTL = 10 * time.Minute
 	// Bitta qurilma soatiga 5 martagacha yuklay oladi (keshdan berilgani ham hisoblanadi).
 	downloadsPerHour = 5
+	// MeshCentral’dan birinchi olish va sekin mijozga bir necha MB yozish.
+	installerWindow = 10 * time.Minute
 )
 
 // SiteGroupName bino guruhining nomi (mesh-agent-source.ts `siteGroupName`).
@@ -100,6 +102,8 @@ func (m *MeshAgent) Download(c *httpx.Ctx, device deviceauth.Device, arch string
 		httpx.Respond(c, httpx.RateLimited)
 		return
 	}
+	// Serverning 10 s yozish muddati: usiz mijoz bo‘sh yoki kesilgan fayl oladi, audit esa «succeeded» yozadi.
+	httpx.Stretch(c.W, installerWindow)
 	ctx, cancel := httpx.Work(c)
 	defer cancel()
 	var site struct {
