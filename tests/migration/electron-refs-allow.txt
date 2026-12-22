@@ -1,0 +1,11 @@
+# electron-refs.sh ruxsat ro'yxati: `<glob> # <sabab>`, sababsiz qator qabul qilinmaydi. `*` katalog chegarasidan ham o'tadi.
+# Bu yerga faqat Electron'ni talab qilmaydigan matn kiradi. Bog'liqlik, yig'ish vositasi yoki CI bosqichi kiritilmaydi.
+docs/* # tarixiy matn: ADR, reja, bayonnoma va workspace'ga kirmaydigan PoC spike
+scripts/migration/legacy-scan.ps1 # PC'da qolgan eski o'rnatmalarni qidiradi (M13 dalili)
+scripts/migration/legacy_collect.py # legacy skan natijasini yig'adi (M13 dalili)
+scripts/migration/wave-day.sh # to'lqin kunida qolgan eski izlarni tekshiradi
+scripts/poc/test/rollout-docs.test.ts # runbook «qaytish Electron'ga bo'lmaydi» deyishini tekshiradi
+packaging/macos/student/verify.py # paketda electron/webview fayli yo'qligini tekshiradi
+scripts/migration/electron-refs.sh # qidiruv namunalarining o'zi
+scripts/migration/test/electron-refs.test.ts # sinov namunalari
+scripts/migration/test/clean-build.test.ts # sinov namunalari
