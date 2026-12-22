@@ -803,20 +803,20 @@ Egasi to‘lqin rejasini, hubning Go’ga o‘tish yo‘lini va auto-update qaro
    - Linux: `sudo systemctl disable --now netschool-auto-update.timer`, so‘ng ishlayotgan oneshot uchun `sudo systemctl stop netschool-auto-update.service`.
    - Tekshiruv: `pgrep -fl auto-update.mjs` hech narsa chiqarmaydi.
 3. **Merge’dan oldin** har hubda `~/.netschool/auto-update/state.json` ni ko‘ring (`NETSCHOOL_AUTO_UPDATE_DIR` berilgan bo‘lsa o‘sha katalogda). Toza bo‘lmasa, merge qilmang:
-   - `pendingDeploy` bor: deploy chala qolgan. Merge’dan keyin `HEAD` uning `prev` va `sha` sidan boshqa bo‘ladi va skript hech narsa yozmay, har safar hech narsa qilmay qaytadi. Avval chala deploy’ni tugating: merge hali bo‘lmagani uchun vazifani qayta yoqib bir tsikl kutish mumkin, so‘ng 2-bandni takrorlang. Qo‘lda tozalash faqat `HEAD` `prev` yoki `sha` ga teng, `git status` toza va `healthz` 200 bo‘lsa: faylning nusxasini oling va `pendingDeploy` kalitini o‘chiring.
+   - `pendingDeploy` bor: deploy chala qolgan. Merge’dan keyin `HEAD` uning `prev` va `sha` sidan boshqa bo‘ladi va skript chala bosqichni davom ettirmaydi (sababini logga bir marta yozadi), yangi commit’ni ham deploy qilmaydi. Avval chala deploy’ni tugating: merge hali bo‘lmagani uchun vazifani qayta yoqib bir tsikl kutish mumkin, so‘ng 2-bandni takrorlang. Qo‘lda tozalash faqat `HEAD` `prev` yoki `sha` ga teng, `git status` toza va `healthz` 200 bo‘lsa: faylning nusxasini oling va `pendingDeploy` kalitini o‘chiring.
    - `release` bor: tarqatilmagan PC relizi navbatda. Faylning nusxasini oling va `release` kalitini o‘chiring.
 4. Egasining ruxsati bilan `main` ga migratsiya oqimi `prep/f07-rollout` bilan birga merge qilinadi.
 5. Har hubda qo‘lda deploy qiling. Skriptning to‘siqlari ishlamaydi, shuning uchun ularni o‘zingiz bajaring:
    1. `git fetch origin main`. `ci.yml` dagi hamma ish shu commit’da yashil: `gh run list --commit $(git rev-parse origin/main)`.
    2. Faol dars yo‘q. `infra/compose` ichida: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi 0.
-   3. Eski commit’ni yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-f07.sql`. Fayl oxirida `PostgreSQL database dump complete` bo‘lsin.
+   3. Eski commit’ni yozib oling (`git rev-parse HEAD`) va baza zaxirasini vaqt tamg‘ali nom bilan oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-f07-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo‘lsin. 5-band takrorlansa yangi fayl hosil bo‘ladi: qaytish uchun migratsiyadan oldingi, ya’ni **birinchi** zaxira va birinchi urinishdagi commit kerak.
    4. `git pull --ff-only`, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` (`COMPOSE_FILE` da kerakli overlay’lar bilan), `/api/v1/healthz` 200 (`status=ok`, `db=ok`).
    - Yig‘ish yoki `healthz` yiqilsa, **vazifani yoqmang**: eski commit’ga qaytilgan checkout’da eski skript turadi va PC relizi yuboradi. `docker compose ps` va `logs` dan sababni toping.
    - Merge bilan `0043`–`0047` migratsiyalari keladi va ular faqat oldinga yuradi. Ular yurgan bo‘lsa, yo xatoni tuzatib oldinga boring, yo bazani zaxiradan tiklang (zaxiradan keyingi yozuvlar yo‘qoladi). Tiklash, `infra/compose` ichida (yurgizilmagan):
      ```sh
      docker compose stop api
      docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public'
-     docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-f07.sql
+     docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-f07-<birinchi zaxira vaqti>.sql
      git reset --keep <eski commit>
      docker compose up -d --build   # COMPOSE_FILE dan compose.go.yaml olib tashlangan holda
      ```
