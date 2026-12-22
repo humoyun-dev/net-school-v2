@@ -415,6 +415,22 @@ internal static class PipeChecks
             return first;
         }
         ui.Submissions = queue;
+        // Yuklash boshqa foydalanuvchi o'tirganda tugadi: jonli natija va rad javobi ham faqat egasiga.
+        var (other, otherRun) = await Connect(ui, Bob);
+        ui.Report(new SubmissionResult(Guid.NewGuid(), Alice, NoticeKind.Submitted, "begona.txt"));
+        ui.Report(new SubmissionResult(null, Alice, NoticeKind.SubmitFailed, "rad.txt"));
+        ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+        Check.Eq(await Next<NoticeMessage>(other.Client), marker, "egasi bo'lmagan foydalanuvchiga jonli natija yuborilmaydi");
+        await other.Client.DisposeAsync();
+        await otherRun.WaitAsync(TimeSpan.FromSeconds(5));
+        await other.DisposeAsync();
+        // Egasi noma'lum (SID siz) ulanishdan topshiriq qabul qilinmaydi.
+        var (nameless, namelessRun) = await Connect(ui);
+        await PipeFrame.WriteAsync(nameless.Client, new SubmitMessage { Id = 1, LessonId = Lesson, Name = "x", Size = 1, Offset = 0 }, new byte[] { 1 });
+        Check.True(!(await Next<SubmitReplyMessage>(nameless.Client)).Ok && queue.Count == 0, "SID siz ulanishdan topshiriq rad etiladi");
+        await nameless.Client.DisposeAsync();
+        await namelessRun.WaitAsync(TimeSpan.FromSeconds(5));
+        await nameless.DisposeAsync();
         Check.Eq(await Visit(Bob, p => Send(p.Client, new RenderedMessage { CommandId = id, Ok = true })), marker, "boshqa foydalanuvchiga natija yuborilmaydi");
         Check.Eq(await Visit(Alice), expected, "egasi ulanganda natija fayl nomi bilan keladi (begona tasdiq uni o'chirmagan)");
         Check.Eq(await Visit(Alice, p => Send(p.Client, new RenderedMessage { CommandId = id, Ok = false })), expected, "tasdiqlanmagan natija qayta beriladi");
