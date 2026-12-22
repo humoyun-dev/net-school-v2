@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,8 @@ import { generateMeshPassword } from '@netschool/meshcentral-adapter';
 const run = promisify(execFile);
 const upstreamDir = resolve(import.meta.dirname, '../../../infra/meshcentral/upstream');
 const templatePath = resolve(import.meta.dirname, '../../../infra/meshcentral/config.template.json');
+const agentLockPath = resolve(import.meta.dirname, '../../../infra/meshcentral/upstream.lock.json');
+const agentCacheDir = resolve(import.meta.dirname, '../../../infra/meshcentral/agent-cache');
 const READY_TIMEOUT_MS = 150_000;
 
 export interface MeshCentralInstance {
@@ -69,6 +72,24 @@ function exited(child: ChildProcess): Promise<void> {
   return new Promise((r) => child.once('exit', () => r()));
 }
 
+// `pnpm meshcentral:agents` keshidagi Windows agentlarini pin sha384 ini tekshirib `<datapath>/agents` ga qo'yadi (MeshCentral
+// shu katalogni birinchi o'qiydi; upstream'ga tegilmaydi). Kesh yo'q bo'lsa `false`.
+async function stageAgents(datapath: string): Promise<boolean> {
+  const lock = JSON.parse(await readFile(agentLockPath, 'utf8'));
+  await mkdir(join(datapath, 'agents'), { recursive: true });
+  for (const { name, sha384 } of lock.agentManifest.windows as { name: string; sha384: string }[]) {
+    const bytes = await readFile(join(agentCacheDir, name)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!bytes) return false;
+    if (createHash('sha384').update(bytes).digest('hex') !== sha384)
+      throw new Error(`${name} pin'ga mos emas: pnpm meshcentral:agents`);
+    await writeFile(join(datapath, 'agents', name), bytes);
+  }
+  return true;
+}
+
 // adminPassword faqat harness regressiya testi uchun; odatda tasodifiy parol.
 export async function startMeshCentral(opts: { adminPassword?: string } = {}): Promise<MeshCentralInstance> {
   const datapath = await mkdtemp(join(tmpdir(), 'ns-mc-'));
@@ -85,6 +106,9 @@ export async function startMeshCentral(opts: { adminPassword?: string } = {}): P
     autoBackup: false,
     filesPath: join(datapath, 'files'),
   });
+  // Agent qo'yilgan bo'lsa ishlab chiqarishdagidek GitHub'dan yuklash o'chadi. Aks holda MeshCentral o'zi fonda yuklaydi va
+  // o'rnatuvchi sinovi tarmoq tezligiga bog'liq bo'ladi.
+  if (await stageAgents(datapath)) config.settings.agentdownloads = { enabled: false };
   await writeFile(join(datapath, 'config.json'), JSON.stringify(config, null, 2));
 
   const admin = { username: 'admin', password: opts.adminPassword ?? generateMeshPassword() };

@@ -125,6 +125,12 @@ jobs:
           key: npm-meshcentral-${{ hashFiles('infra/meshcentral/upstream/package-lock.json') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm meshcentral:install
+      # `netschool-admin mesh-agent-installer` sinovi pin qilingan MeshAgent'ni talab qiladi (git'da yo'q; sha384 bilan tekshiriladi).
+      - uses: actions/cache@v4
+        with:
+          path: infra/meshcentral/agent-cache
+          key: meshcentral-agents-${{ hashFiles('infra/meshcentral/upstream/agents/agent-defaults.json') }}
+      - run: pnpm meshcentral:agents
       - run: pnpm exec playwright install --with-deps chromium
       - uses: actions/setup-go@v5
         with:
