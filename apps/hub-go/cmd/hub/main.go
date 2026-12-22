@@ -269,6 +269,11 @@ func run(ctx context.Context) error {
 	if cert == "" || key == "" || dsn == "" {
 		return errors.New("TLS_CERT_FILE, TLS_KEY_FILE va DATABASE_URL talab qilinadi")
 	}
+	_, stopPprof, err := startPprof(os.Getenv("HUB_PPROF_ADDR"))
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
 	// sql.Open parse xatosini birinchi ulanishga qoldiradi va u butun DSN’ni (parol bilan) logga yozardi.
 	connector, err := pq.NewConnector(dsn)
 	if err != nil {

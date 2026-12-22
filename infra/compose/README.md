@@ -31,7 +31,7 @@ wsl --install -d Ubuntu
 winget install -e --id Docker.DockerDesktop
 # qayta yuklang, Ubuntu foydalanuvchisini yarating, Docker Desktop'ni bir marta ochib shartlarni qabul qiling
 New-NetFirewallRule -DisplayName NetSchool-TCP -Direction Inbound -Protocol TCP -LocalPort 443,8444,4433,7881 -Action Allow
-New-NetFirewallRule -DisplayName NetSchool-UDP -Direction Inbound -Protocol UDP -LocalPort 50000-50100 -Action Allow
+New-NetFirewallRule -DisplayName NetSchool-Media-UDP -Direction Inbound -Protocol UDP -LocalPort 7882-7897 -Action Allow
 powercfg /change standby-timeout-ac 0
 # Docker Desktop birinchi ochilganda firewall so'roviga "Отмена" bosilsa Windows to'sish qoidasi yaratadi (ruxsatdan ustun):
 Get-NetFirewallRule -Direction Inbound -Action Block | Where-Object DisplayName -match "Docker" | Remove-NetFirewallRule
@@ -51,7 +51,7 @@ docker compose run --rm api-migrate node dist/cli.mjs bootstrap --org "Maktab" -
 Tekshirish boshqa LAN kompyuteridan: `curl --cacert hub-ca.pem https://<IP>/api/v1/healthz` → `"db":"ok","mesh":"ok"`.
 
 - Docker Desktop faqat Windows'ga kirilgandan keyin ishga tushadi: hub kompyuteri qayta yoqilganda kimdir kirishi (yoki avtomatik kirish) va Docker Desktop'da "Start when you sign in" yoqiq bo'lishi kerak.
-- Port band degan xato (`ports are not available`) bo'lsa: `netsh int ipv4 show excludedportrange protocol=udp` — Windows 50000–50100 oralig'ini band qilgan bo'lishi mumkin.
+- Port band degan xato (`ports are not available`) bo'lsa: `netsh int ipv4 show excludedportrange protocol=udp` — ro'yxatdagi biror oraliq 7882–7897 bilan kesishayotgan bo'lishi mumkin.
 
 ## Ishga tushirish
 
@@ -86,7 +86,19 @@ docker compose -f compose.yaml -f compose.poc.yaml up -d --build
 
 ## O'qituvchi ekranini uzatish (P2a, ixtiyoriy)
 
-`.env`ga `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (kamida 32 belgi, masalan `openssl rand -hex 32`) va `LIVEKIT_NODE_IP` (hub'ning maktab tarmog'idagi IP'si) yozing, keyin `docker compose -f compose.yaml -f compose.media.yaml up -d --build`. Tarmoqda TCP 7881 va UDP 50000–50100 ochiq bo'lsin. Har o'quvchi kompyuterida hub CA'si Windows ishonch omboriga o'rnatilgan bo'lishi shart ([o'rnatish qo'llanmasi](../../docs/install/windows.md)).
+`.env`ga `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (kamida 32 belgi, masalan `openssl rand -hex 32`) va `LIVEKIT_NODE_IP` (hub'ning maktab tarmog'idagi IP'si) yozing, keyin `docker compose -f compose.yaml -f compose.media.yaml up -d --build`. Tarmoqda TCP 7881 va UDP 7882–7897 ochiq bo'lsin. Har o'quvchi kompyuterida hub CA'si Windows ishonch omboriga o'rnatilgan bo'lishi shart ([o'rnatish qo'llanmasi](../../docs/install/windows.md)).
+
+**Avval o'rnatilgan hub (media portlari 50000–50100 edi).** Yangi portlar joylashtirishdan **oldin** ochiq bo'lishi shart, aks holda ekran uzatishda rasm chiqmasligi mumkin (TCP 7881 zaxira yo'liga tayanmang). `main` ga merge hubni o'zi yangilaydi, shuning uchun 1-qadam merge'dan oldin bajariladi.
+
+1. Windows hubda, Administrator PowerShell'da yangi qoidani qo'shing:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName NetSchool-Media-UDP -Direction Inbound -Protocol UDP -LocalPort 7882-7897 -Action Allow
+   ```
+
+   Maktab tarmog'i qurilmalarida (VLAN yoki router filtri) ham `7882–7897/udp` ni oching.
+2. Yangi versiyani joylashtiring va namoyishda rasm chiqishini tekshiring.
+3. Shundan keyingina eski qoidani o'chiring: `Remove-NetFirewallRule -DisplayName NetSchool-UDP`.
 
 ## Dars fayllari (P2b)
 

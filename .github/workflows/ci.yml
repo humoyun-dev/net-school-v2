@@ -39,6 +39,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: python3 tests/migration/test_room_survey.py
+      - run: python3 tests/migration/test_reconnect_watch.py
+      - run: python3 tests/migration/test_campus_report.py
+      - run: python3 tests/migration/test_f03_runbook.py
+      - run: python3 tests/migration/test_f04_runbook.py
+      - run: python3 tests/migration/test_f06_runbook.py
+      - run: python3 tests/migration/test_clock_collect.py
+      - run: python3 tests/migration/test_sample_host.py
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/hub-go/go.mod
@@ -52,6 +59,7 @@ jobs:
           dotnet-version: "10.0.x"
       - run: dotnet run --file tests/migration/HealthContract.cs -- tests/migration/healthz.json
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
+      - run: dotnet run --project tests/migration/NetProbe -- --self-test
       - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
         working-directory: apps/hub-go
       # Statik: e03 sinovi shu binarni postgres:17 konteyneri ichida ham yurgizadi (PG xizmat konteynerida).
@@ -59,11 +67,13 @@ jobs:
         working-directory: apps/hub-go
         env:
           CGO_ENABLED: 0
+      - run: go build -o "$RUNNER_TEMP/classroom-probe" tests/migration/classroom_probe.go
       - run: pnpm exec vitest run --project migration
         env:
           MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
           MIGRATION_GO_ADMIN: ${{ runner.temp }}/netschool-admin
           MIGRATION_GO_ADMIN_LINUX: ${{ runner.temp }}/netschool-admin
+          MIGRATION_CLASSROOM_PROBE: ${{ runner.temp }}/classroom-probe
           PGSSLMODE: disable # Lokal test bazasi.
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos

@@ -301,7 +301,10 @@ describe('optional media overlay (P2a)', () => {
 
   test('only media ports are published, signalling stays inside, the image is pinned', () => {
     const livekit = overlay.services.livekit;
-    expect(livekit?.ports).toEqual(['7881:7881', '50000-50100:50000-50100/udp']);
+    // 16 UDP mux port (LiveKit vCPU sonidan ortig'ini ochmaydi). port_range_* ishtirokchiga bittadan port berardi (101 port = 3 to'liq xona); bitta port 5-xonada hammani buzdi.
+    expect(livekit?.ports).toEqual(['7881:7881', '7882-7897:7882-7897/udp']);
+    const config = parse(String(livekit?.environment?.LIVEKIT_CONFIG)) as { rtc: Record<string, unknown> };
+    expect(config.rtc).toEqual({ tcp_port: 7881, udp_port: '7882-7897', use_external_ip: false }); // port_range_* udp_port ni o'chiradi
     expect(livekit?.image).toMatch(/^livekit\/livekit-server@sha256:[0-9a-f]{64}$/);
     expect(String(livekit?.environment?.LIVEKIT_CONFIG)).toContain('auto_create: false');
     expect(overlay.services.api?.environment?.LIVEKIT_URL).toBe('http://livekit:7880');

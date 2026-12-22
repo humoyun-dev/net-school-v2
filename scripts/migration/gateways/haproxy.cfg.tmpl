@@ -1,0 +1,35 @@
+# F03 ingress: TLS ochiladi va shlyuzga qayta shifrlanadi. gateways/run.sh @...@ o'rinlarini to'ldiradi;
+# bundle.pem va ca.pem shu konfiguratsiya turgan vaqtinchalik katalogda. Sinov konfiguratsiyasi asosida
+# (apps/api/test/migration/go-message-fixture.ts, startPinnedIngress).
+global
+  maxconn @MAXCONN@
+
+defaults
+  mode http
+  maxconn @MAXCONN@
+  option forwardfor
+  timeout connect 5s
+  timeout client 60s
+  timeout server 60s
+  timeout tunnel 1h
+  timeout check 5s
+  # Yuk ostida healthz bazani kutishi mumkin: bitta sekin javob shlyuzni ro'yxatdan chiqarmaydi. TLS doim tekshiriladi.
+  default-server check inter 2s fall 3 rise 2 ssl verify required ca-file ca.pem verifyhost @HOST@ sni str(@HOST@) check-sni @HOST@
+
+frontend classroom
+  bind @BIND@ ssl crt bundle.pem alpn http/1.1
+  # Miniatura kadrlari faqat jarayon xotirasida turadi: bu yo'llar doim bitta shlyuzga (infra/compose/README.md).
+  acl pinned_path path_reg ^/api/v1/(device/thumbnails|lessons/[^/]+/(thumbnails/stream|devices/[^/]+/thumbnail)|rooms/[^/]+/thumbnails/stream)/?$
+  use_backend pinned if pinned_path
+  default_backend shared
+
+backend pinned
+  option httpchk GET /api/v1/healthz
+  http-check expect status 200
+@PINNED@
+
+backend shared
+  balance leastconn
+  option httpchk GET /api/v1/healthz
+  http-check expect status 200
+@SERVERS@

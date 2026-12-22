@@ -231,6 +231,144 @@ class FromVitestTest(unittest.TestCase):
         self.assertEqual(step["value"], 1)
 
 
+def netprobe_run(pc, room="101", sent=30000, lost=0, p95=0.6, minute=0, **extra):
+    """NetProbe bitta PC fayli (netschool-netprobe/1)."""
+    return {"schema": "netschool-netprobe/1", "pc": pc, "room": room, "target": "hub-1:7999",
+            "startedAt": f"2026-12-21T05:{minute:02d}:00.000Z", "finishedAt": f"2026-12-21T05:{minute + 10:02d}:01.000Z",
+            "rate": 50, "seconds": 600, "sent": sent, "received": sent - lost, "late": 0, "duplicates": 0,
+            "reordered": 0, "sendErrors": 0, "rttMs": {"p95": p95}, **extra}
+
+
+def rest_of_campus():
+    """101-xonaga qo'shilsa 100 xona: anomaliya himoyasisiz K01/K07 `passed` bo'lardi (kam xona o'zi `partial`)."""
+    return [netprobe_run(f"PC-{n}", room=str(n)) for n in range(102, 201)]
+
+
+class FromNetprobeTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+
+    def report(self, runs, *, expect=None, environment="campus", extra=(), window=("2026-12-20T00:00:00Z", "2026-12-23T00:00:00Z")):
+        files = []
+        for n, run in enumerate(runs):
+            path = self.dir / f"netprobe-{n}-{len(list(self.dir.iterdir()))}.json"
+            path.write_text(run if isinstance(run, str) else json.dumps(run))
+            files.append(str(path))
+        out = self.dir / f"out-{len(list(self.dir.iterdir()))}.json"
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/migration/evidence.py"), "from-netprobe", *files,
+             "--expect-pcs", str(len(runs) if expect is None else expect), "--environment", environment,
+             "--protocol", PROTOCOL, "--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0", "--out", str(out), *extra,
+             *(("--from", window[0], "--to", window[1]) if window else ())],
+            capture_output=True, text=True, env={**os.environ, "NETSCHOOL_LAB_EVIDENCE": str(self.dir)})
+        data = json.loads(out.read_text()) if out.exists() else None
+        return done, data, {s["id"]: s for s in data["steps"]} if data else {}
+
+    def refused(self, runs, **options):
+        done, data, _ = self.report(runs, **options)
+        self.assertEqual(done.returncode, 2, done.stderr + done.stdout)
+        self.assertIsNone(data)
+        self.assertTrue(done.stderr.startswith("evidence: "), done.stderr)  # argparse xatosi emas
+
+    def test_worst_pc_rtt_and_worst_room_loss(self):
+        runs = [netprobe_run("PC-01", lost=3, p95=0.4), netprobe_run("PC-02", lost=9, p95=1.7),
+                netprobe_run("PC-31", room="102", p95=0.9, minute=20)]
+        done, data, steps = self.report(runs)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(data["conditions"]["devices"], ["PC-01", "PC-02", "PC-31"])
+        self.assertEqual(data["date"], "2026-12-21")
+        k01, k07 = steps["K01"], steps["K07"]
+        self.assertEqual((k01["stat"], k01["unit"], k01["limit"], k01["value"], k01["status"]),
+                         ("p95", "ms", 2, 1.7, "partial"))
+        self.assertEqual((k07["stat"], k07["unit"], k07["limit"], k07["status"]), ("ratio", "%", 0.1, "partial"))
+        self.assertAlmostEqual(k07["value"], 100 * 12 / 60000)  # 101-xona: (3 + 9) / 60 000, foizda
+        self.assertEqual(k07["details"]["worstRoom"], "101")
+        self.assertNotIn("expected", k07)
+
+    def test_over_the_limit_is_failed_and_exits_1(self):
+        done, _, steps = self.report([netprobe_run("PC-01", lost=31, p95=2.001)])
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual((steps["K01"]["status"], steps["K07"]["status"]), ("failed", "failed"))
+
+    def test_one_broken_pc_is_not_averaged_into_a_passing_room(self):
+        runs = [netprobe_run(f"PC-{n:02d}") for n in range(1, 30)] + [netprobe_run("PC-30", lost=600)]
+        done, _, steps = self.report(runs + rest_of_campus())
+        self.assertLessEqual(steps["K07"]["value"], 0.1)  # xona: 600 / 900 000
+        self.assertEqual((steps["K01"]["status"], steps["K07"]["status"]), ("partial", "partial"))
+        self.assertEqual(steps["K07"]["details"]["pcsOverLossLimit"], ["PC-30"])
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("PC-30", done.stderr)
+
+    def test_reordering_keeps_the_steps_from_passing(self):
+        done, _, steps = self.report([netprobe_run("PC-01", reordered=2), *rest_of_campus()])
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+        self.assertEqual(steps["K01"]["details"]["reordered"], 2)
+
+    def test_incomplete_or_unmeasured_inputs_write_nothing(self):
+        ok = netprobe_run("PC-01")
+        cases = {
+            "PC yetishmaydi": ([ok], dict(expect=2)),
+            "bitta PC ikki marta": ([ok, netprobe_run("pc-01")], {}),
+            "server javob bermadi": ([netprobe_run("PC-01", lost=30000)], {}),
+            "erta tugagan": ([netprobe_run("PC-01", sent=12000)], {}),
+            "qisqa yurish": ([{**netprobe_run("PC-01", sent=500), "seconds": 10}], {}),
+            "eski fayl": ([ok, netprobe_run("PC-02", minute=30)], {}),
+            "xona yo'q": ([netprobe_run("PC-01", room="")], {}),
+            "target yo'q": ([netprobe_run("PC-01", target=None)], {}),
+            "p95 yo'q": ([netprobe_run("PC-01", rttMs={})], {}),
+            "bo'sh fayl": ([""], {}),
+            "boshqa fayl": ([{"schema": "netschool-evidence/1"}], {}),
+        }
+        for name, (runs, options) in cases.items():
+            with self.subTest(name):
+                self.refused(runs, **options)
+
+    def test_a_run_outside_the_video_window_writes_nothing(self):
+        run = netprobe_run("PC-01")  # 05:00:00 .. 05:10:01
+        for name, window in (("video oldin tugagan", ("2026-12-21T05:00:00Z", "2026-12-21T05:09:00Z")),
+                             ("video keyin boshlangan", ("2026-12-21T05:01:00Z", "2026-12-21T05:20:00Z")),
+                             ("mintaqasiz vaqt", ("2026-12-21T05:00:00", "2026-12-21T05:20:00")),
+                             ("oyna berilmagan", None)):
+            with self.subTest(name):
+                self.refused([run], window=window)
+        done, _, _ = self.report([run], window=("2026-12-21T05:00:20Z", "2026-12-21T05:09:50Z"))  # soat farqi 30 s gacha
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_lab_rehearsal_may_be_short_and_stays_partial(self):
+        run = {**netprobe_run("PC-01", sent=500), "seconds": 10}
+        done, data, steps = self.report([run], environment="lab", window=None)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+
+    def test_only_a_full_campus_of_rooms_can_pass(self):
+        runs = [netprobe_run(f"PC-{n:03d}", room=str(n)) for n in range(100)]
+        done, _, steps = self.report(runs)
+        self.assertEqual({s["status"] for s in steps.values()}, {"passed"}, done.stderr)
+        done, _, steps = self.report(runs[:99])
+        self.assertEqual((done.returncode, {s["status"] for s in steps.values()}), (0, {"partial"}), done.stderr)
+        self.assertIn("99 ta xona", done.stderr)
+
+    def test_a_loopback_target_is_not_physical_evidence(self):
+        for target in ("localhost:7999", "LOCALHOST.:7999", "echo.localhost:7999", "127.0.0.1:7999", "127.1:7999", "0.0.0.0:7999", ":7999"):
+            with self.subTest(target):
+                self.refused([netprobe_run("PC-01", target=target)])
+        done, _, steps = self.report([netprobe_run("PC-01"), netprobe_run("PC-02", target="10.0.0.5:7999")])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(steps["K01"]["details"]["targets"], ["10.0.0.5:7999", "hub-1:7999"])
+        done, _, _ = self.report([netprobe_run("PC-01", target="127.0.0.1:7999")], environment="lab", window=None)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_wave_stage_never_reads_as_the_full_campus_result(self):
+        runs = [netprobe_run(f"PC-{n:03d}", room=str(n)) for n in range(100)]
+        done, data, steps = self.report(runs, extra=["--stage", "G04"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+        self.assertEqual(steps["K01"]["details"]["stage"], "G04")
+
+
 class MandatoryScenariosDriftTest(unittest.TestCase):
     """mandatory-scenarios.txt repodagi e2e fayllar bilan mos: yangi fayl ro'yxatsiz yoki o'chirilgan fayl ro'yxatda qolmasin."""
 

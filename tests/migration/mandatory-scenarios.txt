@@ -5,9 +5,13 @@
 # apps/api/test/migration/e01-*.e2e.ts ham kiritilmagan: ular audit bandlari (E01) uchun, yo'li hali yo'q bandlarda ataylab yiqiladi va M17 ni emas, audit jadvalini to'ldiradi.
 
 # Migration loyihasi
+apps/api/test/migration/campus-report-scale.e2e.ts
 apps/api/test/migration/classroom.e2e.ts
 apps/api/test/migration/e03-data.e2e.ts
 apps/api/test/migration/e06-access.e2e.ts
+apps/api/test/migration/f01-rehearsal.e2e.ts
+apps/api/test/migration/f02-rehearsal.e2e.ts
+apps/api/test/migration/f03-gateways.e2e.ts
 apps/api/test/migration/go-admin-actions.e2e.ts
 apps/api/test/migration/go-campus.e2e.ts
 apps/api/test/migration/go-cli.e2e.ts

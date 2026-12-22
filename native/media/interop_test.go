@@ -29,6 +29,9 @@ import (
 	lk "github.com/livekit/server-sdk-go/v2"
 )
 
+// Tashqi LiveKit sinovida (classroom) o'sha serverning kalit nomi.
+var tokenKey = "b02test"
+
 func testToken(t *testing.T, secret, role, room string) string {
 	return participantToken(t, secret, role, role, room)
 }
@@ -42,7 +45,7 @@ func participantToken(t *testing.T, secret, role, identity, room string) string 
 	if role == "publish" {
 		v.SetCanPublishSources([]livekit.TrackSource{livekit.TrackSource_SCREEN_SHARE})
 	}
-	token, err := auth.NewAccessToken("b02test", secret).SetIdentity(identity).SetValidFor(time.Minute).SetVideoGrant(&v).ToJWT()
+	token, err := auth.NewAccessToken(tokenKey, secret).SetIdentity(identity).SetValidFor(time.Minute).SetVideoGrant(&v).ToJWT()
 	if err != nil {
 		t.Fatal("sinov tokeni yaratilmadi")
 	}
@@ -279,9 +282,10 @@ func checkRejected(t *testing.T, ctx context.Context, h hello, ca string, invali
 	}
 }
 
-func syntheticClip(t *testing.T, ctx context.Context, size string, fps, frames int) ([][]byte, map[[32]byte]int) {
+func syntheticClip(t *testing.T, ctx context.Context, size string, fps, frames int, encoder ...string) ([][]byte, map[[32]byte]int) {
 	t.Helper()
-	gen := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%s:rate=%d", size, fps), "-frames:v", strconv.Itoa(frames), "-c:v", "libx264", "-profile:v", "baseline", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", fmt.Sprintf("aud=1:repeat-headers=1:keyint=%d:scenecut=0", fps/2), "-f", "h264", "pipe:1")
+	gen := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%s:rate=%d", size, fps), "-frames:v", strconv.Itoa(frames), "-c:v", "libx264", "-profile:v", "baseline", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", fmt.Sprintf("aud=1:repeat-headers=1:keyint=%d:scenecut=0", fps/2))
+	gen.Args = append(append(gen.Args, encoder...), "-f", "h264", "pipe:1")
 	clip, err := gen.Output()
 	if err != nil {
 		t.Fatal("FFmpeg sintetik oqim yarata olmadi", err)
