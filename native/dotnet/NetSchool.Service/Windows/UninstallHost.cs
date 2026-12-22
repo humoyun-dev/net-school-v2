@@ -9,7 +9,7 @@ namespace NetSchool.Service;
 
 // `IUninstallHost` ning Windows realizatsiyasi. MSI uni o'chirishda SYSTEM nomidan chaqiradi.
 [SupportedOSPlatform("windows")]
-internal sealed class UninstallHost(string serviceName, string helperDirectory) : IUninstallHost
+internal sealed class UninstallHost(string serviceName, string helperDirectory, Func<string, bool>? trusted = null) : IUninstallHost
 {
     public bool IsLocalSystem() => ProcessSecurity.IsLocalSystem();
 
@@ -35,19 +35,30 @@ internal sealed class UninstallHost(string serviceName, string helperDirectory) 
 
     public IReadOnlyList<(string Name, Func<Task> Restore)> Steps()
     {
-        // Ishonchsiz `helper` (o'quvchi yoki texnik oldindan yaratgan): undagi jurnalga hech qachon ishonilmaydi, lekin u o'chirishni
-        // ham to'smaydi.
-        if (Directory.Exists(helperDirectory) && !Trusted(helperDirectory)) SetAside();
+        if (Directory.Exists(helperDirectory))
+        {
+            // Ota katalog ishonchli bo'lmasa (masalan, o'quvchi `NetSchool` ni boshqa joyga junction qilgan) `helper` ga umuman
+            // tegilmaydi: SYSTEM nomidan qayta nomlash, o'chirish yoki egalash boshqa katalogga tushardi.
+            if (!Trusted(Parent))
+                Warn($"{Parent} ishonchsiz yoki havola: {helperDirectory} ga tegilmadi, undagi jurnallar ishlatilmadi.");
+            // Ishonchsiz `helper` (o'quvchi yoki texnik oldindan yaratgan): jurnaliga ishonilmaydi, lekin o'chirishni ham to'smaydi.
+            else if (!Trusted(helperDirectory)) SetAside();
+        }
         // Ishonchli katalog yo'q — jurnal ham yo'q: faqat jurnalsiz qolgan MDM yozuvlari tekshiriladi, bridge fayllari xizmat
         // papkasida (unga faqat administrator yozadi).
-        var directory = Directory.Exists(helperDirectory) && Trusted(helperDirectory) ? helperDirectory : AppContext.BaseDirectory;
+        var directory = Usable() ? helperDirectory : AppContext.BaseDirectory;
         return Uninstall.Steps(directory, new RegistryPolicy(), new UserHives(), KeyboardFilter.Windows(), new BrowserRegistry(),
             new AppLockerBridge(directory, default), new DeviceClock(), message => Report(message, false));
     }
 
-    private static bool Trusted(string directory)
+    private string Parent => Path.GetDirectoryName(helperDirectory)!;
+
+    // `helper` faqat o'zi ham, ota katalogi ham ishonchli bo'lsa o'qiladi va yoziladi.
+    private bool Usable() => Trusted(Parent) && Directory.Exists(helperDirectory) && Trusted(helperDirectory);
+
+    private bool Trusted(string directory)
     {
-        try { return DataDir.IsTrusted(directory); }
+        try { return trusted?.Invoke(directory) ?? DataDir.IsTrusted(directory); }
         catch (Win32Exception) { return false; }
     }
 
@@ -56,23 +67,27 @@ internal sealed class UninstallHost(string serviceName, string helperDirectory) 
         try
         {
             var aside = DataDir.MoveAside(helperDirectory);
-            _note = $"ogohlantirish: {helperDirectory} ishonchsiz edi va chetga olindi ({aside ?? "bo'sh edi, o'chirildi"}): undagi jurnallar " +
-                "ishlatilmadi. Unda jurnal bo'lgan bo'lsa, cheklovlar qolgan bo'lishi mumkin.";
-            // Natija fayli uchun yangisi (ota katalog ishonchli bo'lsagina).
+            Warn($"{helperDirectory} ishonchsiz edi va chetga olindi ({aside ?? "bo'sh edi, o'chirildi"}): undagi jurnallar ishlatilmadi.");
+            // Natija fayli uchun yangisi (ota katalog yuqorida tekshirilgan).
             try { DataDir.EnsureProtected(helperDirectory); }
             catch (Exception e) when (e is UnauthorizedAccessException or Win32Exception) { }
         }
         catch (Win32Exception e)
         {
-            _note = $"ogohlantirish: ishonchsiz {helperDirectory} chetga olinmadi ({e.Message}): undagi jurnallar ishlatilmadi.";
+            Warn($"ishonchsiz {helperDirectory} chetga olinmadi ({e.Message}): undagi jurnallar ishlatilmadi.");
         }
+    }
+
+    private void Warn(string message)
+    {
+        _note = $"ogohlantirish: {message} Unda jurnal bo'lgan bo'lsa, cheklovlar qolgan bo'lishi mumkin.";
         Report(_note, true);
     }
 
     // Faqat himoyalangan katalogga: boshqa joyga SYSTEM nomidan yozilmaydi.
     public void WriteResult(string text)
     {
-        if (Directory.Exists(helperDirectory) && Trusted(helperDirectory))
+        if (Usable())
             File.WriteAllText(Path.Combine(helperDirectory, "uninstall-result.txt"), $"{DateTimeOffset.Now:O}\n{text}\n{_note}\n");
     }
 

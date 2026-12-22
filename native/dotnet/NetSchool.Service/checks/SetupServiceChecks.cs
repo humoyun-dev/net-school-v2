@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Security.Principal;
 using NetSchool.Device.Helper;
 using NetSchool.Service;
+using NetSchool.Setup;
 
 // Task 17: o'rnatish va o'chirishning Windows qismi.
 internal static class SetupServiceChecks
@@ -24,6 +25,99 @@ internal static class SetupServiceChecks
             try { restore().GetAwaiter().GetResult(); }
             catch (Exception e) { failed.Add($"{name}: {e.Message}"); }
         return string.Join("; ", failed);
+    }
+
+    // `<tmp>\NetSchool-…\helper`: ichida buzuq lock jurnali (ishlatilsa qadam yiqiladi) va boshqa fayl.
+    private static (string Parent, string Helper) Planted()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "netschool-parent-" + Guid.NewGuid().ToString("N"));
+        var helper = Directory.CreateDirectory(Path.Combine(parent, "helper")).FullName;
+        File.WriteAllText(Path.Combine(helper, "policy-journal.json"), "buzuq");
+        return (parent, helper);
+    }
+
+    private static bool Intact(string parent, string helper) =>
+        Directory.GetFileSystemEntries(parent).SequenceEqual([helper]) &&
+        Directory.GetFileSystemEntries(helper).SequenceEqual([Path.Combine(helper, "policy-journal.json")]);
+
+    [SupportedOSPlatform("windows")]
+    private static string Said(Action action)
+    {
+        var said = new StringWriter();
+        var error = Console.Error;
+        Console.SetError(said);
+        try { action(); }
+        finally { Console.SetError(error); }
+        return said.ToString();
+    }
+
+    // Ota katalog ishonchli emas (yoki havola): `helper` ga SYSTEM nomidan tegilmaydi — u boshqa joydagi katalog bo'lishi mumkin —
+    // lekin o'chirish to'silmaydi. `helper` ning o'zi "ishonchli" ko'rinsa ham.
+    [SupportedOSPlatform("windows")]
+    private static void UntrustedParent()
+    {
+        foreach (var helperLooksTrusted in new[] { false, true })
+        {
+            var (parent, helper) = Planted();
+            try
+            {
+                var host = new UninstallHost("NetSchoolCheckYoq", helper, helperLooksTrusted ? path => path == helper : null);
+                var said = Said(() => Check.Eq(Failures(host), "", $"ishonchsiz ota: o'chirish to'silmaydi, jurnal ishlatilmaydi (helper ishonchli={helperLooksTrusted})"));
+                host.WriteResult("x");
+                Check.True(Intact(parent, helper), "helper qayta nomlanmaydi, o'chirilmaydi va unga yozilmaydi");
+                Check.True(said.Contains("tegilmadi"), "bu haqda aytiladi");
+            }
+            finally { Directory.Delete(parent, true); }
+        }
+    }
+
+    // Ota katalog ishonchli, `helper` emas: chetga olinadi, jurnaliga ishonilmaydi.
+    [SupportedOSPlatform("windows")]
+    private static void TrustedParent()
+    {
+        var (parent, helper) = Planted();
+        try
+        {
+            var host = new UninstallHost("NetSchoolCheckYoq", helper, path => path == parent);
+            var said = Said(() => Check.Eq(Failures(host), "", "ishonchsiz helper o'chirishni to'smaydi"));
+            var aside = Directory.GetDirectories(parent, "helper.untrusted-*");
+            Check.True(aside.Length == 1 && File.Exists(Path.Combine(aside[0], "policy-journal.json")) && !File.Exists(Path.Combine(helper, "policy-journal.json")),
+                "u chetga olinadi, jurnali ishlatilmaydi");
+            Check.True(said.Contains("chetga olindi"), "chetga olingani aytiladi");
+        }
+        finally { Directory.Delete(parent, true); }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void SealAndRoot()
+    {
+        var parent = Directory.CreateTempSubdirectory("netschool-seal-").FullName;
+        try
+        {
+            var file = Path.Combine(parent, "file");
+            File.WriteAllText(file, "x");
+            // Qayta nomlash bilan yopish orasida hard link qo'yilsa, boshqa joydagi fayl SYSTEM/Administrators ga qulflanmasin.
+            Check.True(!DataDir.Seal(file), "fayl yopilmaydi");
+            Check.True(DataDir.Seal(Directory.CreateDirectory(Path.Combine(parent, "dir")).FullName), "katalog yopiladi");
+            // Setup.exe preflight: `NetSchool` nomli FAYL ham ishonchsiz (aks holda bir qadamli o'rnatish 6 bilan to'xtardi).
+            Check.True(RootTrust.Untrusted(file), "NetSchool o'rnidagi fayl ishonchsiz");
+            Check.True(!RootTrust.Untrusted(Path.Combine(parent, "yoq")), "yo'q katalog: ishonchsiz emas");
+        }
+        finally { Directory.Delete(parent, true); }
+    }
+
+    // `--junction <katalog>`: `<katalog>\link` — `<katalog>\target` ga junction (Windows'da `mklink /J`, Wine'da `ln -s`),
+    // `target\helper` ichida `keep` fayli. SYSTEM o'chirishi havola orqali boshqa joydagi `helper` ga tegmasin.
+    [SupportedOSPlatform("windows")]
+    public static void RunJunction(string root)
+    {
+        var (link, target) = (Path.Combine(root, "link"), Path.Combine(root, "target"));
+        Check.True(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint), "link reparse point");
+        Check.True(!DataDir.IsTrusted(link) && RootTrust.Untrusted(link), "havola ishonchsiz");
+        var host = new UninstallHost("NetSchoolCheckYoq", Path.Combine(link, "helper"));
+        Check.Eq(Failures(host), "", "o'chirish to'silmaydi");
+        Check.True(Directory.GetFileSystemEntries(target).SequenceEqual([Path.Combine(target, "helper")]) &&
+            File.Exists(Path.Combine(target, "helper", "keep")), "havola nishonidagi helper joyida");
     }
 
     // Faqat Wine (System32 ga sinov fayli yoziladi): MDM fayli bor, lekin Wine'ning PowerShell stub'i hech narsa qaytarmaydi, ya'ni
@@ -96,25 +190,9 @@ internal static class SetupServiceChecks
         Check.Eq(Failures(host), "", "helper katalogi yo'q: hamma qadam o'tadi (qaytaradigan narsa yo'q)");
         Check.True(!Directory.Exists(dir), "katalog yaratilmaydi");
 
-        // O'quvchi yoki texnik qo'lda yaratgan (ishonchsiz) `helper`: jurnaliga ishonilmaydi, o'chirishni ham to'smaydi.
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "policy-journal.json"), "buzuq");
-        var said = new StringWriter();
-        try
-        {
-            var error = Console.Error;
-            Console.SetError(said);
-            try { Check.Eq(Failures(host), "", "ishonchsiz helper o'chirishni to'smaydi"); }
-            finally { Console.SetError(error); }
-            var aside = Directory.GetDirectories(Path.GetDirectoryName(dir)!, Path.GetFileName(dir) + ".untrusted-*");
-            Check.True(aside.Length == 1 && File.Exists(Path.Combine(aside[0], "policy-journal.json")) && !File.Exists(Path.Combine(dir, "policy-journal.json")),
-                "u chetga olinadi, jurnali ishlatilmaydi");
-            Check.True(said.ToString().Contains("ishonchsiz"), "bu haqda aytiladi");
-        }
-        finally
-        {
-            foreach (var left in Directory.GetDirectories(Path.GetDirectoryName(dir)!, Path.GetFileName(dir) + "*")) Directory.Delete(left, true);
-        }
+        UntrustedParent();
+        TrustedParent();
+        SealAndRoot();
         if (PipeChecks.IsWine) FailedRestore(dir);
 
         var hives = new UserHives();

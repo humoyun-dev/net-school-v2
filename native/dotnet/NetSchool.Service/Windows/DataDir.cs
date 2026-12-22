@@ -101,13 +101,16 @@ internal static partial class DataDir
             }
     }
 
-    // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
-    private static void Seal(string path)
+    // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola yoki fayl bo'lsa
+    // tegilmaydi: qayta nomlash bilan yopish orasida qo'yilgan hard link boshqa joydagi faylni SYSTEM/Administrators ga qulflardi.
+    internal static bool Seal(string path)
     {
         using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
-        if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
+        if (dir == null || !GetFileInformationByHandle(dir, out var info) ||
+            (info.Attributes & (AttributeDirectory | AttributeReparsePoint)) != AttributeDirectory) return false;
         using var sd = ProcessSecurity.Descriptor(PrivateDir);
         if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+        return true;
     }
 
     // Hajm ildizi DACL'idagi ruxsat yozuvlari (`RecordingDirs.RootAllowsStudents` uchun): faqat Allow, ildizning o'ziga ta'sir qiladiganlari belgilanadi.

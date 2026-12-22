@@ -77,7 +77,7 @@ MSI uni faqat to‘liq o‘chirishda (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE
 4. Brauzer siyosati (`browser-journal.json`): faqat o‘zimiz yozgan qiymatlar.
 5. AppLocker: jurnal bo‘yicha, jurnalsiz esa faqat bizning ParentID ostidagi yozuvlar.
 
-Ishonchsiz `helper` katalogi (masalan, qo‘lda yaratilgan) o‘chirishni to‘smaydi: u chetga olinadi, undagi jurnallar ishlatilmaydi va bu haqda natija faylida hamda Application jurnalida ogohlantirish yoziladi. Aniqlanmaydigan bitta profil (`.bak`, tarmoq profili) qolgan qiymatlarni to‘xtatmaydi: HKLM va boshqa foydalanuvchilarniki qaytariladi, xato esa baribir aytiladi.
+Ishonchsiz `helper` katalogi (masalan, qo‘lda yaratilgan) o‘chirishni to‘smaydi: undagi jurnallar ishlatilmaydi va Application jurnaliga (bo‘lsa natija fayliga) ogohlantirish yoziladi. U faqat ota katalog ishonchli va reparse point emasligida chetga olinadi. Aks holda unga umuman tegilmaydi: o‘quvchi `NetSchool` ni junction qilib, SYSTEM o‘chirishiga boshqa joydagi `helper` katalogini qayta nomlatishi yoki egallatishi mumkin edi. `ServiceCheck --junction <katalog>` shu holatni tekshiradi (`<katalog>\link` → `<katalog>\target`, `target\helper\keep`; Windows’da `mklink /J`). Aniqlanmaydigan bitta profil (`.bak`, tarmoq profili) qolgan qiymatlarni to‘xtatmaydi: HKLM va boshqa foydalanuvchilarniki qaytariladi, xato esa baribir aytiladi.
 
 Boshqa mahsulot sozlamalariga tegilmaydi. Natija Application jurnaliga (`NetSchoolStudent` manbasi) va, himoyalangan `helper` katalogi bor bo‘lsa, `%ProgramData%\NetSchool\helper\uninstall-result.txt` ga yoziladi. Katalog yo‘q bo‘lsa, bu kompyuterda hech narsa qo‘llanmagan: faqat jurnalsiz qolgan AppLocker yozuvlari tekshiriladi.
 
