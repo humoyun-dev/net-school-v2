@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -127,6 +127,45 @@ describe('electron-refs.sh', () => {
       ]);
     } finally {
       rmSync(lab, { recursive: true, force: true });
+    }
+  });
+
+  test('clean-build evidence needs both MSI hashes and is refused on macOS', () => {
+    const extra = mkdtempSync(join(tmpdir(), 'electron-refs-cb-'));
+    const out = join(extra, 'e.json');
+    writeFileSync(join(extra, 'uname'), '#!/bin/sh\necho "$FAKE_UNAME"\n');
+    chmodSync(join(extra, 'uname'), 0o755);
+    const hashes = { studentMsiSha256: 'a'.repeat(64), teacherMsiSha256: 'b'.repeat(64) };
+    const record = (os: string, conditions: Record<string, string>) =>
+      refs(
+        [
+          ...['--evidence', out, '--environment', 'clean-build', '--protocol', 'results/x-manual.md'],
+          ...['--hub', '1.0.0', '--student', '1.0.0', '--teacher', '1.0.0'],
+          ...['--conditions', JSON.stringify(conditions)],
+        ],
+        { FAKE_UNAME: os, PATH: `${extra}${delimiter}${process.env.PATH}` },
+      );
+    try {
+      const incomplete: Record<string, string>[] = [
+        {},
+        { studentMsiSha256: hashes.studentMsiSha256 },
+        { ...hashes, teacherMsiSha256: 'x' },
+      ];
+      for (const bad of incomplete) {
+        expect(record('Linux', bad).status, JSON.stringify(bad)).toBe(2);
+        expect(existsSync(out)).toBe(false);
+      }
+      // Chaqiruvchi bergan `uname` haqiqiysini almashtira olmaydi.
+      const mac = record('Darwin', { ...hashes, uname: 'Linux' });
+      expect(mac.status, mac.stderr).toBe(2);
+      expect(existsSync(out)).toBe(false);
+      const linux = record('Linux', hashes);
+      expect(linux.status, linux.stderr).toBe(0);
+      const doc = JSON.parse(readFileSync(out, 'utf8'));
+      expect(doc.conditions).toEqual({ ...hashes, uname: 'Linux', rev: git('rev-parse', 'HEAD') });
+      expect(doc.steps.map((s: { status: string }) => s.status)).toEqual(['passed', 'passed']);
+    } finally {
+      rmSync(extra, { recursive: true, force: true });
     }
   });
 });

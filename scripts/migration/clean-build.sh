@@ -8,6 +8,7 @@
 # Bosqichlar: node:24 (install, build:web, typecheck) -> golang:1.26.12 (hub) -> SDK 10.0.405 da win-x64 publish ikki marta
 # -> teacher-pack obrazida student va teacher MSI (versiya --student/--teacher, x.y.z), xeshlar solishtiriladi ->
 # electron-refs.sh. --out: M15/M16 dalili (MSI xeshlari conditions da); `lab` da faqat lab dalil katalogiga yoziladi.
+# `clean-build` dalili macOS (Darwin) da rad etiladi: yakuniy yurish Linux mashinada bajariladi.
 # Kod: faqat 0 muvaffaqiyat (yig'ildi va M15=M16=0). 1: xesh farq qildi yoki havola bor; 2: chaqirish yoki dalil xatosi;
 # yiqilgan docker bosqichi o'z kodi bilan to'xtatadi va dalil yozilmaydi.
 #

@@ -1,5 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -133,5 +144,85 @@ describe('apply-gated.sh', () => {
     commit('no checker');
     head = git('rev-parse', 'HEAD');
     unchanged(apply('prep/x', 'H01'), head, 1);
+  });
+
+  // Quyidagi to'rt holatda ish daraxti darvozani «yopiq» ko'rsatadi, HEAD esa yo'q.
+  test('untracked evidence hidden from git status does not open the merge', () => {
+    git('config', 'status.showUntrackedFiles', 'no');
+    closeB06();
+    git('add', 'docs/poc/migration-gates.md');
+    git('commit', '-qm', 'index only');
+    unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+  });
+
+  test('ignored evidence does not open the merge', () => {
+    appendFileSync(join(repo, '.git/info/exclude'), 'docs/poc/results/\n');
+    closeB06();
+    commit('index only');
+    unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+  });
+
+  test('a committed symlink to evidence outside the repo does not open the merge', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'apply-gated-out-'));
+    try {
+      closeB06();
+      renameSync(join(repo, 'docs/poc/results'), join(outside, 'results'));
+      symlinkSync(join(outside, 'results'), join(repo, 'docs/poc/results'));
+      commit('symlinked evidence');
+      unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('a closed index hidden by skip-worktree does not open the merge', () => {
+    closeB06();
+    git('add', 'docs/poc/results');
+    git('commit', '-qm', 'evidence only');
+    git('update-index', '--skip-worktree', 'docs/poc/migration-gates.md');
+    unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+  });
+
+  test('a tag with the same name as the branch is not what gets merged', () => {
+    closeB06();
+    commit('evidence');
+    git('switch', '-qc', 'other');
+    put('tagged.txt', 'not prepared\n');
+    commit('tagged');
+    git('tag', 'prep/x');
+    git('switch', '-q', 'main');
+    const result = apply('prep/x', 'B06');
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(git('rev-parse', 'HEAD^2')).toBe(git('rev-parse', 'refs/heads/prep/x'));
+    expect(existsSync(join(repo, 'tagged.txt'))).toBe(false);
+  });
+
+  test('a conflicting merge is aborted and exits 1', () => {
+    closeB06();
+    put('removed.txt', 'main\n');
+    commit('evidence and a conflicting file');
+    const head = git('rev-parse', 'HEAD');
+    const result = apply('prep/x', 'B06');
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(git('rev-parse', 'HEAD')).toBe(head);
+    expect(existsSync(join(repo, '.git/MERGE_HEAD'))).toBe(false);
+    expect(git('status', '--porcelain')).toBe('');
+    expect(readFileSync(join(repo, 'removed.txt'), 'utf8')).toBe('main\n');
+  });
+
+  test('a merge already in progress is left alone, not aborted', () => {
+    closeB06();
+    put('c.txt', 'main\n');
+    commit('evidence');
+    git('switch', '-qc', 'theirs', 'HEAD~1');
+    put('c.txt', 'theirs\n');
+    commit('theirs');
+    git('switch', '-q', 'main');
+    expect(() => git('merge', 'theirs')).toThrow();
+    put('c.txt', 'resolved by hand\n');
+    const result = apply('prep/x', 'B06');
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(existsSync(join(repo, '.git/MERGE_HEAD'))).toBe(true);
+    expect(readFileSync(join(repo, 'c.txt'), 'utf8')).toBe('resolved by hand\n');
   });
 });

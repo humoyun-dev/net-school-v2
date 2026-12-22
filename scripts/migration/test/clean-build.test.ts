@@ -75,6 +75,9 @@ beforeEach(() => {
   mkdirSync(repo);
   writeFileSync(join(dir, 'bin/docker'), STUB);
   chmodSync(join(dir, 'bin/docker'), 0o755);
+  // `clean-build` dalili macOS da rad etiladi: sinov har qayerda Linux deb ko'radi.
+  writeFileSync(join(dir, 'bin/uname'), '#!/bin/sh\necho Linux\n');
+  chmodSync(join(dir, 'bin/uname'), 0o755);
   git('init', '-q', '-b', 'main');
   commit({ 'package.json': '{}\n', 'packaging/windows/teacher/Dockerfile': 'FROM scratch\n' });
   sums(A, A, B, B);
@@ -90,7 +93,12 @@ describe('clean-build.sh', () => {
       ['M15', 0],
       ['M16', 0],
     ]);
-    expect(doc.conditions).toEqual({ studentMsiSha256: A, teacherMsiSha256: B, rev: git('rev-parse', 'HEAD') });
+    expect(doc.conditions).toEqual({
+      studentMsiSha256: A,
+      teacherMsiSha256: B,
+      uname: 'Linux',
+      rev: git('rev-parse', 'HEAD'),
+    });
 
     const runs = calls().filter((c) => c.startsWith('run '));
     // Hech bir konteynerga xost katalogi ulanmaydi: faqat nomli volume'lar.
@@ -104,6 +112,14 @@ describe('clean-build.sh', () => {
       expect(call).toMatch(/netschool-gomod:\/modules:ro.*GOPROXY=off.*sdk:10\.0\.405.*NetSchool\.Teacher\.csproj/);
     expect(step('sha256sum')[0]).toMatch(/--network none .*--role student.* sh 1\.0\.1 1\.0\.2$/);
     volumeRemoved();
+  });
+
+  test('a clean-build record made through this script is accepted', () => {
+    const result = build(args().map((a) => (a === 'lab' ? 'clean-build' : a)));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const doc = JSON.parse(readFileSync(out, 'utf8'));
+    expect(doc.environment).toBe('clean-build');
+    expect(doc.steps.map((s: { status: string }) => s.status)).toEqual(['passed', 'passed']);
   });
 
   test('different or missing MSI hashes fail without evidence', () => {

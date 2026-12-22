@@ -7,6 +7,8 @@
 # <rev> (standart HEAD) daraxtidagi fayllar qidiriladi; commit qilinmagan o'zgarish sanalmaydi.
 # Ruxsat ro'yxati ham shu revisiondan: tests/migration/electron-refs-allow.txt, har qator `<glob> # <sabab>`.
 # .github/ dagi topilma M16, qolgani M15 (bitta satr = bitta topilma). Vositaning o'z nomi havola hisoblanmaydi.
+# `clean-build` dalili faqat ikkala MSI xeshi bilan yoziladi (ularni clean-build.sh beradi). `uname -s` conditions ga
+# qo'shiladi, shuning uchun evidence.py ning lab belgisi qoidasi macOS (Darwin) dagi `clean-build` dalilini rad etadi.
 # Kod: 0 ikkalasi ham 0; 1 havola bor; 2 qidirib yoki dalilni yozib bo'lmadi (bu «0» emas).
 set -euo pipefail
 
@@ -87,18 +89,23 @@ echo "M15=$m15 M16=$m16"
 
 if [ -n "$evidence" ]; then
   python3 -I -B - "$here" "$evidence" "$environment" "$protocol" "$hub" "$student" "$teacher" "$conditions" "$sha" \
-    "$m15" "$m16" <<'PY' || exit 2
+    "$m15" "$m16" "$(uname -s)" <<'PY' || exit 2
 import json
+import re
 import sys
 
 sys.path.insert(0, sys.argv[1])
 import evidence
 
-out, environment, protocol, hub, student, teacher, conditions, rev, m15, m16 = sys.argv[2:]
+out, environment, protocol, hub, student, teacher, conditions, rev, m15, m16, uname = sys.argv[2:]
 try:
+    conditions = {**json.loads(conditions), "rev": rev, "uname": uname}
+    if environment == "clean-build" and not all(
+            re.fullmatch(r"[0-9a-f]{64}", str(conditions.get(key))) for key in ("studentMsiSha256", "teacherMsiSha256")):
+        sys.exit("electron-refs: clean-build dalili faqat clean-build.sh orqali yoziladi (MSI xeshlari yo'q)")
     evidence.write(out, environment=environment, protocol=protocol,
                    release={"hub": hub, "student": student, "teacher": teacher},
-                   conditions={**json.loads(conditions), "rev": rev},
+                   conditions=conditions,
                    steps=[{"id": i, "stat": "count", "value": int(v), "limit": 0, "unit": "ta"}
                           for i, v in (("M15", m15), ("M16", m16))])
 except (ValueError, TypeError, OSError) as error:
