@@ -8,11 +8,12 @@
 # Bosqichlar: node:24 (install, build:web, typecheck) -> golang:1.26.12 (hub) -> SDK 10.0.405 da win-x64 publish ikki marta
 # -> teacher-pack obrazida student va teacher MSI (versiya --student/--teacher, x.y.z), xeshlar solishtiriladi ->
 # electron-refs.sh. --out: M15/M16 dalili (MSI xeshlari conditions da); `lab` da faqat lab dalil katalogiga yoziladi.
-# Kod: 0 yig'ildi va M15=M16=0; 1 yig'ish yiqildi, xesh farq qildi yoki havola bor; 2 chaqirish yoki dalil xatosi.
+# Kod: faqat 0 muvaffaqiyat (yig'ildi va M15=M16=0). 1: xesh farq qildi yoki havola bor; 2: chaqirish yoki dalil xatosi;
+# yiqilgan docker bosqichi o'z kodi bilan to'xtatadi va dalil yozilmaydi.
 #
 # Kerak: bash, git, docker, python3. Tarmoq: node va .NET bosqichlari paketlarni yuklaydi (NS_NETWORK, standart bridge;
-# kesh to'liq bo'lsa `none`). Go har doim oflayn: modul keshi NS_GOMOD volume'idan (standart netschool-gomod) faqat
-# o'qiladi. Toza mashinada u oldindan to'ldiriladi:
+# kesh to'liq bo'lsa `none`); teacher-pack obrazi layer keshi bo'lmasa apt uchun tarmoq talab qiladi. Go har doim oflayn:
+# modul keshi NS_GOMOD volume'idan (standart netschool-gomod) faqat o'qiladi. Toza mashinada u oldindan to'ldiriladi:
 #   docker run --rm -v netschool-gomod:/go/pkg/mod -v "$PWD:/src:ro" golang:1.26.12 \
 #       sh -ec 'for d in apps/hub-go native/helper native/media; do (cd /src/$d && go mod download); done'
 # NS_NUGET: NuGet keshi volume'i (standart netschool-nuget, bo'lmasa yaratiladi).
