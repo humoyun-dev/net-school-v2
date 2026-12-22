@@ -41,7 +41,7 @@ python3 scripts/migration/e01_audit.py check            # hujjat va test nomlari
 
 ### Fizik qadamlar (S1)
 
-Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e01-<band>-manual.md` ga, to'ldiriladi (reliz, qurilma ID si, imzo roli). Dalil JSON `scripts/migration/evidence.py` bilan `environment: windows-pc` da yoziladi. Qurilma ID si va hostname yoziladi, o'quvchi ismi yoziladi.
+Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e01-<band>-manual.md` ga, to'ldiriladi (reliz, qurilma ID si, imzo roli). Faqat shu yozma bayonnoma so'raladi: dalil JSON yozadigan buyruq hali yo'q (`evidence.py` da faqat `from-vitest`), u paydo bo'lguncha band `yopiq (dalil)` qilinmaydi. Qurilma ID si va hostname yoziladi, o'quvchi ismi yozilmaydi.
 
 **Band 02 (P1) · eski darsning majburiy qayta yuklashi**
 1. Windows PC'da talaba ilovasi va MeshAgent ishlayotgan bo'lsin. Xonada A darsini boshlang: «Darsni boshlash».
@@ -162,15 +162,62 @@ Skan 0 bo'lishi kerak. O'qituvchining o'rnatish sikli Mac'da sinalmaydi.
 
 ### Fizik qadamlar (S1)
 
-Toza Windows 10/11 **Pro** va **Home** x64. Har bir PC uchun `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e04-manual.md` ga to'ldiriladi (reliz versiyalari, sana, Windows nashri, qurilma ID si). Dalil JSON `scripts/migration/evidence.py` bilan `environment: windows-pc` da yoziladi. [Darvozalar](migration-gates.md) jadvalida E04 uchun alohida qator yo'q: bayonnomani `E07.imzo` bayonnomasiga havola qilish TAKLIF, egasi tasdiqlamagan. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
+Toza Windows 10/11 **Pro** va **Home** x64. Har bir PC uchun `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e04-<PC nomi>-manual.md` ga to'ldiriladi (reliz versiyalari, sana, Windows nashri, qurilma ID si). Faqat yozma bayonnoma so'raladi: E04 ning dalil qadami (step ID) yo'q. [Darvozalar](migration-gates.md) jadvalida E04 uchun alohida qator yo'q: bayonnomani `E07.imzo` bayonnomasiga havola qilish TAKLIF, egasi tasdiqlamagan. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
 
-Talaba (administrator):
+Talaba (administrator). Qadamlar **D18 paketini** talab qiladi (bu daraxtning talaba paketi emas). Xizmati qo'lda ishga tushadigan (demand start) paket bilan qadam o'tmasa, eski Companion'ni o'rnatib aylanib o'tmang: sinovni to'xtating va bayonnomaga yozing.
 
-1. N−1 `NetSchool-Student-Setup.exe` ni ishga tushiring, «Ha» ni bosing. `sc qc NetSchoolStudent` natijasini (D18 paketida hisob SYSTEM; bu daraxt paketida LocalService) va `Program Files\NetSchool Student` dagi fayllar sonini yozing.
-2. Qurilmani hubga ulang, qurilma ID sini yozing. Self-contained x64 ilova va xizmat ishga tushishini belgilang (D qarori 7).
-3. N Setup'ini ishga tushiring. 1-qadamdagi yozuvlarni takrorlang. Qurilma ID si o'zgarmaydi.
+Hamma buyruqlar bitta administrator PowerShell oynasida. `$old` va `$new` N−1 va N reliz kataloglari (`setup\` va `staged\manifest.json` bilan):
+
+```powershell
+$old = 'D:\e04\n-1'
+$new = 'D:\e04\n'
+$m1 = Get-Content "$old\staged\manifest.json" -Raw | ConvertFrom-Json
+$m2 = Get-Content "$new\staged\manifest.json" -Raw | ConvertFrom-Json
+function Get-Expected($m) { "$($m.version) $($m.productCode) fayllar: $(@($m.files.PSObject.Properties).Count)" }
+function Get-Installed {
+    Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty |
+        Where-Object DisplayName -eq 'NetSchool Student' | ForEach-Object { "$($_.DisplayVersion) $($_.PSChildName)" }
+    "fayllar: $(@(Get-ChildItem "$env:ProgramFiles\NetSchool Student" -Recurse -File -Force -ErrorAction SilentlyContinue).Count)"
+}
+function Get-DataHash {
+    Get-ChildItem "$env:ProgramData\NetSchool" -Recurse -File -Force | Get-FileHash | Select-Object Path, Hash
+}
+```
+
+1. N−1 ni o'rnating va «Ha» ni bosing. Chiqish kodi 0. `Get-Installed` bitta qayd beradi: versiya, mahsulot kodi va fayllar soni `Get-Expected $m1` bilan bir xil. `sc.exe qc NetSchoolStudent` da hisob SYSTEM.
+
+```powershell
+(Start-Process "$old\setup\NetSchool-Student-Setup.exe" -Wait -PassThru).ExitCode
+Get-Installed
+Get-Expected $m1
+sc.exe qc NetSchoolStudent
+```
+
+2. Qurilmani hubga ulang, qurilma ID sini yozing. Self-contained x64 ilova va xizmat ishga tushishini belgilang (D qarori 7). So'ng profil xeshlarini oling. Ro'yxatda `companion\` yoki `helper\` fayllari bo'lmasa, profil topilmagan: qadam o'tmadi.
+
+```powershell
+$before = Get-DataHash
+$before | Format-List
+```
+
+3. N ni o'rnating. Chiqish kodi 0. `Get-Installed` faqat N qaydini beradi, `Get-Expected $m2` bilan bir xil. N−1 versiyasi yoki kodi ko'rinsa, yangilash bo'lmagan. `Compare-Object` natijasida `companion\` va `helper\` fayllari bo'lmasin, boshqa farqni yozing. Qurilma ID si o'zgarmaydi.
+
+```powershell
+(Start-Process "$new\setup\NetSchool-Student-Setup.exe" -Wait -PassThru).ExitCode
+Get-Installed
+Get-Expected $m2
+Compare-Object $before (Get-DataHash) -Property Path, Hash
+```
+
 4. Panelda shu qurilmaga «Xabar yuborish». Birinchi xabar tasdiqlanganini yozing.
-5. Windows dasturlar ro'yxatidan «NetSchool Student» ni olib tashlang. `sc query NetSchoolStudent` 1060 qaytaradi, `ProgramData\NetSchool` profili qoladi.
+5. Olib tashlang. Chiqish kodi 0, `Get-Installed` qayd bermaydi va fayllar 0, `sc.exe query NetSchoolStudent` 1060 qaytaradi. `Compare-Object` da yana `companion\` va `helper\` fayllari bo'lmasin.
+
+```powershell
+(Start-Process msiexec.exe -ArgumentList '/x', $m2.productCode, '/qn', '/norestart' -Wait -PassThru).ExitCode
+Get-Installed
+sc.exe query NetSchoolStudent
+Compare-Object $before (Get-DataHash) -Property Path, Hash
+```
 
 O'qituvchi (joriy foydalanuvchi, administratorsiz):
 
