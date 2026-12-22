@@ -28,6 +28,13 @@ if (args is ["--helper"])
     await OsChecks.RunAsync();
     return 0;
 }
+// `--web`: veb siyosati (PolicySync, web quvuri, HKLM brauzer siyosati).
+if (args is ["--web"])
+{
+    await WebChecks.RunAsync();
+    BrowserChecks.Run();
+    return 0;
+}
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
 if (args is ["--recording"])
 {
@@ -41,7 +48,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --web");
     return 64;
 }
 SignerChecks.Run();
@@ -61,6 +68,8 @@ ProcChecks.Run();
 await CadChecks.RunAsync();
 await HelperChecks.RunAsync();
 await OsChecks.RunAsync();
+await WebChecks.RunAsync();
+BrowserChecks.Run();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

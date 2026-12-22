@@ -11,6 +11,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- Native host rejimi o'quvchi muhiti bilan ochiladi: DOTNET_STARTUP_HOOKS begona kodni yuklay olmasin. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <DefaultItemExcludes>$(DefaultItemExcludes);checks/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

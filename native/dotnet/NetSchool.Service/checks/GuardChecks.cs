@@ -327,6 +327,8 @@ internal static class GuardChecks
         public readonly HelperHost Host;
         public readonly FakeProcessTable Processes = new();
         public readonly FakeFilter Filter = new();
+        // Go helper egalikni olganda chaqiriladi (brauzer jurnali eskiradi).
+        public int HandedOver;
         public string CadJournal => Path.Combine(Dir, "cad-journal.json");
 
         public Rig()
@@ -345,7 +347,7 @@ internal static class GuardChecks
                     var child = new FakeChild(Guards.Count + 1);
                     Guards.Add((session, child));
                     return child;
-                }, Clock);
+                }, Clock, handedOver: () => HandedOver++);
         }
 
         public bool Journal => File.Exists(Path.Combine(Dir, "policy-journal.json"));
@@ -431,7 +433,8 @@ internal static class GuardChecks
         using var rig = new Rig();
         var legacy = new FakeLegacy { Value = false };
         var host = new FakeHost();
-        var service = new StudentService(legacy, host, _ => null, rig.Clock, helper: rig.Host);
+        var web = new FakeWebPipe();
+        var service = new StudentService(legacy, host, _ => null, rig.Clock, helper: rig.Host, web: web);
         rig.Hub.State = new HelperLockState { Locked = true, Sequence = "1", LeaseSeconds = 3600 };
         for (var i = 0; i < 20; i++)
         {
@@ -439,6 +442,7 @@ internal static class GuardChecks
             rig.Clock.Advance(500);
         }
         Check.True(rig.Host.Active && rig.Guards is [{ Session: 1 }] && rig.Journal, "eski stek yo'q: xizmat sikli helper'ni yuritadi");
+        Check.True(web.Last == host.Current && rig.HandedOver == 0, "eski stek yo'q: web quvuri konsol sessiyasida");
 
         // Konsol sessiyasini o'qish yiqilsa ham lease tugaydi.
         host.Fail = true;
@@ -462,12 +466,15 @@ internal static class GuardChecks
         await service.TickAsync();
         await service.TickAsync();
         Check.True(!rig.Host.Active && rig.Journal && rig.Registry.Values.Count == 6, "NetSchoolHelper qaydi: helper to'xtaydi, jurnal Go'ga qoladi");
+        Check.True(web.Last == null && rig.HandedOver > 0, "NetSchoolHelper qaydi: web quvuri yopiladi, brauzer jurnali unutiladi");
+        var handedOver = rig.HandedOver;
 
         // Faqat Electron qoldi: Go yo'q, qoldiq siyosat qaytariladi.
         legacy.Registered = false;
         rig.Clock.Advance(60_000);
         await service.TickAsync();
         Check.True(!rig.Journal && rig.Registry.Values.Count == 0, "Go qaydi yo'q: qoldiq siyosat qaytariladi");
+        Check.True(web.Last == null && rig.HandedOver == handedOver, "faqat Electron: web quvuri yopiq, jurnal saqlanadi");
 
         legacy.Value = false;
         for (var i = 0; i < 3; i++)

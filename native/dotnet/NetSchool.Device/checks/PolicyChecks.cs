@@ -44,10 +44,11 @@ internal static partial class OsChecks
         public ConsoleUser? User = Student;
         public Exception? ConsoleError;
         public OsPolicyAgent Agent = null!;
+        public BrowserPolicy? Browser;
         public (uint, string)? Session = (1, Alice);
         public string Cache => Path.Combine(Os.Dir, "baseline.json");
         public PolicyRig() => Restart();
-        public void Restart() => Agent = new OsPolicyAgent(Hub, Os.Engine, _ => ConsoleError is { } e ? throw e : User!, Cache, Clock, Os.Log.Add);
+        public void Restart() => Agent = new OsPolicyAgent(Hub, Os.Engine, _ => ConsoleError is { } e ? throw e : User!, Cache, Clock, Os.Log.Add, browser: Browser);
         // Fondagi konsol tekshiruvi tugaguncha bir necha qadam.
         public void Step(long advance = 0)
         {

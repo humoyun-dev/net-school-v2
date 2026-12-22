@@ -8,13 +8,13 @@ namespace NetSchool.Service;
 // klaviatura guard'i, process guard va Ctrl+Alt+Del ham shu bilan birga.
 // `Step` va `Suspend` faqat xizmat siklidan (bitta oqim); `HardLock` va `Enforcement` agent oqimidan ham o'qiladi.
 internal sealed class HelperHost(IPolicy policy, Func<CadGuard> createCad, Func<IKeyboardGuard, HelperLoop> createLoop, Func<bool> dirReady, IPeerIdentity peers,
-    Func<NamedPipeServerStream> createPipe, Func<uint, IChildProcess> startGuard, IClock clock, Action<string>? log = null)
+    Func<NamedPipeServerStream> createPipe, Func<uint, IChildProcess> startGuard, IClock clock, Action<string>? log = null, Action? handedOver = null)
 {
     private volatile HelperLoop? _loop;
     private Supervisor? _guard;
     private CancellationTokenSource? _stop;
     private Task? _pipe;
-    private string? _error, _cadError;
+    private string? _error, _cadError, _handOverError;
 
     public bool Active => _loop != null;
     public HardLockFacts HardLock => _loop?.HardLock ?? new HardLockFacts(false, "hook_unavailable");
@@ -36,6 +36,8 @@ internal sealed class HelperHost(IPolicy policy, Func<CadGuard> createCad, Func<
     // Aks holda siyosat va Keyboard Filter qaytariladi (helper ishlamayotgan bo'lsa qoldig'i ham).
     public void Suspend(bool handOver)
     {
+        // Go helper brauzer siyosatini o'zi yozadi: bizning jurnal eskiradi.
+        if (handOver && handedOver != null) Leftover(ref _handOverError, "brauzer jurnali", handedOver);
         if (_loop is { } loop)
         {
             _loop = null;

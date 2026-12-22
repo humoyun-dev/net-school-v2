@@ -13,14 +13,30 @@ public interface IPolicyHub
 // Dastur taqiqini vaqtincha olib turish lease'i.
 public sealed record Suspension(string Id, long RemainingSeconds);
 
-// `helperPolicySchema` ning OS qismi (Go `hub.ParseBaselinePolicy`; brauzer va dars — Task 15).
+public sealed record BrowserRules(bool Managed, string Incognito, string DevTools);
+
+// `helperPolicySchema` (Go `hub.ParseBaselinePolicy`).
 public sealed partial record HelperPolicy(BaselineRevision Revision, string Hash, OsRules Os, WallpaperImage? Image, Suspension? Suspension, int DroppedApps)
 {
+    public IReadOnlyList<string> Blocked { get; init; } = [];
+    public BrowserRules Browser { get; init; } = new(false, "allowed", "allowed");
+    // Do'kon ID'lari; null: hali chiqarilmagan.
+    public string? ChromeId { get; init; }
+    public string? EdgeId { get; init; }
+    // Faol dars qatlami. Keshdan ham o'qiladi: restartdan keyin qo'llamaslik agentning ishi (lease hub bilan tasdiqlanadi).
+    public WebLesson? Lesson { get; init; }
+    // Dars yaroqsiz bo'lgani uchun tashlandi (bazaviy siyosat saqlanadi).
+    public bool LessonDropped { get; init; }
+
     [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
     internal static partial Regex ContentHash();
 
     [GeneratedRegex(@"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z")]
     private static partial Regex Uuid();
+
+    // Kengaytma ID'si registrga yoziladi: qat'iy format.
+    [GeneratedRegex(@"\A[a-p]{32}\z")]
+    private static partial Regex ExtensionId();
 
     // 12 soat.
     private const long MaxSuspensionSeconds = 43_200;
@@ -38,7 +54,8 @@ public sealed partial record HelperPolicy(BaselineRevision Revision, string Hash
             var hash = baseline.GetProperty("hash").GetString() ?? "";
             if (parsed.Org < 0 || parsed.Site < 0 || !ContentHash().IsMatch(hash)) throw new InvalidDataException("siyosat javobida revision yoki hash yaroqsiz");
 
-            var os = baseline.GetProperty("document").GetProperty("os");
+            var document = baseline.GetProperty("document");
+            var os = document.GetProperty("os");
             if (os.ValueKind != JsonValueKind.Object) throw new InvalidDataException("siyosat javobida os bo'limi yaroqsiz");
             bool Flag(string name) => os.TryGetProperty(name, out var value) && value.GetBoolean();
             var apps = os.TryGetProperty("allowedApps", out var list) && list.ValueKind != JsonValueKind.Null
@@ -55,7 +72,28 @@ public sealed partial record HelperPolicy(BaselineRevision Revision, string Hash
                     throw new InvalidDataException("siyosat javobida dastur taqiqi istisnosi yaroqsiz");
             }
             var image = os.TryGetProperty("wallpaperImage", out var i) ? WallpaperImage.Parse(i) : null;
-            return new HelperPolicy(parsed, hash, rules, image, suspension, apps.Count - allowed.Count);
+
+            // `web` va `browser` yo'q javob yaroqsiz: u brauzer cheklovlarini "o'chirilgan" deb ochib yubormasin.
+            var browser = document.GetProperty("browser");
+            var section = new BrowserRules(browser.GetProperty("managed").GetBoolean(), Text(browser, "incognito"), Text(browser, "devTools"));
+            if (section.Incognito is not ("allowed" or "disabled") || section.DevTools is not ("allowed" or "disabled"))
+                throw new InvalidDataException("siyosat javobida browser qiymati yaroqsiz");
+            string? Id(string name)
+            {
+                var value = root.GetProperty("extensions").GetProperty(name).GetString();
+                return value == null || ExtensionId().IsMatch(value) ? value : throw new InvalidDataException("siyosat javobida extension ID yaroqsiz");
+            }
+            var lesson = root.TryGetProperty("lesson", out var l) && l.ValueKind != JsonValueKind.Null ? l : (JsonElement?)null;
+            var web = lesson is { } element ? WebRules.Lesson(element) : null;
+            return new HelperPolicy(parsed, hash, rules, image, suspension, apps.Count - allowed.Count)
+            {
+                Blocked = WebRules.Blocked(document),
+                Browser = section,
+                ChromeId = Id("chrome"),
+                EdgeId = Id("edge"),
+                Lesson = web,
+                LessonDropped = lesson != null && web == null,
+            };
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
@@ -66,11 +104,12 @@ public sealed partial record HelperPolicy(BaselineRevision Revision, string Hash
     private static string Text(JsonElement item, string name) => item.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
 }
 
-// Go `service.PolicyAgent` ning OS qismi: siyosatni o'z kaliti bilan oladi, keshlaydi (oflayn ham amalda), `os.*` qoidalarini
-// qo'llaydi, 60 s da drift'ni tuzatadi va natijani hubga yuboradi. Bitta oqim (xizmat sikli): hub so'rovi, konsol
-// foydalanuvchisi tekshiruvi (DC'ni kutishi mumkin) va AppLocker (PowerShell) kutilmaydi.
+// Go `service.PolicyAgent`: siyosatni o'z kaliti bilan oladi, keshlaydi (oflayn ham amalda), `os.*` qoidalarini va brauzer
+// siyosatini (bazaviy + lease'i tugamagan dars) qo'llaydi, 60 s da drift'ni tuzatadi va natijani hubga yuboradi. Bitta
+// oqim (xizmat sikli): hub so'rovi, konsol foydalanuvchisi tekshiruvi (DC'ni kutishi mumkin) va AppLocker (PowerShell)
+// kutilmaydi; brauzer qoidalari ularni ham kutmaydi.
 public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, ConsoleUser> console, string cachePath, IClock clock, Action<string>? log = null,
-    AsyncAppBlock? appBlock = null, CancellationTokenSource? stop = null)
+    AsyncAppBlock? appBlock = null, CancellationTokenSource? stop = null, BrowserPolicy? browser = null)
 {
     private const long DriftMs = 60_000, RefreshMs = 300_000, RetryMs = 30_000, ReceiptMs = 300_000, ReceiptRetryMs = 5_000;
 
@@ -86,23 +125,45 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
     private Task? _report;
     private Task<ConsoleUser>? _check;
     private (uint Id, string UserSid) _checkFor;
+    // Dars qatlami faqat jonli javobdan va monoton lease davomida. `_legacy`: ishga tushganda diskda bo'lgan kesh (Go
+    // helper qoldig'ini aniqlash uchun).
+    private WebLesson? _lesson;
+    private HelperPolicy? _legacy;
+    private LessonRevision? _hinted, _badLesson;
+    private long _lessonUntil, _nextBrowser, _lessonRetryAt, _nextLessonReport;
+    private string _browserKey = "", _lessonKey = "", _lessonSentKey = "";
+    private Task? _lessonReport;
+    private (uint Id, string UserSid)? _session;
 
     // Siyosat hali olinmagan bo'lsa null: UI oxirgi holatini saqlaydi.
     public WallpaperState? Wallpaper => _current is { } p ? new WallpaperState(p.Os.LockWallpaper, p.Image) : null;
 
-    // Lock-state ishorasi: revision farq qilsa yoki istisno yangi bo'lsa to'liq siyosat olinadi; istisno yo'q bo'lsa u darhol bekor.
-    public void Hint(BaselineRevision? revision, string? suspension)
+    // Lock-state ishorasi: revision farq qilsa yoki istisno yangi bo'lsa to'liq siyosat olinadi; istisno yo'q bo'lsa u darhol
+    // bekor. Dars: bir xil bo'lsa lease uzayadi, yo'q bo'lsa darhol olib tashlanadi, boshqasi bo'lsa siyosat olinadi.
+    public void Hint(BaselineRevision? revision, string? suspension, LessonRevision? lesson = null)
     {
         if (suspension == null) _suspension = "";
+        _hinted = lesson;
+        var same = lesson != null && _lesson != null && _lesson.LessonId == lesson.LessonId && _lesson.Version == lesson.Version;
+        if (lesson == null) DropLesson();
+        else if (same) _lessonUntil = clock.UptimeMs + _lesson!.LeaseSeconds * 1000;
         // So'rov yo'lda bo'lsa keyingi ishora (5 s) yangi javob bilan solishtiradi.
         if (_fetch != null) return;
         if (suspension != null && suspension != _suspension) _needFetch = true;
         if (revision != null && _current?.Revision != revision) _needFetch = true;
+        if (lesson != null && !same && lesson != _badLesson) _needFetch = true;
+    }
+
+    private void DropLesson()
+    {
+        if (_lesson == null) return;
+        (_lesson, _nextBrowser) = (null, 0);
     }
 
     public void Step((uint Id, string UserSid)? session)
     {
         var now = clock.UptimeMs;
+        _session = session;
         appBlock?.Pump();
         if (!_loaded) LoadCache();
         Fetched(now);
@@ -114,6 +175,9 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         }
         Reported(now);
         if (_current == null) return;
+        if (_lesson != null && now >= _lessonUntil) DropLesson();
+        ApplyBrowser(now);
+        ReportLesson(now);
         var sid = session?.UserSid ?? "";
         var suspended = _suspension.Length > 0 && now < _suspendUntil;
         // Konsol foydalanuvchisi almashdi yoki istisno boshlandi/tugadi: natija eskirgan, drift oralig'i kutilmaydi.
@@ -137,7 +201,11 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         _loaded = true;
         try
         {
-            if (HelperFiles.Read(cachePath) is { } raw) _current = HelperPolicy.Parse(raw);
+            if (HelperFiles.Read(cachePath) is { } raw)
+            {
+                _legacy = HelperPolicy.Parse(raw);
+                _current = _legacy with { Lesson = null };
+            }
         }
         catch (Exception e) { log?.Invoke($"siyosat keshi o'qilmadi: {e.Message}"); }
         if (_current == null) _needFetch = true;
@@ -166,6 +234,13 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         if (policy.Suspension is { } s) _suspendUntil = _fetchStarted + s.RemainingSeconds * 1000;
         try { HelperFiles.Write(cachePath, raw); }
         catch (Exception e) { log?.Invoke($"bazaviy siyosat keshlanmadi: {e.Message}"); }
+        // Dars faqat jonli javobdan, so'rov boshlangan paytdan sanaladi.
+        if (_lesson?.Hash != policy.Lesson?.Hash || _lesson?.Version != policy.Lesson?.Version || _lesson?.LessonId != policy.Lesson?.LessonId) _nextBrowser = 0;
+        _lesson = policy.Lesson;
+        if (_lesson != null) _lessonUntil = _fetchStarted + _lesson.LeaseSeconds * 1000;
+        _badLesson = policy.LessonDropped ? _hinted : null;
+        if (policy.LessonDropped) log?.Invoke("hub bergan dars qatlami yaroqsiz va tashlandi (bazaviy siyosat qo'llanadi)");
+        if (_current?.Hash != policy.Hash || _current.Revision != policy.Revision) _nextBrowser = 0;
         if (_current?.Hash != policy.Hash || _current.Revision != policy.Revision)
         {
             _nextApply = now;
@@ -210,22 +285,83 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         var same = _osHash == _current.Hash && _osSid == sid;
         if (same && (_osVerified || !verified) && result.Repaired.Count > 0)
         {
-            _repaired = result.Repaired;
+            _repaired = [.. _repaired.Union(result.Repaired)];
             log?.Invoke($"siyosat drift'i tuzatildi: {string.Join(", ", _repaired)}");
         }
         _osVerified = verified || same && _osVerified;
         (_rules, _osHash, _osSid, _osSuspended) = (result.Rules, _current.Hash, sid, suspended);
     }
 
+    // Bazaviy + lease'i tugamagan dars.
+    private HelperPolicy Effective => _current! with { Lesson = _lesson };
+
+    // Yangi siyosat, dars boshlanishi/tugashi yoki 60 s drift. Shu kalitdagi o'zgarish drift hisoblanadi.
+    private void ApplyBrowser(long now)
+    {
+        if (browser == null || now < _nextBrowser) return;
+        _nextBrowser = now + DriftMs;
+        var key = $"{_current!.Hash}/{_lesson?.Hash}";
+        try
+        {
+            var changed = browser.Apply(Effective, _legacy);
+            if (key == _browserKey && changed.Count > 0)
+            {
+                _repaired = [.. _repaired.Union(changed)];
+                log?.Invoke($"brauzer siyosati drift'i tuzatildi: {string.Join(", ", changed)}");
+            }
+            _browserKey = key;
+        }
+        catch (Exception e) { log?.Invoke($"brauzer siyosati qo'llanmadi: {e.Message}"); }
+    }
+
+    // Faol dars (veb rejimi `off` emas) natijasi; dars tugagach receipt yuborilmaydi.
+    private void ReportLesson(long now)
+    {
+        if (_lessonReport is { IsCompleted: true } done)
+        {
+            _lessonReport = null;
+            if (done.IsCompletedSuccessfully) (_lessonSentKey, _nextLessonReport) = (_lessonKey, now + ReceiptMs);
+            else
+            {
+                _lessonRetryAt = now + ReceiptRetryMs;
+                log?.Invoke($"dars receipt'i yuborilmadi: {done.Exception?.InnerException?.Message}");
+            }
+        }
+        if (_lesson is not { Mode: not "off" } lesson || browser == null)
+        {
+            _lessonSentKey = "";
+            return;
+        }
+        if (_lessonReport != null || now < _lessonRetryAt) return;
+        var rule = browser.Web;
+        var key = $"{lesson.LessonId}/{lesson.Version}/{lesson.Hash}/{rule.State}/{rule.Code}";
+        if (key == _lessonSentKey && now < _nextLessonReport) return;
+        _lessonKey = key;
+        _lessonReport = hub.ReceiptAsync(Body("lesson", lesson.Hash, new() { ["web.lesson"] = rule }, [], json =>
+        {
+            json.WriteString("lessonId", lesson.LessonId);
+            json.WriteNumber("version", lesson.Version);
+        }));
+    }
+
     private void Report(long now)
     {
         if (_report != null || now < _reportRetryAt) return;
         var policy = _current!;
+        var rules = new Dictionary<string, RuleResult>(_rules);
+        if (browser != null)
+            foreach (var (name, rule) in browser.Rules(Effective, _session?.Id)) rules[name] = rule;
         var key = $"{policy.Revision.Org}/{policy.Revision.Site}/{policy.Hash}/" +
-            string.Join(',', _rules.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key}={r.Value.State}/{r.Value.Code}"));
+            string.Join(',', rules.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key}={r.Value.State}/{r.Value.Code}"));
         if (key == _sentKey && _repaired.Count == 0 && now < _nextReport) return;
         (_sendingKey, _sendingRepaired) = (key, _repaired);
-        _report = hub.ReceiptAsync(Receipt(policy, _rules, _repaired));
+        _report = hub.ReceiptAsync(Body("baseline", policy.Hash, rules, _repaired, json =>
+        {
+            json.WriteStartObject("revision");
+            json.WriteNumber("org", policy.Revision.Org);
+            json.WriteNumber("site", policy.Revision.Site);
+            json.WriteEndObject();
+        }));
         Reported(now);
     }
 
@@ -244,19 +380,16 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         if (ReferenceEquals(_repaired, _sendingRepaired)) _repaired = [];
     }
 
-    // `policyReceiptSchema` (baseline qatlami).
-    private static byte[] Receipt(HelperPolicy policy, Dictionary<string, RuleResult> rules, List<string> repaired)
+    // `policyReceiptSchema`: `identity` qatlam kalitini yozadi (revision yoki dars).
+    private static byte[] Body(string layer, string hash, Dictionary<string, RuleResult> rules, List<string> repaired, Action<Utf8JsonWriter> identity)
     {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer))
         {
             json.WriteStartObject();
-            json.WriteString("layer", "baseline");
-            json.WriteStartObject("revision");
-            json.WriteNumber("org", policy.Revision.Org);
-            json.WriteNumber("site", policy.Revision.Site);
-            json.WriteEndObject();
-            json.WriteString("hash", policy.Hash);
+            json.WriteString("layer", layer);
+            identity(json);
+            json.WriteString("hash", hash);
             json.WriteStartObject("rules");
             foreach (var (key, rule) in rules)
             {

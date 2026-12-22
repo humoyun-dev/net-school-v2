@@ -232,7 +232,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         Note("hub lock-state", Failure(poll));
         if (!poll.IsCompletedSuccessfully) return;
         lease.Apply(poll.Result);
-        os?.Hint(poll.Result.Baseline, poll.Result.AppBlockSuspension);
+        os?.Hint(poll.Result.Baseline, poll.Result.AppBlockSuspension, poll.Result.Lesson);
     }
 
     private void MoveSession((uint Id, string UserSid)? session, long now)

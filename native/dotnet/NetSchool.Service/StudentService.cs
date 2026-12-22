@@ -47,6 +47,8 @@ internal sealed class StudentService : BackgroundService
     // Kuchli bloklash (lock-state, guard, reyestr siyosati): faqat eski stek yo'q bo'lganda yuradi.
     private readonly HelperHost? _helper;
     private readonly WallpaperImages? _images;
+    // Kengaytma quvuri: faqat "eski stek yo'q" bo'lganda ochiq (aks holda u nom Go helper yoki Companion'niki).
+    private readonly IWebPipe? _web;
     private readonly PipeStudentUi _ui = new();
     private IUiSession? _uiSession;
     private (Agent Agent, IDisposable Owned)? _agent;
@@ -61,9 +63,11 @@ internal sealed class StudentService : BackgroundService
     private long _uiSeenMs = long.MinValue;
 
     public StudentService(ILegacyStack legacy, ISessionHost host, Func<IStudentUi, (Agent Agent, IDisposable Owned)?> createAgent, IClock clock,
-        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null, HelperHost? helper = null, WallpaperImages? images = null)
+        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null, HelperHost? helper = null, WallpaperImages? images = null,
+        IWebPipe? web = null)
     {
         (_legacy, _host, _createAgent, _clock, _startMaintenance, _helper, _images) = (legacy, host, createAgent, clock, startMaintenance, helper, images);
+        _web = web;
         Options = options ?? new StudentServiceOptions();
         _log = log ?? NullLogger.Instance;
         Supervisor = new Supervisor(StartUi, clock);
@@ -158,6 +162,7 @@ internal sealed class StudentService : BackgroundService
         }
         finally
         {
+            _web?.Move(_legacyPresent == false ? session : null);
             // OS siyosati faqat "eski stek yo'q" javobidan keyin: Go helper holati noma'lum bo'lsa u ham o'sha qoidalarni yozayotgan bo'lishi mumkin.
             _helper?.Step(session, session != null && session == Supervisor.Session && Supervisor.State == SupervisorState.Running && !UiDown, _legacyPresent == false);
             // Oboi: rasm fonda yuklanadi, qo'riqchi esa UI jarayonida (oboi foydalanuvchi sessiyasiga tegishli).
@@ -207,6 +212,7 @@ internal sealed class StudentService : BackgroundService
         // Avval bloklash bo'shatiladi: agentning to'xtashi cho'zilsa ham o'quvchi qulfli qolmaydi.
         // Helper faqat oxirgi javob "eski stek yo'q" (yoki javob yo'q) bo'lganda yuradi: so'rov xato bersa shu javob qoladi, siyosat qaytariladi.
         if (_helper is { Active: true }) _helper.Suspend(_legacy.HelperRegistered() == true);
+        _web?.Move(null);
         _maintenance?.Dispose();
         _maintenance = null;
         if (_agent is { } running)

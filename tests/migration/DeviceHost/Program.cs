@@ -16,6 +16,8 @@ using NetSchool.Device;
 //       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
 //       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
 //       `{"type":"recording","event":"start"|"segment"|"stop"}` qatorlari yozuvchi hayotini ko'rsatadi (bo'lak baytlari hech qachon).
+//       Veb siyosati doim yoqilgan: kengaytmaga beriladigan push `{"type":"policy","push":{...}}` qatori bo'lib chiqadi, stdin
+//       `extension <JSON>` esa kengaytmaning `applied` hisoboti (quvur o'rnida).
 //   run --agents N --profile <root> --state <root> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
 //       bitta jarayonda N agent: profil va holat katalogi `<root>/<i>` (i = 0..N-1). Har qatorga `agent` (i) va `at` (unix ms) qo'shiladi,
 //       har poll uchun `{"type":"poll","event":"begin"|"ok"|"fail"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va muvaffaqiyatli poll'ni o'lchaydi).
@@ -146,7 +148,9 @@ static async Task<int> RunAsync(string[] rest)
         maintenance.Start();
     }
     using var network = new SystemNetworkSignal();
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs }, agentOptions);
+    var policy = PolicySync.ForHub(hub, Path.Combine(stateDir, "policy-baseline.json"), clock, message => Console.Error.WriteLine(message));
+    policy.Changed += () => ui.Write(new JsonObject { ["type"] = "policy", ["push"] = JsonNode.Parse(policy.Push()) });
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = policy }, agentOptions);
 
     agent.Start();
     _ = Task.Run(async () =>
@@ -161,6 +165,11 @@ static async Task<int> RunAsync(string[] rest)
                 case ["help", "withdraw"]: _ = Guarded(agent.WithdrawHelpAsync); break;
                 case ["submit", var rest] when submissions != null && rest.Split(' ', 2) is [var lesson, var path] && Guid.TryParse(lesson, out var lessonId):
                     ui.Write(new JsonObject { ["type"] = "submit", ["ok"] = Submit(submissions, lessonId, path) });
+                    break;
+                case ["extension", var json]:
+                    var report = ExtensionReport.Parse(Encoding.UTF8.GetBytes(json));
+                    if (report != null) policy.OnReport(report);
+                    ui.Write(new JsonObject { ["type"] = "extension", ["ok"] = report != null });
                     break;
                 case ["quit"]: quit.TrySetResult(); return;
             }

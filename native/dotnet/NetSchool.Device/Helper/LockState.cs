@@ -15,6 +15,8 @@ public sealed record HelperLockState
     // Siyosat ishoralari: revision farq qilsa yoki istisno yangi bo'lsa to'liq siyosat olinadi (eski hubda yo'q).
     public BaselineRevision? Baseline { get; init; }
     public string? AppBlockSuspension { get; init; }
+    // Faol dars ishorasi: yo'q bo'lsa dars qatlami darhol olib tashlanadi, bir xili lease'ni uzaytiradi.
+    public LessonRevision? Lesson { get; init; }
 }
 
 // `lock.json` (Go `lock.Saved`).

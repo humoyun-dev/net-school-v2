@@ -14,6 +14,8 @@ public sealed record HeartbeatResponse
     public required HeartbeatLesson? Lesson { get; init; }
     // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi, shartnomada ixtiyoriy).
     public ThumbnailDirective? Thumbnails { get; init; }
+    // Veb siyosati versiyasi (eski hub yubormaydi).
+    public PolicyHint? Policy { get; init; }
 }
 
 public sealed record HeartbeatLesson
@@ -112,6 +114,7 @@ public sealed record OverlayFile
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(HelperLockState))]
+[JsonSerializable(typeof(CachedBaseline))]
 [JsonSerializable(typeof(CommandsResponse))]
 [JsonSerializable(typeof(DeclareRecordingReply))]
 [JsonSerializable(typeof(DeclareFileReply))]

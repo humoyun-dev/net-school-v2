@@ -79,6 +79,8 @@ public sealed record AgentDeps(
     public Func<long>? HubTime { get; init; }
     // Tarmoq hodisalari; berilmasa faqat backoff.
     public INetworkSignal? Network { get; init; }
+    // Veb siyosati va brauzer kengaytmasi tasdig'i; berilmasa siyosat olinmaydi va `web.filter` faktlardagidek qoladi.
+    public PolicySync? Policy { get; init; }
 }
 
 // Qurilma sikllari (Companion `agent.ts`): heartbeat (hub holatining yagona egasi), buyruq long-poll, capability yangilash
@@ -318,6 +320,7 @@ public sealed class Agent
                 lock (_gate) _lastSuccess = _clock.MonotonicMs;
                 Interlocked.Increment(ref _heartbeats);
                 _resume.Set();
+                deps.Policy?.Hint(hb.Policy, ct);
                 if (!wasOnline)
                 {
                     Interlocked.Increment(ref _pollEpoch);
@@ -452,7 +455,9 @@ public sealed class Agent
         {
             try
             {
-                var report = Capabilities.Build(RecordingFacts(await deps.Facts(ct)));
+                var facts = await deps.Facts(ct);
+                if (deps.Policy is { } web) facts = facts with { WebFilter = web.WebFilter };
+                var report = Capabilities.Build(RecordingFacts(facts));
                 bool capabilityChanged;
                 lock (_gate)
                 {
@@ -588,6 +593,8 @@ public sealed class Agent
             try
             {
                 deps.Overlay.Tick();
+                // Dars lease'i muddati va receipt'lar (yuborish fonda).
+                _ = deps.Policy?.Tick(ct);
                 Emit(s => s);
             }
             catch (Exception) { }

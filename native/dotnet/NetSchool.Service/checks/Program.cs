@@ -6,6 +6,7 @@ using NetSchool.Device.Ipc;
 // ServiceCheck --portable                 Linux konteynerda (nsdotnet run) yoki Wine'da
 // ServiceCheck --windows                  Wine/Windows: nomli quvur, SDDL, sessiyada ishga tushirish
 // ServiceCheck --publish-dir <katalog>    Student publish natijasidagi runtimeconfig
+// ServiceCheck --web | --web-windows      Faqat Task 15 (native host, web quvuri, brauzer reyestri); ular `--portable`/`--windows` ichida ham
 switch (args)
 {
     case ["--portable"]:
@@ -17,6 +18,14 @@ switch (args)
         await LegacyGateChecks.RunAsync();
         await GuardChecks.RunAsync();
         await LockdownChecks.RunAsync();
+        await WebServiceChecks.RunPortableAsync();
+        return 0;
+    case ["--web"]:
+        await WebServiceChecks.RunPortableAsync();
+        return 0;
+    case ["--web-windows"] when OperatingSystem.IsWindows():
+        await WebServiceChecks.RunPortableAsync();
+        await WebServiceChecks.RunWindowsAsync();
         return 0;
     case ["--guard"]:
         await GuardChecks.RunAsync();
@@ -29,6 +38,8 @@ switch (args)
         await GuardChecks.RunAsync();
         await GuardChecks.RunWindowsAsync();
         await LockdownChecks.RunAsync();
+        await WebServiceChecks.RunPortableAsync();
+        await WebServiceChecks.RunWindowsAsync();
         // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
         await LockdownChecks.RunWindowsAsync();
         return 0;
@@ -49,6 +60,14 @@ switch (args)
             var buffer = new byte[4096];
             while (await link.ReadAsync(buffer) > 0) { }
         }
+        return 0;
+    // WebServiceChecks: "chrome.exe" nusxasi haqiqiy xizmat exe'sini ochadi, u o'z ota-bobosini tekshiradi.
+    case ["--spawn", var exe, var output]:
+        using (var child = System.Diagnostics.Process.Start(exe, ["--identify", output])) await child.WaitForExitAsync();
+        return 0;
+    case ["--identify", var output] when OperatingSystem.IsWindows():
+        File.WriteAllText(output, NetSchool.Service.WebPipeServer.Identify((uint)Environment.ProcessId,
+            (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId) ?? "rad");
         return 0;
     case ["--child-sleep"]:
         await Task.Delay(TimeSpan.FromMinutes(2));
