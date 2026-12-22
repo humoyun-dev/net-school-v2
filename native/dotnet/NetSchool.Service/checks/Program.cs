@@ -4,7 +4,8 @@ using System.Text.Json.Nodes;
 using NetSchool.Device.Ipc;
 
 // ServiceCheck --portable                 Linux konteynerda (nsdotnet run) yoki Wine'da
-// ServiceCheck --windows                  Wine/Windows: nomli quvur, SDDL, sessiyada ishga tushirish
+// ServiceCheck --windows                  Wine/Windows: nomli quvur, SDDL, sessiyada ishga tushirish. Haqiqiy Windows'da ikki marta:
+//                                         ko'tarilgan administrator va SYSTEM (har biri ikkinchisining qismini SKIP qiladi)
 // ServiceCheck --publish-dir <katalog>    Student publish natijasidagi runtimeconfig
 // ServiceCheck --duties                   Faqat Task 16 (msiexec, Event Log chegarasi, hisoblar, uyqu, MeshAgent)
 // ServiceCheck --web | --web-windows      Faqat Task 15 (native host, web quvuri, brauzer reyestri); ular `--portable`/`--windows` ichida ham
@@ -62,8 +63,18 @@ switch (args)
         await LockdownChecks.RunAsync();
         return 0;
     case ["--windows"] when OperatingSystem.IsWindows():
+        // Haqiqiy Windows'da bitta hisob hammasini o'tkaza olmaydi. Wine'da bitta foydalanuvchi bor va hammasi yuradi.
+        if (!PipeChecks.IsWine && NetSchool.Service.ProcessSecurity.IsLocalSystem())
+        {
+            Console.WriteLine("SKIP quvur, guard, reyestr, skaner, brauzer, o'rnatish va yangilash tekshiruvlari: SYSTEM ostida guard rejimi " +
+                "osilib qoladi va skaner session 0 jarayonlarini o'ldiradi (ko'tarilgan administrator yurishi)");
+            await EnvFilterChecks.RunWindowsAsync();
+            GuardChecks.SystemLaunch();
+            return 0;
+        }
         await PipeChecks.RunWindowsAsync();
-        await EnvFilterChecks.RunWindowsAsync();
+        if (PipeChecks.IsWine) await EnvFilterChecks.RunWindowsAsync();
+        else Console.WriteLine("SKIP sessiyada ishga tushirish va muhit filtri: WTSQueryUserToken LocalSystem talab qiladi (SYSTEM yurishi)");
         LegacyGateChecks.RunWindows();
         await GuardChecks.RunAsync();
         await GuardChecks.RunWindowsAsync();

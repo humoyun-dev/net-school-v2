@@ -37,7 +37,8 @@ internal static class GuardChecks
         await RealPipe(sid);
         RealRegistry(sid);
         RealHook();
-        SystemLaunch();
+        if (PipeChecks.IsWine) SystemLaunch();
+        else Console.WriteLine("SKIP guard'ni sessiyaga ochish: tokenga sessiya yozish LocalSystem (SeTcbPrivilege) talab qiladi (SYSTEM yurishi)");
         Check.Eq(await GuardHost.RunAsync(), 1, "guard SYSTEM bo'lmagan tokenni rad etadi");
     }
 
@@ -137,7 +138,7 @@ internal static class GuardChecks
     // SYSTEM-sessiyada ishga tushirishning mexanikasi (token nusxasi, sessiya raqami, himoyalangan jarayon, Job). SeTcbPrivilege'ning
     // haqiqiy ta'siri va guard'ning SYSTEM bo'lib chiqishi fizik Windows'da.
     [SupportedOSPlatform("windows")]
-    private static void SystemLaunch()
+    public static void SystemLaunch()
     {
         var launcher = new SessionLauncher(Environment.ProcessPath!);
         using var self = Process.GetCurrentProcess();
