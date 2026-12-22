@@ -17,7 +17,7 @@ Hujjatlarda faqat rollar yoziladi: **egasi**, **IT mas'uli**, **hub mas'uli**, *
 
 ## Topshirish tartibi (S9)
 
-1. Kirish sharti: `node scripts/poc/criteria.mjs gate H01` kod 0. U K01–K12, M13 va M14 ni ham talab qiladi. M15–M18 hech bir darvozaga kirmaydi, ular [indeksda](../poc/migration-criteria.md) alohida ko'riladi.
+1. S9 sessiyasi `node scripts/poc/criteria.mjs gate G05` kod 0 bilan boshlanadi. Topshirish shu sessiya ichida, H01 (`gate H01` kod 0; u K01–K12, M13 va M14 ni ham talab qiladi) va H05 (18 mezon) dan keyin bo'ladi. M15–M18 hech bir darvozaga kirmaydi, ular [indeksda](../poc/migration-criteria.md) alohida ko'riladi.
 2. Egasi quyidagi ro'yxatni yopadi va `paketlar.md`, `tarmoq.md` dagi bo'sh kataklarni to'ldiradi.
 3. IT mas'uliga paketlar oflayn tashuvchida beriladi.
 4. IT mas'uli staging'da [`tiklash.md`](tiklash.md) bo'yicha tiklash va qaytishni **o'zi** bajaradi.

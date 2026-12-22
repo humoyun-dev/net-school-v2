@@ -73,6 +73,8 @@ shasum -a 256 "$d/release-manifest.json"
 
 ### 2. Qabul qilishda (IT mas'uli, tarmoqdan uzilgan Windows x64)
 
+`check-signed.ps1` repo nusxasidan olinadi (tashuvchidagi git bundle). Oflayn tekshiruv uchun Windows ishonch omborida imzo zanjirining ildizi va **dolzarb CRL** oldindan turishi kerak, aks holda to'g'ri paket ham rad etiladi ([o'qituvchi paketi](../../packaging/windows/teacher/README.md)).
+
 1. `Get-FileHash` bilan `release-manifest.json` xeshini yuqoridagi jadvalga solishtiring.
 2. Har rol va versiya uchun imzo va xeshlarni tekshiring. `$release` shu relizning tashuvchidagi katalogi, uchta xesh jadvaldan, `-Role` `Student` yoki `Teacher`:
 
@@ -82,4 +84,4 @@ shasum -a 256 "$d/release-manifest.json"
   -SetupSha256 $setupSha256 -MsiSha256 $msiSha256 -PublisherSha256 $publisherSha256
 ```
 
-Chiqish kodi 0 bo'lmasa paket o'rnatilmaydi. Skript haqiqiy imzolangan paket bilan jismoniy Windows'da hali sinalmagan.
+Chiqish kodi 0 bo'lmaguncha paket o'rnatilmaydi. Rad etish paket buzilganini isbotlamaydi: avval ombordagi ildiz va CRL ni tekshiring. Skript haqiqiy imzolangan paket bilan jismoniy Windows'da hali sinalmagan.

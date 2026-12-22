@@ -2,6 +2,7 @@
 
 IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari haqiqiy hubda yurgizilmagan.** Avval staging'da (jonli hubdan alohida kompyuterda) bajariladi.
 
+- Buyruqlar Electron (H02) va NestJS yo'li (H04) hali olib tashlanmagan daraxt uchun yozilgan. O'chirishlar qo'llangach tegishli qadamlar va compose servis nomlari qayta tekshiriladi.
 - Buyruqlar boshqacha aytilmasa `infra/compose` ichida yuritiladi. Bu katalogdagi har `docker compose` buyrug'i `netschool` loyihasiga tegadi, shuning uchun staging alohida kompyuter bo'lsin.
 - `docker compose down -v` va volume o'chirish taqiqlanadi.
 - Zaxirada o'quvchi va o'qituvchi ma'lumotlari bor. U faqat hub kompyuterida yoki ajratilgan staging serverda ochiladi: noutbukka, repoga, bulutga va chatga tushmaydi. Tashuvchi shifrlangan bo'ladi.
@@ -50,8 +51,8 @@ Repo ildizidan. To'liq tayyorlov: [E03](../poc/migration-e-release.md) va [F07, 
 
 ```sh
 bash scripts/migration/data-check.sh <manba DSN> <bo'sh DSN> <manba fayllar> <nishon fayllar> --environment staging \
-  --hub <v> --student <v> --teacher <v> --protocol results/<sana>-f07-manual.md --host <ID> \
-  --out docs/poc/results/<sana>-f07-m18.json
+  --hub <v> --student <v> --teacher <v> --protocol results/<sana>-<nom>-manual.md --host <ID> \
+  --out <katalog>/<sana>-tiklash-mashqi.json
 ```
 
 Fayl ildizlarida `packages/`, `files/` (`lesson-files`) va `recordings/` bo'ladi. DSN'ga parol yozilmaydi (`PGPASSWORD`). Kod 0 yo'qotish yo'q.
@@ -90,7 +91,7 @@ sudo systemctl stop netschool-auto-update.service
 pgrep -fl auto-update.mjs
 ```
 
-**A. Go'dan NestJS'ga.** `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang, `docker compose up -d --build`. Quvvat jadvallari bo'yicha ogohlantirishlar: [compose README, «Go hub»](../../infra/compose/README.md).
+**A. Go'dan NestJS'ga** (faqat H04 qo'llanguncha; keyin N−1 faqat Go N−1 yoki bazani tiklash bilan). `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang, `docker compose up -d --build`. Quvvat jadvallari bo'yicha ogohlantirishlar: [compose README, «Go hub»](../../infra/compose/README.md).
 
 **B. Oldingi commit'ga.** `git reset --keep <eski commit>`, `docker compose up -d --build`.
 
@@ -126,12 +127,15 @@ N 3 daqiqada hubga yetmasa, xizmat N−1 ni o'zi qaytaradi va natija `rolled_bac
 MSI quyi versiyani ustidan o'rnatmaydi, shuning uchun N−1 manbasidan **hozirgidan katta** versiyali reliz yig'iladi. Egasi ishtirokida; `$d` yangi reliz katalogi:
 
 ```sh
-node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --dir "$d"
+node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --dir "$d" \
+  --update-pubkey "$update_pubkey"
 mkdir "$d/signed" && cp "$d/unsigned/NetSchool-Student.msi" "$d/signed/"
 node scripts/release-dotnet.mjs sign "$d/signed/NetSchool-Student.msi" --signer pkcs11 --release
 node scripts/release-dotnet.mjs stage --role student --dir "$d" --publisher-sha256 "$publisher_sha256"
 node scripts/release-dotnet.mjs sign "$d/setup/NetSchool-Student-Setup.exe" --signer pkcs11 --release
 ```
+
+`$update_pubkey` hubdagi `UPDATE_PUBLIC_KEY` qiymati (ochiq kalit). Uni .NET xizmatiga kiritish D Task 18 ishi, hali belgilanmagan.
 
 So'ng `verify --release` va `bundle --release` ([`paketlar.md`](paketlar.md)). `.nsu` panelda **Dasturlar** → «Katalogga yuklash», keyin «Tarqatish», tur «NetSchool'ni yangilash», faqat zararlangan xona. **`.nsu` ni .NET xizmati qabul qilishi hali belgilanmagan (D Task 18).** Tarqatishni to'xtatish tartibi: G runbook, 6-bo'lim («Davom ettirish» sabab topilmaguncha bosilmaydi).
 
@@ -150,7 +154,7 @@ Har biri oflayn, shifrlangan va paketlardan alohida saqlanadi. Qiymatlar hujjatg
 
 TLS sertifikati 825 kun amal qiladi. Muddati tugashidan oldin yoki hub IP'si o'zgarsa shu CA bilan qayta chiqariladi. **Buning buyrug'i repoda yo'q.** Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
 
-Unutilgan panel paroli: `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>` (Go hubda `netschool-admin reset-password <username>`).
+Unutilgan panel paroli: Go hubda `docker compose run --rm api-migrate netschool-admin reset-password <username>`; NestJS hubda (H04 gacha) `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>`.
 
 ## 7. Qayta ro'yxatdan o'tkazish
 
@@ -160,5 +164,5 @@ Qachon: kompyuter qayta o'rnatilgan yoki diski almashtirilgan, qurilma shaxsi fa
 2. **Kompyuterlar → Ro'yxatdan o'tkazish tokenlari → Windows xona tokeni** (`nsk_`): qisqa muddat, cheklangan son. Ish tugagach tokenni bekor qiling.
 3. Kompyuterda:
    - .NET mijozi: **buyruq hali belgilanmagan (D Task 17).**
-   - Hali Go helper va Companion'da turgan PC: [o'rnatish qo'llanmasi](../install/windows.md) (`setup.cmd ... --force`).
+   - Hali Go helper va Companion'da turgan PC: [o'rnatish qo'llanmasi](../install/windows.md) (`setup.cmd ... --force`; faqat H02 qo'llanguncha).
 4. Panelda **Bog'lash** holatini tekshiring va xabar tasdig'ini ko'ring.
