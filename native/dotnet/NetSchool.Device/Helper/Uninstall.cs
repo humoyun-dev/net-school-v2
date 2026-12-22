@@ -86,7 +86,8 @@ public static class Uninstall
     }
 
     // Bloklash paytida chiqib ketgan foydalanuvchining qiymatlari uning yuklanmagan hive'ida: yuklab qaytariladi.
-    private static void RestoreLock(PolicyJournal journal, IUserHives hives)
+    // Go helper'dan o'tishda ham (`Cutover`) shu ishlatiladi.
+    public static void RestoreLock(PolicyJournal journal, IUserHives hives)
     {
         if (!journal.Pending) return;
         var loaded = new List<IDisposable>();

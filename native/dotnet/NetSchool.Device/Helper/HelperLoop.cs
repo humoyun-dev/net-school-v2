@@ -49,7 +49,6 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     // Sikl shuncha jim tursa process guard o'ldirishni to'xtatadi (klaviatura guard'ining 15 s qoidasi kabi).
     private const long StallMs = 15_000;
     private const long MeshMs = 15_000;
-    private static readonly string[] SoftwareFeatures = ["software"];
 
     private readonly Dictionary<string, string> _notes = [];
     private bool _ready, _sessionKnown;
@@ -311,7 +310,8 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         lease.Apply(poll.Result);
         os?.Hint(poll.Result.Baseline, poll.Result.AppBlockSuspension, poll.Result.Lesson);
         accounts?.Hint(poll.Result.AccountAction);
-        software?.Hint(poll.Result.SoftwareAction);
+        software?.Hint(poll.Result.SoftwareAction, poll.Result.Lesson != null);
+        Try("yangilanish tasdig'i", () => software?.Online());
     }
 
     private void MoveSession((uint Id, string UserSid)? session, long now)
@@ -437,7 +437,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             Cad = cad.State,
             Companion = _session == null ? "no_session" : companionRunning ? "running" : "restarting",
             MeshAgent = _meshState,
-            Features = software is { Ready: true } ? SoftwareFeatures : null,
+            Features = software is { Ready: true } ? software.Features : null,
             Inventory = accounts?.Inventory,
         };
         var text = JsonSerializer.Serialize(status, JsonSerializerOptions.Web);

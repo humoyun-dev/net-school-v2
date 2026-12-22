@@ -69,7 +69,7 @@ internal static class DutyChecks
         try
         {
             var result = await SoftwareInstall.RunAsync(SoftwareAction.Parse(action)!, () => dir, server, ins, default);
-            return (result, ins, server);
+            return (result!, ins, server);
         }
         finally
         {

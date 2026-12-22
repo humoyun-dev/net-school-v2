@@ -76,17 +76,18 @@ internal static class SoftwareInstall
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromHours(2), RunTimeout = TimeSpan.FromMinutes(30);
 
     // Istisno: natija yo'q, qayta urinish mumkin. `packages` faqat SYSTEM/Administrators yozadigan katalogni tayyorlaydi.
-    public static async Task<SoftwareResult> RunAsync(SoftwareAction a, Func<string> packages, ISoftwareHub hub, IInstaller installer,
-        CancellationToken ct, Action<string>? log = null)
+    // null: yangilanish drayverga topshirildi, natijasi `SelfUpdate.Finished` dan.
+    public static async Task<SoftwareResult?> RunAsync(SoftwareAction a, Func<string> packages, ISoftwareHub hub, IInstaller installer,
+        CancellationToken ct, Action<string>? log = null, SelfUpdate? update = null, Func<bool>? inLesson = null)
     {
         static SoftwareResult Failed(string code) => new(SoftwareResult.Failed, code);
-        // O'zini yangilash Task 18 da: `update` e'lon qilinmaydi.
-        if (a.Type == "update") return Failed("not_supported");
-        if (a.Format != "msi") return Failed("format_unsupported");
-        if (a.Type is not ("install" or "uninstall") || !HelperPolicy.ContentHash().IsMatch(a.Sha256) || a.Size is <= 0 or > MaxSize)
+        var self = a.Type == "update";
+        if (self && (update is not { Supported: true } || a.Format != "nsu")) return Failed("not_supported");
+        if (!self && a.Format != "msi") return Failed("format_unsupported");
+        if (a.Type is not ("install" or "uninstall" or "update") || !HelperPolicy.ContentHash().IsMatch(a.Sha256) || a.Size is <= 0 or > MaxSize)
             throw new InvalidDataException("dastur amali yaroqsiz");
 
-        var path = Path.Combine(packages(), a.Sha256 + ".msi");
+        var path = Path.Combine(packages(), a.Sha256 + (self ? ".nsu" : ".msi"));
         File.Delete(path);
         try
         {
@@ -97,6 +98,10 @@ internal static class SoftwareInstall
                 catch (InvalidDataException) { return Failed("checksum_mismatch"); }
                 catch (OperationCanceledException e) when (!ct.IsCancellationRequested) { throw new TimeoutException("paket yuklanmadi: muddat o'tdi", e); }
             }
+            // O'z paketimizga Authenticode emas, ichiga yig'ilgan kalit imzosi ishoniladi.
+            if (self)
+                return await update!.ApplyAsync(a.Id, path, async () => inLesson?.Invoke() != true &&
+                    SoftwareAction.Parse(await hub.SoftwareActionAsync())?.Id == a.Id);
             // Tekshiruvdan msiexec tugaguncha ochiq (FileShare.Read): Windows'da faylni yozib, o'chirib yoki nomini almashtirib
             // bo'lmaydi, ya'ni msiexec aynan tekshirilgan baytlarni ochadi.
             using var package = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -185,7 +190,8 @@ internal static class HubReports
 
 // Lock-state ishorasi bo'yicha amalni oladi, fonda bajaradi (yuklash va msiexec daqiqalab davom etadi) va natijani hub qabul
 // qilguncha yuboradi. `Step`, `Hint`, `Stop` bitta oqimdan (xizmat sikli); bir vaqtda bitta amal.
-public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<string> packages, string journalPath, Action<string>? log = null)
+public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<string> packages, string journalPath, Action<string>? log = null,
+    SelfUpdate? update = null)
 {
     private const long RetryMs = 30_000;
     // Yuklash urinishlari (xotirada: qayta ishga tushgan xizmat yana urinadi).
@@ -196,7 +202,8 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
     private SoftwareJournal? _journal;
     private string _want = "";
     private Task<byte[]>? _fetch;
-    private (string Id, Task<SoftwareResult> Task, long Started)? _job;
+    private (string Id, Task<SoftwareResult?> Task, long Started)? _job;
+    private volatile bool _lesson;
     private (string Id, SoftwareResult Result)? _result;
     private (string Id, Task Task)? _report;
     private long _openAt, _fetchAt, _reportAt;
@@ -206,9 +213,15 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
     internal bool Busy => _fetch != null || _job != null || _report != null;
     internal Task? Running => _job?.Task;
 
-    // lock-state'dagi kutilayotgan amal ID'si (null: yo'q).
-    public void Hint(string? id)
+    public string[] Features => update is { Supported: true } ? ["software", "update"] : ["software"];
+
+    // Hubga yetildi: yangilanish drayveri shuni kutadi.
+    public void Online() => update?.Alive();
+
+    // lock-state'dagi kutilayotgan amal ID'si (null: yo'q) va dars holati.
+    public void Hint(string? id, bool lesson = false)
     {
+        _lesson = lesson;
         if ((id ?? "") == _want) return;
         // Eski ishora bo'yicha boshlangan so'rov javobi tashlanadi: bekor qilingan amal bajarilmasin.
         (_want, _fetch, _fetchAt) = (id ?? "", null, 0);
@@ -231,6 +244,16 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
         Finish();
         // Natija yozilmaguncha yangi amal olinmaydi va hech narsa yuborilmaydi.
         if (!Save()) return;
+        if (update?.Finished() is { } finished)
+        {
+            if (!_journal.Done(finished.Id))
+            {
+                (_result, _reportAt) = (finished, 0);
+                log?.Invoke($"yangilanish {finished.Id} natijasi: {finished.Result.Outcome} {finished.Result.Code}");
+                if (!Save()) return;
+            }
+            update.Clear();
+        }
         Report(now);
         Fetch(now);
     }
@@ -252,7 +275,8 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
 
     private void Fetch(long now)
     {
-        if (_job != null || _want.Length == 0 || _journal!.Done(_want)) return;
+        // Drayver o'rnatayotganda boshqa amal olinmaydi (msiexec band va shu yangilanish qayta boshlanmasin).
+        if (_job != null || _want.Length == 0 || _journal!.Done(_want) || update?.Plan() != null) return;
         if (_fetch == null)
         {
             if (now < _fetchAt) return;
@@ -271,16 +295,22 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
         if (action == null || _journal.Done(action.Id)) return;
         log?.Invoke($"dastur amali {action.Id} ({action.Type} {action.Sha256}) boshlandi");
         var token = _stop.Token;
-        _job = (action.Id, Task.Run(() => SoftwareInstall.RunAsync(action, packages, hub, installer, token, log)), now);
+        _job = (action.Id, Task.Run(() => SoftwareInstall.RunAsync(action, packages, hub, installer, token, log, update, () => _lesson)), now);
     }
 
     private void Finish()
     {
         if (_job is not { Task.IsCompleted: true } job) return;
         _job = null;
-        SoftwareResult result;
+        SoftwareResult? result;
         try { result = job.Task.GetAwaiter().GetResult(); }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+        catch (UpdateDeferredException)
+        {
+            // Urinish sanalmaydi: dars tugaguncha kutiladi.
+            _fetchAt = job.Started + RetryMs;
+            return;
+        }
         catch (Exception e)
         {
             var attempt = _attempts[job.Id] = _attempts.GetValueOrDefault(job.Id) + 1;
@@ -293,6 +323,8 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
             result = new(SoftwareResult.Failed, "download_failed");
         }
         _attempts.Remove(job.Id);
+        // Drayverga topshirildi: natijani `update.Finished` beradi.
+        if (result == null) return;
         (_result, _reportAt) = ((job.Id, result), 0);
         log?.Invoke($"dastur amali {job.Id} natijasi: {result.Outcome} {result.Code}");
     }
