@@ -739,10 +739,10 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 Hamma band bitta urinishdan. Bittasi bajarilmasa yoki o‘lchanmagan bo‘lsa, F06 o‘tmagan.
 
 - `f06-oynalar.txt` da 8 qator (8 ta muvaffaqiyatli `fanout`);
-- 8 ta `<sana>-f06-<h>-campus.json` (h = 1…8) bor, hech birida `failed` qadam yo‘q va har birida K10 `details.offlineAtIssue` = 0 (aks holda o‘sha soatda yuk to‘liq qo‘llanmagan);
+- 8 ta `<sana>-f06-<h>-campus.json` (h = 1…8) bor, hech birida `failed` qadam yo‘q va har birida K10 `details.offlineAtIssue` = 0 (oflayn — buyruqdan oldingi 30 s da heartbeat yo‘q; bunda o‘sha soatda yuk to‘liq qo‘llanmagan);
 - `<sana>-f06-host.json` bor, unda K08 ham, K09 ham `failed` emas (`--stage` bilan `partial` kutiladi) va `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
 - har server jarayonining RSS trendi va outbox trendida: `result` `passed` (kod 0), `bucket` `1h`, `hours` kamida 8, `from`/`to` — siklning `FROM`/`TO` si;
-- RSS chiqishlari soni server jarayonlari soniga teng (yozilmagan jarayonni buyruq o‘zi sezmaydi); har birida `command` kutilgan jarayon (shlyuz binari, `haproxy`, `livekit-server`; `sh` yoki `tini` kabi o‘rama emas) va bitta `pid` ikki faylda uchramaydi;
+- RSS chiqishlari soni server jarayonlari soniga teng (yozilmagan jarayonni buyruq o‘zi sezmaydi); har birida `command` kutilgan jarayon (shlyuz binari, `haproxy`, `livekit-server`; `sh` yoki `tini` kabi o‘rama emas) va bitta mashinadagi ikki faylda bir xil `pid` uchramaydi;
 - hech bir jarayon (yuk generatori ham) to‘xtamagan yoki qayta ishga tushmagan.
 
 Qoida chegarasi: atigi 5 bo‘lak davom etgan o‘sish yoki o‘rtadagi bitta pasaygan bo‘lak `passed` beradi, shuning uchun medianalarni ko‘ring va oxirgisi birinchisidan sezilarli katta bo‘lsa bayonnomaga izoh yozing.
