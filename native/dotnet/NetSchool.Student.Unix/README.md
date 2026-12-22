@@ -135,7 +135,7 @@ Panel va hub tomonidagi oqibatlar:
 - **Heartbeat.** Uni faqat Companion yuboradi, `lock-state` qurilmani onlayn qilmaydi. Panel va kampus hisoboti qurilmani oflayn ko‘rsatadi, dars buyruqlari unga yetmaydi (hamma nishon oflayn bo‘lsa, `device_offline`), ekranini sinfga ko‘rsatish ham `device_offline` qaytaradi.
 - **Capability hisoboti.** Uni faqat Companion yuboradi (birinchisi ro‘yxatdan o‘tishda). Hubda so‘nggi hisobot eskirgan holda qoladi.
 - **Extension uchun web qoidalari.** Companion ularni `web.sock` orqali brauzer extension’iga uzatadi. Extension qatlami (bloklangan sahifa) yangi qoidalarni olmaydi. Bloklashning o‘zi helper’ning brauzer siyosatida davom etadi.
-- **Qoldiqlar.** Konsolda foydalanuvchi bor paytda helper hisobotida `companion: restarting` qoladi. Helper `install`i yozgan LaunchAgent va XDG avtostart yozuvlari mavjud bo‘lmagan faylga ishora qiladi.
+- **Qoldiqlar.** Konsolda foydalanuvchi bor paytda helper hisobotida `companion: restarting` qoladi. Helper `install`i yozgan LaunchAgent va XDG avtostart yozuvlari mavjud bo‘lmagan faylga ishora qiladi. Buning tizimdagi oqibati (masalan, `launchd` qayta urinishlari) tekshirilmagan.
 
 ### Yo‘qotish hisoblanmaydi
 
