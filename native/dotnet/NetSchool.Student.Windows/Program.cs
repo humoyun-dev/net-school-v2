@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
@@ -41,6 +42,12 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly OverlayWindows overlay;
     private readonly RecordingCapture recording;
     private readonly ShowViewer show;
+    private readonly FileSaver files;
+    private readonly System.Threading.Timer legacyCleanup;
+    // Oboi qo'riqchisi (2 s): UI oqimida emas, `SystemParametersInfo` osilsa oyna qotmasin.
+    private readonly WallpaperWatch? wallpaper;
+    private readonly System.Threading.Timer? wallpaperTimer;
+    private int wallpaperBusy;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -49,8 +56,10 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
     // `recordingPorts`: sinov soxta kadr oluvchi va kodlovchi beradi (ko'rsatkich haqiqiy).
+    // `documents`: dars fayllari saqlanadigan papka (standart `Documents\NetSchool`).
     internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null,
-        Func<ServiceLink, RecordingPorts>? recordingPorts = null, Func<ServiceLink, ShowPorts>? showPorts = null)
+        Func<ServiceLink, RecordingPorts>? recordingPorts = null, Func<ServiceLink, ShowPorts>? showPorts = null, string? legacyRoaming = null, Action<string>? recordingLog = null,
+        Func<string>? documents = null)
     {
         this.strings = strings;
         _ = ui.Handle;
@@ -60,7 +69,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             profile => new GdiFrameGrabber(profile),
             profile => new H264VideoEncoder(profile),
             link.SendCurrentAsync,
-            () => SystemInformation.PrimaryMonitorSize.Width));
+            () => SystemInformation.PrimaryMonitorSize.Width), recordingLog);
         link.Recording = recording;
         show = new ShowViewer(ui, showPorts?.Invoke(link) ?? new ShowPorts(
             frames => new WatchWindow(frames),
@@ -69,7 +78,9 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             (grant, indicator, token) => PresentSession.RunAsync(grant, indicator, PresentPorts.Production, token),
             link.SendCurrentAsync));
         link.Show = show;
-        status = new StatusWindow(strings, link.SendHelpAsync);
+        files = new FileSaver(documents ?? FileSaver.Documents, link.SendCurrentAsync);
+        link.Files = files;
+        status = new StatusWindow(strings, link.SendHelpAsync, (path, lesson) => Task.Run(() => files.SubmitAsync(path, lesson)));
         overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);
         // Ctrl+Alt+Y band bo'lsa o'quvchida holat oynasiga yo'l qolmaydi: oyna darhol ochiladi va sabab uning notice qatorida.
@@ -80,8 +91,27 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             ShowStatus();
             reopened = Stopwatch.GetTimestamp();
         }
+        // Eski Companion yozuv papkalari: shu foydalanuvchining o'z profilida, o'z huquqi bilan (xizmat ularga tegmaydi).
+        var roaming = legacyRoaming ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        legacyCleanup = new System.Threading.Timer(_ => LegacyRecordingCleanup.Run(roaming, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), null, TimeSpan.Zero, LegacyRecordingCleanup.Every);
+        // Oboi qo'riqchisi yasalmasa ham qulf, xabar, yozuv va fayllar ishlaydi (Companion kabi).
+        try
+        {
+            var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetSchool", "wallpaper");
+            var shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "wallpaper");
+            var watch = wallpaper = new WallpaperWatch(new WallpaperGuard(new WallpaperPort(local), new FileWallpaperStore(local)), shared);
+            wallpaperTimer = new System.Threading.Timer(_ =>
+            {
+                if (Interlocked.Exchange(ref wallpaperBusy, 1) != 0) return;
+                try { watch.Tick(); }
+                finally { Volatile.Write(ref wallpaperBusy, 0); }
+            }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        }
+        catch (Exception e) { Trace.TraceError($"oboi qo'riqchisi ishga tushmadi: {e.Message}"); }
         link.Start();
     }
+
+    public void WallpaperChanged(WallpaperState state) => wallpaper?.Update(state);
 
     internal StatusWindow Status => status;
 
@@ -122,17 +152,24 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     public void Notice(NoticeMessage notice)
     {
+        // Topshiriq natijasi holat oynasida ham qoladi (bildirishnoma oynasi 8 s da yopiladi). `id` siz xabar: rad javobi, qatorni oyna o'zi yozgan.
+        if (notice.Id != null) status.AddResult(NoticeWindow.Describe(strings, notice), failed: notice.Kind != NoticeKind.Submitted);
         try { NoticeWindow.Show(strings, notice); }
-        catch (Exception) { }
+        catch (Exception) { return; }
+        // Ko'rsatildi: xizmat natijani o'chiradi (tasdiq yetmasa keyingi ulanishda qayta keladi).
+        if (notice.Id is { } id) _ = link.SendCurrentAsync(new RenderedMessage { CommandId = id, Ok = true }, null);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            legacyCleanup.Dispose();
+            wallpaperTimer?.Dispose();
             recording.Abort();
             show.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            files.Reset();
             hotkey.Dispose();
             overlay.Dispose();
             status.Quit();

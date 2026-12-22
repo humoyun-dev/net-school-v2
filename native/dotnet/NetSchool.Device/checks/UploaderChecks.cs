@@ -11,6 +11,11 @@ internal sealed class FakeStore : ISpoolStore
     private int _n;
 
     public bool Archives { get; set; }
+    // Spool ajratilgan (SpoolHolder.Current == null): ro'yxat bo'sh, `Attached` false.
+    public volatile bool Detached;
+    public bool Attached => !Detached;
+    // Berilsa arxivlash/o'chirish shu istisnoni beradi (zanjir ishonchsiz, kutilmagan Win32 xatosi).
+    public Func<Exception?> ReleaseFault { get; set; } = () => null;
     public Func<string, Exception?> ReadFault { get; set; } = _ => null;
     public List<string> Removed { get { lock (_gate) return [.. _removed]; } }
     public List<string> Archived { get { lock (_gate) return [.. _archived]; } }
@@ -27,7 +32,21 @@ internal sealed class FakeStore : ISpoolStore
         }
     }
 
-    public IReadOnlyList<SpoolEntry> List() { lock (_gate) return _items.Values.Select(v => v.Entry).OrderBy(e => e.StartedAt).ThenBy(e => e.Seq).ToList(); }
+    // Poyga sinovlari: ro'yxat olinishidan oldin ajratish / olingandan keyin qayta ulash.
+    public volatile bool DetachOnList;
+    public volatile Action? OnList;
+    public IReadOnlyList<SpoolEntry> List()
+    {
+        if (DetachOnList)
+        {
+            DetachOnList = false;
+            Detached = true;
+        }
+        IReadOnlyList<SpoolEntry> result;
+        lock (_gate) result = Detached ? [] : _items.Values.Select(v => v.Entry).OrderBy(e => e.StartedAt).ThenBy(e => e.Seq).ToList();
+        OnList?.Invoke();
+        return result;
+    }
 
     public Stream OpenRead(string key)
     {
@@ -39,6 +58,7 @@ internal sealed class FakeStore : ISpoolStore
 
     public void Archive(string key)
     {
+        if (ReleaseFault() is { } fault) throw fault;
         lock (_gate)
         {
             if (!Archives) { if (_items.Remove(key)) _removed.Add(key); return; }
@@ -79,6 +99,93 @@ internal static class UploaderChecks
         await Failures();
         await Stopping();
         await Hub();
+        await Release();
+        await AcceptedMemo();
+        await DetachedSpool();
+        await PokeWakes();
+    }
+
+    // `_accepted` eslab qolish: spool'dan yo'qolgan bo'lak unutiladi (evict), Start'da tozalanadi.
+    private static async Task AcceptedMemo()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
+        var up = new FakeUploader();
+        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        uploader.Start();
+        await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "arxivlash yiqildi: qabul qilingan bo'lak eslab qolindi");
+        await Task.Delay(150);
+        Check.Eq(up.Sent.Count, 1, "eslab qolingan bo'lak qayta yuklanmaydi");
+        store.Remove(store.List()[0].Key);
+        await Checks.Eventually(() => uploader.AcceptedCount == 0, "spool'dan yo'qolgan bo'lak eslashdan o'chirildi (evict)");
+        store.Put(2_000);
+        await Checks.Eventually(() => uploader.AcceptedCount == 1, "yangi bo'lak yana eslab qolindi");
+        await uploader.StopAsync();
+        uploader.Start();
+        Check.Eq(uploader.AcceptedCount, 0, "Start eslashni tozalaydi (yangi sikl boshidan)");
+        await uploader.StopAsync();
+    }
+
+    // Tarmoq qaytdi (`Poke`): 30 s backoff kutayotgan yuklovchi darhol qayta uriniladi.
+    private static async Task PokeWakes()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        var up = new FakeUploader { Fault = _ => new IOException("tarmoq") };
+        var uploader = new SpoolUploader(store, up, Cap, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromSeconds(30), BackoffMax = TimeSpan.FromSeconds(30), Poll = TimeSpan.FromMilliseconds(30), Rng = new FixedRandom(0.99) });
+        uploader.Start();
+        await Checks.Eventually(() => up.Attempts >= 1 && uploader.State == SpoolUploaderState.Buffering, "yuklash yiqildi: 30 s backoff");
+        up.Fault = _ => null;
+        uploader.Poke();
+        await Checks.Eventually(() => up.Sent.Count == 1, "Poke backoff'ni kutmay yuklashni qayta urdi", 2_000);
+        await uploader.StopAsync();
+    }
+
+    // Spool ajratilganda ro'yxat bo'sh: bu "bo'lak yo'qoldi" emas. Hub qabul qilgan bo'lak qayta ulangach qayta yuklanmasligi kerak.
+    private static async Task DetachedSpool()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
+        var up = new FakeUploader();
+        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        uploader.Start();
+        await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "ajratishdan oldin: qabul qilingan bo'lak eslab qolindi");
+        store.Detached = true;
+        await Task.Delay(200);
+        Check.Eq(uploader.AcceptedCount, 1, "spool ajratilgan: bo'sh ro'yxat eslashni tozalamaydi");
+        // `List()` paytida qayta ulandi: ro'yxat bo'sh, `Attached` esa keyin true. Bu ham eslashni tozalamasin.
+        store.OnList = () => { store.OnList = null; store.Detached = false; };
+        await Task.Delay(200);
+        Check.True(!store.Detached && uploader.AcceptedCount == 1 && up.Sent.Count == 1, "ro'yxat olinayotganda qayta ulandi: eslash saqlandi, qayta yuklash yo'q");
+        // `List()` paytida ajratildi: oldin `Attached` true edi.
+        store.DetachOnList = true;
+        await Task.Delay(200);
+        Check.True(store.Detached && uploader.AcceptedCount == 1, "ro'yxat olinayotganda ajratildi: eslash saqlandi");
+        store.Detached = false;
+        store.ReleaseFault = () => null;
+        await Checks.Eventually(() => store.Count == 0, "qayta ulangach bo'lak bo'shatildi");
+        Check.Eq(up.Sent.Count, 1, "ajratish va qayta ulashdan keyin hub qabul qilgan bo'lak qayta yuklanmadi");
+        await uploader.StopAsync();
+    }
+
+    // Arxivlash yiqilsa (ishonchsiz zanjir, kutilmagan Win32 xatosi): sikl o'lmaydi, qabul qilingan bo'lak QAYTA YUKLANMAYDI (trafik), faqat bo'shatiladi.
+    private static async Task Release()
+    {
+        var store = new FakeStore { Archives = true };
+        store.Put(1_000);
+        store.Put(2_000);
+        var faults = new Queue<Exception>([new IOException("zanjir ishonchsiz"), new UnauthorizedAccessException("zanjir ishonchsiz"), new System.ComponentModel.Win32Exception(5)]);
+        store.ReleaseFault = () => faults.TryDequeue(out var fault) ? fault : null;
+        var up = new FakeUploader();
+        var logs = new List<string>();
+        var uploader = new SpoolUploader(store, up, Cap, Fast with { Log = logs.Add });
+        uploader.Start();
+        await Checks.Eventually(() => store.Count == 0, "arxivlash bir necha marta yiqilgach ham spool bo'shadi (sikl o'lmadi)");
+        Check.Eq(up.Sent.Count, 2, "qabul qilingan bo'laklar arxivlash xatosidan keyin qayta yuklanmadi (har biri bir marta)");
+        Check.True(store.Archived.Count == 2 && logs.Any(l => l.Contains("Win32Exception", StringComparison.Ordinal)), "kutilmagan Win32 xatosi jurnalga tushdi, sikl davom etdi");
+        await uploader.StopAsync();
     }
 
     private static void Permanence()

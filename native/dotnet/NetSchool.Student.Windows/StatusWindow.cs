@@ -4,7 +4,7 @@ using NetSchool.Device.Ipc;
 
 namespace NetSchool.Student.Windows;
 
-// Holat oynasi (Companion `renderer/status.ts`): hub holati, dars, overlay darajasi, miniatura va yozuv, yordam tugmasi.
+// Holat oynasi (Companion `renderer/status.ts`): hub holati, dars, overlay darajasi, miniatura va yozuv, yordam va topshiriq tugmalari.
 // UI hech narsani o'zi hal qilmaydi: ko'rsatilgani xizmat yuborgan oxirgi holat. Yordam tugmasi bosilganda holat o'zgarmaydi,
 // faqat so'rov yuboriladi; xizmat holatni qaytargach ko'rinish o'zgaradi. Tasdiq `HelpTimeout` ichida kelmasa (xizmat
 // so'rovni tashlagan, hub xato bergan) `helpFailed` ko'rsatiladi va tugma qayta bosiladigan bo'ladi.
@@ -29,11 +29,25 @@ internal sealed class StatusWindow : Form
     // Yuborilgan, lekin holatda hali ko'rinmagan yordam amali.
     private HelpAction? pending;
     private bool closing;
+    // Tanlangan faylni xizmatga beradi (null: topshiriq tugmasi yo'q).
+    private readonly Func<string, Guid, Task<bool>>? submit;
+    private bool submitting;
+    // Topshiriq natijalari alohida qatorlarda: keyingi muvaffaqiyat xatoni almashtirmaydi. Joy tugasa avval muvaffaqiyatlar chiqariladi.
+    private const int MaxResults = 5;
+    private readonly List<(string Text, bool Failed)> results = [];
 
-    internal StatusWindow(Strings strings, Func<HelpAction, Task<bool>> sendHelp)
+    // Topshiriq faylini tanlash (sinov almashtiradi). null: bekor qilindi.
+    internal Func<Form, string?> PickFile = owner =>
+    {
+        using var dialog = new OpenFileDialog { CheckFileExists = true, Multiselect = false };
+        return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;
+    };
+
+    internal StatusWindow(Strings strings, Func<HelpAction, Task<bool>> sendHelp, Func<string, Guid, Task<bool>>? submit = null)
     {
         this.strings = strings;
         this.sendHelp = sendHelp;
+        this.submit = submit;
         Text = strings["statusTitle"];
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = false;
@@ -52,7 +66,10 @@ internal sealed class StatusWindow : Form
     // Sinov uchun: ko'rinib turgan har qator matni (yorliqlar va tugma, qator ichidagilar ham).
     internal IEnumerable<string> Texts => Flatten(column).Where(c => c is Label or Button).Select(c => c.Text);
 
+    // Yordam tugmasi (birinchi tugma) va topshiriq tugmasi.
     internal Button? ActionButton => Flatten(column).OfType<Button>().FirstOrDefault();
+
+    internal Button? SubmitButton => Flatten(column).OfType<Button>().FirstOrDefault(b => b.Text == strings["fileSend"]);
 
     private static IEnumerable<Control> Flatten(Control root) =>
         root.Controls.Cast<Control>().SelectMany(c => new[] { c }.Concat(Flatten(c)));
@@ -92,6 +109,13 @@ internal sealed class StatusWindow : Form
     internal void SetNotice(string text)
     {
         notice = text;
+        Render();
+    }
+
+    internal void AddResult(string text, bool failed)
+    {
+        results.Add((text, failed));
+        if (results.Count > MaxResults) results.RemoveAt(Math.Max(0, results.FindIndex(r => !r.Failed)));
         Render();
     }
 
@@ -191,6 +215,7 @@ internal sealed class StatusWindow : Form
         else
             AddStatus(s);
         if (notice != "") Add(Wrap(Theme.Label(notice, muted: true, size: 8.5f)));
+        foreach (var (text, failed) in results) Add(Wrap(Theme.Label(text, muted: !failed, size: 8.5f)));
         if (hint != "") Add(Wrap(Theme.Label(hint, muted: true, size: 8.5f)));
         column.ResumeLayout(true);
         ResumeLayout(true);
@@ -241,6 +266,36 @@ internal sealed class StatusWindow : Form
         button.Enabled = pending == null;
         button.Click += (_, _) => HelpClicked(action);
         column.Controls.Add(button);
+        if (submit == null) return;
+        var lesson = s.LessonId.Value;
+        var send = Theme.PushButton(strings["fileSend"], primary: false);
+        send.Enabled = !submitting;
+        send.Click += (_, _) => SubmitClicked(lesson);
+        column.Controls.Add(send);
+    }
+
+    // Dars tugma bosilgan paytdagisi: dialog ochiq turganda holat o'zgarsa ham topshiriq boshqa darsga o'tmaydi.
+    private async void SubmitClicked(Guid lesson)
+    {
+        if (submitting || submit == null) return;
+        submitting = true;
+        Render();
+        bool? ok = null;
+        string? picked = null;
+        try
+        {
+            if (PickFile(this) is { } path)
+            {
+                picked = Path.GetFileName(path);
+                ok = await submit(path, lesson);
+            }
+        }
+        catch (Exception) { ok = false; }
+        if (IsDisposed) return;
+        submitting = false;
+        if (ok is { } queued) notice = queued ? strings["fileQueued"] : "";
+        if (ok == false) AddResult(NoticeWindow.Named(strings["fileSubmitFailed"], picked), failed: true);
+        else Render();
     }
 
     private static Label Wrap(Label label)

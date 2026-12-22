@@ -16,9 +16,11 @@
   <ItemGroup>
     <!-- Xizmat manbalari havola orqali: xizmat net10.0-windows, sinov esa Linux konteynerida ham yuradi. -->
     <Compile Include="../StudentService.cs" Link="Service/StudentService.cs" />
+    <Compile Include="../HelperHost.cs" Link="Service/HelperHost.cs" />
     <Compile Include="../ThumbnailSource.cs" Link="Service/ThumbnailSource.cs" />
     <Compile Include="../RecordingSink.cs" Link="Service/RecordingSink.cs" />
     <Compile Include="../Windows/*.cs" LinkBase="Service/Windows" />
+    <Compile Include="../../NetSchool.Student.Windows/FileSaver.cs" Link="Student/FileSaver.cs" />
     <Compile Include="../../NetSchool.Device/checks/TestFixtures.cs" Link="Fixtures/TestFixtures.cs" />
   </ItemGroup>
   <ItemGroup>

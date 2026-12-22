@@ -18,7 +18,9 @@
       "!tests/migration/authorize-vectors.json",
       "!tests/migration/lesson-vectors.json",
       "!tests/migration/policy-vectors.json",
-      "!tests/migration/viewer-policy-vectors.json"
+      "!tests/migration/viewer-policy-vectors.json",
+      "!tests/migration/helper-vectors.json",
+      "!native/dotnet/NetSchool.Device/checks/fixtures/helper"
     ]
   },
   "formatter": {

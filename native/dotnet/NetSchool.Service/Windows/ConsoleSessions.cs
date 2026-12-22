@@ -69,6 +69,13 @@ internal sealed class SessionAwareLifetime : WindowsServiceLifetime
         IOptions<HostOptions> host, IOptions<WindowsServiceLifetimeOptions> service)
         : base(environment, application, logs, host, service) => CanHandleSessionChangeEvent = true;
 
+    // Standart kutish (30 s) Ctrl+Alt+Del'ni qaytarishga yetmasligi mumkin.
+    protected override void OnStop()
+    {
+        RequestAdditionalTime(TimeSpan.FromSeconds(45));
+        base.OnStop();
+    }
+
     protected override void OnSessionChange(SessionChangeDescription change)
     {
         ConsoleSessions.MarkChanged();

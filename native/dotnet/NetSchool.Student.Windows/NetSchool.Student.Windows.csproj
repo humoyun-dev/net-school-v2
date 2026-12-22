@@ -27,6 +27,8 @@
     <ProjectReference Include="../NetSchool.Device/NetSchool.Device.csproj" />
     <!-- Quvur mijozi (server PID tekshiruvi bilan) xizmat loyihasida yozilgan: bitta manba, ikki jarayon. -->
     <Compile Include="../NetSchool.Service/Windows/StudentPipeClient.cs" Link="Service/StudentPipeClient.cs" />
+    <!-- Oboi porti (user32): xizmat tekshiruvlari ham shu faylni yig'adi. -->
+    <Compile Include="../NetSchool.Service/Windows/WallpaperPort.cs" Link="Service/WallpaperPort.cs" />
   </ItemGroup>
   <!-- NetSchool.Media.exe (Go, LiveKit transporti): o'qituvchi ekranini ko'rish va o'quvchi taqdimoti. D04 dan beri NetSchool.Watch.exe (Go brokeri) yo'q:
        ruxsatni xizmat quvur orqali beradi. -->

@@ -38,7 +38,8 @@ export interface TestApp {
   ): Promise<TestResponse>;
   // Nest provider'iga to'g'ridan-to'g'ri kirish (workerlar, notifier).
   get<T>(token: unknown): T;
-  close(): Promise<void>;
+  // `force`: ochiq (keep-alive) ulanishlar ham uziladi, aks holda hub qurilmalar bilan band bo'lsa yopilmaydi (hub uzilishini taqlid qilish).
+  close(opts?: { force?: boolean }): Promise<void>;
 }
 
 export function freePort(): Promise<number> {
@@ -89,11 +90,13 @@ export async function startTestApp(
     workersOwner?: 'nest' | 'go';
     // Brauzer boshqa origin (Go old eshik) orqali ulansa, Origin tekshiruvi shu qiymatga teng bo'lishi kerak.
     publicOrigin?: string;
+    // Qayta ishga tushirish sinovlari: qurilma profilida hub manzili qotirilgan, shuning uchun yangi nusxa shu portda ochiladi.
+    port?: number;
   } = {},
 ): Promise<TestApp> {
   const db = opts.db ?? (await createTestDb());
   const cert = opts.tls ?? (await makeCert('localhost'));
-  const port = await freePort();
+  const port = opts.port ?? (await freePort());
   const origin = `https://localhost:${port}`;
   const remote = opts.remote ?? null;
   const app: INestApplication = await createApp(
@@ -143,8 +146,15 @@ export async function startTestApp(
     get<T>(token: unknown): T {
       return app.get(token as never, { strict: false }) as T;
     },
-    async close() {
-      await app.close();
+    async close(closeOpts) {
+      const closing = app.close();
+      // Nest avval hook'larni ishlatib, so'ng tinglovchini yopadi: shu vaqt ichida qurilmalar yangi ulanish ochishi mumkin, shuning uchun takroran uziladi.
+      const sweep = closeOpts?.force ? setInterval(() => app.getHttpServer().closeAllConnections(), 20) : undefined;
+      try {
+        await closing;
+      } finally {
+        clearInterval(sweep);
+      }
       // Tashqaridan berilgan DB'ni chaqiruvchi yopadi.
       if (!opts.db) await db.close().catch(() => {});
     },

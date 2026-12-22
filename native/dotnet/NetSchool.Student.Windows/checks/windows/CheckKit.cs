@@ -129,10 +129,10 @@ internal sealed class FakeService : IAsyncDisposable
         }
     }
 
-    internal async Task SendAsync(PipeMessage message)
+    internal async Task SendAsync(PipeMessage message, byte[]? bytes = null)
     {
         var pipe = current ?? throw new InvalidOperationException("UI ulanmagan");
-        await PipeFrame.WriteAsync(pipe, message, ReadOnlyMemory<byte>.Empty, stop.Token);
+        await PipeFrame.WriteAsync(pipe, message, bytes ?? ReadOnlyMemory<byte>.Empty, stop.Token);
     }
 
     // UI dan kelgan keyingi `T` turidagi kadr (boshqa turlar tashlanadi).

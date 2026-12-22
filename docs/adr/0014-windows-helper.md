@@ -44,7 +44,7 @@ Qolgan xavf: Companion o'zi yaratadigan jarayon va iplarga (Electron renderer, G
 Bloklash boshlanganda o'quvchi sessiyasidagi jarayonlar baseline sifatida olinadi. Har 250 ms:
 
 - boshqa sessiya, PID 0/4 → tegilmaydi;
-- `%ProgramFiles%\NetSchool\` ichidagi exe → faqat ota zanjiri (faqat NetSchool exe'lari orqali, ≤ 2 bo'g'in: xizmat → Companion/guard → Electron bolasi) helper xizmatining o'ziga yetsa yashaydi, aks holda baseline'da bo'lsa ham o'ldiriladi (o'quvchi o'zi ochgan Companion exe'si `RunAsNode` bilan skript ishga tushirgich bo'lib qolmasin);
+- `%ProgramFiles%\NetSchool\` (.NET MSI o'rnatmasida `%ProgramFiles%\NetSchool Student`) ichidagi exe → faqat ota zanjiri (faqat NetSchool exe'lari orqali, ≤ 2 bo'g'in: xizmat → Companion/guard → Electron bolasi) helper xizmatining o'ziga yetsa yashaydi, aks holda baseline'da bo'lsa ham o'ldiriladi (o'quvchi o'zi ochgan Companion exe'si `RunAsNode` bilan skript ishga tushirgich bo'lib qolmasin);
 - `%ProgramFiles%\Mesh Agent\` ichidagi exe → faqat ota zanjiri (faqat Mesh Agent exe'lari orqali) session 0'dagi Mesh Agent exe'siga (MeshAgent xizmati) yetsa yashaydi; boshqa session 0 jarayoni (svchost, Task Scheduler) hisobga olinmaydi;
 - ruxsat ro'yxatidagi tizim jarayonlari (`System32` dagi `conhost`, `dwm`, `csrss`, `fontdrvhost`, `ctfmon`, `LogonUI`, `consent`, `WerFault`, `SystemSettingsBroker`; `%SystemRoot%\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TextInputHost.exe`) → tegilmaydi;
 - `System32\taskmgr.exe` → baseline'da bo'lsa ham o'ldiriladi;

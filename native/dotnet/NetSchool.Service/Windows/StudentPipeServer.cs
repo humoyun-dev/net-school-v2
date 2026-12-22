@@ -8,16 +8,17 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 
 namespace NetSchool.Service;
 
 // Agentning `IStudentUi` si quvur orqali: bitta ulanishga xizmat qiladi (`RunAsync`). UI ning birinchi xabari `hello`,
-// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail`, `thumbnailNone` va yozuv javoblarini (`recordingStarted`, `recordingSegment`, `recordingFailed`, `recordingStopped`) yuboradi;
+// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail`, `thumbnailNone`, yozuv javoblarini (`recordingStarted`, `recordingSegment`, `recordingFailed`, `recordingStopped`), `saveReply` va `submit` yuboradi;
 // boshqa tur, bayt tashimaydigan turdagi bayt yoki buzilgan kadr InvalidDataException bilan ulanishni uzadi.
 // `captureThumbnail` so'rovi va `thumbnail`/`thumbnailNone` javobi ham shu yerda (UI faqat so'ralganda kadr oladi).
 // Chiqish navbati yozuvchi oqimda: `Publish` bloklamaydi, holatlar birlashtiriladi, osilib qolgan UI 5 s dan keyin uziladi.
-internal sealed class PipeStudentUi : IStudentUi, IShowChannel
+internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
 {
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
@@ -39,6 +40,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
     private int _helpBusy;
     // Agent ishga tushmagan sabab (profil yo'q/buzilgan). Holat kelgach bekor bo'ladi.
     private EnrollmentIssue? _enrollment;
+    private WallpaperMessage? _wallpaper;
 
     public Func<HelpAction, Task>? Help { get; set; }
 
@@ -49,11 +51,34 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
     public Action? ViewerLost { get; set; }
     public Action<string>? ShowLog { get; set; }
 
+    // Dars fayllari: bir vaqtda bitta saqlash, har xabarga UI javobi (`saveReply`).
+    private static readonly TimeSpan SaveTimeout = TimeSpan.FromMinutes(2);
+    private readonly SemaphoreSlim _saveTurn = new(1, 1);
+    private (long Id, TaskCompletionSource<SaveReplyMessage> Reply)? _save;
+    private long _saveId;
+    // Topshiriq bo'laklari shu navbatga yoziladi (agent ishga tushgach; yo'q bo'lsa rad etiladi). Natijalar egasiga shu yerdan boradi.
+    private SubmissionQueue? _submissions;
+    public SubmissionQueue? Submissions
+    {
+        get => _submissions;
+        set
+        {
+            _submissions = value;
+            SendResults();
+        }
+    }
+    // Ulangan UI ning foydalanuvchisi (quvur sessiyasining SID i, xabardan emas) va shu ulanishda yuborilgan natijalar.
+    private string? _user;
+    private readonly HashSet<Guid> _sent = [];
+
     // Ekran yozuvi: UI bo'laklarni quvurdan beradi, xizmat spool'ga yozadi (UI diskka yozmaydi, fayl yo'li bermaydi).
     private readonly Lock _recGate = new();
     private RecordingRun? _rec;
     private long _recGen;
     public RecordingSpool? Spool { get; set; }
+    // Spool keyinroq tayyor bo'lishi mumkin (papkalar xizmat ishga tushgach tayyorlanadi): har safar joriy qiymat o'qiladi.
+    public Func<RecordingSpool?>? SpoolSource { get; set; }
+    private RecordingSpool? CurrentSpool => SpoolSource?.Invoke() ?? Spool;
     // Yozuv boshlangandan keyin UI olishni to'xtatdi yoki uzildi (belgi yo'qoldi, quvur uzildi): `Recorder` shundan holatni o'zgartiradi.
     public Action<string>? RecordingFailed { get; set; }
     // Xato sabablari uchun (bayt va yo'lsiz qisqa kod); xizmat jurnaliga boradi.
@@ -68,12 +93,23 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Running { get; set; }
+        // `recordingStop` bu sessiya uchun allaqachon yuborilgan (ikki marta yuborilmaydi).
+        public bool StopSent { get; set; }
         public long Last { get; set; }
     }
 
     // UI belgini chizib ko'rsatgach (`recordingStarted`) tugaydi; UI yo'q, muddat yoki UI xatosi bo'lsa sabab kodi bilan InvalidOperationException.
     public async Task StartRecordingAsync(RecordingStart start, TimeSpan timeout, CancellationToken ct)
     {
+        lock (_gate)
+            if (_out == null) throw new InvalidOperationException("ui_unavailable");
+        // Spool yo'q yoki zanjiri ishonchsiz: yozuv boshlanmaydi (belgi chizilmaydi, kadr olinmaydi), `degraded: capture_failed:spool_unavailable`,
+        // Recorder 30 s dan keyin qayta uradi. Ma'lumotnoma qulf ostida emas o'qiladi va tekshiruv (ACL/fayl tizimi IO) qulfdan tashqarida: u
+        // holat, yordam va quvur yozuvini to'smasin.
+        var spool = CurrentSpool;
+        try { spool?.Verify(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("spool_unavailable"); }
+        if (spool == null) throw new InvalidOperationException("spool_unavailable");
         RecordingRun run;
         lock (_gate)
         {
@@ -90,8 +126,8 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
         }
         try
         {
+            // `Running` UI tasdig'i kelgan zahoti `recordingStarted` ishlovchisida qo'yiladi (bo'lak undan oldin qabul qilinmaydi).
             await run.Started.Task.WaitAsync(timeout, ct);
-            lock (_recGate) run.Running = true;
         }
         catch (TimeoutException)
         {
@@ -129,8 +165,17 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
 
     private async Task AbortRecordingAsync(RecordingRun run, TimeSpan? wait = null)
     {
-        lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
-        if (wait is { } timeout)
+        lock (_gate)
+            lock (_recGate)
+                if (!run.StopSent)
+                {
+                    run.StopSent = true;
+                    _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+                }
+        // Hali boshlanmagan (UI belgi chizmagan) sessiyani kutish yo'q: start darhol bekor qilinadi, `recordingStop` UI ga baribir ketadi.
+        bool started;
+        lock (_recGate) started = run.Running;
+        if (wait is { } timeout && started)
             try { await run.Stopped.Task.WaitAsync(timeout); }
             catch (TimeoutException) { }
         lock (_recGate) if (ReferenceEquals(_rec, run)) _rec = null;
@@ -158,7 +203,15 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
         RecordingRun? run;
         lock (_recGate) run = _rec;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (run == null || run.Gen != segment.Gen || Spool is not { } spool) return;
+        // UI `recordingStarted` yuborguncha (belgi tasdiqlanmaguncha) bo'lak qabul qilinmaydi; to'xtatilayotgan (`Stopping`) sessiyaga esa oxirgi bo'lak.
+        if (run == null || run.Gen != segment.Gen || !run.Running) return;
+        // Ishlab turgan sessiya paytida spool ajratildi (tozalagich tekshiruvi yiqildi): Add yiqilgandek, UI to'xtatiladi va Recorder `degraded` bo'ladi.
+        // Aks holda belgi ko'rinib, kadrlar olinib, har bo'lak jim tashlanardi.
+        if (CurrentSpool is not { } spool)
+        {
+            SpoolLost(run, "spool detached");
+            return;
+        }
         // Vaqt mantiqan to'g'ri bo'lsin: sessiya boshlanishidan oldin emas, kelajakda emas, bo'lak davomiyligi yo'riqnoma doirasida.
         if (segment.StartedAt < run.StartedWall - 1_000 || segment.StartedAt > now + 5_000 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000 ||
             segment.StartedAt <= run.Last)
@@ -171,10 +224,24 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
             await Task.Run(() => spool.Add(run.Lesson, segment.StartedAt, segment.DurationMs, bytes));
             run.Last = segment.StartedAt;
         }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is InvalidDataException)
         {
             RecordingLog?.Invoke($"recording: segment rejected ({e.GetType().Name})");
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Spool'ga yozib bo'lmadi (zanjir ishonchsiz, disk): kadr olishni davom ettirib har bo'lakni tashlamaymiz. UI to'xtatiladi, Recorder `degraded`
+            // holatga o'tadi va 30 s da (start'da qayta tekshiruv bilan) qayta uriniladi. Quvur seansi saqlanadi.
+            SpoolLost(run, $"spool unavailable ({e.GetType().Name})");
+        }
+    }
+
+    // Spool yozuv paytida yaroqsiz bo'ldi: kod jurnalga (payloadsiz), UI ga stop, Recorder'ga `spool_unavailable`. Quvur seansi saqlanadi.
+    private void SpoolLost(RecordingRun run, string why)
+    {
+        RecordingLog?.Invoke($"recording: {why}");
+        lock (_gate) _out?.Writer.TryWrite(new RecordingStopMessage { Gen = run.Gen });
+        RecordingEnded(run, "spool_unavailable");
     }
 
     // UI dan ekran kadrini so'raydi (JPEG) yoki null: UI ulanmagan, `thumbnailNone`, bo'sh kadr, muddat yoki uzilish. Har so'rov o'z `id`
@@ -232,7 +299,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
 
     // Ulanish uzilsa (EOF, quvur xatosi, bekor qilish) jim tugaydi; protokol buzilsa InvalidDataException. Oqimni yopmaydi:
     // quvurni chaqiruvchi uzadi. Ulanish tugaganda kutilayotgan hamma xabar `false` oladi.
-    public async Task RunAsync(Stream link, CancellationToken ct)
+    public async Task RunAsync(Stream link, CancellationToken ct, string? userSid = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var outbox = Channel.CreateUnbounded<PipeMessage?>(new UnboundedChannelOptions { SingleReader = true });
@@ -251,10 +318,14 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
             lock (_gate)
             {
                 _out = outbox;
+                _user = userSid;
+                _sent.Clear();
                 _statusQueued = _status != null && outbox.Writer.TryWrite(null);
                 if (_enrollment is { } issue) outbox.Writer.TryWrite(new EnrollmentMessage { Issue = issue });
+                if (_wallpaper is { } wallpaper) outbox.Writer.TryWrite(wallpaper);
             }
             writer = WriteLoopAsync(link, outbox.Reader, stop);
+            SendResults();
             while (true)
             {
                 var (message, bytes) = await NextAsync(link, stop.Token);
@@ -262,6 +333,8 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
                 {
                     case RenderedMessage r:
                         if (_pending.TryGetValue(r.CommandId, out var rendered)) rendered.TrySetResult(r.Ok);
+                        // Topshiriq natijasi ko'rsatildi: faqat egasining ulanishi uni o'chiradi.
+                        else if (r.Ok && userSid != null) Submissions?.Delivered(userSid, r.CommandId);
                         break;
                     // Oldingi so'rov hub'da tugamaguncha yangi `help` tashlanadi: tugmani bosib turish hub'ni so'rovga ko'mmasin.
                     case HelpMessage h when Interlocked.CompareExchange(ref _helpBusy, 1, 0) == 0:
@@ -277,7 +350,12 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
                         if (_captures.TryGetValue(n.Id, out var none)) none.TrySetResult(null);
                         break;
                     case RecordingStartedMessage started:
-                        lock (_recGate) if (_rec is { } current && current.Gen == started.Gen) current.Started.TrySetResult();
+                        lock (_recGate)
+                            if (_rec is { } current && current.Gen == started.Gen)
+                            {
+                                current.Running = true;
+                                current.Started.TrySetResult();
+                            }
                         break;
                     case RecordingSegmentMessage segment:
                         await AcceptSegmentAsync(segment, bytes);
@@ -298,6 +376,14 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
                         ShowLog?.Invoke($"show {showFailed.ShowId:D}: {Recorder.FailureCode(showFailed.Reason)}");
                         ShowFailed?.Invoke(showFailed.ShowId);
                         break;
+                    case SaveReplyMessage saved:
+                        lock (_gate) if (_save is { } waiting && waiting.Id == saved.Id) waiting.Reply.TrySetResult(saved);
+                        break;
+                    case SubmitMessage part:
+                        // Egasi noma'lum (SID yo'q) topshiriq qabul qilinmaydi.
+                        var accepted = userSid != null && (Submissions?.Accept(userSid, part.Id, part.LessonId, part.Name, part.Size, part.Offset, bytes) ?? false);
+                        lock (_gate) _out?.Writer.TryWrite(new SubmitReplyMessage { Id = part.Id, Ok = accepted });
+                        break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
                 }
@@ -311,7 +397,10 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
             {
                 if (_out == outbox) _out = null;
                 _statusQueued = false;
+                _save?.Reply.TrySetException(new TransientDeliveryException("o'quvchi oynasi uzildi"));
             }
+            // Tugamagan topshiriq o'tkazmasi tashlanadi.
+            Submissions?.Abandon();
             outbox.Writer.TryComplete();
             await stop.CancelAsync();
             await writer;
@@ -350,7 +439,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
                     }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 timeout.CancelAfter(WriteTimeout);
-                await PipeFrame.WriteAsync(link, message, ReadOnlyMemory<byte>.Empty, timeout.Token);
+                await PipeFrame.WriteAsync(link, message, message is SaveDataMessage data ? data.Chunk : ReadOnlyMemory<byte>.Empty, timeout.Token);
             }
         }
         catch (Exception) { }
@@ -406,10 +495,24 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
     }
 
     // Agent to'xtadi (eski stek qaytdi, xizmat to'xtaydi): bloklash bo'shatiladi, UI ulangan bo'lsa darhol, qayta ulansa ham.
+    // Siyosatdagi oboi holati: o'zgarganda va qayta ulangan UI ga yuboriladi.
+    public void Wallpaper(WallpaperState state)
+    {
+        var message = new WallpaperMessage { Lock = state.Lock, Image = state.Image };
+        lock (_gate)
+        {
+            if (message == _wallpaper) return;
+            _wallpaper = message;
+            _out?.Writer.TryWrite(message);
+        }
+    }
+
     public void Release()
     {
         lock (_gate)
         {
+            // Xizmat to'xtayapti yoki eski stek qaytdi: eski oboi holati keyingi UI ga bormaydi.
+            _wallpaper = null;
             if (_status is not { } last) return;
             _status = last with { Overlay = last.Overlay with { Locked = false, Message = null }, OverlayRemainingMs = 0 };
             _statusAt = Stopwatch.GetTimestamp();
@@ -441,10 +544,75 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
         }
     }
 
-    // UI ulanmagan bo'lsa bildirishnoma tushib qoladi (o'tkinchi xabar).
+    // UI ulanmagan bo'lsa o'tkinchi bildirishnoma tushib qoladi (topshiriq natijalari alohida: `Report`).
     public void Notice(StudentNotice notice)
     {
         lock (_gate) _out?.Writer.TryWrite(new NoticeMessage { Kind = notice.Kind, Name = notice.Name });
+    }
+
+    // Natija faqat egasining ulanishiga. Egasi ulanmagan bo'lsa navbatda (diskda) qoladi va u ulanganda yuboriladi.
+    public void Report(SubmissionResult result)
+    {
+        lock (_gate)
+            if (_out != null && _user == result.Owner && (result.Id is not { } id || _sent.Add(id)))
+                _out.Writer.TryWrite(new NoticeMessage { Kind = result.Kind, Name = result.Name, Id = result.Id });
+    }
+
+    // `_gate` ushlab turib navbat chaqirilmaydi (navbat o'z qulfi ostida `Report` qiladi).
+    private void SendResults()
+    {
+        string? user;
+        lock (_gate) user = _out == null ? null : _user;
+        if (user == null || _submissions is not { } queue) return;
+        foreach (var result in queue.Results(user)) Report(result);
+    }
+
+    public bool Ready => Connected;
+
+    // Tekshirilgan faylni UI ga beradi: UI o'quvchi huquqi bilan saqlaydi (xizmat o'quvchi papkasiga yozmaydi).
+    // UI yo'q, uzildi yoki javob bermadi: vaqtinchalik (natija yozilmaydi, hub qayta beradi).
+    public async Task<string> SaveAsync(string name, long size, string sha256, Stream content, CancellationToken ct)
+    {
+        await _saveTurn.WaitAsync(ct);
+        try
+        {
+            // O'tkazma shu ulanishga bog'liq: oraliqda qayta ulangan UI uni bilmaydi.
+            Channel<PipeMessage?>? link;
+            lock (_gate) link = _out;
+            var id = ++_saveId;
+            var reply = await AskAsync(link, id, new SaveMessage { Id = id, Name = name, Size = size, Sha256 = sha256 }, ct);
+            for (var left = size; reply.State == SaveState.Next && left > 0;)
+            {
+                var chunk = new byte[(int)Math.Min(SubmissionQueue.ChunkBytes, left)];
+                await content.ReadExactlyAsync(chunk, ct);
+                left -= chunk.Length;
+                reply = await AskAsync(link, id, new SaveDataMessage { Id = id, Chunk = chunk }, ct);
+            }
+            return reply.State switch
+            {
+                SaveState.Saved => reply.Name is { Length: > 0 and <= 200 } saved ? saved : name,
+                SaveState.DiskFull => throw LessonFiles.DiskFull(),
+                _ => throw new IOException("o'quvchi oynasi faylni saqlay olmadi"),
+            };
+        }
+        finally
+        {
+            lock (_gate) _save = null;
+            _saveTurn.Release();
+        }
+    }
+
+    private async Task<SaveReplyMessage> AskAsync(Channel<PipeMessage?>? link, long id, PipeMessage message, CancellationToken ct)
+    {
+        var reply = new TaskCompletionSource<SaveReplyMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (link == null || _out != link) throw new TransientDeliveryException("o'quvchi oynasi ulanmagan");
+            _save = (id, reply);
+            link.Writer.TryWrite(message);
+        }
+        try { return await reply.Task.WaitAsync(SaveTimeout, ct); }
+        catch (TimeoutException e) { throw new TransientDeliveryException("o'quvchi oynasi javob bermadi", e); }
     }
 }
 
@@ -469,11 +637,11 @@ internal sealed partial class StudentPipeServer : IDisposable
     // GR/GW: o'qish, yozish (va FILE_CREATE_PIPE_INSTANCE, lekin nusxa bitta). Boshqa foydalanuvchilar umuman kira olmaydi.
     public static string Sddl(string userSid) => $"D:P(A;;GA;;;SY)(A;;GRGW;;;{ProcessSecurity.CheckSid(userSid)})";
 
-    private StudentPipeServer(string name, SafePipeHandle handle, PipeStudentUi ui)
+    private StudentPipeServer(string name, SafePipeHandle handle, string userSid, PipeStudentUi ui)
     {
         Name = name;
         _pipe = new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, handle);
-        _loop = Task.Run(() => ServeAsync(ui));
+        _loop = Task.Run(() => ServeAsync(userSid, ui));
     }
 
     // 0: hech kim kutilmaydi (UI ishlamayapti).
@@ -491,21 +659,26 @@ internal sealed partial class StudentPipeServer : IDisposable
 
     [SupportedOSPlatform("windows")]
     internal static StudentPipeServer Listen(string name, string userSid, PipeStudentUi ui) =>
-        new(name, CreateInstance(name, userSid, first: true), ui);
+        new(name, CreateInstance(name, userSid, first: true), userSid, ui);
 
     [SupportedOSPlatform("windows")]
     // `maxInstances` faqat sinov uchun (o'quvchi yaratgan cheksiz nusxali soxta quvur); xizmat doim bitta nusxa ochadi.
-    internal static unsafe SafePipeHandle CreateInstance(string name, string userSid, bool first, uint maxInstances = 1)
+    internal static SafePipeHandle CreateInstance(string name, string userSid, bool first, uint maxInstances = 1) =>
+        CreateRaw(name, Sddl(userSid), first, maxInstances);
+
+    // Guard quvuri ham shu yerdan: mahalliy, overlapped, berilgan DACL bilan.
+    [SupportedOSPlatform("windows")]
+    internal static unsafe SafePipeHandle CreateRaw(string name, string sddl, bool first, uint maxInstances)
     {
         const uint duplex = 0x3, overlapped = 0x4000_0000, firstInstance = 0x0008_0000, rejectRemote = 0x8;
-        using var sd = ProcessSecurity.Descriptor(Sddl(userSid));
+        using var sd = ProcessSecurity.Descriptor(sddl);
         var sa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = sd.DangerousGetHandle() };
         var handle = CreateNamedPipeW(@"\\.\pipe\" + name, duplex | overlapped | (first ? firstInstance : 0), rejectRemote, maxInstances, 64 * 1024, 64 * 1024, 0, &sa);
         if (handle == -1) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{name} yaratilmadi");
         return new SafePipeHandle(handle, ownsHandle: true);
     }
 
-    private async Task ServeAsync(PipeStudentUi ui)
+    private async Task ServeAsync(string userSid, PipeStudentUi ui)
     {
         var ct = _stop.Token;
         while (!ct.IsCancellationRequested)
@@ -517,7 +690,7 @@ internal sealed partial class StudentPipeServer : IDisposable
                 connected = true;
                 // Maslahat emas, asosiy to'siq: DACL o'quvchining har jarayoniga ruxsat beradi, PID esa faqat UI niki.
                 if (GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var pid) && pid != 0 && pid == ExpectedPid)
-                    await ui.RunAsync(_pipe, ct);
+                    await ui.RunAsync(_pipe, ct, userSid);
                 else
                     Interlocked.Increment(ref _rejected);
             }

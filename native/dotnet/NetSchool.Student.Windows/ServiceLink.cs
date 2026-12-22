@@ -1,4 +1,5 @@
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 
 namespace NetSchool.Student.Windows;
@@ -13,6 +14,7 @@ internal interface IStudentSurface
     // Chizilgani tasdiqlangach `true`; muddat, yopilish yoki bekor qilishda `false`.
     Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct);
     void Notice(NoticeMessage notice);
+    void WallpaperChanged(WallpaperState state);
 }
 
 // O'quvchi oynasining xizmat bilan yagona aloqasi (per-session quvur). UI hubga ulanmaydi: hamma narsa xizmatdan keladi.
@@ -57,6 +59,9 @@ internal sealed class ServiceLink : IAsyncDisposable
     // O'qituvchi ekrani va o'quvchi taqdimoti (xizmat `show`/`showClose`/`showConfirm` yuboradi); UI oqimida chaqiriladi. Quvur uzilsa `Abort`.
     internal IShowHost? Show { get; set; }
 
+    // Dars fayli va topshiriq (o'quvchi huquqi bilan). Quvur uzilsa `Reset`.
+    internal FileSaver? Files { get; set; }
+
     // Joriy ulanishga yozadi (yozuv: `recordingStarted`, `recordingSegment` baytlari bilan, `recordingFailed`, `recordingStopped`). false: yetmadi.
     internal Task<bool> SendCurrentAsync(PipeMessage message, byte[]? bytes) => SendAsync(current, message, bytes ?? ReadOnlyMemory<byte>.Empty);
 
@@ -98,6 +103,7 @@ internal sealed class ServiceLink : IAsyncDisposable
                 await connection.CancelAsync();
                 if (ReferenceEquals(current, stream)) current = null;
                 if (stream != null) await stream.DisposeAsync();
+                Files?.Reset();
                 if (up) Post(() => surface.LinkChanged(false));
                 // Xizmat bilan aloqa uzildi: yozuv ruxsati endi yangilanmaydi, yozuv va ko'rsatkich darhol to'xtaydi.
                 Post(() => Recording?.Abort());
@@ -115,8 +121,8 @@ internal sealed class ServiceLink : IAsyncDisposable
         var first = true;
         while (true)
         {
-            var (message, _) = await PipeFrame.ReadAsync(stream, connection);
-            if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage)
+            var (message, bytes) = await PipeFrame.ReadAsync(stream, connection);
+            if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage or WallpaperMessage)
             {
                 first = false;
                 firstValid();
@@ -134,6 +140,9 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case NoticeMessage notice:
                     Post(() => surface.Notice(notice));
+                    break;
+                case WallpaperMessage wallpaper:
+                    Post(() => surface.WallpaperChanged(new WallpaperState(wallpaper.Lock, wallpaper.Image)));
                     break;
                 case CaptureThumbnailMessage request:
                     _ = CaptureAsync(stream, request);
@@ -155,6 +164,13 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case ShowConfirmMessage confirm:
                     Post(() => Show?.Confirm(confirm.ShowId));
+                    break;
+                // Disk ishi o'qish siklini to'smaydi; xizmat javobsiz keyingi bo'lakni yubormaydi.
+                case SaveMessage or SaveDataMessage when Files is { } saver:
+                    _ = Task.Run(() => SendAsync(stream, saver.Save(message, bytes)));
+                    break;
+                case SubmitReplyMessage reply:
+                    Files?.Replied(reply);
                     break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:

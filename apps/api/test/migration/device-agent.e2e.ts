@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { commandSchema } from '@netschool/contracts';
 import { expect, test } from 'vitest';
 import { startTestApp, type TestApp } from '../support/app.ts';
-import { seedDevice } from '../support/device.ts';
+import { helperRequest, makeDeviceKey, seedDevice } from '../support/device.ts';
 import { issueCommand, startLesson } from '../support/lesson.ts';
-import { deviceHost, type HostRun, makeHostKey, runHost, writeProfile } from './device-host.ts';
+import { deviceHost, type HostRun, hostParse, makeHostKey, runHost, writeProfile } from './device-host.ts';
 import { binary, classroom, migration } from './go-message-fixture.ts';
 
 // §15.1: .NET agent sikli haqiqiy hub'ga qarshi: heartbeat, long-poll, kvitansiya, yordam, ro'yxatdan chiqarish.
@@ -128,6 +128,101 @@ test.skipIf(!deviceHost)(
     try {
       await scenario(app, app, true);
     } finally {
+      await app.close();
+    }
+  },
+);
+
+// D08: siyosat xizmat (qurilma kaliti) tomonidan olinadi; `web.blocked` kengaytma tasdiqlamaguncha qo'llangan hisoblanmaydi.
+test.skipIf(!deviceHost)(
+  '.NET web policy: the companion receipt turns applied only after the extension reports',
+  async () => {
+    const app = await startTestApp({ extensionIds: { chrome: 'a'.repeat(32), edge: null } });
+    let run: HostRun | undefined;
+    try {
+      const { orgId, siteId, room, admin, teacher } = await classroom(app);
+      const put = await app.request('PUT', `/api/v1/policies/baseline?siteId=${siteId}`, {
+        cookie: admin,
+        headers: { 'if-match': '0' },
+        body: { schemaVersion: 1, web: { blocked: ['bad.com'] }, browser: { managed: true } },
+      });
+      expect(put.status, JSON.stringify(put.json)).toBe(201);
+      const key = makeHostKey();
+      const helperKey = makeDeviceKey();
+      const id = await seedDevice(app.db.db, orgId, siteId, key.publicKey, { roomId: room, helperKey });
+      const profile = await writeProfile(app, { id, siteId, key });
+      const state = await mkdtemp(join(tmpdir(), 'ns-device-state-'));
+      const host = runHost(profile, state, FAST);
+      run = host;
+
+      const { push } = await host.waitFor(
+        (l) => l.type === 'policy' && l.push.baseline?.blocked.includes('bad.com'),
+        'siyosat kengaytmaga yetdi',
+      );
+      const status = async () => {
+        const res = await app.request('GET', `/api/v1/policies/status?roomId=${room}`, { cookie: admin });
+        return res.json.devices.find((d: { deviceId: string }) => d.deviceId === id);
+      };
+      const webBlocked = async () => (await status())?.baseline?.companion?.rules['web.blocked'];
+      // Tirik kengaytma yo'q: xato sabab bilan.
+      await until(async () => (await webBlocked())?.code === 'extension_missing', 'extension_missing hubda');
+      expect((await webBlocked()).state).toBe('failed');
+
+      const report = {
+        type: 'applied',
+        browser: 'chrome',
+        extensionVersion: '1.0.0',
+        baselineHash: push.baseline.hash,
+        lessonHash: null,
+      };
+      host.send(`extension ${JSON.stringify(report)}`);
+      await host.waitFor((l) => l.type === 'extension' && l.ok, "hisobot o'qildi");
+      await until(async () => (await webBlocked())?.state === 'applied', 'applied hubda');
+      // Capability ham tirik kengaytmani ko'rsatadi.
+      await until(async () => {
+        const list = await app.request('GET', `/api/v1/sites/${siteId}/devices`, { cookie: admin });
+        return /"web\.filter":\{[^}]*"state":"available"/.test(JSON.stringify(list.json));
+      }, 'web.filter available');
+
+      // Dars qatlami: heartbeat ishorasi -> device policy -> kengaytmaga push -> tasdiq -> dars receipt'i.
+      const started = await startLesson(app, teacher, room);
+      expect(started.status).toBe(201);
+      const lessonId: string = started.json.id;
+      const saved = await app.request('PUT', `/api/v1/lessons/${lessonId}/policy`, {
+        cookie: teacher,
+        headers: { 'if-match': '0' },
+        body: { schemaVersion: 1, web: { mode: 'allowlist', patterns: ['docs.example.com'] } },
+      });
+      expect(saved.status, JSON.stringify(saved.json)).toBe(201);
+      const { push: during } = await host.waitFor(
+        (l) => l.type === 'policy' && l.push.lesson?.web.mode === 'allowlist',
+        'dars qatlami kengaytmaga yetdi',
+      );
+      expect(during.lesson).toMatchObject({ lessonId, version: 1, web: { patterns: ['docs.example.com'] } });
+      host.send(`extension ${JSON.stringify({ ...report, lessonHash: during.lesson.hash })}`);
+      await until(
+        async () => (await status())?.lesson?.companion?.rules['web.lesson']?.state === 'applied',
+        'dars applied hubda',
+      );
+
+      // Helper kalitidagi haqiqiy hub javoblari xizmat parseridan o'tadi.
+      const helper = (path: string) => helperRequest(app, helperKey, id, 'GET', `/api/v1/device/helper/${path}`);
+      const policy = await helper('policy');
+      expect(policy.status).toBe(200);
+      expect(await hostParse('helper-policy', policy.json)).toMatchObject({
+        blocked: ['bad.com'],
+        managed: true,
+        chrome: 'a'.repeat(32),
+        edge: null,
+        lessonDropped: false,
+        lesson: { id: lessonId, version: 1, mode: 'allowlist', patterns: ['docs.example.com'], leaseSeconds: 120 },
+      });
+      const lock = await helper('lock-state');
+      expect(lock.status).toBe(200);
+      expect(await hostParse('lock-state', lock.json)).toMatchObject({ lessonId, version: 1, org: 0 });
+      expect(await host.quit()).toBe(0);
+    } finally {
+      run?.kill();
       await app.close();
     }
   },

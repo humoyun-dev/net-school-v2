@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,8 +27,11 @@ export function makeHostKey(): HostKey {
 export async function writeProfile(
   hub: { origin: string; ca: string },
   device: { id: string; siteId: string; key: HostKey },
+  // Berilmasa vaqtinchalik katalog; `--agents` uchun `<root>/<i>`.
+  into?: string,
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'ns-device-profile-'));
+  const dir = into ?? (await mkdtemp(join(tmpdir(), 'ns-device-profile-')));
+  await mkdir(dir, { recursive: true });
   const config = {
     hubOrigin: hub.origin,
     deviceId: device.id,
@@ -54,6 +57,17 @@ export async function hostRequest(profile: string, method: string, path: string,
   if (body !== undefined) args.push('--body', JSON.stringify(body));
   const stdout = await new Promise<string>((resolve, reject) => {
     execFile(deviceHost, args, { timeout: 30_000 }, (error, out) => (error ? reject(error) : resolve(out)));
+  });
+  return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+}
+
+// Helper kalitidagi hub javobini .NET parseridan o'tkazadi; natija o'qilgan maydonlar.
+export async function hostParse(kind: 'helper-policy' | 'lock-state', body: unknown): Promise<unknown> {
+  if (!deviceHost) throw new Error('MIGRATION_DEVICE_HOST sinov agentiga ishora qilishi kerak');
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(deviceHost, [kind, JSON.stringify(body)], { timeout: 30_000 }, (error, out) =>
+      error ? reject(error) : resolve(out),
+    );
   });
   return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
 }

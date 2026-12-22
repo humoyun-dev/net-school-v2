@@ -15,12 +15,14 @@ public interface ISpoolStore
     // Hub qabul qilgan bo'lakni kompyuterdagi 7 kunlik arxivga ko'chiradi (egasi qarori, 2026-12-20).
     void Archive(string key);
     long TotalBytes();
+    // false: spool vaqtincha ajratilgan (ishonchsiz zanjir); `List()` bo'sh qaytadi, lekin bo'laklar yo'qolgani yo'q.
+    bool Attached => true;
 }
 
 // Xizmatning yozuv spool'i (SYSTEM egaligidagi papka, ACL `RecordingDirs` da). Baytlar faqat shu fayllarda: DB, outbox, audit, log
 // yoki xizmat JSON holatida emas. Nom `<startedAt>_<seq>_<durationMs>_<lessonId>.mp4` (eski Companion: `.webm`, darssiz: `none`).
 // Yozuv avval `upload-tmp\*.part` ga (bir xil disk), keyin atomar rename: ro'yxat yarim yozilgan faylni ko'rmaydi.
-public sealed partial class RecordingSpool(string spoolDir, string archiveDir, string tmpDir) : ISpoolStore
+public sealed partial class RecordingSpool(string spoolDir, string archiveDir, string tmpDir, Action? verify = null) : ISpoolStore
 {
     private readonly Lock _gate = new();
     private long _lastSeq = -1;
@@ -50,6 +52,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     // shortcut: seq int32 (hub ustuni), 2038-yilgacha.
     public SpoolEntry Add(Guid lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes)
     {
+        Verify();
         if (bytes.Length is 0 or > RecordingLimits.MaxSegmentBytes) throw new InvalidDataException("bo'lak hajmi yaroqsiz");
         if (!IsVideo(bytes)) throw new InvalidDataException("bo'lak video konteyneri emas");
         if (startedAt <= 0 || startedAt > 999_999_999_999_999 || durationMs is <= 0 or > int.MaxValue) throw new InvalidDataException("bo'lak vaqti yaroqsiz");
@@ -91,35 +94,23 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         }
     }
 
-    // Eski Companion spool'idagi bo'lakni o'z nomi bilan ko'chiradi (nusxa -> rename -> manbani o'chirish). Allaqachon bor bo'lsa
-    // manba o'chiriladi. Faqat video sarlavhali bo'lak qabul qilinadi. Qaytadi: true - spool'ga yangi bo'lak qo'shildi.
-    internal bool Adopt(FileInfo source)
+    // Papka zanjiri hamon ishonchli ekanini tekshiradi (`RecordingDirs` portidan): ishonchsiz bo'lsa UnauthorizedAccessException. Yozishdan va
+    // arxivlashdan oldin chaqiriladi, shuning uchun D: ildizi keyinchalik o'quvchiga ochilsa ham SYSTEM yo'l orqali boshqa joyga yozmaydi.
+    public void Verify() => verify?.Invoke();
+
+    // Qolib ketgan `upload-tmp\*.part` (yozish paytida jarayon o'ldi): `olderThan` dan eskisi o'chiriladi.
+    // Ro'yxatni o'qib bo'lmasa istisno chaqiruvchiga (log) boradi; bitta fayl o'chmasa qolganlari baribir tozalanadi.
+    public void CleanTemp(TimeSpan olderThan)
     {
-        var target = Path.Combine(SpoolDir, source.Name);
-        Directory.CreateDirectory(SpoolDir);
-        Directory.CreateDirectory(tmpDir);
-        var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");
-        try
-        {
-            using (var input = new FileStream(source.FullName, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        IEnumerable<string> parts;
+        try { parts = Directory.EnumerateFiles(tmpDir, "*.part").ToList(); }
+        catch (DirectoryNotFoundException) { return; }
+        foreach (var part in parts)
+            try
             {
-                if (input.Length is 0 or > RecordingLimits.MaxSegmentBytes) return false;
-                var head = new byte[12];
-                if (input.Read(head) < head.Length || !IsVideo(head)) return false;
-                input.Position = 0;
-                input.CopyTo(output);
-                output.Flush(true);
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(part) >= olderThan) File.Delete(part);
             }
-            var fresh = !File.Exists(target);
-            if (fresh) Move(part, target);
-            source.Delete();
-            return fresh;
-        }
-        finally
-        {
-            try { File.Delete(part); } catch (IOException) { }
-        }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public IReadOnlyList<SpoolEntry> List()
@@ -151,12 +142,20 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
 
     public void Archive(string key)
     {
+        Verify();
         Directory.CreateDirectory(ArchiveDir);
         try { Move(PathOf(key), Path.Combine(ArchiveDir, key), overwrite: true); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { } // evict bilan poyga: fayl allaqachon yo'q
     }
 
-    public long TotalBytes() => Names().Sum(p => { try { return new FileInfo(p).Length; } catch (IOException) { return 0; } });
+    // Spool hajmi, yozilayotgan `.part` lar bilan (ular ham diskda joy egallaydi va chegaraga kiradi).
+    public long TotalBytes() => Names().Concat(Parts()).Sum(p => { try { return new FileInfo(p).Length; } catch (IOException) { return 0; } });
+
+    private IEnumerable<string> Parts()
+    {
+        try { return Directory.EnumerateFiles(tmpDir, "*.part").ToList(); }
+        catch (DirectoryNotFoundException) { return []; }
+    }
 
     // `.part` temp'lar va boshqa narsalar chiqarib tashlanadi.
     private IEnumerable<string> Names()

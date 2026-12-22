@@ -35,7 +35,7 @@ internal static class RecordingAgentChecks
         await Checks.Eventually(() => sink.Starts == 1, "recordingLease + lessonId: yozuv boshlandi");
         Check.True(rig.Sim.HeartbeatPaths.All(p => p == "/api/v1/device/heartbeat?recording=visible-lesson"), "yozuvchi bor: heartbeat ?recording=visible-lesson bilan");
         Check.True(sink.Last is { SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600 } start && start.LessonId == Checks.Lesson && start.LeaseMs is > 15_000 and <= 19_000, "yo'riqnoma maydonlari va qolgan ruxsat muddati sinkka berildi");
-        await Checks.Eventually(() => rig.Ui.Statuses.Last().Recording == "on", "holat: recording on");
+        await Checks.Eventually(() => rig.Ui.Statuses.LastOrDefault()?.Recording == "on", "holat: recording on");
         await Checks.Eventually(() => sink.Renews.Count >= 3, "har heartbeat ruxsatni sinkka yetkazadi (UI muddati yangilanadi)");
         Check.True(sink.Renews.All(ms => ms is > 15_000 and <= 19_000), "yangilangan muddat hub ruxsatidan (<= 20 s)");
         Check.Eq(sink.Starts, 1, "ishlab turgan yozuv har heartbeat'da qayta boshlanmaydi");
@@ -181,9 +181,15 @@ internal static class RecordingAgentChecks
         }
     }
 
+    // Poll yiqilishi 150 ms dan keyin keladi: poll yiqilgach keyingi poll yangi heartbeat'dan keyin bo'lgani uchun, yiqilish heartbeat so'rovi
+    // (300 ms) ichiga tushishi uchun shuncha kutiladi.
     private sealed class BrokenSource : ICommandSource
     {
-        public Task<IReadOnlyList<System.Text.Json.JsonElement>> NextAsync(CancellationToken ct) => throw new IOException("poll");
+        public async Task<IReadOnlyList<System.Text.Json.JsonElement>> NextAsync(CancellationToken ct)
+        {
+            await Task.Delay(150, ct);
+            throw new IOException("poll");
+        }
     }
 
     // capability `classroom.recording` va holat satri (uploader holati bilan).
@@ -198,7 +204,7 @@ internal static class RecordingAgentChecks
 
         sink.Fail("track_ended");
         await Checks.Eventually(() => rig.Sim.Capabilities.Any(c => c.Contains("\"state\":\"degraded\",\"reason\":\"capture_failed:track_ended\"", StringComparison.Ordinal)), "capability: degraded, capture_failed:<kod>");
-        await Checks.Eventually(() => rig.Ui.Statuses.Last().Recording == "unsupported", "holat: recording unsupported");
+        await Checks.Eventually(() => rig.Ui.Statuses.LastOrDefault()?.Recording == "unsupported", "holat: recording unsupported");
 
         // Yozuv to'xtagach spool yig'ilsa holat buffering, bo'shatilsa uploading.
         var store = new FakeStore();
@@ -207,7 +213,7 @@ internal static class RecordingAgentChecks
         var upload = new SpoolUploader(store, net, 1_000, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(40), Poll = TimeSpan.FromMilliseconds(30) });
         await using var buffered = AgentRig.Create(recorder: new Recorder(new FakeSink()), upload: upload);
         buffered.Agent.Start();
-        await Checks.Eventually(() => buffered.Ui.Statuses.Last().Recording == "buffering", "yuklovchi buffering: holat buffering");
+        await Checks.Eventually(() => buffered.Ui.Statuses.LastOrDefault()?.Recording == "buffering", "yuklovchi buffering: holat buffering");
         await buffered.Agent.StopAsync();
         Check.Eq(upload.State, SpoolUploaderState.Idle, "agent to'xtasa yuklovchi ham to'xtaydi");
     }

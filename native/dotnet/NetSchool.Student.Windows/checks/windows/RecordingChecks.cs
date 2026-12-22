@@ -82,7 +82,7 @@ internal static class RecordingChecks
                 });
                 return await link.SendCurrentAsync(message, bytes);
             },
-            () => 1280));
+            () => 1280), recordingLog: message => events.Add($"log:{message}"));
         return CheckKit.Run(app, async () =>
         {
             try
@@ -90,7 +90,16 @@ internal static class RecordingChecks
                 await service.NextAsync<HelloMessage>("UI hello yubordi");
                 await Pipeline(service, events, () => grabber!, () => indicator!, s => script = s);
                 await Gdi();
+                await Topmost(() => new RecordingIndicator(Strings.Uzbek));
+                LegacyCleanup();
+                DisposeOnce();
                 RealEncoder();
+            }
+            catch (Exception)
+            {
+                // Xato bo'lsa hodisalar jurnali (xotirada yig'ilgan, vaqtni buzmaydi) chiqariladi.
+                Console.Error.WriteLine(string.Join('\n', events.All.TakeLast(60)));
+                throw;
             }
             finally { await service.DisposeAsync(); }
         });
@@ -116,6 +125,12 @@ internal static class RecordingChecks
         var style = (CreateParams)typeof(Control).GetProperty("CreateParams", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(indicator())!;
         CheckKit.Require((style.ExStyle & 0x0800_0000) != 0 && (style.ExStyle & 0x80) != 0, "belgi fokus olmaydi va vazifalar panelida yo'q (WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW)");
 
+        // 1b) Belgi boshqa eng ustki oyna ostida qolsa: har kadrda eng ustki holat qayta qo'yiladi (fokus olmasdan), tiklab bo'lmasa ko'rinmaydi deb hisoblanadi.
+        var topIndicator = indicator();
+        SetWindowPos(topIndicator.Handle, -2 /* HWND_NOTOPMOST */, 0, 0, 0, 0, 0x2 | 0x1 | 0x10);
+        CheckKit.Require(!RecordingIndicator.IsTopmost(topIndicator.Handle), "sinov: belgi eng ustki holatdan tushirildi");
+        CheckKit.Require(await Task.Run(() => ((IRecordingIndicator)topIndicator).IsShownNow()) && RecordingIndicator.IsTopmost(topIndicator.Handle), "keyingi kadr tekshiruvi belgini eng ustki holatga qaytaradi");
+
         // 2) To'xtatish: oxirgi bo'lak, `recordingStopped`, belgi yopiladi, keyingi kadr yo'q.
         var pic = indicator();
         await service.SendAsync(new RecordingStopMessage { Gen = 1 });
@@ -127,9 +142,10 @@ internal static class RecordingChecks
         service.Drain();
 
         // 3) Belgi yashirildi: keyingi kadr so'ralmaydi, olingan kadrlar bo'lakka yopiladi, sabab indicator_hidden.
+        var grabs2 = events.Count("grab");
         await service.SendAsync(Start(2, segmentSeconds: 60));
         await service.NextAsync<RecordingStartedMessage>("2-sessiya: belgi tasdiqlandi");
-        await CheckKit.Until(() => grabber().Calls >= 3, "2-sessiya: kadrlar olinmoqda");
+        await CheckKit.Until(() => events.Count("grab") >= grabs2 + 3, "2-sessiya: kadrlar olinmoqda");
         indicator().Hide();
         var (partial, partialBytes) = await service.NextFrameAsync<RecordingSegmentMessage>("belgi yo'qolguncha olingan kadrlar bo'lakka yopildi", 5);
         CheckKit.Require(partial.Gen == 2 && RecordingSpool.IsVideo(partialBytes), "uzilishdan oldingi bo'lak yuborildi (belgi ostida olingan kadrlar)");
@@ -142,9 +158,10 @@ internal static class RecordingChecks
         service.Drain();
 
         // 4) Belgi yopildi (foydalanuvchi): xuddi shunday.
+        var grabs3 = events.Count("grab");
         await service.SendAsync(Start(3));
         await service.NextAsync<RecordingStartedMessage>("3-sessiya: belgi tasdiqlandi");
-        await CheckKit.Until(() => grabber().Calls >= 2, "3-sessiya: kadrlar olinmoqda");
+        await CheckKit.Until(() => events.Count("grab") >= grabs3 + 2, "3-sessiya: kadrlar olinmoqda");
         indicator().Close();
         CheckKit.Equal((await service.NextAsync<RecordingFailedMessage>("belgi yopildi: recordingFailed")).Reason, "indicator_hidden", "belgi yopilsa ham indicator_hidden");
         service.Drain();
@@ -190,7 +207,7 @@ internal static class RecordingChecks
         script(n => n <= 4 ? GrabResult.Blank : GrabResult.Frame);
         await service.SendAsync(Start(6, segmentSeconds: 60));
         await service.NextAsync<RecordingStartedMessage>("6-sessiya: belgi tasdiqlandi");
-        await CheckKit.Until(() => grabber().Calls >= 7, "6-sessiya: 4 ta qora va kadrlar");
+        await CheckKit.Until(() => grabber().Calls >= 7 && FakeEncoder.Encoded - encodedBefore >= 3, "6-sessiya: 4 ta qora va kadrlar");
         await service.SendAsync(new RecordingStopMessage { Gen = 6 });
         var (last, lastBytes) = await service.NextFrameAsync<RecordingSegmentMessage>("to'xtatilganda oxirgi bo'lak yuboriladi", 5);
         CheckKit.Require(last.Gen == 6 && RecordingSpool.IsVideo(lastBytes), "oxirgi (qisqa) bo'lak MP4");
@@ -200,10 +217,11 @@ internal static class RecordingChecks
         script(_ => GrabResult.Frame);
 
         // 8) Quvur uzildi: yozuv va belgi darhol to'xtaydi (xizmat ruxsatni yangilay olmaydi).
+        var grabs7 = events.Count("grab");
         await service.SendAsync(Start(7, segmentSeconds: 60));
         await service.NextAsync<RecordingStartedMessage>("7-sessiya: belgi tasdiqlandi");
         var live = indicator();
-        await CheckKit.Until(() => grabber().Calls >= 2, "7-sessiya: kadrlar olinmoqda");
+        await CheckKit.Until(() => events.Count("grab") >= grabs7 + 2, "7-sessiya: kadrlar olinmoqda");
         service.Drop();
         await CheckKit.Until(() => live.IsDisposed, "quvur uzildi: belgi yopildi");
         var dropped = grabber().Calls;
@@ -273,6 +291,71 @@ internal static class RecordingChecks
         }
         finally { ScreenCapture.InputDesktopIsDefault = saved; wall.Close(); }
     }
+
+    // Kodlovchini tozalash ikki marta chaqirilsa ham bir marta bajariladi (bo'lak yopilganda va to'xtatishda).
+    private static void DisposeOnce()
+    {
+        var calls = 0;
+        var once = new NetSchool.Student.Windows.DisposeOnce(() => calls++);
+        once.Dispose();
+        once.Dispose();
+        CheckKit.Equal(calls, 1, "tozalash ikki marta chaqirilsa ham bir marta bajariladi");
+    }
+
+    // Belgining eng ustki holati: har kadrda kutmasdan qayta qo'yish yuboriladi; bayroq yo'qolsa kutiladi va tiklanmasa yoki UI ip javob bermasa ko'rinmaydi.
+    // `IsTopmost` uslub bitini tekshiradi, boshqa oyna bilan z-tartib bo'yicha to'silishini emas (fizik qator).
+    private static async Task Topmost(Func<RecordingIndicator> factory)
+    {
+        using var indicator = factory();
+        CheckKit.Require(await indicator.ShowAsync(CancellationToken.None), "sinov belgisi chizildi");
+        var shown = (IRecordingIndicator)indicator;
+        var before = indicator.Reasserts;
+        for (var i = 0; i < 5; i++) CheckKit.Require(await Task.Run(shown.IsShownNow), $"eng ustki belgi ko'rinadi (kadr {i + 1})");
+        await CheckKit.Until(() => indicator.Reasserts >= before + 5, "har kadrda qayta qo'yish kutilmasdan yuboriladi (5 kadr: 5 ta, bayroq yo'qolmagan)");
+
+        // Bayroq yo'qolgan va tiklanmaydi (boshqa dastur qayta tushirib turadi): topmost_lost.
+        indicator.TopmostProbe = _ => false;
+        CheckKit.Require(!await Task.Run(shown.IsShownNow) && indicator.LastReason == "topmost_lost", $"bayroq tiklanmasa ko'rinmaydi (sabab {indicator.LastReason})");
+
+        // UI ip band (javob bermaydi): kutish muddatida qayta qo'yish bajarilmaydi: topmost_timeout.
+        indicator.TopmostWait = TimeSpan.FromMilliseconds(80);
+        var check = Task.Run(shown.IsShownNow);
+        Thread.Sleep(400); // UI ipini ataylab band qilamiz
+        CheckKit.Require(!await check && indicator.LastReason == "topmost_timeout", $"UI ip javob bermasa ko'rinmaydi (sabab {indicator.LastReason})");
+
+        // Tiklanadigan holat: bayroq yo'q, qayta qo'yishdan keyin paydo bo'ladi.
+        var probes = 0;
+        indicator.TopmostWait = TimeSpan.FromMilliseconds(500);
+        indicator.TopmostProbe = _ => ++probes > 1;
+        CheckKit.Require(await Task.Run(shown.IsShownNow), "bayroq yo'qolib, qayta qo'yishdan keyin tiklansa ko'rinadi");
+        shown.Close();
+    }
+
+    // Eski Companion papkalari faqat o'quvchi sessiyasidagi UI da, o'quvchining o'z profilida tozalanadi (xizmat ularga tegmaydi).
+    private static void LegacyCleanup()
+    {
+        var roaming = Directory.CreateTempSubdirectory("ns-roaming-").FullName;
+        var root = Path.Combine(roaming, "netschool-companion");
+        var archive = Directory.CreateDirectory(Path.Combine(root, "recordings-archive")).FullName;
+        var spool = Directory.CreateDirectory(Path.Combine(root, "recordings-spool")).FullName;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string Seg(string dir, long age, string ext = "webm") => Path.Combine(dir, $"{now - age}_{(now - age) / 1000}_1000_1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5.{ext}");
+        const long Day = 86_400_000;
+        var oldArchive = Seg(archive, 9 * Day);
+        var youngArchive = Seg(archive, Day);
+        var oldSpool = Seg(spool, 8 * Day);
+        var youngSpool = Seg(spool, 60_000);
+        var foreign = Path.Combine(archive, "notes.txt");
+        foreach (var path in new[] { oldArchive, youngArchive, oldSpool, youngSpool, foreign }) File.WriteAllText(path, "x");
+        CheckKit.Equal(LegacyRecordingCleanup.Run(roaming, now), 2, "UI o'z profilidagi 7 kundan eski eski bo'laklarni o'chirdi (arxiv va spool)");
+        CheckKit.Require(!File.Exists(oldArchive) && !File.Exists(oldSpool) && File.Exists(youngArchive) && File.Exists(youngSpool) && File.Exists(foreign), "yosh bo'laklar va begona fayl qoldi");
+        CheckKit.Equal(LegacyRecordingCleanup.Run(Path.Combine(roaming, "yo'q"), now), 0, "papka yo'q: xato yo'q");
+        Directory.Delete(roaming, true);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
     // Haqiqiy H.264 kodlovchi -> MP4: Media Foundation H.264 MFT bo'lsa (Windows). Wine'da (GStreamer'siz) bo'lmasligi mumkin: SKIP, fizik qatorda.
     [SupportedOSPlatform("windows")]

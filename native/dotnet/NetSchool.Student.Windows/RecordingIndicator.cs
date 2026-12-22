@@ -10,6 +10,9 @@ internal interface IRecordingIndicator
     // Oyna ochiladi, birinchi chizish tasdiqlanadi (`RenderConfirm`). Tasdiq bo'lmasa (muddat, yopilish, bekor qilish) `false`.
     Task<bool> ShowAsync(CancellationToken ct);
 
+    // Oxirgi `IsShownNow == false` sababi (qisqa kod, log uchun).
+    string LastReason { get; }
+
     // Hozir ko'rinib turibdimi (har kadrdan oldin tekshiriladi, UI ipidan tashqari ham xavfsiz).
     bool IsShownNow();
 
@@ -52,9 +55,9 @@ internal partial class RecordingIndicator : Form, IRecordingIndicator
         text.Paint += (_, _) => Painted?.Invoke();
         HandleCreated += (_, _) => { handle = Handle; SetBounds(); };
         Move += (_, _) => SetBounds();
-        VisibleChanged += (_, _) => { if (!Visible && IsHandleCreated) lost = true; };
-        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) lost = true; };
-        FormClosed += (_, _) => lost = true;
+        VisibleChanged += (_, _) => { if (!Visible && IsHandleCreated) MarkLost("hidden"); };
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) MarkLost("minimized"); };
+        FormClosed += (_, _) => MarkLost("closed");
     }
 
     // Birinchi (va har) chizishda: sinov kadr olishdan oldin chizilganini tartib bo'yicha tekshiradi.
@@ -97,13 +100,73 @@ internal partial class RecordingIndicator : Form, IRecordingIndicator
         }
     }
 
+    // Oxirgi marta nega ko'rinmagan (log uchun qisqa kod; yo'l yoki matn emas).
+    public string LastReason { get; private set; } = "";
+
+    // Sinov uchun: eng ustki bayroqni o'qish, kutish muddati va UI ipida bajarilgan qayta qo'yishlar soni.
+    internal Func<nint, bool> TopmostProbe = IsTopmost;
+    internal TimeSpan TopmostWait = TimeSpan.FromMilliseconds(250);
+    private int reasserts;
+    internal int Reasserts => Volatile.Read(ref reasserts);
+
+    // HWND_TOPMOST | SWP_NOACTIVATE ni UI ipida bajaradi (oyna egasi). `done` berilsa bajarilgach belgilanadi. false: yuborib bo'lmadi (oyna yo'q).
+    private bool Reassert(ManualResetEventSlim? done)
+    {
+        try
+        {
+            BeginInvoke(() =>
+            {
+                try
+                {
+                    SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                    Interlocked.Increment(ref reasserts);
+                }
+                finally { done?.Set(); }
+            });
+            return true;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private string lostBy = "";
+
+    private void MarkLost(string by)
+    {
+        if (!lost) lostBy = by;
+        lost = true;
+    }
+
+    private bool No(string why)
+    {
+        LastReason = why;
+        return false;
+    }
+
     public bool IsShownNow()
     {
         var h = handle;
-        if (lost || h == 0 || !RenderConfirm.IsWindowVisible(h) || RenderConfirm.IsIconic(h)) return false;
+        if (lost) return No("lost_" + lostBy);
+        if (h == 0) return No("no_handle");
+        if (!RenderConfirm.IsWindowVisible(h)) return No("not_visible");
+        if (RenderConfirm.IsIconic(h)) return No("minimized");
+        // Boshqa eng ustki oyna ustiga chiqib ketishi mumkin. Har kadrda eng ustki holat KUTMASDAN qayta yuboriladi (UI ipiga PostMessage:
+        // boshqa ipdan to'g'ridan-to'g'ri SetWindowPos UI ipi bilan sinxron xabar almashadi va Wine'da oqimni osib qo'ydi). Eng ustki bayroq
+        // yo'qolgan bo'lsa qayta qo'yish yuboriladi va qisqa kutiladi; tiklanmasa yoki UI ip javob bermasa ko'rinmaydi deb hisoblanadi.
+        // `IsTopmost` uslub bitini (WS_EX_TOPMOST) tekshiradi, boshqa oyna bilan z-tartib bo'yicha to'silishini emas: u fizik qatorda tekshiriladi.
+        Reassert(null);
+        if (!TopmostProbe(h))
+        {
+            using var done = new ManualResetEventSlim();
+            if (!Reassert(done)) return No("disposed");
+            if (!done.Wait(TopmostWait)) return No("topmost_timeout");
+            if (!TopmostProbe(h)) return No("topmost_lost");
+        }
         Rectangle area;
         lock (boundsGate) area = bounds;
-        return Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area));
+        return Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area)) || No("off_screen");
     }
 
     // To'liq ekranli eng ustki oynalarimiz (ko'rsatuv, lock overlay) WndProc dan chaqiradi. Ular z-tartibda o'zgarsa (ochildi, ko'tarildi,
@@ -126,7 +189,7 @@ internal partial class RecordingIndicator : Form, IRecordingIndicator
 
     void IRecordingIndicator.Close()
     {
-        lost = true;
+        MarkLost("api");
         if (IsDisposed) return;
         if (InvokeRequired)
         {
@@ -135,4 +198,12 @@ internal partial class RecordingIndicator : Form, IRecordingIndicator
         }
         else Close();
     }
+
+    internal static bool IsTopmost(nint window) => (GetWindowLongPtrW(window, GwlExStyle) & WsExTopmost) != 0;
+
+    private const int GwlExStyle = -20, WsExTopmost = 0x8, HwndTopmost = -1, SwpNomove = 0x2, SwpNosize = 0x1, SwpNoactivate = 0x10;
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindowLongPtrW(nint window, int index);
 }

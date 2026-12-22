@@ -8,9 +8,10 @@ using NetSchool.Device;
 // Ekransiz sinov agenti. stdout'da har qator bitta JSON.
 //   request --profile <dir> --method <M> --path <p> [--body <json>]    bitta imzolangan so'rov
 //   run --profile <dir> --state <dir> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
-//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N] [--legacy-users <dir> --legacy-root <dir>]]
-//       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail",...}. stdin (qator): `rendered <commandId>`,
-//       `help raise`, `help withdraw`, `quit`. `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
+//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N]] [--files-dir <dir>]
+//       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail"|"submit",...}. stdin (qator): `rendered <commandId>`,
+//       `help raise`, `help withdraw`, `submit <lessonId> <fayl yo'li>`, `quit`. `--files-dir`: dars fayllari shu papkaga saqlanadi
+//       (o'quvchining `Documents\NetSchool` o'rnida) va `submit` faylni xizmat navbatiga beradi (xost oyna o'rnini bosadi). `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
 //       `{"type":"thumbnail","event":"connect"|"open"|"close","code":N}` qatorlari soket hayotini ko'rsatadi (kadr baytlari hech qachon).
 //       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
 //       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
@@ -18,10 +19,44 @@ using NetSchool.Device;
 //       `--show 1`: o'qituvchi ekrani va o'quvchi taqdimoti (`ShowController`); oyna o'rniga stdout:
 //       `{"type":"show","event":"open"|"close"|"confirm","showId":...,"role":"watch"|"publish","room":<token xonasi>,"canPublish":bool,"origin":...,"url":...}`.
 //       Token hech qachon chiqarilmaydi (faqat xona nomi va rol). stdin: `show failed <showId>` (UI muvaffaqiyatsizligi), `show gone` (UI uzildi).
+//       Veb siyosati doim yoqilgan: kengaytmaga beriladigan push `{"type":"policy","push":{...}}` qatori bo'lib chiqadi, stdin
+//       `extension <JSON>` esa kengaytmaning `applied` hisoboti (quvur o'rnida).
+//   run --agents N --profile <root> --state <root> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
+//       bitta jarayonda N agent: profil va holat katalogi `<root>/<i>` (i = 0..N-1). Har qatorga `agent` (i) va `at` (unix ms) qo'shiladi,
+//       har poll uchun `{"type":"poll","event":"begin"|"ok"|"fail"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va muvaffaqiyatli poll'ni o'lchaydi).
+//       Tarmoq hodisalari ulanmagan.
+//       stdin: faqat `quit`. Miniatura va yozuv bu rejimda yo'q.
+// `helper-policy <json>` va `lock-state <json>`: helper kalitidagi hub javobini xizmat parseridan o'tkazadi (maydon nomi mos
+// kelmasa e2e shu yerda ko'radi).
+if (args is ["helper-policy", var policyBody]) return HelperPolicyFields(policyBody);
+if (args is ["lock-state", var lockBody]) return LockStateFields(lockBody);
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
 return 64;
+
+static int HelperPolicyFields(string body)
+{
+    var policy = NetSchool.Device.Helper.HelperPolicy.Parse(Encoding.UTF8.GetBytes(body));
+    static JsonArray Strings(IEnumerable<string> values) => new([.. values.Select(v => (JsonNode?)JsonValue.Create(v))]);
+    Console.WriteLine(new JsonObject
+    {
+        ["blocked"] = Strings(policy.Blocked), ["managed"] = policy.Browser.Managed, ["chrome"] = policy.ChromeId, ["edge"] = policy.EdgeId,
+        ["lessonDropped"] = policy.LessonDropped,
+        ["lesson"] = policy.Lesson is not { } l ? null : new JsonObject
+        {
+            ["id"] = l.LessonId, ["version"] = l.Version, ["mode"] = l.Mode, ["patterns"] = Strings(l.Patterns), ["leaseSeconds"] = l.LeaseSeconds,
+        },
+    }.ToJsonString());
+    return 0;
+}
+
+static int LockStateFields(string body)
+{
+    var state = JsonSerializer.Deserialize(body, DeviceJson.Default.HelperLockState) ?? throw new InvalidDataException("bo'sh javob");
+    Console.WriteLine(new JsonObject { ["lessonId"] = state.Lesson?.LessonId, ["version"] = state.Lesson?.Version, ["org"] = state.Baseline?.Org }.ToJsonString());
+    return 0;
+}
 
 static Dictionary<string, string>? Options(string[] rest)
 {
@@ -80,6 +115,20 @@ static async Task<int> RunAsync(string[] rest)
         return 64;
     }
     int Number(string name, int fallback) => options.TryGetValue(name, out var v) ? int.Parse(v) : fallback;
+    var agentOptions = new AgentOptions
+    {
+        Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
+        PollWaitSeconds = Number("--poll-wait", 25),
+        CapabilityCheck = TimeSpan.FromMilliseconds(Number("--capability-ms", 30_000)),
+    };
+    var quit = new TaskCompletionSource();
+    using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => quit.TrySetResult());
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, context =>
+    {
+        context.Cancel = true;
+        quit.TrySetResult();
+    });
+    if (options.TryGetValue("--agents", out var count)) return await RunFleetAsync(int.Parse(count), profileDir, stateDir, agentOptions, quit);
 
     var profile = DeviceProfile.Load(profileDir) ?? throw new InvalidOperationException("Profil yo'q.");
     Directory.CreateDirectory(stateDir);
@@ -88,7 +137,24 @@ static async Task<int> RunAsync(string[] rest)
     using var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
     using var ui = new HostUi();
     var overlay = new OverlayLease(clock, Path.Combine(stateDir, "overlay.json"), _ => { });
-    var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(stateDir, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+    LessonFiles? files = null;
+    SubmissionQueue? submissions = null;
+    if (options.TryGetValue("--files-dir", out var filesDir))
+    {
+        files = new LessonFiles(hub, Path.Combine(stateDir, "files"), new FolderSaver(filesDir));
+        submissions = new SubmissionQueue(hub, Path.Combine(stateDir, "submissions"), result =>
+        {
+            // Oynasiz xost: chiqarilgan natija ko'rsatilgan hisoblanadi.
+            ui.Notice(new StudentNotice(result.Kind, result.Name));
+            if (result.Id is { } id) submissions!.Delivered(result.Owner, id);
+        }, new SubmissionQueueOptions
+        {
+            BackoffMin = TimeSpan.FromMilliseconds(200),
+            BackoffMax = TimeSpan.FromSeconds(1),
+            Log = message => Console.Error.WriteLine(message),
+        });
+    }
+    var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(stateDir, "outcomes.json")), overlay, ui, files, signer.HubTimeMs);
     // Sinov xosti Windows qurilmasi deb hisobot beradi (haqiqiy hub shunday kutadi); qolgan faktlar sinovga bog'liq emas.
     var facts = new PlatformFacts(PlatformKind.Windows, "x64");
     var thumbnails = options.ContainsKey("--thumbnails") ? new ThumbnailUploader(Logged(ThumbnailSockets.ForHub(hub), ui.Write), new SyntheticFrames()) : null;
@@ -106,28 +172,17 @@ static async Task<int> RunAsync(string[] rest)
             Poll = TimeSpan.FromMilliseconds(300),
             Log = message => Console.Error.WriteLine(message),
         });
-        maintenance = new RecordingMaintenance(spool,
-            () => options.TryGetValue("--legacy-users", out var users) ? RecordingRetention.FindLegacy(users, options.GetValueOrDefault("--legacy-root", "")) : new LegacyDirs([], []),
-            log: message => Console.Error.WriteLine(message));
+        maintenance = new RecordingMaintenance(spool, log: message => Console.Error.WriteLine(message));
         // Ishga tushganda bir marta (sinov muddati o'tgan fayl o'chishini kutadi); keyin soatiga.
         maintenance.RunOnce();
         maintenance.Start();
     }
+    using var network = new SystemNetworkSignal();
+    var policy = PolicySync.ForHub(hub, Path.Combine(stateDir, "policy-baseline.json"), clock, message => Console.Error.WriteLine(message));
+    policy.Changed += () => ui.Write(new JsonObject { ["type"] = "policy", ["push"] = JsonNode.Parse(policy.Push()) });
     var show = options.ContainsKey("--show") ? new ShowController(new HubShowApi(hub), new HostShow(ui), profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs) : null;
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs, Show = show }, new AgentOptions
-    {
-        Heartbeat = TimeSpan.FromMilliseconds(Number("--heartbeat-ms", 10_000)),
-        PollWaitSeconds = Number("--poll-wait", 25),
-        CapabilityCheck = TimeSpan.FromMilliseconds(Number("--capability-ms", 30_000)),
-    });
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = policy, Show = show }, agentOptions);
 
-    var quit = new TaskCompletionSource();
-    using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => quit.TrySetResult());
-    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, context =>
-    {
-        context.Cancel = true;
-        quit.TrySetResult();
-    });
     agent.Start();
     _ = Task.Run(async () =>
     {
@@ -141,6 +196,14 @@ static async Task<int> RunAsync(string[] rest)
                 case ["help", "withdraw"]: _ = Guarded(agent.WithdrawHelpAsync); break;
                 case ["show", var rest] when show != null && rest.StartsWith("failed ", StringComparison.Ordinal) && Guid.TryParse(rest["failed ".Length..], out var failed): show.ViewerFailed(failed); break;
                 case ["show", "gone"] when show != null: show.ViewerGone(); break;
+                case ["submit", var rest] when submissions != null && rest.Split(' ', 2) is [var lesson, var path] && Guid.TryParse(lesson, out var lessonId):
+                    ui.Write(new JsonObject { ["type"] = "submit", ["ok"] = Submit(submissions, lessonId, path) });
+                    break;
+                case ["extension", var json]:
+                    var report = ExtensionReport.Parse(Encoding.UTF8.GetBytes(json));
+                    if (report != null) policy.OnReport(report);
+                    ui.Write(new JsonObject { ["type"] = "extension", ["ok"] = report != null });
+                    break;
                 case ["quit"]: quit.TrySetResult(); return;
             }
         }
@@ -152,11 +215,63 @@ static async Task<int> RunAsync(string[] rest)
     maintenance?.Dispose();
     return 0;
 
+    // Oyna o'rnida: faylni o'qib 1 MiB li bo'laklarda navbatga beradi.
+    static bool Submit(SubmissionQueue queue, Guid lessonId, string path)
+    {
+        using var file = File.OpenRead(path);
+        var chunk = new byte[SubmissionQueue.ChunkBytes];
+        for (long offset = 0; offset < file.Length;)
+        {
+            var read = file.Read(chunk);
+            if (!queue.Accept("device-host", 1, lessonId, Path.GetFileName(path), file.Length, offset, chunk.AsSpan(0, read))) return false;
+            offset += read;
+        }
+        return file.Length > 0;
+    }
+
     static async Task Guarded(Func<Task> action)
     {
         try { await action(); }
         catch (HubException e) { Console.Error.WriteLine($"help: {e.Message}"); }
     }
+}
+
+// N agent bitta jarayonda (yuk sinovi). Har agent o'z profili, holati va HubClient'i bilan; faqat heartbeat, poll va kvitansiya sikllari.
+static async Task<int> RunFleetAsync(int count, string profileRoot, string stateRoot, AgentOptions agentOptions, TaskCompletionSource quit)
+{
+    var parts = new List<(Agent Agent, HubClient Hub, HostUi Ui)>();
+    var facts = new PlatformFacts(PlatformKind.Windows, "x64");
+    // Tarmoq hodisalari yo'q: yuk sinovi hub uzilishini o'lchaydi, mashina tarmog'idagi tasodifiy hodisalarni emas.
+    for (var i = 0; i < count; i++)
+    {
+        var profile = DeviceProfile.Load(Path.Combine(profileRoot, i.ToString())) ?? throw new InvalidOperationException($"Profil yo'q: {i}");
+        var state = Path.Combine(stateRoot, i.ToString());
+        Directory.CreateDirectory(state);
+        var clock = new DeviceClock();
+        var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
+        var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
+        var ui = new HostUi(i);
+        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
+        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+        var source = new LoggedSource(new LongPollSource(hub, agentOptions.PollWaitSeconds), ui);
+        parts.Add((new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Source = source, HubTime = signer.HubTimeMs }, agentOptions), hub, ui));
+    }
+    foreach (var part in parts) part.Agent.Start();
+    _ = Task.Run(async () =>
+    {
+        string? line;
+        while ((line = await Console.In.ReadLineAsync()) != null)
+            if (line.Trim() == "quit") break;
+        quit.TrySetResult();
+    });
+    await quit.Task;
+    await Task.WhenAll(parts.Select(p => p.Agent.StopAsync()));
+    foreach (var part in parts)
+    {
+        part.Hub.Dispose();
+        part.Ui.Dispose();
+    }
+    return 0;
 }
 
 // Oyna o'rniga stdout qatorlari: ruxsat tokeni chiqarilmaydi, faqat uning xonasi, `canPublish` va `hidden` (e2e tokenning aynan shu ko'rsatuvga
@@ -192,7 +307,30 @@ internal sealed class HostShow(HostUi ui) : IShowChannel
     }
 }
 
-internal sealed class HostUi : IStudentUi, IDisposable
+// `--agents` rejimida har poll so'rovi oldidan `begin`, javobdan keyin `ok` (`began`: so'rov boshlangan vaqt, unix ms) yoki `fail` yozadi.
+// Uzilishdan keyin poll tiklangani "muvaffaqiyatli poll" (`ok`) bilan o'lchanadi, boshlanishi bilan emas.
+internal sealed class LoggedSource(ICommandSource inner, HostUi ui) : ICommandSource
+{
+    public async Task<IReadOnlyList<JsonElement>> NextAsync(CancellationToken ct)
+    {
+        var began = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "begin" });
+        try
+        {
+            var batch = await inner.NextAsync(ct);
+            ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "ok", ["began"] = began });
+            return batch;
+        }
+        catch (Exception)
+        {
+            ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "fail", ["began"] = began });
+            throw;
+        }
+    }
+}
+
+// `agent`: `--agents` rejimidagi tartib raqami; berilsa har qatorga `agent` va `at` (unix ms) qo'shiladi (yakka rejim chiqishi o'zgarmaydi).
+internal sealed class HostUi(int? agent = null) : IStudentUi, IDisposable
 {
     private readonly Lock _out = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<bool>> _pending = new();
@@ -233,12 +371,24 @@ internal sealed class HostUi : IStudentUi, IDisposable
     public void Notice(StudentNotice n) => Write(new JsonObject
     {
         ["type"] = "notice",
-        ["kind"] = n.Kind == NoticeKind.DiskFull ? "diskFull" : "fileReceived",
+        ["kind"] = n.Kind switch
+        {
+            NoticeKind.DiskFull => "diskFull",
+            NoticeKind.Submitted => "submitted",
+            NoticeKind.SubmitFailed => "submitFailed",
+            NoticeKind.SubmitLessonEnded => "submitLessonEnded",
+            _ => "fileReceived",
+        },
         ["name"] = n.Name,
     });
 
     internal void Write(JsonObject line)
     {
+        if (agent is { } index)
+        {
+            line["agent"] = index;
+            line["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
         lock (_out)
         {
             Console.Out.WriteLine(line.ToJsonString());
@@ -249,6 +399,22 @@ internal sealed class HostUi : IStudentUi, IDisposable
     public void Dispose()
     {
         foreach (var rendered in _pending.Values) rendered.TrySetCanceled();
+    }
+}
+
+// Oyna o'rnida: UI ham aynan `FolderSave` bilan saqlaydi (`FileSaver`).
+internal sealed class FolderSaver(string folder) : IFileSaver
+{
+    public bool Ready => true;
+
+    public async Task<string> SaveAsync(string name, long size, string sha256, Stream content, CancellationToken ct)
+    {
+        using var save = FolderSave.Open(folder, name, size, sha256);
+        if (save.Existing is { } existing) return existing;
+        var chunk = new byte[SubmissionQueue.ChunkBytes];
+        int read;
+        while ((read = await content.ReadAsync(chunk, ct)) > 0) save.Write(chunk.AsSpan(0, read));
+        return save.Commit();
     }
 }
 

@@ -8,6 +8,7 @@ internal sealed class HubSim
 {
     private readonly Lock _gate = new();
     private readonly List<string> _log = [];
+    private readonly List<long> _times = [];
     private readonly List<(Guid Id, string Label)> _receipts = [];
     private readonly List<string> _capabilities = [];
     public const string NoLesson = """{"heartbeatIntervalSeconds":10,"lesson":null}""";
@@ -34,8 +35,12 @@ internal sealed class HubSim
     public Func<string, TestReply> ShowAccess { get; set; } = _ => NotShowing;
     public ConcurrentQueue<string> ShowPaths { get; } = new();
     public static TestReply NotShowing => TestReply.Json(409, """{"error":{"code":"conflict","message":"Nothing is being shown","reason":"not_showing"}}""");
+    // Poll uchun maxsus javob (null: odatdagi). Uzilishdan keyingi tartib sinovlari poll'ni yiqitadi.
+    public Func<TestReply?> PollFault { get; set; } = () => null;
 
     public List<string> Log { get { lock (_gate) return [.. _log]; } }
+    // `Log[i]` yozilgan vaqt (Stopwatch ms): reconnect sinovlari so'rovlar orasidagi kechikishni o'lchaydi.
+    public List<long> Times { get { lock (_gate) return [.. _times]; } }
     public List<string> Capabilities { get { lock (_gate) return [.. _capabilities]; } }
     public List<(Guid Id, string Label)> Receipts { get { lock (_gate) return [.. _receipts]; } }
     public int Count(string prefix) => Log.Count(l => l.StartsWith(prefix, StringComparison.Ordinal));
@@ -44,7 +49,11 @@ internal sealed class HubSim
     public TestReply Reply(TestRequest r)
     {
         var reply = Route(r);
-        lock (_gate) _log.Add($"{r.Method} {r.Path.Split('?')[0]} {reply.Status}");
+        lock (_gate)
+        {
+            _log.Add($"{r.Method} {r.Path.Split('?')[0]} {reply.Status}");
+            _times.Add(System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency);
+        }
         return reply;
     }
 
@@ -57,6 +66,7 @@ internal sealed class HubSim
                 HeartbeatPaths.Enqueue(r.Path);
                 return Heartbeat();
             case ("GET", "/api/v1/device/commands"):
+                if (PollFault() is { } fault) return fault;
                 var batch = new List<string>(Redeliver);
                 while (Commands.TryDequeue(out var text)) batch.Add(text);
                 var body = TestReply.Json(200, $$"""{"commands":[{{string.Join(',', batch)}}]}""");
@@ -116,10 +126,11 @@ internal sealed class AgentRig : IAsyncDisposable
     public FakeUi Ui { get; } = new();
     public PlatformFacts Facts { get; set; } = new(PlatformKind.Windows, "x64");
     public OverlayLease Overlay { get; private set; } = null!;
+    public OutcomeStore Outcomes { get; private set; } = null!;
     public Agent Agent { get; private set; } = null!;
 
     // `pinned`: qurilma ishonadigan CA; berilmasa hub sertifikatini bergan CA.
-    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null, Recorder? recorder = null, SpoolUploader? upload = null, ICommandSource? source = null, IShowChannel? show = null)
+    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null, Recorder? recorder = null, SpoolUploader? upload = null, ICommandSource? source = null, INetworkSignal? network = null, SubmissionQueue? submissions = null, IShowChannel? show = null)
     {
         var sim = new HubSim();
         var ca = TestCa.Create("Agent CA");
@@ -127,18 +138,21 @@ internal sealed class AgentRig : IAsyncDisposable
         var client = new HubClient(hub.Origin, (pinned ?? ca).Pem,
             new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var rig = new AgentRig { Sim = sim, Hub = hub, Client = client, Clock = clock ?? new FakeClock(), Dir = dir ?? Directory.CreateTempSubdirectory("ns-agent-").FullName, KeepDir = keepDir };
-        rig.Build(options ?? Fast, onOverlay, thumbnails, recorder, upload, source, show);
+        rig.Build(options ?? Fast, onOverlay, thumbnails, recorder, upload, source, network, submissions, show);
         return rig;
     }
 
-    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails, Recorder? recorder, SpoolUploader? upload, ICommandSource? source, IShowChannel? show)
+    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails, Recorder? recorder, SpoolUploader? upload, ICommandSource? source, INetworkSignal? network, SubmissionQueue? submissions, IShowChannel? show)
     {
         Overlay = new OverlayLease(Clock, Path.Combine(Dir, "overlay.json"), onOverlay ?? (_ => { }));
-        var processor = new CommandProcessor(Client, new OutcomeStore(Path.Combine(Dir, "outcomes.json")), Overlay, Ui, null,
+        Outcomes = new OutcomeStore(Path.Combine(Dir, "outcomes.json"));
+        var processor = new CommandProcessor(Client, Outcomes, Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Show = show == null ? null : new ShowController(new HubShowApi(Client), show, Hub.Origin, () => Overlay.View.Locked, () => Clock.MonotonicMs) }, options);
     }
+
+    public static TestReply HubDown => new(503, []);
 
     public bool Has(Func<AgentStatus, bool> predicate) => Ui.Statuses.Any(predicate);
     public HubState? Last => Ui.Statuses.LastOrDefault()?.Hub;
@@ -348,7 +362,7 @@ internal static class AgentChecks
         Check.True(rig.Ui.Statuses.Last().Overlay.Locked, "heartbeat eski sequence bilan lock'ni olib tashlamaydi");
     }
 
-    private static string Retime(JsonElement command, string expiresAt)
+    internal static string Retime(JsonElement command, string expiresAt)
     {
         var text = command.GetRawText();
         var start = text.IndexOf("\"expiresAt\":\"", StringComparison.Ordinal);
@@ -399,6 +413,7 @@ internal static class AgentChecks
         await Checks.Eventually(() => restart.Last == HubState.Online, "handshake uzilishidan keyin online");
         Check.True(!restart.Has(s => s.Hub == HubState.Rejected), "handshake uzilishi rejected emas");
         Console.WriteLine($"MA'LUMOT handshake uzilishi holatlari: {string.Join(',', restart.Ui.Statuses.Select(s => s.Hub).Distinct())}");
+        Check.True(!restart.Has(s => s.Hub == HubState.TlsError), "handshake uzilishi (sertifikat rad etilmagan) tls_error emas, tarmoq xatosi");
     }
 
     // Hub javob bermasa overlay ijara tugagach tushadi; holat offline.

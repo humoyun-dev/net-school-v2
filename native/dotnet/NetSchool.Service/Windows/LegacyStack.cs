@@ -9,7 +9,10 @@ namespace NetSchool.Service;
 // etadi: ikkalasi bir vaqtda imzolasa yoki bloklasa hisoblagichlar to'qnashadi. `true` paytida xizmat hech narsa qilmaydi.
 internal interface ILegacyStack
 {
-    bool Present();
+    // null: so'rov xato berdi, javob noma'lum (chaqiruvchi oxirgi javobni saqlaydi).
+    bool? Present();
+    // Go `NetSchoolHelper` qaydi bor: `%ProgramData%\NetSchool\helper` holati (jurnal, lock) uniki, .NET unga tegmaydi.
+    bool? HelperRegistered();
 }
 
 internal sealed partial class LegacyStack : ILegacyStack
@@ -21,29 +24,35 @@ internal sealed partial class LegacyStack : ILegacyStack
     private const string CompanionProcess = "NetSchool Companion";
     private const string CompanionExe = @"NetSchool\companion\NetSchool Companion.exe";
 
+    [SupportedOSPlatform("windows")]
+    public bool? HelperRegistered()
+    {
+        try { return Scm.Exists(HelperService); }
+        catch (Exception) { return null; }
+    }
+
     // SCM qaydi va HKLM yozuvi faqat administrator qo'li bilan paydo bo'ladi. Jarayon esa faqat `%ProgramFiles%` dagi
     // Companion exe'si bo'lsa hisoblanadi: o'quvchi Downloads'dan shu nomli exe'ni ishga tushirib, xizmatni (agent va UI ni)
-    // o'chirib qo'ya olmasin. SCM/reyestr so'rovi xatosi "bor" deb hisoblanadi (ikkinchi imzolovchi ishga tushmasin);
-    // jarayon yo'lini o'qib bo'lmasa, u Companion emas.
+    // o'chirib qo'ya olmasin. So'rov xatosi "noma'lum" (na "bor", na "yo'q"); jarayon yo'lini o'qib bo'lmasa, u Companion emas.
     [SupportedOSPlatform("windows")]
-    public bool Present()
+    public bool? Present()
     {
         try
         {
             if (Scm.Exists(HelperService)) return true;
             using (var run = Registry.LocalMachine.OpenSubKey(RunKey))
                 if (run?.GetValue(RunValue) != null) return true;
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var found = false;
+            foreach (var process in Process.GetProcessesByName(CompanionProcess))
+                using (process)
+                    found |= IsCompanionImage(ImagePath(process.Id), programFiles);
+            return found;
         }
         catch (Exception)
         {
-            return true;
+            return null;
         }
-        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var found = false;
-        foreach (var process in Process.GetProcessesByName(CompanionProcess))
-            using (process)
-                found |= IsCompanionImage(ImagePath(process.Id), programFiles);
-        return found;
     }
 
     // Katta-kichik harfsiz, `\\?\` prefiksisiz to'liq yo'l bo'yicha.
@@ -55,7 +64,7 @@ internal sealed partial class LegacyStack : ILegacyStack
     }
 
     [SupportedOSPlatform("windows")]
-    private static unsafe string? ImagePath(int pid)
+    internal static unsafe string? ImagePath(int pid)
     {
         var raw = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
         if (raw == 0) return null;

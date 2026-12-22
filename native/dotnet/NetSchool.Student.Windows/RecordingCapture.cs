@@ -201,7 +201,12 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                 if (run.StopRequested || run.Dead) break;
                 if (run.Clock.ElapsedMilliseconds >= Interlocked.Read(ref run.DeadlineMs)) { failure = "lease_expired"; break; }
                 // Har kadrdan oldin: ko'rsatkich ko'rinmasa olish yo'q.
-                if (!run.Indicator!.IsShownNow()) { failure = "indicator_hidden"; break; }
+                if (!run.Indicator!.IsShownNow())
+                {
+                    failure = "indicator_hidden";
+                    log?.Invoke($"recording: indicator not shown ({run.Indicator.LastReason})");
+                    break;
+                }
                 var result = grabber.Grab((bgra, stride) =>
                 {
                     stage = "encoder_failed";
@@ -232,6 +237,7 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
             log?.Invoke($"recording: capture stopped ({e.GetType().Name})");
             failure = stage;
         }
+        log?.Invoke($"recording: capture ended ({failure ?? "stop"})");
         try
         {
             // Ko'rsatkich ostida olingan oxirgi bo'lak: to'xtatilganda ham, ko'rsatkich yo'qolganda ham yuboriladi (quvur uzilgan bo'lsa tashlanadi).

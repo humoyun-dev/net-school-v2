@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using NetSchool.Device.Helper;
 
 namespace NetSchool.Device;
 
@@ -13,6 +14,8 @@ public sealed record HeartbeatResponse
     public required HeartbeatLesson? Lesson { get; init; }
     // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi, shartnomada ixtiyoriy).
     public ThumbnailDirective? Thumbnails { get; init; }
+    // Veb siyosati versiyasi (eski hub yubormaydi).
+    public PolicyHint? Policy { get; init; }
 }
 
 public sealed record HeartbeatLesson
@@ -66,6 +69,32 @@ public sealed record DeclareRecordingReply
     public required Guid Id { get; init; }
 }
 
+// `POST /device/files` javobi (topshiriq e'loni).
+public sealed record DeclareFileReply
+{
+    public required Guid Id { get; init; }
+    public required string Status { get; init; }
+}
+
+// Navbatdagi topshiriq (`submissions/<id>/meta.json`).
+public sealed record SubmissionMeta
+{
+    public required Guid LessonId { get; init; }
+    public required string Owner { get; init; }
+    public required string Name { get; init; }
+    public required long Size { get; init; }
+    public required string Sha256 { get; init; }
+    public required long CreatedAt { get; init; }
+}
+
+// `result.json`: yakunlangan topshiriq, egasiga yetkazilguncha saqlanadi.
+public sealed record SubmissionOutcome
+{
+    public required string Owner { get; init; }
+    public required NoticeKind Kind { get; init; }
+    public required string Name { get; init; }
+}
+
 public sealed record CommandsResponse
 {
     public required List<JsonElement> Commands { get; init; }
@@ -103,14 +132,23 @@ public sealed record OverlayFile
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
+[JsonSerializable(typeof(HelperLockState))]
+[JsonSerializable(typeof(CachedBaseline))]
 [JsonSerializable(typeof(CommandsResponse))]
 [JsonSerializable(typeof(WatchStatusReply))]
 [JsonSerializable(typeof(ShowAccessReply))]
 [JsonSerializable(typeof(DeclareRecordingReply))]
+[JsonSerializable(typeof(DeclareFileReply))]
+[JsonSerializable(typeof(SubmissionMeta))]
+[JsonSerializable(typeof(SubmissionOutcome))]
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]
 [JsonSerializable(typeof(OverlayFile))]
+[JsonSerializable(typeof(SoftwareResult))]
+[JsonSerializable(typeof(List<SoftwareEntry>))]
+[JsonSerializable(typeof(AccountsFile))]
+[JsonSerializable(typeof(AccountResultsBody))]
 [JsonSerializable(typeof(JsonObject))] // capability hisoboti: kalit tartibi saqlanadi
 internal sealed partial class DeviceJson : JsonSerializerContext;
 

@@ -3,16 +3,28 @@ using System.Security.Principal;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging.EventLog;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
 bool selfCheck = args is ["--self-check"];
 bool studentService = args is ["--student-service"];
-if (args.Length != 0 && !selfCheck && !studentService)
+bool guard = args is ["--guard"];
+bool appLockerRestore = args is ["applocker-restore"];
+bool browserRestore = args is ["browser-restore"];
+// Native messaging host: Chrome/Edge shu exe'ni o'quvchi huquqi bilan ochadi; bu rejim faqat web quvuriga uzatadi.
+if (NativeHost.IsInvocation(args)) return await NativeHost.HostAsync(args[0]);
+if (args.Length != 0 && !selfCheck && !studentService && !guard && !appLockerRestore && !browserRestore)
 {
-    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service]");
+    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service | --guard | applocker-restore | browser-restore]");
     return 2;
 }
+// Klaviatura guard'i: xizmat SYSTEM tokeni bilan o'quvchi sessiyasida ochadi (LocalSystem'ni `GuardHost` tekshiradi).
+if (guard) return await GuardHost.RunAsync();
+// AppLocker qoidalarini qaytarish (o'chirish vazifasi yoki qo'lda).
+if (appLockerRestore) return AppLockerRestore.Run();
+// Brauzer siyosatini qaytarish (o'chirish vazifasi yoki qo'lda).
+if (browserRestore) return BrowserRestore.Run();
 
 // Talaba xizmati faqat SCM orqali va LocalSystem hisobida (Session 0, qurilmaning yagona imzolovchisi).
 if (studentService)
@@ -92,8 +104,9 @@ internal static class StudentHost
         });
         builder.Services.AddWindowsService(options => options.ServiceName = ServiceName);
         builder.Services.AddSingleton<IHostLifetime, SessionAwareLifetime>();
-        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(5));
-        // Faqat holat o'tishlari va xatolar (sir, kadr yoki matn yozilmaydi). Log chegarasi Task 16 da.
+        // To'xtashda Ctrl+Alt+Del qaytariladi (PowerShell ko'pi bilan 30 s); SCM'ga kutish vaqti `SessionAwareLifetime` dan aytiladi.
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(40));
+        // Faqat holat o'tishlari va xatolar (sir, kadr yoki matn yozilmaydi). Siyosat, dastur va hisob agentlari `Limited` ortida.
         builder.Logging.ClearProviders();
         builder.Logging.AddEventLog(new EventLogSettings { SourceName = ServiceName, LogName = "Application" });
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -102,32 +115,41 @@ internal static class StudentHost
         var companion = Path.Combine(programData, "NetSchool", "companion");
         var state = Path.Combine(programData, "NetSchool", "service");
         var uiExe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "NetSchool.Student.exe"));
+        // MSI katalogi (UI, tomosha va media shu yerda, xizmat `Service` ichida): process guard uni ham "NetSchool" deb biladi.
+        var installDir = Path.GetDirectoryName(uiExe)!;
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
             // Yozuv papkalari va saqlash muddati agent (profil) holatiga bog'liq emas va faqat eski stek yo'q bo'lganda (`StudentService`) ishga
             // tushadi. Papkalar tayyorlanmasa (masalan, ProgramData ishonchsiz) istisno `StudentService` da jurnalga yoziladi va agent yozuvsiz
             // ishlaydi: xizmat yiqilmaydi.
-            RecordingSpool? spool = null;
+            // Spool keyinroq tayyor bo'lsa ham yozuv yoqiladi: agent yozuvchisi har doim bor, spool o'ram orqali olinadi.
+            // Eski Companion papkalariga SYSTEM tegmaydi (o'quvchi sessiyasidagi UI ularni o'z huquqi bilan tozalaydi).
+            var spools = new SpoolHolder();
             IDisposable? StartMaintenance()
             {
-                try
+                var paths = RecordingDirs.ResolveForService(message => log.LogWarning("{Message}", message));
+                var spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp, paths.Verify);
+                // Tekshiruv yiqilsa spool ajratiladi (yozuv boshlanmaydi), tiklansa qayta ulanadi.
+                var attachment = new SpoolAttachment(spools, spool);
+                var maintenance = new RecordingMaintenance(spool, log: message => log.LogWarning("{Message}", message), trust: attachment.Trust);
+                maintenance.Start();
+                // Avval ulanish yopiladi (ishlab turgan o'tish keyinroq qayta ulay olmaydi), so'ng tozalagich to'xtatiladi.
+                return new Cleanup(() =>
                 {
-                    var paths = RecordingDirs.ResolveForService(message => log.LogWarning("{Message}", message));
-                    spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp);
-                    var users = Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") is { Length: > 0 } drive ? drive + Path.DirectorySeparatorChar : @"C:\", "Users");
-                    var maintenance = new RecordingMaintenance(spool, () => RecordingRetention.FindLegacy(users, RecordingDirs.DRoot), log: message => log.LogWarning("{Message}", message));
-                    maintenance.Start();
-                    return maintenance;
-                }
-                catch (Exception)
-                {
-                    spool = null;
-                    throw;
-                }
+                    attachment.Dispose();
+                    maintenance.Dispose();
+                });
             }
-            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, spool, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
-                startMaintenance: StartMaintenance);
+            var launcher = new SessionLauncher(uiExe);
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, log);
+            var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
+            // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
+            var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
+            var device = new DeviceHub(wallpaper);
+            var images = new WallpaperImages(device.DownloadAsync, wallpaper, new DeviceClock(), message => log.LogWarning("{Message}", message));
+            return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, device, web, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
+                startMaintenance: StartMaintenance, helper: helper, images: images, web: web);
         });
         using var host = builder.Build();
         // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
@@ -142,22 +164,99 @@ internal static class StudentHost
         return 0;
     }
 
+    // Har agentga alohida chegara (Go `logLimiter`): bir xil ogohlantirish 10 daqiqada bir marta.
+    private static Action<string> Limited(ILogger log) =>
+        new LogLimiter(() => Environment.TickCount64).Wrap(message => log.LogWarning("{Message}", message));
+
+    // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
+    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, ILogger log)
+    {
+        var clock = new DeviceClock();
+        Action<string> warn = message => log.LogWarning("{Message}", message);
+        var trusted = false;
+        var nextCheck = 0L;
+        // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
+        bool DirReady()
+        {
+            if (trusted || clock.UptimeMs < nextCheck) return trusted;
+            nextCheck = clock.UptimeMs + 60_000;
+            try
+            {
+                if (DataDir.EnsureProtected(directory) is { } aside) warn($"Ishonchsiz helper katalogi chetga olindi: {aside}");
+                trusted = DataDir.IsTrusted(directory);
+            }
+            catch (Exception e) { warn($"Helper katalogi tayyorlanmadi: {e.Message}"); }
+            return trusted;
+        }
+        var bootId = RegistryPolicy.BootId(clock.UptimeMs, clock.WallMs);
+        var version = typeof(StudentHost).Assembly.GetName().Version?.ToString() ?? "0";
+        var registry = new RegistryPolicy();
+        var policy = new PolicyJournal(registry, Path.Combine(directory, "policy-journal.json"));
+        var browser = BrowserRestore.Journal(directory);
+        var manifest = NativeHost.ManifestPath;
+        void PrepareManifestDir()
+        {
+            if (DataDir.EnsureProtected(Path.GetDirectoryName(manifest)!, DataDir.ReadableDir) is { } aside) warn($"Ishonchsiz manifest katalogi chetga olindi: {aside}");
+        }
+        var hub = new HelperHub(directory, DirReady, clock);
+        var lockFile = new LockFile(Path.Combine(directory, "lock.json"));
+        var filter = KeyboardFilter.Windows();
+        CadGuard Cad() => new(filter, Path.Combine(directory, "cad-journal.json"));
+        var self = (uint)Environment.ProcessId;
+        var allow = ProcDecision.DefaultAllow(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows), installDir, self);
+        var processes = new ToolhelpProcesses();
+        var shell = new ExplorerShell(launcher);
+        // Dasturlar (P2g) va hisoblar (P2h): har yoqilishda yangi agent, ya'ni jurnallar (Go formatida, shu katalogda) Go
+        // helper'dan egalik olinganda qayta o'qiladi.
+        var packages = Path.Combine(directory, "packages");
+        string Packages()
+        {
+            // Yuklanmalar faqat SYSTEM/Administrators: tekshirilgan paketni o'quvchi almashtira olmaydi.
+            if (DataDir.EnsureProtected(packages) is { } aside) warn($"Ishonchsiz paket katalogi chetga olindi: {aside}");
+            return packages;
+        }
+        var accountSystem = new LocalAccounts();
+        var (softwareLog, accountsLog, osLog) = (Limited(log), Limited(log), Limited(log));
+        // OS cheklovlari (Go `osrules` o'rnida): har yoqilishda yangi holat, jurnallar Go formatida shu katalogda.
+        OsPolicyAgent Os()
+        {
+            var stop = new CancellationTokenSource();
+            var block = new AsyncAppBlock(new AppBlock(new AppLockerBridge(directory, stop.Token), Path.Combine(directory, "applocker-journal.json"),
+                Path.Combine(directory, "appx-snapshot.json"), clock, osLog), clock);
+            var engine = new OsEngine(block, new WallpaperLock(registry, directory), Path.Combine(directory, "os-state.json"), osLog);
+            return new OsPolicyAgent(hub, engine, StandardUserCheck.Read, Path.Combine(directory, "baseline.json"), clock, osLog, block, stop,
+                new BrowserPolicy(browser, manifest, Environment.ProcessPath!, PrepareManifestDir, WebPipeServer.Unmanaged, clock, osLog));
+        }
+        return new HelperHost(policy, Cad,
+            guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard,
+                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, DirReady, warn, Os(),
+                new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog),
+                new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
+                new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi")),
+            DirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
+            session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
+    }
+
     // Profil (`companion`) faqat o'qiladi va faqat ishonchli katalogdan: o'quvchi soxta device.json/device.key qo'ya olmasin.
     // Holat fayllari (`outcomes.json`, `overlay.json`) xizmatning himoyalangan katalogida.
     // `report`: agent ishga tushmasa, sababi UI holat oynasi uchun (yo'q: ro'yxatdan o'tmagan, ishonchsiz/buzilgan: buzilgan).
     // Agent to'xtagach hub ham, miniatura oqimi ham yopiladi.
-    private sealed class Owned(HubClient hub, ThumbnailUploader thumbnails, PipeStudentUi pipe) : IDisposable
+    private sealed class Owned(DeviceHub device, WebPipeServer web, HubClient hub, ThumbnailUploader thumbnails, SystemNetworkSignal network, PipeStudentUi pipe) : IDisposable
     {
         public void Dispose()
         {
             // Quvur agentdan uzoq yashaydi: to'xtagan agentning controller'iga chaqiruv ketmasin.
             (pipe.ShowFailed, pipe.ShowResume, pipe.ViewerLost, pipe.ShowLog) = (null, null, null, null);
+            web.Policy = null;
+            device.Client = null;
+            network.Dispose();
             thumbnails.Dispose();
             hub.Dispose();
         }
     }
 
-    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, RecordingSpool? spool, ILogger log, Action<EnrollmentIssue?> report)
+    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, SpoolHolder spools, HelperHost helper, DeviceHub device, WebPipeServer web, ILogger log, Action<EnrollmentIssue?> report)
     {
         DeviceProfile? profile;
         try
@@ -179,7 +278,9 @@ internal static class StudentHost
                 report(EnrollmentIssue.NotEnrolled);
                 return null;
             }
-            if (DataDir.EnsureProtected(state) is { } aside) log.LogWarning("Ishonchsiz holat katalogi chetga olindi: {Dir}", aside);
+            // `files` (yuklab olish) va `submissions` (topshiriq navbati) ham faqat SYSTEM/Administrators.
+            foreach (var dir in new[] { state, Path.Combine(state, "files"), Path.Combine(state, "submissions") })
+                if (DataDir.EnsureProtected(dir) is { } aside) log.LogWarning("Ishonchsiz holat katalogi chetga olindi: {Dir}", aside);
         }
         catch (Exception e)
         {
@@ -191,11 +292,16 @@ internal static class StudentHost
         var clock = new DeviceClock();
         var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
         var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
-        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
-        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+        device.Client = hub;
+        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { }, message => log.LogWarning("{Message}", message));
+        // Fayllar: xizmat yuklab tekshiradi, UI saqlaydi. Topshiriqlar: UI baytlarni beradi, xizmat navbatga yozib hubga yuklaydi.
+        var pipe = (PipeStudentUi)ui;
+        var files = new LessonFiles(hub, Path.Combine(state, "files"), pipe);
+        var submissions = new SubmissionQueue(hub, Path.Combine(state, "submissions"), pipe.Report, new SubmissionQueueOptions { Log = message => log.LogWarning("{Message}", message) });
+        pipe.Submissions = submissions;
+        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, files, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
-        var pipe = (PipeStudentUi)ui;
         var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource(pipe), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
         // O'qituvchi ekrani va o'quvchi taqdimoti: ruxsatni xizmat oladi va UI ga beradi; UI hubga ulanmaydi. Bloklangan ekranda oyna ochilmaydi.
         var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs, signer.HubOffsetCeilingMs);
@@ -203,15 +309,104 @@ internal static class StudentHost
         pipe.ShowResume = id => _ = show.ResumeAsync(id, CancellationToken.None);
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
         // (faqat hubning `recordingLease` ruxsati bilan). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
-        Recorder? recorder = null;
-        SpoolUploader? uploads = null;
-        if (spool != null)
-        {
-            pipe.Spool = spool;
-            pipe.RecordingLog = message => log.LogWarning("{Message}", message);
-            recorder = new Recorder(new UiRecordingSink(pipe), clock);
-            uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
-        }
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, HubTime = signer.HubTimeMs, Show = show }), new Owned(hub, thumbnails, pipe));
+        pipe.SpoolSource = () => spools.Current;
+        pipe.RecordingLog = message => log.LogWarning("{Message}", message);
+        var recorder = new Recorder(new UiRecordingSink(pipe), clock);
+        var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
+        // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
+        var network = new SystemNetworkSignal();
+        // Veb siyosati (qurilma kaliti): kengaytma quvuri shu nusxadan oladi va unga hisobot beradi.
+        var sync = web.Policy = PolicySync.ForHub(hub, Path.Combine(state, "policy-baseline.json"), clock, message => log.LogWarning("{Message}", message));
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show }), new Owned(device, web, hub, thumbnails, network, pipe));
     }
+}
+
+// Oboi rasmini yuklaydigan joriy qurilma mijozi: hub bu yo'lda faqat qurilma imzosini qabul qiladi (helper kaliti emas).
+internal sealed class DeviceHub(string wallpaperDirectory)
+{
+    public volatile HubClient? Client;
+
+    public async Task DownloadAsync(string path, string tempFile, long size, CancellationToken ct)
+    {
+        var hub = Client ?? throw new InvalidOperationException("qurilma profili yo'q");
+        DataDir.EnsureProtected(wallpaperDirectory, DataDir.ReadableDir);
+        await hub.DownloadAsync(path, tempFile, size, ct);
+    }
+}
+
+// `browser-restore`: brauzer siyosatini jurnal bo'yicha qaytaradi va jurnalni o'chiradi (boshqa mahsulot yozuvlariga
+// tegilmaydi). Go helper qaydi bor bo'lsa siyosat uniki.
+internal static class BrowserRestore
+{
+    public static BrowserJournal Journal(string directory) => OperatingSystem.IsWindows()
+        ? new(new BrowserRegistry(), Path.Combine(directory, "browser-journal.json"))
+        : throw new PlatformNotSupportedException();
+
+    public static int Run()
+    {
+        if (!OperatingSystem.IsWindows()) return 1;
+        using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
+            if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Console.Error.WriteLine("browser-restore administrator huquqini talab qiladi.");
+                return 1;
+            }
+        if (new LegacyStack().HelperRegistered() != false)
+        {
+            Console.Error.WriteLine("browser-restore: NetSchoolHelper qayd etilgan (yoki tekshirilmadi): brauzer siyosati uniki.");
+            return 1;
+        }
+        try
+        {
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "helper");
+            BrowserRegistry.Restore(DataDir.EnsureProtected(directory), Journal(directory));
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"browser-restore: {e.Message}");
+            return 1;
+        }
+        Console.WriteLine("browser-restore: brauzer siyosati qaytarildi. Ishlayotgan xizmat uni bir daqiqada qayta qo'llaydi: avval `sc stop NetSchoolStudent`.");
+        return 0;
+    }
+}
+
+// `applocker-restore`: AppLocker qoidalarini jurnal bo'yicha (jurnalsiz — bizning ParentID ostidagi yozuvlarni) qaytaradi.
+// MDM bridge faqat SYSTEM'ga ishlaydi. Go helper qaydi bor bo'lsa hech narsaga tegilmaydi: jurnal uniki.
+internal static class AppLockerRestore
+{
+    public static int Run()
+    {
+        if (!OperatingSystem.IsWindows()) return 1;
+        using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
+            if (identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) != true)
+            {
+                Console.Error.WriteLine("applocker-restore LocalSystem hisobini talab qiladi.");
+                return 1;
+            }
+        if (new LegacyStack().HelperRegistered() != false)
+        {
+            Console.Error.WriteLine("applocker-restore: NetSchoolHelper qayd etilgan (yoki tekshirilmadi): `netschool-helper applocker-restore` ishlatilsin.");
+            return 1;
+        }
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "helper");
+        try
+        {
+            DataDir.EnsureProtected(directory);
+            new AppBlock(new AppLockerBridge(directory, default), Path.Combine(directory, "applocker-journal.json"),
+                Path.Combine(directory, "appx-snapshot.json"), new DeviceClock(), Console.Error.WriteLine).RestoreAll();
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"applocker-restore: {e.Message}");
+            return 1;
+        }
+        Console.WriteLine("applocker-restore: AppLocker qoidalari qaytarildi. Ishlayotgan xizmat ularni 5 daqiqada qayta qo'llaydi: avval `sc stop NetSchoolStudent`.");
+        return 0;
+    }
+}
+
+internal sealed class Cleanup(Action action) : IDisposable
+{
+    public void Dispose() => action();
 }

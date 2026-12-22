@@ -29,6 +29,12 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(ShowCloseMessage), "showClose")]
 [JsonDerivedType(typeof(ShowConfirmMessage), "showConfirm")]
 [JsonDerivedType(typeof(ShowFailedMessage), "showFailed")]
+[JsonDerivedType(typeof(SaveMessage), "saveFile")]
+[JsonDerivedType(typeof(SaveDataMessage), "saveData")]
+[JsonDerivedType(typeof(SaveReplyMessage), "saveReply")]
+[JsonDerivedType(typeof(SubmitMessage), "submit")]
+[JsonDerivedType(typeof(SubmitReplyMessage), "submitReply")]
+[JsonDerivedType(typeof(WallpaperMessage), "wallpaper")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -53,6 +59,9 @@ public sealed record ShowMessage : PipeMessage
 public sealed record NoticeMessage : PipeMessage
 {
     public required NoticeKind Kind { get; init; }
+    // Topshiriq natijasi: UI ko'rsatgach `rendered{commandId: id}` bilan tasdiqlaydi.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; init; }
 }
@@ -212,19 +221,84 @@ public sealed record ShowFailedMessage : PipeMessage
     public required string Reason { get; init; }
 }
 
+// Xizmat -> UI: o'qituvchi faylini o'quvchi huquqi bilan saqla. UI `saveReply` bilan javob beradi: `next` - navbatdagi bo'lakni ber,
+// `saved` - saqlandi (nomi, hajmi va SHA-256 si bir xil fayl allaqachon bor bo'lsa birdaniga).
+public sealed record SaveMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    public required string Name { get; init; }
+    public required long Size { get; init; }
+    public required string Sha256 { get; init; }
+}
+
+// Xizmat -> UI: navbatdagi bo'lak (baytlar sarlavhadan keyin, 1..1 MiB).
+public sealed record SaveDataMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    // Xizmatning yozuvchi oqimi uchun: sarlavhaga kirmaydi, `PipeFrame` baytlar sifatida yuboradi.
+    [JsonIgnore]
+    public ReadOnlyMemory<byte> Chunk { get; init; }
+}
+
+public enum SaveState
+{
+    [JsonStringEnumMemberName("next")] Next,
+    [JsonStringEnumMemberName("saved")] Saved,
+    [JsonStringEnumMemberName("diskFull")] DiskFull,
+    [JsonStringEnumMemberName("failed")] Failed,
+}
+
+// UI -> xizmat: `saveFile`/`saveData` javobi. `Name` - saqlangan fayl nomi (`saved`).
+public sealed record SaveReplyMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    public required SaveState State { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; init; }
+}
+
+// UI -> xizmat: topshiriq bo'lagi (baytlar sarlavhadan keyin, 1..1 MiB). `LessonId` - tugma bosilgan paytdagi dars. Fayl yo'li yo'q:
+// faylni UI o'quvchi huquqi bilan o'qiydi. `Offset == 0` yangi o'tkazma ochadi.
+public sealed record SubmitMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    public required Guid LessonId { get; init; }
+    public required string Name { get; init; }
+    public required long Size { get; init; }
+    public required long Offset { get; init; }
+}
+
+// Xizmat -> UI: bo'lak qabul qilindi (UI keyingisini shundan keyin yuboradi) yoki rad etildi.
+public sealed record SubmitReplyMessage : PipeMessage
+{
+    public required long Id { get; init; }
+    public required bool Ok { get; init; }
+}
+
+// Xizmat -> UI: oboi qulfi va maktab rasmi (o'zgarganda va qayta ulanganda). Rasm fayl yo'li emas: UI uni umumiy
+// katalogdagi `<sha256>.<jpg|png>` dan o'zi topadi va SHA-256 ni tekshiradi. Xabar kelmasligi "qulf o'chirildi" degani emas.
+public sealed record WallpaperMessage : PipeMessage
+{
+    public required bool Lock { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WallpaperImage? Image { get; init; }
+}
+
 public static class PipeMessages
 {
     // UI yuborishi mumkin bo'lgan turlar. Xizmat boshqa turni UI dan olsa, ulanishni uzadi.
     public static bool FromUi(PipeMessage message) =>
         message is HelloMessage or RenderedMessage or HelpMessage or ThumbnailMessage or ThumbnailNoneMessage
-            or RecordingStartedMessage or RecordingSegmentMessage or RecordingFailedMessage or RecordingStoppedMessage or ShowFailedMessage;
+            or RecordingStartedMessage or RecordingSegmentMessage or RecordingFailedMessage or RecordingStoppedMessage
+            or SaveReplyMessage or SubmitMessage or ShowFailedMessage;
 
-    // Tur tashiy oladigan eng ko'p xom bayt (fayl: 11-vazifa qo'shadi). Miniatura kadri va yozuv bo'lagi tashiydi; boshqa turlarda
+    // Tur tashiy oladigan eng ko'p xom bayt. Miniatura kadri, yozuv bo'lagi va fayl bo'laklari tashiydi; boshqa turlarda
     // `bytes>0` bufer ajratilishidan oldin rad etiladi.
     public static int MaxBytes(PipeMessage message) => message switch
     {
         ThumbnailMessage => ThumbnailLimits.MaxBytes,
         RecordingSegmentMessage => RecordingLimits.MaxSegmentBytes,
+        SaveDataMessage or SubmitMessage => SubmissionQueue.ChunkBytes,
         _ => 0,
     };
 }
@@ -238,6 +312,6 @@ internal sealed class StrictEnum<T>() : JsonStringEnumConverter<T>(null, allowIn
     RespectRequiredConstructorParameters = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     AllowDuplicateProperties = false,
-    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>), typeof(StrictEnum<EnrollmentIssue>), typeof(StrictEnum<ShowRole>)])]
+    Converters = [typeof(StrictEnum<HubState>), typeof(StrictEnum<Enforcement>), typeof(StrictEnum<NoticeKind>), typeof(StrictEnum<HelpAction>), typeof(StrictEnum<EnrollmentIssue>), typeof(StrictEnum<SaveState>), typeof(StrictEnum<ShowRole>)])]
 [JsonSerializable(typeof(PipeMessage))]
 internal sealed partial class PipeJson : JsonSerializerContext;

@@ -7,6 +7,41 @@ if (args is ["--thumbnails"])
     await ThumbnailChecks.RunAsync();
     return 0;
 }
+// `--reconnect`: faqat D05 (uzilishdan keyin holatni tiklash) sinovlari.
+if (args is ["--reconnect"])
+{
+    await ReconnectChecks.RunAsync();
+    return 0;
+}
+// `--files`: dars fayllari va topshiriqlar navbati.
+if (args is ["--files"])
+{
+    await FileChecks.RunAsync();
+    return 0;
+}
+// `--helper`: kuchli bloklash (lock ijarasi, tugma siyosati, reyestr jurnali, process guard, CAD, holat).
+if (args is ["--helper"])
+{
+    ProcChecks.Run();
+    await CadChecks.RunAsync();
+    await HelperChecks.RunAsync();
+    await OsChecks.RunAsync();
+    await DutyChecks.RunAsync();
+    return 0;
+}
+// `--duties`: dasturlar, hisoblar va MeshAgent (Task 16).
+if (args is ["--duties"])
+{
+    await DutyChecks.RunAsync();
+    return 0;
+}
+// `--web`: veb siyosati (PolicySync, web quvuri, HKLM brauzer siyosati).
+if (args is ["--web"])
+{
+    await WebChecks.RunAsync();
+    BrowserChecks.Run();
+    return 0;
+}
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
 if (args is ["--recording"])
 {
@@ -26,7 +61,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --show");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --duties | --web | --show");
     return 64;
 }
 SignerChecks.Run();
@@ -39,8 +74,17 @@ OverlayChecks.Run();
 await CommandChecks.RunAsync();
 await ShowChecks.RunAsync();
 await AgentChecks.RunAsync();
+await ReconnectChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
 await RecordingChecks.RunAsync();
+await FileChecks.RunAsync();
+ProcChecks.Run();
+await CadChecks.RunAsync();
+await HelperChecks.RunAsync();
+await OsChecks.RunAsync();
+await DutyChecks.RunAsync();
+await WebChecks.RunAsync();
+BrowserChecks.Run();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

@@ -26,7 +26,8 @@ internal static partial class DataDir
     // Ishonchsiz katalog (reparse point, fayl, begona ega yoki merosli DACL) havolani kuzatmasdan chetga qayta nomlanadi
     // va o'rniga yangisi yaratiladi. Begona daraxt SYSTEM nomidan rekursiv o'chirilmaydi: junction almashtirish poygasida
     // boshqa joydagi fayllar o'chib ketishi mumkin edi; bo'sh bo'lsa o'chiriladi, aks holda chetda qoladi (`Moved`).
-    public static string? EnsureProtected(string path)
+    // `sddl`: katalogning o'z DACL'i (standart Private).
+    public static string? EnsureProtected(string path, string sddl = PrivateDir)
     {
         path = Path.GetFullPath(path);
         var parent = Path.GetDirectoryName(path) ?? throw new ArgumentException("ota katalog yo'q", nameof(path));
@@ -38,11 +39,11 @@ internal static partial class DataDir
         switch (Trust(path))
         {
             case null:
-                Create(path, PrivateDir);
+                Create(path, sddl);
                 return null;
             case true:
                 using (var dir = Open(path, ReadControl | WriteDac | WriteOwner) ?? throw new IOException($"{path} yo'qoldi"))
-                using (var sd = ProcessSecurity.Descriptor(PrivateDir))
+                using (var sd = ProcessSecurity.Descriptor(sddl))
                     if (!SetKernelObjectSecurity(dir, 0x1 | 0x4 /* OWNER | DACL */, sd))
                         throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
                 return null;
@@ -51,7 +52,7 @@ internal static partial class DataDir
         if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
         if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
         else Seal(aside);
-        Create(path, PrivateDir);
+        Create(path, sddl);
         return aside;
     }
 
@@ -80,6 +81,21 @@ internal static partial class DataDir
         if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
         using var sd = ProcessSecurity.Descriptor(PrivateDir);
         if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+    }
+
+    // Hajm ildizi DACL'idagi ruxsat yozuvlari (`RecordingDirs.RootAllowsStudents` uchun): faqat Allow, ildizning o'ziga ta'sir qiladiganlari belgilanadi.
+    public static IReadOnlyList<RootAce> RootAces(string root)
+    {
+        const System.Security.AccessControl.FileSystemRights deleteChild = System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles;
+        var security = new DirectoryInfo(root).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access);
+        var list = new List<RootAce>();
+        foreach (System.Security.AccessControl.FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            list.Add(new RootAce(rule.IdentityReference.Value, rule.AccessControlType == System.Security.AccessControl.AccessControlType.Allow,
+                (rule.PropagationFlags & System.Security.AccessControl.PropagationFlags.InheritOnly) == 0,
+                (rule.FileSystemRights & deleteChild) != 0,
+                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.ChangePermissions) != 0,
+                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.TakeOwnership) != 0));
+        return list;
     }
 
     // Katalog ishonchlimi: reparse point emas, egasi Administrators yoki SYSTEM, DACL himoyalangan (meros olinmaydi).
