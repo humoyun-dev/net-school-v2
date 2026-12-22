@@ -678,12 +678,12 @@ python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f06
 `fanout-input.json` (F01): hamma xona, `"messages":20`, `"intervalMs":150000` (xabarlar ~50 daqiqaga yoyiladi), `"endLessons":true`. Har soatga alohida `sends` fayli kerak: `campus_report.py` oynadan tashqaridagi buyrug‘i bor `sends` ni rad etadi.
 
 ```sh
-FROM=$(date -u +%FT%TZ)
+T0=$(date +%s); FROM=$(date -u +%FT%TZ)
 for h in 1 2 3 4 5 6 7 8; do
-  start=$(date +%s); H_FROM=$(date -u +%FT%TZ)
+  H_FROM=$(date -u +%FT%TZ)
   ./fanout fanout < fanout-input.json > f06-sends-$h.csv || { echo "soat $h: fanout yiqildi"; rm -f f06-sends-$h.csv; }
   echo "$h $H_FROM $(date -u +%FT%TZ)" >> f06-oynalar.txt
-  sleep $((3600 - ($(date +%s) - start)))
+  sleep $((T0 + h * 3600 + 1 - $(date +%s)))   # har soat boshidan hisoblanadi: TO - FROM 8 soatdan kam chiqmaydi
 done
 TO=$(date -u +%FT%TZ); echo "FROM=$FROM TO=$TO"
 ```
@@ -730,7 +730,7 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 ### F06 o‘tdi, agar
 
 - har soatlik hisobotda `failed` qadam yo‘q (K10 = K11 = K12 = 0);
-- har server jarayonining RSS trendi va outbox trendi kod 0, chiqishdagi `hours` kamida 8;
+- har server jarayonining RSS trendi va outbox trendi kod 0, chiqishdagi `hours` kamida 8. RSS fayllari soni jarayonlar soniga teng bo‘lsin: yozilmagan jarayonni buyruq o‘zi sezmaydi;
 - `f06-host.json` da `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
 - hech bir jarayon qayta ishga tushmagan. Tushgan bo‘lsa sababini yozing va 8 soatni boshidan boshlang.
 
@@ -746,4 +746,6 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 | HAProxy RSS | 67,3 → 86,0 MiB, oltalasi ham o‘sgan, +28 % | `failed` |
 | outbox | hammasi 0 (alohida namunalarda 814 gacha) | `passed` |
 
-1 soat isinishni oqishdan ajratmaydi: HAProxy natijasini S2 dagi 8 soatlik yurish hal qiladi. Mashq F06 haqida xulosa bermaydi. Hub qurilmaning WSS sessiyasini 5 daqiqada yopadi (`apps/hub-go/commands/stream.go`), shuning uchun agentlarda qayta ulanish ko‘p bo‘lishi kutilgan hol.
+1 soat isinishni oqishdan ajratmaydi: HAProxy natijasini S2 dagi 8 soatlik yurish hal qiladi. Mashq F06 haqida xulosa bermaydi.
+
+Agentlar soketi 4 035 marta qayta ulandi. Hub WSS sessiyasini 5 daqiqada yopadi (`apps/hub-go/commands/stream.go`, koddan o‘qilgan): bu 300 agentga soatiga ~3 600 qayta ulanishni tushuntiradi. Qolgani va quyidagi xatolar **tushuntirilmagan** (vaqti yozib olinmagan), S2 da kuzating: soket ulanishida 503 — 202 ta, 500 — 45 ta; heartbeat’da 502 — 41 ta, tarmoq xatosi — 41 ta; kvitansiyada 502 — 2 ta.

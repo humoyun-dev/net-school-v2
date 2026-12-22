@@ -427,6 +427,11 @@ class TrendTest(unittest.TestCase):
     def refused(self, because, path, **kwargs):
         self.assertIn(because, self.trend(path, expect=2, **kwargs))
 
+    def test_trend_hours_are_rounded_down(self):
+        # 7 soat 59 daqiqa 46 s "8.0" ko'rinmaydi: runbook `hours` kamida 8 bo'lishini talab qiladi.
+        path = self.series([1000] * 48)
+        self.assertEqual(self.trend(path, bucket="1h", stop=28786)["hours"], 7.99)
+
     def test_trend_fewer_than_six_whole_buckets_exits_2(self):
         path = self.series([1000] * 6)
         self.refused("kamida 6", path, stop=3590)

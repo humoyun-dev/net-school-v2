@@ -8,7 +8,7 @@
 `record` har intervalda bir namuna yozadi: `at,source,metric,value`. Muvaffaqiyatsiz so'rov (jarayon yo'q, psql yiqildi)
 namuna yozmaydi, ya'ni uzilish bo'ladi, hech qachon 0 emas. `#start` (host, interval, yadrolar, MemTotal) va `#end` qatorlari
 bilan yoziladi. `proc` butun Linux xostini o'lchaydi (/proc/stat, /proc/meminfo, /proc/net/dev); `ps:` va `docker:` bitta
-jarayon yoki konteynerni o'lchaydi (faqat `lab`: server o'lchovi emas); `pg` `pg-sampler.sql` ni faqat o'qish sessiyasida yuritadi
+jarayon yoki konteynerni o'lchaydi (K08/K09 da faqat `lab`: server o'lchovi emas; `ps:` F06 RSS trendida har muhitda); `pg` `pg-sampler.sql` ni faqat o'qish sessiyasida yuritadi
 (ulanish PG* o'zgaruvchilari, PGSSLMODE o'zgartirilmaydi).
 
 `summarize` K08 va K09 qadamlarini beradi. `--server` (takrorlanadi) o'lchangan server hostlari (`#start` dagi host nomi); boshqa
@@ -476,7 +476,7 @@ def trend(args):
     steady = [run for run in runs if len(run) >= MIN_RISE]
     failed = bool(steady) and (grew(medians[0], medians[-1]) or any(grew(run[0], run[-1]) for run in steady))
     print(json.dumps({"result": "failed" if failed else "passed", "column": args.column, "host": file["host"],
-                      "from": iso(low), "to": iso(high), "hours": round((high - low).total_seconds() / 3600, 2),
+                      "from": iso(low), "to": iso(high), "hours": int((high - low).total_seconds() // 36) / 100,  # pastga: 7,996 soat "8" emas
                       "bucket": args.bucket, "longestRise": max(map(len, runs)), "medians": medians}))
     return 1 if failed else 0
 
