@@ -189,7 +189,8 @@ func (s *Service) confirmed(ctx context.Context, tx *sql.Tx, a *access.Actor, in
 	if err := RequireConfirmation(len(found), in.Confirm); err != nil {
 		return nil, err
 	}
-	if len(found) <= 1 && in.PreviewToken == nil && in.Confirm == nil {
+	// ADR 0024: kampus markazdan tayyor amal oladi, mahalliy qurilmalar soni yuqorida tekshirildi.
+	if a.Central != nil || len(found) <= 1 && in.PreviewToken == nil && in.Confirm == nil {
 		return found, nil
 	}
 	required := &httpx.APIError{Code: "confirmation_required"}
@@ -380,8 +381,8 @@ func (s *Service) Create(ctx context.Context, a *access.Actor, corr, key string,
 				return nil, err
 			}
 		}
-		if err := audit.Write(ctx, tx, entry(a.OrganizationID, sites, &a.UserID, "power.request", "power_action", id, map[string]any{
-			"type": in.Type, "scope": in.Scope.Summary(), "deviceCount": len(found), "runAt": iso(at)}), corr); err != nil {
+		if err := audit.Write(ctx, tx, entry(a.OrganizationID, sites, &a.UserID, "power.request", "power_action", id, a.Stamp(map[string]any{
+			"type": in.Type, "scope": in.Scope.Summary(), "deviceCount": len(found), "runAt": iso(at)})), corr); err != nil {
 			return nil, err
 		}
 		return view(ctx, tx, id, false)

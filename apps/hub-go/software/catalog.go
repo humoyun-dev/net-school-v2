@@ -235,8 +235,8 @@ func (s *Service) Upload(ctx context.Context, a *access.Actor, corr string, meta
 		return nil, err
 	}
 	out.CreatedAt = httpx.Time(created)
-	if err := s.audited(ctx, tx, a, corr, "software.package_upload", out.ID, map[string]any{"name": name, "version": version,
-		"fileName": meta.FileName, "format": format, "os": target, "arch": targetArch, "size": got.Size, "sha256": got.SHA256}); err != nil {
+	if err := s.audited(ctx, tx, a, corr, "software.package_upload", out.ID, a.Stamp(map[string]any{"name": name, "version": version,
+		"fileName": meta.FileName, "format": format, "os": target, "arch": targetArch, "size": got.Size, "sha256": got.SHA256})); err != nil {
 		return nil, err
 	}
 	// Fayl yozuvdan keyin joyiga qo‘yiladi: rename yiqilsa yozuv ham bekor bo‘ladi.

@@ -324,9 +324,9 @@ func (s *Service) Create(ctx context.Context, a *access.Actor, corr, key string,
 				return nil, err
 			}
 		}
-		if err := s.ok(ctx, tx, a, corr, "software.request", actionRow{id: id, organizationID: a.OrganizationID, sites: sites}, map[string]any{
+		if err := s.ok(ctx, tx, a, corr, "software.request", actionRow{id: id, organizationID: a.OrganizationID, sites: sites}, a.Stamp(map[string]any{
 			"type": in.Type, "package": p.name + " " + p.version, "sha256": p.sha256, "scope": in.Scope.Summary(), "deviceCount": len(rows),
-			"unable": len(unable), "batchSize": in.BatchSize}); err != nil {
+			"unable": len(unable), "batchSize": in.BatchSize})); err != nil {
 			return nil, err
 		}
 		return View(ctx, tx, id, false)

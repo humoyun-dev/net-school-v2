@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/uuid"
 )
@@ -184,4 +185,82 @@ func TestResolveRejectsUnknownScope(t *testing.T) {
 	if found, err = Resolve(t.Context(), f.DB, f.Org, Scope{Kind: "organization"}); err != nil || len(found) != 2 {
 		t.Fatalf("organization: %d %v", len(found), err)
 	}
+}
+
+// Boshqa tashkilot: faqat SQL’dagi organization_id filtri to‘sadi (o‘z tashkilotidagi org admin hamma binoga ruxsatli).
+func TestOtherOrganizationIsInvisible(t *testing.T) {
+	f := newAccess(t)
+	org, user := testdb.OrgUser(t, f.DB)
+	outsider := &access.Actor{UserID: user, OrganizationID: org,
+		Assignments: []access.Assignment{{Role: "school_admin", OrganizationID: org}}}
+	var room string
+	if err := f.DB.QueryRow(`WITH s AS (INSERT INTO sites (organization_id, name) VALUES ($1, 'Begona') RETURNING id)
+		INSERT INTO rooms (organization_id, site_id, name) SELECT $1, id, '1' FROM s RETURNING id`, org).Scan(&room); err != nil {
+		t.Fatal(err)
+	}
+	action, err := f.create(f.admin, Request{Type: "reboot", Scope: devicesScope(f.own)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := Rule{DaysOfWeek: []int{1}, TimeOfDay: "19:00", Timezone: "Asia/Tashkent"}
+	status, body, err := f.s.CreateSchedule(t.Context(), f.admin, "corr", uuid.New(),
+		Request{Type: "shutdown", Scope: Scope{Kind: "sites", IDs: []string{f.Site}}, Rule: &rule})
+	var schedule struct{ ID string }
+	if err != nil || status != 201 || json.Unmarshal(body, &schedule) != nil {
+		t.Fatal(status, err)
+	}
+
+	_, err = f.s.Get(t.Context(), outsider, "corr", action)
+	f.denied("get", err)
+	_, err = f.s.Cancel(t.Context(), outsider, "corr", action)
+	f.denied("cancel", err)
+	off := false
+	_, err = f.s.UpdateSchedule(t.Context(), outsider, "corr", schedule.ID, update{Enabled: &off})
+	f.denied("jadval patch", err)
+	f.denied("jadval delete", f.s.RemoveSchedule(t.Context(), outsider, "corr", schedule.ID))
+	rooms := Request{Type: "sleep", Scope: Scope{Kind: "rooms", IDs: []string{room}}}
+	_, err = f.create(f.admin, rooms)
+	f.denied("begona xona", err)
+	_, err = f.s.Preview(t.Context(), f.admin, "corr", rooms)
+	f.denied("begona xona preview", err)
+	if got := f.count(`power_schedules WHERE enabled`); got != 1 {
+		t.Errorf("jadval o‘zgardi: %d", got)
+	}
+	if got := f.count(`power_action_targets WHERE status = 'cancelled'`); got != 0 {
+		t.Errorf("begona amal bekor qilindi: %d", got)
+	}
+}
+
+// power.service.ts `confirmedDevices`: markaz amalida preview token talab qilinmaydi, lekin qurilmalar soni baribir
+// aynan bo‘lishi shart; audit’ga markaz aktori yoziladi.
+func TestCentralActorSkipsOnlyThePreviewToken(t *testing.T) {
+	f := newAccess(t)
+	second := f.Device(t, f.Room, nil)
+	central := *f.admin
+	central.Central = &access.CentralActor{ID: uuid.New(), Name: "Markaz IT"}
+	two, three := 2, 3
+	in := func(confirm *int) Request {
+		return Request{Type: "reboot", Scope: devicesScope(f.own, second), Confirm: confirm}
+	}
+	for label, confirm := range map[string]*int{"noto‘g‘ri son": &three, "sonsiz": nil} {
+		if _, err := f.create(&central, in(confirm)); !confirmationRequired(err) {
+			t.Errorf("%s: %v", label, err)
+		}
+	}
+	if _, err := f.create(f.admin, in(&two)); !confirmationRequired(err) {
+		t.Errorf("mahalliy admin tokensiz: %v", err)
+	}
+	if _, err := f.create(&central, in(&two)); err != nil {
+		t.Fatal(err)
+	}
+	var id, name string
+	if err := f.DB.QueryRow(`SELECT details->'centralActor'->>'id', details->'centralActor'->>'name' FROM audit_events
+		WHERE action = 'power.request'`).Scan(&id, &name); err != nil || id != central.Central.ID || name != "Markaz IT" {
+		t.Errorf("centralActor: %q %q %v", id, name, err)
+	}
+}
+
+func confirmationRequired(err error) bool {
+	var api *httpx.APIError
+	return errors.As(err, &api) && api.Code == "confirmation_required"
 }

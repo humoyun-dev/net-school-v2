@@ -202,7 +202,7 @@ func (s *Service) createVersionTx(ctx context.Context, a *access.Actor, corr str
 	}
 	err = audit.Write(ctx, tx, audit.Entry{OrganizationID: &sc.organizationID, SiteID: sc.siteID, ActorUserID: &a.UserID, Action: action,
 		TargetType: "policy_version", TargetID: v.ID, Result: "succeeded",
-		Details: map[string]any{"version": v.Version, "lessonId": sc.lessonID, "restoredFrom": restoredFrom}}, corr)
+		Details: a.Stamp(map[string]any{"version": v.Version, "lessonId": sc.lessonID, "restoredFrom": restoredFrom})}, corr)
 	if err != nil {
 		return 0, nil, err
 	}
