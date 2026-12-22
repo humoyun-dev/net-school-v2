@@ -311,9 +311,13 @@ describe('optional media overlay (P2a)', () => {
 
 // HUB_IMPL=go overlay: faqat image va buyruq almashadi — tarmoq, portlar, sirlar va volume'lar asosiy fayldagidek.
 describe('Go hub overlay', () => {
-  const go: Record<string, Service & { image?: string; command?: string[]; build?: { dockerfile: string } }> = parse(
-    readFileSync(join(here, '..', 'compose.go.yaml'), 'utf8'),
-  ).services;
+  type GoService = Service & {
+    image?: string;
+    command?: string[];
+    build?: { dockerfile: string };
+    stop_grace_period?: string;
+  };
+  const go: Record<string, GoService> = parse(readFileSync(join(here, '..', 'compose.go.yaml'), 'utf8')).services;
   const dockerfile = readFileSync(join(here, '..', 'hub-go.Dockerfile'), 'utf8');
 
   test('replaces only the api images and commands', () => {
@@ -346,6 +350,12 @@ describe('Go hub overlay', () => {
       FILES_DIR: '/var/lib/netschool/files',
       RECORDINGS_DIR: '/var/lib/netschool/recordings',
     });
+  });
+
+  // Hub to'xtashda so'rovlarni 10 s gacha kutadi (cmd/hub/main.go) va oxirgi route_usage flush'ini shundan keyin yozadi;
+  // Docker'ning standart 10 s li SIGKILL'i uni yo'qotardi.
+  test('the hub gets longer than its drain to write the final route usage flush', () => {
+    expect(Number(/^(\d+)s$/.exec(go.api?.stop_grace_period ?? '')?.[1])).toBeGreaterThan(10);
   });
 
   test('the build context is an allow-list', () => {

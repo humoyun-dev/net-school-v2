@@ -16,6 +16,9 @@ services:
     image: netschool-hub-go
     build:
       dockerfile: infra/compose/hub-go.Dockerfile
+    # To'xtashda hub so'rovlarni 10 s gacha kutadi va keyin oxirgi route_usage flush'ini yozadi (o'chirish darvozasi);
+    # Docker'ning standart 10 s li SIGKILL'i uni yo'qotardi.
+    stop_grace_period: 30s
     environment:
       PGSSLMODE: disable
       # NestJS yo'q: fon ishlari (buyruqlar, outbox, tozalash, kampus) Go'da. lesson-files va recordings volume'lari
