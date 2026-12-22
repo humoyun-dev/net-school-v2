@@ -782,11 +782,12 @@ M18 katagi faqat kod 0 bo‘lgan `staging` dalili bilan `passed` bo‘ladi. `F07
 
 ### 2. N−1 ga qaytish (`F07.n-1`)
 
-Avval hubdagi avtomatik yangilash vazifasini to‘xtating (`infra/compose/README.md`, «Avtomatik yangilash»): aks holda u eski commit’ga qaytarilgan checkout’ni 5 daqiqada yana N ga o‘tkazadi, va o‘sha checkout’da eski skript tursa, PC relizi ham yuboradi.
+Avval hubdagi avtomatik yangilash vazifasini to‘xtating va o‘chirib qo‘ying (§4, 2-band buyruqlari): aks holda u eski commit’ga qaytarilgan checkout’ni 5 daqiqada yana N ga o‘tkazadi, va o‘sha checkout’da eski skript tursa, PC relizi ham yuboradi.
 
 1. Hub, bir qadamli qaytish: `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlab, `docker compose up -d --build`. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xabar tasdig‘i. Keyin Go’ga qaytaring.
 2. Hub, Go N−1: N sxemasi ustida N−1 hub. Orqaga mos bo‘lmasa, N−1 ga qaytish bazani tiklashni talab qiladi: shuni bayonnomaga yozing. Buning avtomatik sinovi (`hub-rollback.e2e.ts`, E05) bu bo‘lim yozilganda hech bir shoxda commit qilinmagan edi.
-3. Mijozlar (bitta talaba va bitta o‘qituvchi PC): imzolangan N−1 Setup bilan (N olib tashlanadi), yoki park yo‘li: `release-dotnet.mjs prepare --source-rev <N−1> --version <N+1>`. Qurilma ID si o‘zgarmagani, xabar tasdiqlangani va Electron qaytmagani (`legacy-scan.ps1`) yoziladi.
+3. Mijozlar (bitta talaba va bitta o‘qituvchi PC): imzolangan N−1 Setup bilan (N olib tashlanadi), yoki park yo‘li: `release-dotnet.mjs prepare --role student|teacher --source-rev <N−1> --version <N+1>`, so‘ng `sign`, `stage`, `verify` (talaba uchun yana `bundle`). Qurilma ID si o‘zgarmagani, xabar tasdiqlangani va Electron qaytmagani (`legacy-scan.ps1`) yoziladi.
+4. N ga qayting: hub checkout’i N commit’ida, `COMPOSE_FILE` da (`.env` va xizmat muhiti) `compose.go.yaml` yana bor, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` va `healthz` 200. Mijozlarga N ni qaytaring; park yo‘li ishlatilgan bo‘lsa, N manbasidan undan ham katta versiyali reliz kerak (`--source-rev <N> --version <N+2>`). So‘ng avtomatik yangilash vazifasini qayta yoqing (§4, 6 va 7-bandlar).
 
 ### 3. Resurs jadvali (`F07.resurs`)
 
@@ -797,11 +798,30 @@ Bayonnoma §4 jadvalini F02, F03, F04 va F06 dalillaridan to‘ldiring: rol bo�
 Egasi to‘lqin rejasini, hubning Go’ga o‘tish yo‘lini va auto-update qarorini (bayonnoma §5, §6) tasdiqlaydi. `prep/f07-rollout` tanlansa, qo‘llash tartibi quyidagicha. Bu shox migratsiya oqimi ustida qurilgan, `main` ga yolg‘iz merge qilinmaydi.
 
 1. Shartlar: bayonnoma §1 ning 1 va 7-bandlari bajarilgan (firewall, `org.opencontainers.image.revision` yorlig‘i).
-2. Avtomatik yangilash ishlayotgan **har bir** hubda vazifani to‘xtating (`launchctl bootout gui/$(id -u)/uz.netschool.auto-update` yoki `systemctl stop netschool-auto-update.timer`).
-3. Egasining ruxsati bilan `main` ga migratsiya oqimi `prep/f07-rollout` bilan birga merge qilinadi.
-4. Har hubda: baza zaxirasi, `git pull --ff-only`, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` (`COMPOSE_FILE` da kerakli overlay’lar bilan), `healthz` tekshiruvi.
-5. `~/.netschool/auto-update/state.json` da `release` va `pendingDeploy` yo‘qligini tekshiring.
-6. Vazifani qayta yoqing. `NETSCHOOL_AUTO_UPDATE_PC` berilmaydi (yoqadigan yagona qiymat `on`; boshqa hamma qiymat o‘chiq).
+2. Avtomatik yangilash ishlayotgan **har bir** hubda vazifani to‘xtating **va o‘chirib qo‘ying**. Faqat to‘xtatish qayta yuklash yoki login’dan keyin saqlanmaydi, eski skript esa merge’ni deploy qilib butun tashkilotga PC relizi yuboradi.
+   - macOS: `launchctl disable gui/$(id -u)/uz.netschool.auto-update`, so‘ng `launchctl bootout gui/$(id -u)/uz.netschool.auto-update`.
+   - Linux: `sudo systemctl disable --now netschool-auto-update.timer`, so‘ng ishlayotgan oneshot uchun `sudo systemctl stop netschool-auto-update.service`.
+   - Tekshiruv: `pgrep -fl auto-update.mjs` hech narsa chiqarmaydi.
+3. **Merge’dan oldin** har hubda `~/.netschool/auto-update/state.json` ni ko‘ring (`NETSCHOOL_AUTO_UPDATE_DIR` berilgan bo‘lsa o‘sha katalogda). Toza bo‘lmasa, merge qilmang:
+   - `pendingDeploy` bor: deploy chala qolgan. Merge’dan keyin `HEAD` uning `prev` va `sha` sidan boshqa bo‘ladi va skript hech narsa yozmay, har safar hech narsa qilmay qaytadi. Avval chala deploy’ni tugating: merge hali bo‘lmagani uchun vazifani qayta yoqib bir tsikl kutish mumkin, so‘ng 2-bandni takrorlang. Qo‘lda tozalash faqat `HEAD` `prev` yoki `sha` ga teng, `git status` toza va `healthz` 200 bo‘lsa: faylning nusxasini oling va `pendingDeploy` kalitini o‘chiring.
+   - `release` bor: tarqatilmagan PC relizi navbatda. Faylning nusxasini oling va `release` kalitini o‘chiring.
+4. Egasining ruxsati bilan `main` ga migratsiya oqimi `prep/f07-rollout` bilan birga merge qilinadi.
+5. Har hubda qo‘lda deploy qiling. Skriptning to‘siqlari ishlamaydi, shuning uchun ularni o‘zingiz bajaring:
+   1. `git fetch origin main`. `ci.yml` dagi hamma ish shu commit’da yashil: `gh run list --commit $(git rev-parse origin/main)`.
+   2. Faol dars yo‘q. `infra/compose` ichida: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi 0.
+   3. Eski commit’ni yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-f07.sql`. Fayl oxirida `PostgreSQL database dump complete` bo‘lsin.
+   4. `git pull --ff-only`, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` (`COMPOSE_FILE` da kerakli overlay’lar bilan), `/api/v1/healthz` 200 (`status=ok`, `db=ok`).
+   - Yig‘ish yoki `healthz` yiqilsa, **vazifani yoqmang**: eski commit’ga qaytilgan checkout’da eski skript turadi va PC relizi yuboradi. `docker compose ps` va `logs` dan sababni toping.
+   - Merge bilan `0043`–`0047` migratsiyalari keladi va ular faqat oldinga yuradi. Ular yurgan bo‘lsa, yo xatoni tuzatib oldinga boring, yo bazani zaxiradan tiklang (zaxiradan keyingi yozuvlar yo‘qoladi). Tiklash, `infra/compose` ichida (yurgizilmagan):
+     ```sh
+     docker compose stop api
+     docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public'
+     docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-f07.sql
+     git reset --keep <eski commit>
+     docker compose up -d --build   # COMPOSE_FILE dan compose.go.yaml olib tashlangan holda
+     ```
+6. Vazifani yoqishdan oldin hammasi bajarilsin: `git rev-parse HEAD` merge qilingan commit’ga (`git rev-parse origin/main`) teng; `grep -c pcReleaseEnabled scripts/auto-update/lib.mjs` 0 emas (diskda yangi skript); `state.json` da `release` va `pendingDeploy` yo‘q; plist yoki unit muhitida `NETSCHOOL_AUTO_UPDATE_PC` berilmagan (yoqadigan yagona qiymat `on`).
+7. Yoqing. macOS: `launchctl enable gui/$(id -u)/uz.netschool.auto-update`, so‘ng `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/uz.netschool.auto-update.plist`. Linux: `sudo systemctl enable --now netschool-auto-update.timer`.
 
 ### Dalil va yopish
 

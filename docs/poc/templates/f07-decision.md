@@ -23,20 +23,24 @@ Bu shablon. To‘ldirilgan nusxa `docs/poc/results/<sana>-f07-manual.md` ga qo�
 
 ## 1. Egasi imzolaydigan shartlar
 
-Imzo egasi shartni o‘qiganini va uni yo bajarilganini tekshirganini, yo «Qachon» ustunidagi paytda bajarilishini buyurib, javobgar rolni yozganini bildiradi. `F07.reja` qadamining `value` si: imzosiz qatorlar soni. 0 bo‘lmaguncha `passed` yozilmaydi.
+Imzo egasi shartni o‘qiganini va uni yo bajarilganini tekshirganini, yo «Qachon» ustunidagi paytda bajarilishini buyurib, javobgar rolni yozganini bildiradi.
 
-| № | Shart | Qachon | Holat | Javobgar rol | Egasi imzosi, sana |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Hub firewall’ida va maktab tarmog‘i qurilmalarida `7882–7897/udp` ochiq. | `main` ga **har qanday** merge’dan oldin (merge hubni qayta deploy qiladi) | ochiq | | |
-| 2 | Saqlangan quvvat jadvallarining vaqt mintaqalari tekshirildi: `SELECT id, timezone, enabled, next_run_at FROM power_schedules` (`infra/compose/README.md`, «Go hub», birlashgan shoxda). | Hubni Go’ga o‘tkazishdan oldin, NestJS ishlab turganda | ochiq | | |
-| 3 | Nishon fayllari **maqsadli serverning o‘zida** tekshirildi. E03 runbook’i manba nusxasini ko‘chiradi, bu maqsadli serverni isbotlamaydi. `data-check.sh` MeshCentral bazasi va volume’larini, sirlarni, sertifikatlarni va kampus hub kalitini **solishtirmaydi**: ular §2 jadvalida alohida tekshirildi. | `F07.tiklash` yopilishidan oldin | ochiq | | |
-| 4 | `compose.go.yaml` avtomatik yangilash xizmatining `COMPOSE_FILE` ida (launchd `EnvironmentVariables` yoki systemd `Environment=`) va `.env` da bor. Xizmat muhiti `.env` dan ustun: bo‘lmasa keyingi yangilanish NestJS’ga qaytaradi. | Hubni Go’ga o‘tkazishda | ochiq | | |
-| 5 | `scripts/release/bundle.mjs` `PC_PATHS` ichida (`scripts/release/`). `prep/f07-rollout` da unit sinovi bor, qo‘llanmaguncha shart ochiq. | `prep/f07-rollout` qo‘llanganda | ochiq | | |
-| 6 | F06 trend qoidasi 3-soatdan keyin boshlangan oqishni `passed` deyishi mumkin (1 soatlik bo‘laklarda ketma-ket 6 ta o‘suvchi mediana yig‘ilmay qoladi). F06 medianalari ko‘zdan kechirildi. Qo‘shimcha «oflayn PC yo‘q» qoidasi (`offlineAtIssue` = 0) bo‘yicha qaror: [ ] F06 sharti bo‘lib qoladi · [ ] olib tashlanadi. | `F07.resurs` yopilishidan oldin | ochiq | | |
-| 7 | Compose fayllari `org.opencontainers.image.revision: ${NETSCHOOL_REVISION:-}` yorlig‘ini `api` obrazini yig‘adigan **har bir** servisda (`api`, `api-migrate`) `build.labels` ga yozadi. Hozir hech bir shoxda yozmaydi: busiz `prep/f07-rollout` har yangilanishni orqaga qaytaradi (migratsiyalar esa yurib bo‘lgan bo‘ladi). | `prep/f07-rollout` ni qo‘llashdan oldin | ochiq | | |
-| 8 | `prep/f07-rollout` F07 §4 tartibida qo‘llanadi: avtomatik yangilash vazifasi avval to‘xtatiladi. Aks holda diskdagi eski skript merge’ni deploy qilib, shu tsiklning o‘zida butun tashkilotga PC relizi yuboradi. | `main` ga merge’dan oldin | ochiq | | |
-| 9 | `NETSCHOOL_AUTO_UPDATE_PC` hech bir hubda `on` emas. `on` bo‘lsa `pnpm release` **Electron Companion** paketini (.NET paketini emas) butun tashkilotga yuboradi. | `gate G05` va `gate H01` yopilguncha | ochiq | | |
-| 10 | K03 (100 xona) p95 ≤ 250 ms. Oshsa, tanlangan o‘zgarishdan keyin F03 qayta o‘lchandi ([F03, «K03 tarmog‘i»](../migration-f-load.md#k03-tarmogi-qaror-egasida)). | `gate F07` dan oldin | ochiq | | |
+**3, 6 va 10-bandlar `gate F07` gacha muddatli: ularda «buyurildi» o‘tmaydi.** Ular faqat bajarilgan va oxirgi ustunda dalil fayli yoki o‘lchangan qiymat yozilgan bo‘lsa hisoblanadi.
+
+`F07.reja` qadamining `value` si: imzosiz qatorlar va bajarilmagan yoki dalilsiz 3, 6, 10-bandlar soni. 0 bo‘lmaguncha `passed` yozilmaydi. Tekshiruvchi (`criteria.mjs`) bu jadvalni o‘qimaydi: sanashni imzolovchi qiladi.
+
+| № | Shart | Qachon | Holat | Javobgar rol | Egasi imzosi, sana | Dalil yoki o‘lchangan qiymat |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Hub firewall’ida va maktab tarmog‘i qurilmalarida `7882–7897/udp` ochiq. | `main` ga **har qanday** merge’dan oldin (merge hubni qayta deploy qiladi) | ochiq | | | |
+| 2 | Saqlangan quvvat jadvallarining vaqt mintaqalari tekshirildi: `SELECT id, timezone, enabled, next_run_at FROM power_schedules` (`infra/compose/README.md`, «Go hub», birlashgan shoxda). | Hubni Go’ga o‘tkazishdan oldin, NestJS ishlab turganda | ochiq | | | |
+| 3 | Nishon fayllari **maqsadli serverning o‘zida** tekshirildi. E03 runbook’i manba nusxasini ko‘chiradi, bu maqsadli serverni isbotlamaydi. `data-check.sh` MeshCentral bazasi va volume’larini, sirlarni, sertifikatlarni va kampus hub kalitini **solishtirmaydi**: ular §2 jadvalida alohida tekshirildi. | `F07.tiklash` yopilishidan oldin | ochiq | | | Dalil fayli: … |
+| 4 | `compose.go.yaml` avtomatik yangilash xizmatining `COMPOSE_FILE` ida (launchd `EnvironmentVariables` yoki systemd `Environment=`) va `.env` da bor. Xizmat muhiti `.env` dan ustun: bo‘lmasa keyingi yangilanish NestJS’ga qaytaradi. | Hubni Go’ga o‘tkazishda | ochiq | | | |
+| 5 | `scripts/release/bundle.mjs` `PC_PATHS` ichida (`scripts/release/`). `prep/f07-rollout` da unit sinovi bor, qo‘llanmaguncha shart ochiq. | `prep/f07-rollout` qo‘llanganda | ochiq | | | |
+| 6 | F06 trend qoidasi 3-soatdan keyin boshlangan oqishni `passed` deyishi mumkin (1 soatlik bo‘laklarda ketma-ket 6 ta o‘suvchi mediana yig‘ilmay qoladi). F06 medianalari ko‘zdan kechirildi. Qo‘shimcha «oflayn PC yo‘q» qoidasi (`offlineAtIssue` = 0) bo‘yicha qaror: [ ] F06 sharti bo‘lib qoladi · [ ] olib tashlanadi. | `F07.resurs` yopilishidan oldin | ochiq | | | F06 dalili: … ; medianalar: … |
+| 7 | `prep/f07-rollout` ning `compose.yaml` i `org.opencontainers.image.revision: ${NETSCHOOL_REVISION:-}` yorlig‘ini `api` va `api-migrate` ga yozadi. **Har bir** hubda, birlashtirilgan daraxtda va hubning haqiqiy `COMPOSE_FILE` i bilan (overlay’lar, `compose.go.yaml` ham) `NETSCHOOL_REVISION=probe docker compose config` yorliqni ikkala servisda ham ko‘rsatadi (`… config \| grep -c 'org.opencontainers.image.revision: probe'` natijasi 2). Yorliqsiz har bir yangilanish migratsiyalardan keyin orqaga qaytadi. | `prep/f07-rollout` ni qo‘llashdan oldin | ochiq | | | |
+| 8 | `prep/f07-rollout` F07 §4 tartibida qo‘llanadi: avtomatik yangilash vazifasi avval to‘xtatilib, o‘chirib qo‘yiladi. Aks holda diskdagi eski skript merge’ni deploy qilib, shu tsiklning o‘zida butun tashkilotga PC relizi yuboradi. | `main` ga merge’dan oldin | ochiq | | | |
+| 9 | `NETSCHOOL_AUTO_UPDATE_PC` hech bir hubda `on` emas. `on` bo‘lsa `pnpm release` **Electron Companion** paketini (.NET paketini emas) butun tashkilotga yuboradi va u qamragan kutilayotgan «NetSchool» yangilanishlarini (qo‘lda berilgan .NET to‘lqinlari ham) bekor qiladi. `off` qilish hubda allaqachon yaratilgan amalni bekor qilmaydi: uni paneldan bekor qiling. | `release()` .NET paketini yig‘adigan bo‘lguncha (hozir `pnpm release` Electron yig‘adi; `gate G05` va `gate H01` dan keyin ham) | ochiq | | | |
+| 10 | K03 (100 xona) p95 ≤ 250 ms. Oshsa, tanlangan o‘zgarishdan keyin F03 qayta o‘lchandi ([F03, «K03 tarmog‘i»](../migration-f-load.md#k03-tarmogi-qaror-egasida)). | `gate F07` dan oldin | ochiq | | | K03 p95: … ms ; dalil fayli: … |
 
 ## 2. Zaxiradan tiklash (`F07.tiklash`, M18)
 
@@ -122,7 +126,7 @@ Qaror va sababi:
 
 Kuzatuvlar va og‘ishlar:
 
-Quyidagi ikki qatorni faqat §1 dagi hamma shart imzolangandan keyin to‘ldiring: tekshiruvchi shartlar jadvalini o‘qimaydi.
+Quyidagi ikki qatorni faqat §1 dagi hamma shart imzolangandan va 3, 6, 10-bandlar bajarilib dalili yozilgandan keyin to‘ldiring: tekshiruvchi shartlar jadvalini o‘qimaydi.
 
 Imzo yoki tasdiq (rol):
 QA tasdig‘i (rol):
