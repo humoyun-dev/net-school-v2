@@ -272,11 +272,14 @@ func controlFilter(ctx *viewerContext) gateway.FrameFilter {
 // relayFilter agent protokolni birinchi ma’lumot kadridan tanlaydi (meshcore.js parseInt), shuning uchun '2' dan oldin faqat
 // options/lock va aynan '2' o‘tadi. Pastga: o‘zgarishsiz.
 func relayFilter(mode string) gateway.FrameFilter {
+	var mu sync.Mutex // shlyuz yuqoriga bitta goroutine’dan uzatadi; holat baribir himoyalangan
 	desktop := false
 	return func(direction string, data []byte, binary bool) gateway.FrameVerdict {
 		if direction == "down" {
 			return okFrame(data)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if binary {
 			if desktop {
 				return filterDesktopBinary(data, mode)

@@ -58,13 +58,10 @@ type Outbox struct {
 	DB       *sql.DB
 	Now      func() time.Time
 	Handlers map[string]Handler
-	// Revoke `remote.revoke`: shlyuz soketlari (1008) va principal yopiladi (gateway.Gateway.Close); nil — shlyuz o‘chiq, no‘l amal.
-	// Noma’lum yoki allaqachon yopilgan sessiya muvaffaqiyat; vaqt tugasa (handlerTimeout) keyingi urinish o‘sha revoke’ni kutadi.
-	Revoke func(ctx context.Context, sessionID string) error
-	kick   chan struct{}
+	kick     chan struct{}
 }
 
-// NewOutbox notify.*, remote.revoke va media.close handler’lari bilan.
+// NewOutbox notify.* va media.close handler’lari bilan; remote.revoke faqat HandleRevoke bilan (shlyuzli Go).
 // notify.rooms ishorasini (ns_notify_rooms) Go /events long-poll’i (eventsapi) tinglaydi; boshqa nusxadagi kutuvchi ham uyg‘onadi.
 // rooms nil bo‘lsa ekran uzatish o‘chiq: media.close muvaffaqiyatli no‘l amal (Nest `closeRoom`: `if (config.media)`).
 func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
@@ -72,19 +69,6 @@ func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
 	o.Handlers = map[string]Handler{
 		"notify.devices": func(ctx context.Context, p Payload) error { return notify(ctx, db, DevicesChannel, p.DeviceIDs) },
 		"notify.rooms":   func(ctx context.Context, p Payload) error { return notify(ctx, db, RoomsChannel, p.RoomIDs) },
-		"remote.revoke": func(ctx context.Context, p Payload) error {
-			if p.SessionID == "" {
-				return errors.New("remote.revoke without sessionId")
-			}
-			if o.Revoke == nil {
-				return nil
-			}
-			err := o.Revoke(ctx, p.SessionID)
-			if ctx.Err() == context.DeadlineExceeded {
-				return fmt.Errorf("Revoke timed out after %d ms", handlerTimeout.Milliseconds())
-			}
-			return err
-		},
 		"media.close": func(ctx context.Context, p Payload) error {
 			if p.RoomName == "" {
 				return errors.New("media.close without roomName")
@@ -96,6 +80,23 @@ func NewOutbox(db *sql.DB, rooms media.RoomService) *Outbox {
 		},
 	}
 	return o
+}
+
+// HandleRevoke `remote.revoke` ni ro‘yxatga oladi: shlyuz soketlari (1008) va principal yopiladi (gateway.Gateway.Close).
+// Noma’lum yoki allaqachon yopilgan sessiya muvaffaqiyat; vaqt tugasa (handlerTimeout) keyingi urinish o‘sha revoke’ni kutadi.
+// Shlyuzsiz Go chaqirmaydi: qatorlar olinmaydi va MeshCentral’li NestJS egasi ularni bajara oladi (no‘l amal bilan
+// «bajarildi» deb belgilansa NestJS yaratgan principal hech qachon o‘chmasdi).
+func (o *Outbox) HandleRevoke(revoke func(ctx context.Context, sessionID string) error) {
+	o.Handlers["remote.revoke"] = func(ctx context.Context, p Payload) error {
+		if p.SessionID == "" {
+			return errors.New("remote.revoke without sessionId")
+		}
+		err := revoke(ctx, p.SessionID)
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("Revoke timed out after %d ms", handlerTimeout.Milliseconds())
+		}
+		return err
+	}
 }
 
 func notify(ctx context.Context, db *sql.DB, channel string, ids []string) error {

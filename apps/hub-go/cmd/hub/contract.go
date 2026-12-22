@@ -1,3 +1,5 @@
+//go:build contract
+
 package main
 
 import (
@@ -6,15 +8,32 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/meshcentral"
 )
 
-// meshContract `hub meshcentral-contract`: MeshCentral adapterini stdin/stdout JSON qatorlari orqali boshqaradi. Faqat
-// tests/contracts/go-meshcentral.contract.ts pinlangan haqiqiy MeshCentral’ga qarshi adapter holatlarini shu binar bilan
-// tekshiradi; tarmoq tinglovchisi yo‘q, chaqiruvchi bergan kredensialdan ortiq huquq bermaydi.
+// command faqat `-tags contract` bilan yig‘ilgan sinov binarida: `hub meshcentral-contract` drayveri. Ishlab chiqarish binarida
+// (command_default.go) bu rejim yo‘q: drayver ixtiyoriy MeshCentral action’ini yuboradi va principal parollarini chiqaradi.
+func command(args []string) (bool, int) {
+	switch {
+	case len(args) == 0:
+		return false, 0
+	case len(args) == 1 && args[0] == "meshcentral-contract":
+		if err := meshContract(os.Stdin, os.Stdout); err != nil {
+			log.Print(err)
+			return true, 1
+		}
+		return true, 0
+	}
+	return false, 2
+}
+
+// meshContract MeshCentral adapterini (va sinov shlyuzini) stdin/stdout JSON qatorlari orqali boshqaradi: faqat
+// tests/contracts/go-meshcentral.contract.ts pinlangan haqiqiy MeshCentral’ga qarshi adapter holatlarini tekshiradi.
 type contractCall struct {
 	ID       int                              `json:"id"`
 	Op       string                           `json:"op"`
@@ -34,6 +53,9 @@ type contractCall struct {
 	UserID   string                           `json:"userId"`
 	MeshID   string                           `json:"meshid"`
 	Arch     string                           `json:"arch"`
+	// Sinov shlyuzi (contract_gateway.go).
+	Cert, Key, Origin, FrameAncestor, IP string
+	OffsetMs                             int
 }
 
 type contractOptions struct {
@@ -105,6 +127,9 @@ func reply(id int, result any, err error) map[string]any {
 }
 
 func runContract(call contractCall, client func(string) (*meshcentral.Client, error), write func(any)) map[string]any {
+	if r, ok := runGateway(call, client, write); ok {
+		return r
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if call.Op == "agentPath" {

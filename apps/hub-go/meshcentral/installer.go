@@ -43,7 +43,7 @@ func (a AgentSource) Installer(ctx context.Context, groupName, arch string) (str
 	if err != nil {
 		return "", nil, err
 	}
-	res, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: client.TLSConfig()},
+	res, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: client.TLSConfig(), DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return "", nil, err

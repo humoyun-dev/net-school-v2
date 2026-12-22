@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -233,12 +233,16 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var gwAddr string
 	if svc.gateway != nil {
 		channelNames = append(channelNames, remotesessions.ClosedChannel)
-		_, apiPort, _ := net.SplitHostPort(addr)
-		if strconv.Itoa(cfg.Mesh.GatewayPort) == apiPort {
-			return errors.New("GATEWAY_PORT must differ from API_PORT")
+		if gwAddr, err = gatewayAddr(addr, cfg.Mesh.GatewayPort); err != nil {
+			return err
 		}
+	} else if cfg.WorkersGo {
+		// NestJS’ning MeshCentral sozlamasini Go bilmaydi: shlyuzsiz Go remote.revoke qatorlarini olmaydi, ular kutib qoladi.
+		log.Print("WARNING: HUB_WORKERS_OWNER=go without MESHCENTRAL_URL: remote.revoke rows stay unprocessed; " +
+			"do not configure MeshCentral on NestJS while Go owns the workers")
 	}
 	if err := listen(listener, 10*time.Second, channelNames...); err != nil {
 		return err
@@ -276,7 +280,7 @@ func run(ctx context.Context) error {
 		}
 		outbox = workers.NewOutbox(db, rooms)
 		if svc.gateway != nil {
-			outbox.Revoke = svc.gateway.Close
+			outbox.HandleRevoke(svc.gateway.Close)
 			// Shlyuz xotirasi bo‘sh: yangi sessiya ochilishidan oldin eski sessiyalar DB’da yopiladi, principal’lar fonda tozalanadi.
 			rec := &remotesessions.Reconciler{DB: db, Principals: meshcentral.Principals{Client: svc.client}}
 			rec.Startup(ctx)
@@ -331,9 +335,8 @@ func run(ctx context.Context) error {
 	go func() { done <- server.ListenAndServeTLS(cert, key) }()
 	if svc.gateway != nil {
 		// Shlyuz (8444) API bilan bir xil sertifikat va host’da; upstream kutishi 30 s bo‘lgani uchun yozish muddati yo‘q.
-		host, _, _ := net.SplitHostPort(addr)
-		gw := &http.Server{Addr: net.JoinHostPort(host, strconv.Itoa(cfg.Mesh.GatewayPort)), Handler: svc.gateway,
-			BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		gw := gatewayServer(gwAddr, svc.gateway)
+		gw.BaseContext = func(net.Listener) context.Context { return ctx }
 		defer func() { svc.gateway.Shutdown(); gw.Close() }()
 		go func() { done <- gw.ListenAndServeTLS(cert, key) }()
 	}
@@ -345,6 +348,14 @@ func run(ctx context.Context) error {
 		defer cancel()
 		return server.Shutdown(drain)
 	}
+}
+
+// gatewayServer shlyuz tinglovchisi: faqat HTTP/1.1 (NestJS’ning Node https serveri kabi; WS upgrade HTTP/2’da yo‘q), upstream
+// kutishi 30 s bo‘lgani uchun yozish muddati yo‘q.
+func gatewayServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
 }
 
 // checkDatabase LISTEN’dan oldin: pq.Listener baza yetib bo‘lmasa jim va cheksiz kutadi. Ulanish 10 soniyada tekshiriladi,
@@ -385,11 +396,11 @@ func listen(l *pq.Listener, timeout time.Duration, channels ...string) error {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "meshcentral-contract" {
-		if err := meshContract(os.Stdin, os.Stdout); err != nil {
-			log.Fatal(err)
+	if handled, code := command(os.Args[1:]); handled || code != 0 {
+		if !handled {
+			fmt.Fprintln(os.Stderr, "usage: hub (no arguments; configuration comes from the environment)")
 		}
-		return
+		os.Exit(code)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

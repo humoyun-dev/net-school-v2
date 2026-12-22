@@ -201,10 +201,11 @@ type ViewerSession struct {
 	principals  Principals
 	login       func(ctx context.Context, ep Endpoint, username, password, clientIP string) (*CookieJar, error)
 
-	mu       sync.Mutex
-	jar      *CookieJar
-	clientIP string
-	loggedIn *call
+	mu          sync.Mutex
+	jar         *CookieJar
+	clientIP    string
+	loggedIn    *call
+	cancelLogin context.CancelFunc
 	// closed: Revoke chaqirilgach sessiya butunlay yopiq; deleted: deleteuser bajarilmoqda (xato bo‘lsa qayta uriniladi).
 	closed  bool
 	deleted *call
@@ -229,8 +230,11 @@ func (s *ViewerSession) Attach(ctx context.Context, clientIP string) error {
 		s.clientIP = clientIP
 		c := &call{done: make(chan struct{})}
 		s.loggedIn = c
+		loginCtx, cancel := context.WithCancel(context.Background())
+		s.cancelLogin = cancel
 		go func() {
-			jar, err := s.login(context.Background(), s.endpoint, s.principal.Username, s.principal.Password, clientIP)
+			defer cancel()
+			jar, err := s.login(loginCtx, s.endpoint, s.principal.Username, s.principal.Password, clientIP)
 			s.mu.Lock()
 			if err != nil {
 				s.loggedIn, s.clientIP = nil, ""
@@ -328,9 +332,14 @@ func (s *ViewerSession) RewriteHTML(t gateway.Target, html string) (string, erro
 }
 
 // Revoke birinchi chaqiruvdanoq sessiya butunlay yopiladi (deleteuser xato bersa ham); faqat deleteuser qayta uriniladi.
+// Jarayondagi login bekor qilinadi: deleteuser uni kutib qolmaydi (kutish bekor qilingan HTTP so‘rov qaytguncha, login’ning
+// 15 s so‘rov chegarasidan oshmaydi).
 func (s *ViewerSession) Revoke(ctx context.Context) error {
 	s.mu.Lock()
 	s.closed, s.jar = true, nil
+	if s.cancelLogin != nil {
+		s.cancelLogin()
+	}
 	c := s.deleted
 	if c == nil {
 		c = &call{done: make(chan struct{})}

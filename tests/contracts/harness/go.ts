@@ -6,14 +6,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { UpstreamDeviceRef } from '@netschool/domain';
 import { makeCert } from '@netschool/test-support';
 import WebSocket, { WebSocketServer } from 'ws';
 import { localHttps } from '../../../apps/api/test/support/app.ts';
-import { Browser } from './gateway.ts';
+import { Browser, type RealCredentials, spkiSha256Base64 } from './gateway.ts';
 import { freePort, type MeshCentralInstance } from './meshcentral.ts';
 
 // Sinovdagi Go hub binari (lab: go-build.sh <worktree>; CI: go build ./cmd/hub). Berilmasa Go holatlari o‘tkazib yuboriladi.
 export const goBinary = process.env.MIGRATION_GO_HUB;
+// MeshCentral sinov drayveri bor binar: `go build -tags contract -o … ./cmd/hub` (ishlab chiqarish binarida bu rejim yo‘q).
+export const goContractBinary = process.env.MIGRATION_GO_CONTRACT;
 
 export interface GoReply {
   ok: boolean;
@@ -235,6 +238,75 @@ export async function startGoHub(
     async stop() {
       await stopWith('SIGTERM');
       await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+// Go shlyuzi `hub meshcentral-contract` ichida (harness/gateway.ts startGatewayStack o‘rnida): real kredensiallar faqat sinov
+// solishtiruvi uchun drayverda yozib olinadi.
+export interface GoGatewayStack {
+  gatewayOrigin: string;
+  ca: string;
+  spki: string;
+  tls: { key: string; cert: string };
+  events: Record<string, unknown>[];
+  open(sessionId: string, device: UpstreamDeviceRef, mode: 'view' | 'control'): Promise<{ ticket: string }>;
+  close(sessionId: string): Promise<GoReply>;
+  clock(offsetMs: number): Promise<void>;
+  attach(sessionId: string, ip: string): Promise<GoReply>;
+  credentialsOf(sessionId: string): Promise<RealCredentials>;
+  browser(): Browser;
+  stop(): Promise<void>;
+}
+
+export async function startGoGatewayStack(
+  go: GoAdapter,
+  client: string,
+  mc: MeshCentralInstance,
+  opts: { frameAncestor?: string } = {},
+): Promise<GoGatewayStack> {
+  const tls = await makeCert('localhost');
+  const events: Record<string, unknown>[] = [];
+  const started = await go.call(
+    'gatewayStart',
+    {
+      client,
+      Cert: tls.cert,
+      Key: tls.key,
+      Origin: `https://${new URL(mc.url).host}`,
+      FrameAncestor: opts.frameAncestor ?? '',
+    },
+    (e) => events.push(e as Record<string, unknown>),
+  );
+  if (!started.ok) throw new Error(started.message);
+  const port: number = started.result.port;
+  const must = (r: GoReply) => {
+    if (!r.ok) throw new Error(`${r.code}: ${r.message}`);
+    return r.result;
+  };
+  return {
+    gatewayOrigin: `https://localhost:${port}`,
+    ca: tls.cert,
+    spki: spkiSha256Base64(tls.cert),
+    tls,
+    events,
+    open: async (sessionId, device, mode) =>
+      must(
+        await go.call('gatewayOpen', {
+          session: sessionId,
+          mode,
+          upstream: { InstanceID: device.meshInstanceId, DomainID: device.meshDomainId, NodeID: device.meshNodeId },
+        }),
+      ),
+    close: (sessionId) => go.call('gatewayClose', { session: sessionId }),
+    clock: async (offsetMs) => {
+      must(await go.call('gatewayClock', { OffsetMs: offsetMs }));
+    },
+    attach: (sessionId, ip) => go.call('viewerAttach', { session: sessionId, IP: ip }),
+    credentialsOf: async (sessionId) => must(await go.call('gatewayCredentials', { session: sessionId })),
+    browser: () => new Browser(port, tls.cert),
+    stop: async () => {
+      must(await go.call('gatewayStop'));
     },
   };
 }

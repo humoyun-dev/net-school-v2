@@ -119,7 +119,7 @@ type pair struct {
 	browser  *websocket.Conn
 	mu       sync.Mutex
 	upstream *websocket.Conn
-	dialing  bool
+	dialing  bool // upstream ochilmoqda yoki navbat uzatilmoqda: brauzer kadrlari navbatga tushadi
 	finished bool // brauzer tomoni yopildi
 	closing  bool // shlyuz o‘zi yopmoqda: upstream xatosi upstream_error emas
 	sentEnd  bool // brauzerga close kadri yuborilgan
@@ -154,8 +154,8 @@ func (p *pair) dial(path string, headers map[string]string) {
 		res.Body.Close()
 	}
 	p.mu.Lock()
-	p.dialing = false
 	if err != nil {
+		p.dialing = false
 		quiet := p.finished || p.closing
 		p.mu.Unlock()
 		if !quiet {
@@ -171,17 +171,29 @@ func (p *pair) dial(path string, headers map[string]string) {
 	conn.SetReadLimit(maxPayload)
 	p.upstream = conn
 	if p.finished || p.closing || !p.g.IsOpen(p.s.id) {
+		p.dialing = false
 		p.mu.Unlock()
 		p.closeBoth(policyViolation)
 		return
 	}
-	queue := p.queue
-	p.queue, p.queued = nil, 0
 	p.mu.Unlock()
-	for _, f := range queue {
-		p.forward("up", f)
-	}
 	go p.readUpstream()
+	// Navbat bo‘shaguncha brauzer kadrlari navbatga tushishda davom etadi (dialing): yuqoriga kadrlarni faqat bitta goroutine
+	// tartib bilan uzatadi, relay filtri esa protokol tanlanishini kadrlar kelgan tartibda ko‘radi.
+	for {
+		p.mu.Lock()
+		queue := p.queue
+		p.queue, p.queued = nil, 0
+		if len(queue) == 0 {
+			p.dialing = false
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+		for _, f := range queue {
+			p.forward("up", f)
+		}
+	}
 }
 
 func (p *pair) readBrowser() {
@@ -194,11 +206,7 @@ func (p *pair) readBrowser() {
 			break
 		}
 		p.mu.Lock()
-		if p.upstream == nil {
-			if !p.dialing {
-				p.mu.Unlock()
-				continue
-			}
+		if p.dialing {
 			p.queued += len(data)
 			if p.queued > maxQueuedBytes {
 				p.queue = nil
@@ -210,8 +218,11 @@ func (p *pair) readBrowser() {
 			p.mu.Unlock()
 			continue
 		}
+		ready := p.upstream != nil
 		p.mu.Unlock()
-		p.forward("up", frame{kind, data})
+		if ready { // dial xatosidan keyin kadrlar tashlanadi (juft yopilmoqda)
+			p.forward("up", frame{kind, data})
+		}
 	}
 	p.mu.Lock()
 	p.finished, p.queue = true, nil

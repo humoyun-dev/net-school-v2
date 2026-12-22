@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/humoyun-dev/net-school/apps/hub-go/gateway"
 )
 
 // fakeServer control.ashx’ning minimal o‘xshashi (fake-mesh-server.ts): x-meshauth tekshiradi, serverinfo yuboradi.
@@ -357,4 +358,39 @@ func TestPrincipals(t *testing.T) {
 	if _, err := AgentDownloadPath("mesh/dom/x", "x64"); CodeOf(err) != CodeScopeDenied {
 		t.Fatal(err)
 	}
+}
+
+// Revoke jarayondagi loginni kutib qolmaydi: login konteksti bekor qilinadi va principal darhol o‘chiriladi.
+func TestViewerRevokeCancelsLogin(t *testing.T) {
+	r := &fakeRequester{replies: map[string]any{}}
+	started := make(chan struct{})
+	up := &ViewerUpstream{Admin: r, PublicHost: "gw:1", Login: func(ctx context.Context, _ Endpoint, _, _, _ string) (*CookieJar, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	s, err := up.Open(t.Context(), gatewayRequest("s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached := make(chan error, 1)
+	go func() { attached <- s.Attach(context.Background(), "10.0.0.1") }()
+	<-started
+	at := time.Now()
+	if err := s.Revoke(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(at); took > time.Second {
+		t.Fatalf("revoke login’ni kutdi: %v", took)
+	}
+	if last := r.sent[len(r.sent)-1]; last["action"] != "deleteuser" {
+		t.Fatalf("%v", last)
+	}
+	if err := <-attached; err == nil {
+		t.Fatal("bekor qilingan login muvaffaqiyat")
+	}
+}
+
+func gatewayRequest(id string) gateway.DesktopRequest {
+	return gateway.DesktopRequest{SessionID: id, Mode: "view", NodeID: "abc"}
 }

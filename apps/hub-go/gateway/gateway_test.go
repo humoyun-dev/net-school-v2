@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,21 @@ func newStack(t *testing.T) *stack {
 	s.upstream = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.hits.Store(r.URL.RequestURI(), r.Header.Get("Cookie")+"|"+r.Header.Get("X-Forwarded-For"))
 		switch {
+		case r.URL.Path == "/meshrelay.ashx":
+			// Sekin upstream: brauzer kadrlari dial davomida navbatda kutadi va tartib saqlanishi shart.
+			time.Sleep(150 * time.Millisecond)
+			c, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				kind, data, err := c.ReadMessage()
+				if err != nil {
+					return
+				}
+				c.WriteMessage(kind, data)
+			}
 		case r.URL.Path == "/control.ashx":
 			c, err := up.Upgrade(w, r, nil)
 			if err != nil {
@@ -297,5 +313,127 @@ func TestFakeUpstreamRevokeRetry(t *testing.T) {
 	}
 	if err := gw.Close(t.Context(), "unknown"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Brauzer upstream dial davomida va undan keyin uzluksiz yuboradi: kadrlar tartibi saqlanadi va relay filtri bir vaqtda ikki
+// goroutine’dan chaqirilmaydi (go test -race).
+func TestGatewayRelayKeepsOrderDuringDial(t *testing.T) {
+	s := newStack(t)
+	cookie := s.open(t, "s-1", "view")
+	_, page := s.get(t, meshcentral.ViewerEntryPath(node), cookie)
+	handle := strings.Split(strings.SplitN(page, "var authCookie = '", 2)[1], "'")[0]
+	c, _, err := s.dial("/meshrelay.ashx?browser=1&p=2&nodeid=node%2F%2Fabc&id=abc&auth="+handle, cookie, s.origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.WriteMessage(websocket.TextMessage, []byte("2"))
+	const frames = 300
+	go func() {
+		for i := range frames {
+			c.WriteMessage(websocket.BinaryMessage, []byte{0, 6, 0, 6, byte(i >> 8), byte(i)})
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, first, err := c.ReadMessage(); err != nil || string(first) != "2" {
+		t.Fatalf("birinchi kadr: %q %v", first, err)
+	}
+	for i := range frames {
+		_, data, err := c.ReadMessage()
+		if err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+		if got := int(data[4])<<8 | int(data[5]); got != i {
+			t.Fatalf("tartib buzildi: %d o‘rnida %d", i, got)
+		}
+	}
+}
+
+// Drop (commit bo‘lgan yopilish ishorasi) sessiyani ushlagan nusxada principal’ni ham fonda o‘chiradi: outbox egasi boshqa
+// nusxa bo‘lsa ham registry o‘smaydi; revoke xato bersa sessiya qoladi va keyingi Close qayta urinadi.
+func TestDropRevokesInBackground(t *testing.T) {
+	up := &gateway.FakeUpstream{}
+	failed := make(chan string, 4)
+	gw := gateway.New(gateway.Options{Upstream: up, PublicOrigin: "https://gw.example", OnEvent: func(e gateway.Event) {
+		if e.Type == "upstream_error" {
+			failed <- e.SessionID
+		}
+	}})
+	for _, id := range []string{"a", "b"} {
+		if err := gw.Open(t.Context(), gateway.DesktopRequest{SessionID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up.Session("b").RevokeFailures = 1
+	gw.Drop("a")
+	gw.Drop("b")
+	deadline := time.Now().Add(3 * time.Second)
+	for up.Session("a").Revokes() != 1 || up.Session("b").Revokes() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("fon revoke: %d %d", up.Session("a").Revokes(), up.Session("b").Revokes())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Birinchi (xato) revoke butunlay tugasin: aks holda Close o‘sha jarayondagi revoke’ga qo‘shilib, uning xatosini olardi.
+	select {
+	case id := <-failed:
+		if id != "b" {
+			t.Fatal(id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("b revoke xatosi xabar qilinmadi")
+	}
+	if gw.IsOpen("a") || gw.IsOpen("b") {
+		t.Fatal("tashlangan sessiya ochiq")
+	}
+	// a o‘chirilgan: Close no‘l amal; b qayta uriniladi.
+	if err := gw.Close(t.Context(), "a"); err != nil || up.Session("a").Revokes() != 1 {
+		t.Fatal("a", err)
+	}
+	if err := gw.Close(t.Context(), "b"); err != nil || up.Session("b").Revokes() != 2 {
+		t.Fatal("b", err, up.Session("b").Revokes())
+	}
+}
+
+// Attach xatosidan keyingi tozalash so‘rov kontekstiga bog‘liq emas: javob qaytgach ham principal o‘chadi va soxta
+// `context canceled` xatosi yozilmaydi.
+func TestAttachFailureCleanupOutlivesRequest(t *testing.T) {
+	up := &gateway.FakeUpstream{}
+	events := make(chan gateway.Event, 16)
+	gw := gateway.New(gateway.Options{Upstream: up, PublicOrigin: "https://gw.example", OnEvent: func(e gateway.Event) { events <- e }})
+	server := httptest.NewServer(gw)
+	defer server.Close()
+	if err := gw.Open(t.Context(), gateway.DesktopRequest{SessionID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	up.Session("a").AttachError, up.Session("a").RevokeHold = errors.New("login rejected"), hold
+	ticketURL, _, err := gw.IssueTicket("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(ticketURL)
+	res, err := server.Client().Get(server.URL + u.RequestURI())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 502 {
+		t.Fatalf("attach xatosi: %d", res.StatusCode)
+	}
+	time.Sleep(100 * time.Millisecond) // so‘rov konteksti shu orada bekor bo‘ladi, revoke esa hali kutmoqda
+	close(hold)
+	if err := gw.Close(t.Context(), "a"); err != nil || up.Session("a").Revokes() != 1 {
+		t.Fatal(err, up.Session("a").Revokes())
+	}
+	var got []string
+	for len(events) > 0 {
+		e := <-events
+		got = append(got, e.Type+":"+e.Message+e.Reason)
+	}
+	if want := "upstream_error:login rejected session_closed:attach_failed"; strings.Join(got, " ") != want {
+		t.Fatalf("hodisalar: %v", got)
 	}
 }

@@ -91,9 +91,9 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	// notify.* qatorlari, bo‘sh notify.devices, media.close va remote.revoke (shlyuz o‘chiq: no‘l amal) bajariladi.
-	if processed.Load() != int32(len(ids)+3) {
-		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+3)
+	// notify.* qatorlari, bo‘sh notify.devices va media.close bajariladi; shlyuzsiz Go remote.revoke’ni olmaydi.
+	if processed.Load() != int32(len(ids)+2) {
+		t.Fatalf("bajarildi %d, kutilgan %d", processed.Load(), len(ids)+2)
 	}
 	if s := f.row(media); s.attempts != 1 || !s.processed {
 		t.Fatalf("media.close: %+v", s)
@@ -106,8 +106,9 @@ func TestOutboxNotifiesOnce(t *testing.T) {
 			t.Fatalf("qator %d: %+v", id, s)
 		}
 	}
-	if s := f.row(revoke); s.attempts != 1 || !s.processed {
-		t.Fatalf("remote.revoke: %+v", s)
+	// Shlyuzsiz Go remote.revoke’ni olmaydi (NestJS egasi bajara olishi uchun): urinish sarflanmaydi va parked bo‘lmaydi.
+	if s := f.row(revoke); s.attempts != 0 || s.processed {
+		t.Fatalf("remote.revoke olindi: %+v", s)
 	}
 	var got []string
 	timeout := time.After(5 * time.Second)
@@ -272,14 +273,14 @@ func (r *failingRooms) DeleteRoom(ctx context.Context, name string, now time.Tim
 	return r.fakeRooms.DeleteRoom(ctx, name, now)
 }
 
-// remote.revoke shlyuzga sessiya id’si bilan uzatiladi; id’siz qator xato bo‘lib qayta uriniladi.
+// Shlyuzli Go: remote.revoke shlyuzga sessiya id’si bilan uzatiladi; id’siz qator xato bo‘lib qayta uriniladi.
 func TestOutboxRevoke(t *testing.T) {
 	f := newOutboxFixture(t)
 	ok := f.enqueue("remote.revoke", `{"sessionId":"00000000-0000-4000-8000-000000000001"}`)
 	bad := f.enqueue("remote.revoke", `{}`)
 	o := NewOutbox(f.db, nil)
 	var revoked []string
-	o.Revoke = func(_ context.Context, id string) error { revoked = append(revoked, id); return nil }
+	o.HandleRevoke(func(_ context.Context, id string) error { revoked = append(revoked, id); return nil })
 	if n, err := o.Tick(t.Context(), f.now); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}

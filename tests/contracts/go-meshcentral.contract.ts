@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { generateMeshPassword, MeshControlClient } from '@netschool/meshcentral-adapter';
 import { makeCert, tick } from '@netschool/test-support';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -6,13 +7,22 @@ import { createTestDb, type TestDb } from '../../apps/api/test/support/db.ts';
 import { makeDeviceKey, seedDevice } from '../../apps/api/test/support/device.ts';
 import { seedBinding } from '../../apps/api/test/support/remote.ts';
 import { cookieFrom, PASSWORD, seedRoom, seedUser } from '../../apps/api/test/support/seed.ts';
-import { GoAdapter, type GoHub, goBinary, type MeshProxy, startGoHub, startMeshProxy } from './harness/go.ts';
+import {
+  GoAdapter,
+  type GoHub,
+  goBinary,
+  goContractBinary,
+  type MeshProxy,
+  startGoHub,
+  startMeshProxy,
+} from './harness/go.ts';
 import { type MeshCentralInstance, startMeshCentral } from './harness/meshcentral.ts';
 import { attachViewer, closeBy, waitFor } from './harness/viewer.ts';
 
 // Plan C06 qabuli: adapter.test.ts dagi har holat Go adapteri (`hub meshcentral-contract`) bilan pinlangan haqiqiy
 // MeshCentral’ga qarshi; remote-sessions.test.ts holatlari va shlyuz ruxsat ro‘yxati Go hub orqali (HTTP + 8444).
-// MIGRATION_GO_HUB berilmasa (CI contract ishida Go yo‘q bo‘lsa) o‘tkazib yuboriladi.
+// Adapter holatlari MIGRATION_GO_CONTRACT (`-tags contract` binari), hub holatlari MIGRATION_GO_HUB va TEST_DATABASE_URL bilan;
+// berilmasa o‘tkazib yuboriladi. Shlyuz va viewer xavfsizlik holatlari: go-gateway.contract.ts.
 
 const REVOKE_BUDGET_MS = 2_000;
 const RETRY_BUDGET_MS = 20_000;
@@ -59,7 +69,7 @@ async function deviceNamed(client: string, name: string) {
   return found.Upstream;
 }
 
-describe.skipIf(!goBinary)('Go MeshCentral adapter against pinned upstream', () => {
+describe.skipIf(!goContractBinary)('Go MeshCentral adapter against pinned upstream', () => {
   let goAdmin: string;
   const created: string[] = [];
 
@@ -71,7 +81,7 @@ describe.skipIf(!goBinary)('Go MeshCentral adapter against pinned upstream', () 
     for (const name of ['pc-01', 'pc-02']) {
       await admin.request('addlocaldevice', { meshid, devicename: name, hostname: `${name}.lan`, type: 4 });
     }
-    go = new GoAdapter(goBinary as string);
+    go = new GoAdapter(goContractBinary as string);
     goAdmin = await connected();
   });
 
@@ -249,6 +259,13 @@ describe.skipIf(!goBinary)('Go MeshCentral adapter against pinned upstream', () 
     admin = new MeshControlClient({ url: mc.url, ca: mc.ca, username: mc.admin.username, password: mc.admin.password });
     await admin.connect();
   });
+});
+
+// Sinov drayveri faqat `-tags contract` binarida: ishlab chiqarish binari uni noma’lum buyruq deb rad etadi.
+test.skipIf(!goBinary)('the production Go binary has no MeshCentral contract mode', () => {
+  const run = spawnSync(goBinary as string, ['meshcentral-contract'], { input: '', encoding: 'utf8', timeout: 10_000 });
+  expect(run.status).toBe(2);
+  expect(run.stderr).toContain('usage: hub');
 });
 
 // Go hub: remote-sessions.test.ts holatlari, shlyuz ruxsat ro‘yxati va MeshAgent holati haqiqiy MeshCentral bilan.

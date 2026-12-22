@@ -82,6 +82,7 @@ jobs:
       # go-meshcentral.contract.ts: Go hub binari va uning bazasi (lokal PostgreSQL test xizmati).
       TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
+      MIGRATION_GO_CONTRACT: ${{ runner.temp }}/netschool-hub-contract
       PGSSLMODE: disable
     steps:
       - uses: actions/checkout@v4
@@ -104,6 +105,9 @@ jobs:
           go-version-file: apps/hub-go/go.mod
           cache-dependency-path: apps/hub-go/go.sum
       - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
+        working-directory: apps/hub-go
+      # Sinov drayveri (`hub meshcentral-contract`) faqat shu teg bilan; ishlab chiqarish binarida yo‘q.
+      - run: go build -tags contract -o "$RUNNER_TEMP/netschool-hub-contract" ./cmd/hub
         working-directory: apps/hub-go
       - run: pnpm test:contract
 

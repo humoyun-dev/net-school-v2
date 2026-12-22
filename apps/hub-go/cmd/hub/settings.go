@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -129,6 +130,11 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	if s.Mesh, err = loadMesh(getenv); err != nil {
 		return s, err
 	}
+	// Shlyuz registry’si Go xotirasida: uning sessiyalarini yopadigan remote.revoke va qayta ishga tushishdagi reconciler ham Go’da
+	// bo‘lishi shart. `nest` egasida NestJS yopgan sessiyaning soketi, cookie’si va principal’i Go shlyuzida tirik qolardi.
+	if s.Mesh != nil && !s.WorkersGo {
+		return s, errors.New("MESHCENTRAL_URL requires HUB_WORKERS_OWNER=go")
+	}
 	var url, key, secret string
 	// Tartib qat’iy: bir nechta `_FILE` o‘qilmasa, doim birinchisi (URL, kalit, sir) xabar qilinadi.
 	for _, field := range []struct {
@@ -237,4 +243,16 @@ func loadMesh(getenv func(string) string) (*meshSettings, error) {
 		m.GatewayPort = int(n)
 	}
 	return m, nil
+}
+
+// gatewayAddr shlyuz HUB_ADDR hostida GATEWAY_PORT’da tinglaydi (config.ts: port API_PORT’dan farq qilishi shart).
+func gatewayAddr(apiAddr string, port int) (string, error) {
+	host, apiPort, err := net.SplitHostPort(apiAddr)
+	if err != nil {
+		return "", errors.New("HUB_ADDR yaroqsiz")
+	}
+	if strconv.Itoa(port) == apiPort {
+		return "", errors.New("GATEWAY_PORT must differ from API_PORT")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }

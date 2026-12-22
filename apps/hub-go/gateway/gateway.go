@@ -229,20 +229,29 @@ func (g *Gateway) get(id string) *session {
 	return g.sessions[id]
 }
 
-// Drop faqat lokal yopish: cookie’lar va soketlar (1008), upstream revoke’siz. Commit bo‘lgan yopilishdan keyin darhol.
+// Drop commit bo‘lgan yopilishdan keyin darhol: cookie’lar va soketlar (1008), so‘ng shu nusxada upstream revoke fonda.
+// Outbox `remote.revoke` boshqa nusxada bajarilsa ham principal o‘chadi va registry o‘smaydi. Revoke xato bersa sessiya (yopiq
+// holda) qoladi: shu nusxadagi outbox’ning keyingi Close’i qayta urinadi, aks holda principal’ni reconciler o‘chiradi.
 func (g *Gateway) Drop(sessionID string) {
 	g.mu.Lock()
-	sockets := g.dropLocked(sessionID)
+	sockets, dropped := g.dropLocked(sessionID)
 	g.mu.Unlock()
 	for _, s := range sockets {
 		s.close(policyViolation)
 	}
+	if dropped {
+		go func() {
+			if err := g.closeSession(context.Background(), sessionID); err != nil {
+				g.emit(Event{Type: "upstream_error", SessionID: sessionID, Message: err.Error()})
+			}
+		}()
+	}
 }
 
-func (g *Gateway) dropLocked(id string) []socket {
+func (g *Gateway) dropLocked(id string) ([]socket, bool) {
 	s := g.sessions[id]
 	if s == nil || s.closed {
-		return nil
+		return nil, false
 	}
 	s.closed = true
 	for h, sid := range g.cookies {
@@ -254,7 +263,7 @@ func (g *Gateway) dropLocked(id string) []socket {
 	for k := range s.sockets {
 		out = append(out, k)
 	}
-	return out
+	return out, true
 }
 
 // closeSession registry.ts close: avval soketlar (1008), keyin upstream revoke. Revoke jarayonda bo‘lsa o‘sha kutiladi;
@@ -269,7 +278,7 @@ func (g *Gateway) closeSession(ctx context.Context, id string) error {
 	r := g.revoking[id]
 	var sockets []socket
 	if r == nil {
-		sockets = g.dropLocked(id)
+		sockets, _ = g.dropLocked(id)
 		r = &revoke{done: make(chan struct{})}
 		g.revoking[id] = r
 		go func() {

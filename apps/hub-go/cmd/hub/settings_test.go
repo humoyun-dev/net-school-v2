@@ -1,0 +1,91 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testCA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+
+func meshEnv(over map[string]string) func(string) string {
+	m := map[string]string{
+		"PUBLIC_ORIGIN": "https://hub", "HUB_WORKERS_OWNER": "go",
+		"MESHCENTRAL_URL": "wss://mesh:4430/control.ashx", "MESHCENTRAL_USERNAME": "svc", "MESHCENTRAL_PASSWORD": "pw",
+		"MESHCENTRAL_CA": testCA, "GATEWAY_PUBLIC_ORIGIN": "https://hub:8444",
+	}
+	for k, v := range over {
+		if v == "<unset>" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+	}
+	return func(k string) string { return m[k] }
+}
+
+// MeshCentral faqat Go fon ishchilari egasi bo‘lganda: shlyuz, remote.revoke va reconciler bitta jarayonda bo‘lishi shart.
+func TestLoadSettingsMeshOwner(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		err  string
+		mesh bool
+	}{
+		{"go owner with mesh", nil, "", true},
+		{"nest owner with mesh", map[string]string{"HUB_WORKERS_OWNER": "nest"}, "MESHCENTRAL_URL requires HUB_WORKERS_OWNER=go", false},
+		{"default owner with mesh", map[string]string{"HUB_WORKERS_OWNER": "<unset>"}, "MESHCENTRAL_URL requires HUB_WORKERS_OWNER=go", false},
+		{"nest owner without mesh", map[string]string{"HUB_WORKERS_OWNER": "nest", "MESHCENTRAL_URL": "<unset>"}, "", false},
+		{"go owner without mesh", map[string]string{"MESHCENTRAL_URL": "<unset>"}, "", false},
+		{"http url", map[string]string{"MESHCENTRAL_URL": "https://mesh/control.ashx"}, "MESHCENTRAL_URL must be a wss:// URL", false},
+		{"no path", map[string]string{"MESHCENTRAL_URL": "wss://mesh"}, "MESHCENTRAL_URL must be a wss:// URL", false},
+		{"no username", map[string]string{"MESHCENTRAL_USERNAME": "<unset>"}, "MESHCENTRAL_USERNAME is required", false},
+		{"no password", map[string]string{"MESHCENTRAL_PASSWORD": "<unset>"}, "MESHCENTRAL_PASSWORD is required", false},
+		{"no ca", map[string]string{"MESHCENTRAL_CA": "<unset>"}, "MESHCENTRAL_CA is required", false},
+		{"bad instance", map[string]string{"MESH_INSTANCE_ID": "a b"}, "MESH_INSTANCE_ID must be 1-64 letters, digits, _ or -", false},
+		{"no gateway origin", map[string]string{"GATEWAY_PUBLIC_ORIGIN": "<unset>"}, "GATEWAY_PUBLIC_ORIGIN is required when MESHCENTRAL_URL is set", false},
+		{"gateway origin path", map[string]string{"GATEWAY_PUBLIC_ORIGIN": "https://hub/x"}, "GATEWAY_PUBLIC_ORIGIN must be an https origin without a path", false},
+		{"gateway port text", map[string]string{"GATEWAY_PORT": "x"}, "GATEWAY_PORT must be a port number", false},
+		{"gateway port range", map[string]string{"GATEWAY_PORT": "70000"}, "GATEWAY_PORT must be a port number", false},
+	} {
+		s, err := loadSettings(meshEnv(c.env))
+		if c.err == "" && err != nil || c.err != "" && (err == nil || err.Error() != c.err) || c.err == "" && (s.Mesh != nil) != c.mesh {
+			t.Errorf("%s: %+v %v", c.name, s.Mesh, err)
+		}
+	}
+	s, err := loadSettings(meshEnv(map[string]string{"GATEWAY_PORT": "9444", "MESH_INSTANCE_ID": "Campus_1"}))
+	if err != nil || s.Mesh.GatewayPort != 9444 || s.Mesh.InstanceID != "Campus_1" || string(s.Mesh.CA) != testCA || s.Mesh.Username != "svc" {
+		t.Fatalf("%+v %v", s.Mesh, err)
+	}
+	if s, _ := loadSettings(meshEnv(nil)); s.Mesh.GatewayPort != 8444 || s.Mesh.InstanceID != "local" {
+		t.Fatalf("standartlar: %+v", s.Mesh)
+	}
+	// Docker secret: `_FILE` qiymati JS trim bilan o‘qiladi.
+	file := filepath.Join(t.TempDir(), "pw")
+	os.WriteFile(file, []byte("  secret\r\n"), 0o600)
+	if s, err := loadSettings(meshEnv(map[string]string{"MESHCENTRAL_PASSWORD": "<unset>", "MESHCENTRAL_PASSWORD_FILE": file})); err != nil || s.Mesh.Password != "secret" {
+		t.Fatalf("_FILE: %+v %v", s.Mesh, err)
+	}
+}
+
+func TestGatewayAddr(t *testing.T) {
+	if addr, err := gatewayAddr("127.0.0.1:9443", 8444); err != nil || addr != "127.0.0.1:8444" {
+		t.Fatal(addr, err)
+	}
+	if _, err := gatewayAddr("127.0.0.1:8444", 8444); err == nil || !strings.Contains(err.Error(), "GATEWAY_PORT must differ from API_PORT") {
+		t.Fatal(err)
+	}
+	if addr, err := gatewayAddr("[::1]:9443", 8444); err != nil || addr != "[::1]:8444" {
+		t.Fatal(addr, err)
+	}
+}
+
+// Shlyuz faqat HTTP/1.1 taklif qiladi: Go standart TLS serveri h2 ni yoqardi (Node https’da yo‘q).
+func TestGatewayServerIsHTTP1(t *testing.T) {
+	srv := gatewayServer(":0", nil)
+	if srv.TLSNextProto == nil || len(srv.TLSNextProto) != 0 || len(srv.TLSConfig.NextProtos) != 1 || srv.TLSConfig.NextProtos[0] != "http/1.1" ||
+		srv.WriteTimeout != 0 {
+		t.Fatalf("%+v", srv)
+	}
+}

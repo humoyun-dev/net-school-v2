@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -127,8 +128,8 @@ func (g *Gateway) redeemTicket(w http.ResponseWriter, r *http.Request, t Target)
 			return
 		}
 		g.emit(Event{Type: "upstream_error", SessionID: id, Message: err.Error()})
-		go func() {
-			if err := g.closeSession(r.Context(), id); err != nil {
+		go func() { // so‘rov konteksti javobdan keyin bekor bo‘ladi: tozalash undan mustaqil
+			if err := g.closeSession(context.Background(), id); err != nil {
 				g.emit(Event{Type: "upstream_error", SessionID: id, Message: err.Error()})
 			}
 		}()
