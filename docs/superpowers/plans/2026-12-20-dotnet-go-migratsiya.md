@@ -501,9 +501,10 @@ Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201)
 
 «Rad etish» — 141 amalning hammasida yuqoridagi so‘rovlarga holat kodi, `Content-Type`, `Cache-Control`, `ETag` va tana bir xil (vaqt belgilari niqoblangan; boshqa sarlavhalar solishtirilmagan). «Muvaffaqiyatli javob» ustuni:
 
-- **ikkalasi** (132): yonma-yon to‘plamda NestJS ham, Go ham 2xx berdi (so‘rovlar kuzatuvi va yangi solishtirishlar; `campus/claim` va `campus/packages` aralash kampus sinovlarida);
+- **ikkalasi** (130): yugurishda har ikki serverdan 2xx kuzatildi. Bu muvaffaqiyatli javob tanalari baytma-bayt solishtirilgan degani emas;
+- **ikkalasi (xulosa)** (2): `campus/claim` va `campus/packages`. NestJS’ning 2xx javobi kuzatuvga tushmagan (so‘rovni Go jarayoni yuborgan), o‘tgan aralash juftlik kampus sinovidan xulosa qilindi;
 - **Go + MeshCentral** (5): 2xx faqat Go hubida haqiqiy MeshCentral bilan ko‘rildi, NestJS bilan yonma-yon emas;
-- **Go PG sinovi** (4): muvaffaqiyatli yo‘l faqat soxta MeshCentral’li Go testida o‘tdi.
+- **Go PG sinovi** (4): muvaffaqiyatli yo‘l faqat soxta MeshCentral’li Go testida o‘tdi; bular HTTP so‘rovi emas, servis chaqiruvlari (`mesh-agent` da ishlovchi to‘g‘ridan-to‘g‘ri).
 
 1, 2 va 18-farqlar hamma amallarga, 3 va 4 tanali amallarga tegishli; ular jadvalda takrorlanmaydi.
 
@@ -534,7 +535,7 @@ Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201)
 | `GET /api/v1/campus-hubs/:id` | bir xil | ikkalasi | — |
 | `GET /api/v1/campus-hubs/:id/actions` | bir xil | ikkalasi | 9 |
 | `GET /api/v1/campus-hubs/:id/audit` | bir xil | ikkalasi | — |
-| `GET /api/v1/campus/packages/:sha256` | bir xil | ikkalasi | — |
+| `GET /api/v1/campus/packages/:sha256` | bir xil | ikkalasi (xulosa) | — |
 | `GET /api/v1/commands/:commandId` | bir xil | ikkalasi | — |
 | `GET /api/v1/device/commands` | bir xil | ikkalasi | — |
 | `GET /api/v1/device/files/:fileId` | bir xil | ikkalasi | — |
@@ -596,7 +597,7 @@ Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201)
 | `POST /api/v1/campus-hubs/:id/actions/:actionId/cancel` | bir xil | ikkalasi | — |
 | `POST /api/v1/campus-hubs/:id/revoke` | bir xil | ikkalasi | — |
 | `POST /api/v1/campus-hubs/pairings` | bir xil | ikkalasi | — |
-| `POST /api/v1/campus/claim` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus/claim` | bir xil | ikkalasi (xulosa) | — |
 | `POST /api/v1/campus/sync` | bir xil | ikkalasi | — |
 | `POST /api/v1/device/commands/:commandId/receipt` | bir xil | ikkalasi | — |
 | `POST /api/v1/device/files` | bir xil | ikkalasi | 8 |
