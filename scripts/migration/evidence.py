@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 from datetime import date as _date, datetime, timedelta, timezone
 from pathlib import Path
@@ -200,7 +201,7 @@ def _netprobe_run(path):
             raise ValueError(f"{path}: netschool-netprobe/1 fayli emas")
         run = {key: doc[key] for key in counts}
         run["p95"] = doc["rttMs"]["p95"]
-        run["pc"], run["room"] = doc["pc"].strip(), doc["room"].strip()
+        run["pc"], run["room"], run["target"] = doc["pc"].strip(), doc["room"].strip(), doc["target"].strip()
         run["start"], run["end"] = (datetime.fromisoformat(doc[key].replace("Z", "+00:00")).astimezone(timezone.utc)
                                     for key in ("startedAt", "finishedAt"))
     except (KeyError, TypeError, AttributeError) as error:
@@ -212,6 +213,20 @@ def _netprobe_run(path):
     if run["sent"] != run["rate"] * run["seconds"]:
         raise ValueError(f"{path}: yurish erta tugagan ({run['sent']} paket, kutilgan {run['rate'] * run['seconds']})")
     return run
+
+
+FULL_CAMPUS_ROOMS = 100  # G05: faqat shu miqyosdagi dalil indeks qatorini yopishi mumkin.
+
+
+def _loopback(target):
+    # shortcut: faqat yozilgan manzil tekshiriladi (127.x ga yechiladigan DNS nomi o'tadi); NetProbe IP ni yozsa, o'sha solishtirilsin.
+    host = target.rpartition(":")[0].rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return socket.inet_aton(host)[0] in (0, 127)
+    except OSError:
+        return False  # DNS nomi
 
 
 # PC soati bilan FROM/TO yozilgan terminal soati orasidagi ruxsat etilgan farq.
@@ -235,6 +250,9 @@ def netprobe_steps(paths, *, expect_pcs, lab, window):
     pcs = sorted(run["pc"] for run in runs)
     if len({pc.lower() for pc in pcs}) != len(pcs):
         raise ValueError("bitta PC ikki marta berilgan")
+    local = sorted(run["pc"] for run in runs if _loopback(run["target"]))
+    if local and not lab:
+        raise ValueError(f"o'ziga (loopback) o'lchagan PC: {', '.join(local)}; --to echo server manzili bo'lsin")
     if window:
         begin, end = (_instant(text) for text in window)
         outside = sorted(run["pc"] for run in runs if run["start"] < begin - CLOCK_SKEW or run["end"] > end + CLOCK_SKEW)
@@ -262,7 +280,7 @@ def netprobe_steps(paths, *, expect_pcs, lab, window):
     worst_pc = max(runs, key=lambda run: run["p95"])
     over = sorted(run["pc"] for run in runs if loss([run]) > 0.1)
     totals = {key: sum(run[key] for run in runs) for key in ("late", "duplicates", "reordered", "sendErrors")}
-    details = {"pcs": len(runs), "rooms": len(rooms), **totals}
+    details = {"pcs": len(runs), "rooms": len(rooms), "targets": sorted({run["target"] for run in runs}), **totals}
     steps = [{"id": "K01", "stat": "p95", "value": worst_pc["p95"], "limit": 2, "unit": "ms",
               "details": {**details, "worstPc": worst_pc["pc"]}},
              {"id": "K07", "stat": "ratio", "value": room_loss[worst_room], "limit": 0.1, "unit": "%",
@@ -288,7 +306,7 @@ def main(argv=None):
     cmd = sub.add_parser("from-vitest", parents=[common], help="M17: majburiy ssenariylardan o'tmaganlar soni")
     cmd.add_argument("vitest_json")
     cmd.add_argument("--scenarios", required=True)
-    cmd = sub.add_parser("from-netprobe", parents=[common], help="K01/K07: NetProbe fayllari (har PC bittadan)")
+    cmd = sub.add_parser("from-netprobe", parents=[common], help="K01/K07: NetProbe fayllari (har PC bittadan); loopback nishon rad etiladi, 100 xonadan kam bo'lsa `partial`")
     cmd.add_argument("files", nargs="+")
     cmd.add_argument("--expect-pcs", type=int, required=True, help="o'lchanishi shart bo'lgan PC soni")
     cmd.add_argument("--from", dest="window_from", help="video faol oynasi boshi (ISO, mintaqa bilan)")
@@ -296,7 +314,7 @@ def main(argv=None):
     cmd.add_argument("--stage", help="to'lqin yorlig'i (masalan G04): qadamlar `partial` qoladi, mezon qatorini yopmaydi")
     args = parser.parse_args(argv)
     conditions = json.loads(args.conditions)
-    anomalies, day = [], None
+    anomalies, day, scale_only = [], None, False
     if args.command == "from-vitest":
         vitest = json.loads(Path(args.vitest_json).read_text(encoding="utf-8"))
         value, listed, found = mandatory_failures(vitest, args.scenarios)
@@ -314,8 +332,12 @@ def main(argv=None):
         if args.stage:
             for step in steps:
                 step["details"]["stage"] = args.stage
+        rooms = steps[0]["details"]["rooms"]
+        scale_only = bool(anomalies or args.stage or rooms < FULL_CAMPUS_ROOMS)
+        if rooms < FULL_CAMPUS_ROOMS and not args.stage and args.environment != "lab":
+            print(f"evidence: DIQQAT: {rooms} ta xona, butun kampus {FULL_CAMPUS_ROOMS} ta: qadamlar `partial`", file=sys.stderr)
     path = write(args.out, environment=args.environment, release={k: getattr(args, k) for k in RELEASE_KEYS},
-                 conditions=conditions, protocol=args.protocol, steps=steps, date=day, scale_only=bool(anomalies or getattr(args, "stage", None)))
+                 conditions=conditions, protocol=args.protocol, steps=steps, date=day, scale_only=scale_only)
     print(path)
     if args.command == "from-vitest":
         return 0

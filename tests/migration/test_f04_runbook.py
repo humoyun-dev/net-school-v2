@@ -125,6 +125,48 @@ exec bash -c "$2"
             data = json.loads((out / f"2027-01-15-f04-{name}.json").read_text())
             self.assertEqual({s["status"] for s in data["steps"]}, {"partial"}, name)
 
+    def test_window_and_samplers_start_before_the_probes(self):
+        text = section()
+        step = text[text.index("\n### 4. "):text.index("\n### 5. ")]
+        probe = step.index(".\\NetProbe.exe --to")
+        self.assertLess(step.index("\npython3 scripts/migration/sample_host.py record"), probe)
+        self.assertLess(step.index("\npython3 scripts/migration/sample_host.py record"), step.index("\nFROM=$(date"))
+        self.assertLess(step.index("\nFROM=$(date"), probe)
+        self.assertGreater(step.index("\nTO=$(date"), probe)
+
+    def test_load_verdict_tells_lost_frames_from_a_broken_load(self):
+        verdict, = [block for block in blocks(3) if "YAROQSIZ" in block]
+        sources = (ROOT / "native/media/classroom_test.go").read_text(encoding="utf-8")
+        # t.Fatal* JAMI dan oldin to'xtatadi; bu yerda yurish davom etadigan xatolar.
+        messages = re.findall(r'(?:t\.Errorf|errors\.New|fmt\.Errorf)\("((?:[^"\\]|\\.)*)"', sources)
+        lost = [m for m in messages if "yo'qoldi" in m]
+        cleanup = [m for m in messages if "o'chiril" in m]  # xona yukdan keyin o'chiriladi
+        broken = [m for m in messages if m not in lost + cleanup and m != "%s: %v"]
+        self.assertEqual((len(lost), len(cleanup)), (1, 2))
+        self.assertGreaterEqual(len(broken), 9)
+
+        def line(message):
+            return "    classroom_test.go:1: " + re.sub("%[dsv]", "7", message) + "\n"
+
+        header = line("ID | olingan | yetishmagan | AU indekslari | tartib xatosi | takror | noma'lum | kech")
+        fine = (header + line("xona-01: stdin EOF: 31/31 jarayon xatosiz chiqdi, SFU xonasida 0 ishtirokchi")
+                + line("xona-01: kadr olgan 30/30 | yo'qotish 1/2842 AU | tartib 0, takror 0, noma'lum 0"))
+        total = line("JAMI: kadr olgan tomoshabin 30/30") + "--- FAIL: TestClassroom (1.00s)\n"
+
+        def judge(log):
+            (self.dir / "f04-load.log").write_text(log, encoding="utf-8")
+            out = self.bash(verdict).stdout
+            self.assertNotEqual("yuk yaroqli" in out, "YUK YAROQSIZ" in out, out)
+            return "yuk yaroqli" in out
+
+        self.assertTrue(judge(fine + total))
+        self.assertTrue(judge(fine + line(lost[0]) + total))
+        self.assertTrue(judge(fine + total + line(cleanup[0])))
+        self.assertFalse(judge(fine + line(lost[0])), "JAMI siz log: sinov oxirigacha bormagan")
+        for message in broken:
+            with self.subTest(message):
+                self.assertFalse(judge(fine + line(message) + total))
+
     def test_netprobe_options_in_the_runbook_exist(self):
         program = (ROOT / "tests/migration/NetProbe/Program.cs").read_text(encoding="utf-8")
         used = {option for line in section().splitlines() if "NetProbe" in line

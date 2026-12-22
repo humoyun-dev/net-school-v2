@@ -40,7 +40,7 @@ import reconnect_watch  # noqa: E402
 ONLINE_WINDOW = timedelta(seconds=30)
 TERMINAL = {"succeeded", "failed"}
 LIMITS = {"K02": 50, "K03": 250}
-FULL_CAMPUS_ROOMS = 100  # G05: to'liq kampus; faqat shu miqyosdagi dalil indeks qatorini yopishi mumkin.
+FULL_CAMPUS_ROOMS = evidence.FULL_CAMPUS_ROOMS
 BANNER = "TARQATISH TO'XTATILSIN"
 COLUMNS = ("kind", "room_id", "lesson_id", "command_id", "type", "issued_at", "device_id", "sent_at", "acknowledged_at",
            "finished_at", "status", "r_acknowledged", "r_succeeded", "r_failed", "r_ack_after_final", "lesson_room_id",

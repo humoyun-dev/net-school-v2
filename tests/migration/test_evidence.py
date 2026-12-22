@@ -276,8 +276,8 @@ class FromNetprobeTest(unittest.TestCase):
         self.assertEqual(data["date"], "2026-12-21")
         k01, k07 = steps["K01"], steps["K07"]
         self.assertEqual((k01["stat"], k01["unit"], k01["limit"], k01["value"], k01["status"]),
-                         ("p95", "ms", 2, 1.7, "passed"))
-        self.assertEqual((k07["stat"], k07["unit"], k07["limit"], k07["status"]), ("ratio", "%", 0.1, "passed"))
+                         ("p95", "ms", 2, 1.7, "partial"))
+        self.assertEqual((k07["stat"], k07["unit"], k07["limit"], k07["status"]), ("ratio", "%", 0.1, "partial"))
         self.assertAlmostEqual(k07["value"], 100 * 12 / 60000)  # 101-xona: (3 + 9) / 60 000, foizda
         self.assertEqual(k07["details"]["worstRoom"], "101")
         self.assertNotIn("expected", k07)
@@ -312,6 +312,7 @@ class FromNetprobeTest(unittest.TestCase):
             "qisqa yurish": ([{**netprobe_run("PC-01", sent=500), "seconds": 10}], {}),
             "eski fayl": ([ok, netprobe_run("PC-02", minute=30)], {}),
             "xona yo'q": ([netprobe_run("PC-01", room="")], {}),
+            "target yo'q": ([netprobe_run("PC-01", target=None)], {}),
             "p95 yo'q": ([netprobe_run("PC-01", rttMs={})], {}),
             "bo'sh fayl": ([""], {}),
             "boshqa fayl": ([{"schema": "netschool-evidence/1"}], {}),
@@ -337,8 +338,27 @@ class FromNetprobeTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
 
+    def test_only_a_full_campus_of_rooms_can_pass(self):
+        runs = [netprobe_run(f"PC-{n:03d}", room=str(n)) for n in range(100)]
+        done, _, steps = self.report(runs)
+        self.assertEqual({s["status"] for s in steps.values()}, {"passed"}, done.stderr)
+        done, _, steps = self.report(runs[:99])
+        self.assertEqual((done.returncode, {s["status"] for s in steps.values()}), (0, {"partial"}), done.stderr)
+        self.assertIn("99 ta xona", done.stderr)
+
+    def test_a_loopback_target_is_not_physical_evidence(self):
+        for target in ("localhost:7999", "LOCALHOST.:7999", "echo.localhost:7999", "127.0.0.1:7999", "127.1:7999", "0.0.0.0:7999", ":7999"):
+            with self.subTest(target):
+                self.refused([netprobe_run("PC-01", target=target)])
+        done, _, steps = self.report([netprobe_run("PC-01"), netprobe_run("PC-02", target="10.0.0.5:7999")])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(steps["K01"]["details"]["targets"], ["10.0.0.5:7999", "hub-1:7999"])
+        done, _, _ = self.report([netprobe_run("PC-01", target="127.0.0.1:7999")], environment="lab", window=None)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_wave_stage_never_reads_as_the_full_campus_result(self):
-        done, data, steps = self.report([netprobe_run("PC-01")], extra=["--stage", "G04"])
+        runs = [netprobe_run(f"PC-{n:03d}", room=str(n)) for n in range(100)]
+        done, data, steps = self.report(runs, extra=["--stage", "G04"])
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
         self.assertEqual(steps["K01"]["details"]["stage"], "G04")

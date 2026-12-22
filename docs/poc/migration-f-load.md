@@ -377,7 +377,7 @@ Maqsad: 99 ta virtual xona LiveKit’ni yuklaydi, 1 ta haqiqiy xonada 30 PC namo
 
 ### Boshlashdan oldin (bajarilmasa 99 xonaga o‘tmang)
 
-- **SFU media portlari.** LiveKit har ishtirokchiga bitta UDP port oladi. `infra/compose/compose.media.yaml` dagi 50000–50100 oralig‘i 101 ta port, ya’ni ko‘pi bilan 3 to‘liq xona (93 ishtirokchi); 4-xona ulanmaydi (Mac mashqida o‘lchangan). 100 xona 3 100 ishtirokchi. Yo‘llar: LiveKit `rtc.udp_port` (bitta umumiy port; ichki mashqda 124 ishtirokchi shu bilan ishladi) yoki kamida 3 100 portli oraliq. Ikkalasida ham compose `ports:` va maktab firewall’i o‘zgaradi: egasi hal qiladi.
+- **SFU media portlari.** LiveKit har ishtirokchiga bitta UDP port oladi. `infra/compose/compose.media.yaml` dagi 50000–50100 oralig‘i 101 ta port, ya’ni ko‘pi bilan 3 to‘liq xona (93 ishtirokchi); 4-xona ulanmaydi (Mac mashqida o‘lchangan). 100 xona 3 100 ishtirokchi. Yo‘llar: LiveKit `rtc.udp_port` (bitta umumiy port; ichki mashqda 124 ishtirokchi shu bilan ishladi) yoki kamida 3 100 portli oraliq. `udp_port` faqat `rtc.port_range_start` va `rtc.port_range_end` olib tashlansa ishlaydi (LiveKit v1.13.11 `config-sample.yaml`). Ikkalasida ham compose `ports:` va maktab firewall’i o‘zgaradi: egasi hal qiladi.
 - **Tarmoq.** Har xona ≈ 3 Mbit/s × 30 = 90 Mbit/s SFU chiqishi; 100 xona ≈ 9 Gbit/s. SFU tugunining NIC’i shunga yetishi kerak. Yetmasa xonalar sonini kamaytiring va bayonnomaga yozing.
 - **Yuk mashinalari.** Linux x64, Docker, bash, shu repo, internet (birinchi yurishda image va Go modullari yuklanadi). Har xonaga ≈ 1 yadro va 0,5 GiB RAM (Mac Docker’da o‘lchangan: 4 xona 3,7 yadro, 1,8 GiB). 99 xona uchun bir nechta mashina kerak; xona nomlari UUID, mashinalar to‘qnashmaydi.
 - Yuk mashinasining CPU si 80 % dan oshsa, «kanal p95» SFU’niki emas, yuk mashinasiniki: mashina qo‘shing (mashqda 1 xona 62 ms, yadro tugaganda 4 xona 1,2 s).
@@ -423,11 +423,11 @@ export LIVEKIT_API_KEY=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_KEY=' $HUB_REPO/infr
 export LIVEKIT_API_SECRET=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_SECRET=' $HUB_REPO/infra/compose/.env | cut -d= -f2-")
 ```
 
-Avval bitta mashinada qisqa sinov yurishi; u `kod=0` bo‘lmasa davom etmang:
+Avval bitta mashinada qisqa sinov yurishi; quyidagi hukm (`LOG=f04-trial.log` bilan) `yuk yaroqli` bo‘lmasa davom etmang:
 
 ```sh
 ./native/media/test-interop.sh --classroom --rooms 1 --seconds 30 --url "wss://$HUB" --ca hub-ca.pem \
-  --admin-url http://127.0.0.1:7880 --lab-hub; echo "kod=$?"
+  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-trial.log; echo "kod=${PIPESTATUS[0]}"
 ```
 
 Yuk (20 daqiqa):
@@ -438,12 +438,42 @@ Yuk (20 daqiqa):
 ```
 
 - Har mashinada `barcha N xona yuklandi` qatori chiqqach 4- va 5-qadamlarni boshlang. NetProbe hamma PC’da shu paytdan 8 daqiqa ichida boshlanishi shart: 10 daqiqalik o‘lchov yuk va namoyish tugashidan oldin yakunlansin.
-- `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=1`: log’da sababi (xona va tomoshabin ID si); `kod=2`: argument yoki muhit xatosi. `JAMI` qatorini (birinchi kadr p95, kanal p95, yo‘qotish — eng yomon xona) bayonnomaga yozing.
+- `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=2`: argument yoki muhit xatosi. `kod=1`: log’da sababi bor (xona va tomoshabin ID si); yurish hisobga o‘tish-o‘tmasligini quyidagi hukm aytadi.
 - Tugagach tunnelni yoping: `ssh -S ~/.ssh/f04 -O exit "$HUB_SSH"`.
+
+Hukm (har yuk mashinasida, yurish tugagach):
+
+```sh
+LOG=f04-load.log   # qisqa sinovdan keyin: LOG=f04-trial.log
+if grep -q "JAMI: kadr olgan" "$LOG" && ! grep -qE "olmagan tomoshabinlar|oqimida kadr yoki tartib|umumiy AU olishi|ushlay olmadi|kadr uzatilmadi|nashr kanali yopildi|muddati tugadi|ortiqcha ma'lumot|xatosiz chiqqan" "$LOG"; then
+  echo "yuk yaroqli"
+else
+  echo "YUK YAROQSIZ"
+fi
+```
+
+- `yuk yaroqli`: `kod=1` faqat boshlanishdan keyingi yo‘qotishdan (yoki sinov xonasi o‘chirilmaganidan) bo‘lsa ham yurish hisobga o‘tadi, o‘lchovlar davom etadi. `JAMI` qatorini (birinchi kadr p95, kanal p95, yo‘qotish — eng yomon xona) va `boshlanishdan keyin … AU yo'qoldi` qatorlarini bayonnomaga yozing, log’ni saqlang. Yuk mashinasining CPU si 80 % dan oshgan bo‘lsa, bu yo‘qotishni ham SFU natijasi deb yozmang.
+- `YUK YAROQSIZ`: yuk to‘liq bo‘lmagan — `JAMI` qatori yo‘q (xona ulanmadi, muddat tugadi, sinov uzildi), tomoshabin birorta kadr olmadi, kadr yoki tartib xatosi bor, nashr 15 kadr/s ni ushlamadi yoki media jarayoni yiqildi. Shu yurish paytidagi NetProbe, K04 va xost o‘lchovlari hisobga o‘tmaydi: sababni tuzatib, hammasini qaytadan yurgizing.
+- Yuk hukmi 20 daqiqa tugagach chiqadi: 4- va 5-qadamlarni kutmasdan o‘tkazing, ular hisobga o‘tishi shu hukmga bog‘liq.
 
 ### 4. NetProbe: 30 PC va o‘qituvchi PC (video davomida 10 daqiqa)
 
-Haqiqiy xonada o‘qituvchi namoyishni boshlaydi (Teacher ilovasi: **Darsni boshlash** → **Mahalliy ko‘rik uchun tanlash** → **Sinfga ulashish** → **Tasdiqlab ulashish**). Har PC’da IT vositasi bilan, hamma PC’da bir vaqtda, PowerShell’da (`NetProbe.exe` turgan katalogda):
+Haqiqiy xonada o‘qituvchi namoyishni boshlaydi (Teacher ilovasi: **Darsni boshlash** → **Mahalliy ko‘rik uchun tanlash** → **Sinfga ulashish** → **Tasdiqlab ulashish**).
+
+Tartib: samplerlar → `FROM` → NetProbe → `TO` → samplerlarni to‘xtatish. NetProbe’dan oldin har LiveKit tugunida, hubda va har yuk mashinasida alohida sampler ishga tushiring (`--host` yorlig‘i bilan; to‘xtatmang). `proc` butun xostni o‘lchaydi, tarmoq yuki `nicRxBytes`/`nicTxBytes`:
+
+```sh
+python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f04-hub-1.csv
+python3 scripts/migration/sample_host.py record --source proc --interval 1 --host load-1 --out f04-load-1.csv
+```
+
+To‘liq yuk va haqiqiy namoyish boshlangach, NetProbe’dan oldin, boshqa terminalda (qiymatni yozib oling):
+
+```sh
+FROM=$(date -u +%FT%TZ); echo "FROM=$FROM"
+```
+
+So‘ng har PC’da IT vositasi bilan, hamma PC’da bir vaqtda, PowerShell’da (`NetProbe.exe` turgan katalogda):
 
 ```powershell
 $hub = 'hub.school.lan'
@@ -455,7 +485,15 @@ New-Item -ItemType Directory -Force C:\f04 | Out-Null
 - `--room` — haqiqiy xona raqami. Faylni `>` bilan yozmang (PowerShell 5.1 UTF-16 yozadi), `--out` ishlating. Fayl bor bo‘lsa qayta yozilmaydi.
 - `kod=0`: chegarada (RTT p95 ≤ 2 ms, yo‘qotish ≤ 0,1 %). `kod=1`: o‘lchandi, lekin chegaradan oshdi yoki paket tartibi buzildi — faylni baribir yig‘ing. `kod=2`: o‘lchanmadi (server javob bermadi, o‘lchov uzildi): sababni tuzatib qayta yurgizing.
 
-### 5. Kamera (K04) va server namunalari
+Hamma NetProbe tugagach, yuk va namoyish hali ishlab turganda:
+
+```sh
+TO=$(date -u +%FT%TZ); echo "TO=$TO"
+```
+
+Keyin samplerlarni `Ctrl+C` bilan to‘xtating.
+
+### 5. Kamera (K04)
 
 Haqiqiy xonada B02 runbook’i ([`migration-display-latency.md`](migration-display-latency.md)) bo‘yicha o‘qituvchi PC’sida `show-markers.ps1`, kamera kadrlaridan `display-latency.py`:
 
@@ -467,18 +505,9 @@ powershell -ExecutionPolicy Bypass -File scripts\migration\show-markers.ps1 -Cou
 python3 scripts/migration/display-latency.py frames.csv --fps 240 --markers 3 --receivers 1 --active-receivers 30 --profile 720p/15
 ```
 
-Har LiveKit tugunida, hubda va har yuk mashinasida alohida (`--host` yorlig‘i bilan; `Ctrl+C` bilan to‘xtating). `proc` butun xostni o‘lchaydi, tarmoq yuki `nicRxBytes`/`nicTxBytes`:
-
-```sh
-python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f04-hub-1.csv
-python3 scripts/migration/sample_host.py record --source proc --interval 1 --host load-1 --out f04-load-1.csv
-```
-
-`FROM=$(date -u +%FT%TZ)` ni to‘liq yuk va haqiqiy namoyish boshlanganda (NetProbe’dan oldin), `TO=$(date -u +%FT%TZ)` ni hamma NetProbe tugagach, yuk va namoyish hali ishlab turganda yozing.
-
 ### 6. Hisobot
 
-Hamma `netprobe-*.json` va `f04-*.csv` fayllarni repo ildizidagi bitta katalogga (masalan `f04/`) yig‘ing. Qiymatlarni bir marta yozing (`DAY` — sinov kuni, versiyalar — haqiqiy reliz; `FROM`/`TO` — 5-qadamdagi qiymatlar, boshqa terminalda qayta `export` qiling):
+Hamma `netprobe-*.json` va `f04-*.csv` fayllarni repo ildizidagi bitta katalogga (masalan `f04/`) yig‘ing. Qiymatlarni bir marta yozing (`DAY` — sinov kuni, versiyalar — haqiqiy reliz; `FROM`/`TO` — 4-qadamda yozilgan qiymatlar, shu terminalda `export FROM=… TO=…` qiling):
 
 ```sh
 export DAY=2027-01-15 OUT=f04
@@ -490,7 +519,7 @@ python3 scripts/migration/sample_host.py summarize "$OUT/f04-hub-1.csv" "$OUT/f0
   --conditions '{"hosts":["hub-1","load-1"]}' "${REL[@]}" --out "$OUT/$DAY-f04-host.json"
 ```
 
-- `from-netprobe`: K01 — eng yomon PC’ning RTT p95 i, K07 — eng yomon xonaning yo‘qotishi. `kod=1`: chegaradan oshgan yoki bitta PC yomon (qadam `passed` bo‘lmaydi). `kod=2`: fayl yetishmaydi, takror, chala (600 s dan qisqa) yoki boshqa vaqtdagi fayl aralashgan, yoki PC `FROM`–`TO` (video faol) oynasidan tashqarida o‘lchagan (soat farqi 30 s gacha kechiriladi) — hech narsa yozilmaydi.
+- `from-netprobe`: K01 — eng yomon PC’ning RTT p95 i, K07 — eng yomon xonaning yo‘qotishi. `kod=1`: chegaradan oshgan yoki bitta PC yomon (qadam `passed` bo‘lmaydi). `kod=2`: fayl yetishmaydi, takror, chala (600 s dan qisqa) yoki boshqa vaqtdagi fayl aralashgan, yoki PC `FROM`–`TO` (video faol) oynasidan tashqarida o‘lchagan (soat farqi 30 s gacha kechiriladi), yoki PC o‘ziga o‘lchagan (`--to localhost`, `127.x`) — hech narsa yozilmaydi. K01/K07 `passed` faqat `--stage` siz va 100 xonaning NetProbe fayllari bilan bo‘ladi (G05); kamroq xonada `partial`.
 - `…-f04-host.json` dagi `details.servers[]` da `load-1` ning CPU si 80 % dan yuqori bo‘lsa, «kanal p95» ni SFU natijasi deb yozmang.
 - `--server` markaziy hub xostining `--host` nomi. LiveKit alohida tugunda bo‘lsa uning CSV sini ham qo‘shing (u `central: false` bo‘lib turadi).
 
