@@ -397,7 +397,7 @@ internal static class ShowChecks
         var recording = new RecordingIndicator(Strings.Uzbek);
         var presenting = new PresentIndicator(Strings.Uzbek);
         bool Above(Form window) => OverlayChecks.IsAbove(recording.Handle, window.Handle) && OverlayChecks.IsAbove(presenting.Handle, window.Handle);
-        // Bosilgan oyna o'z qatlamining tepasiga chiqadi. Wine'da `BringToFront`/`Activate` eng ustki oynani ko'tarmaydi, shuning uchun HWND_TOPMOST.
+        // Bosilgan oyna o'z qatlamining tepasiga chiqadi. Wine'da `BringToFront`/`Activate` eng ustki oynani goh ko'tarmaydi, shuning uchun HWND_TOPMOST.
         static void Raise(Form window) => OverlayChecks.SetWindowPos(window.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         // Oyna eng ustki holatini yo'qotsa `Reassert` uni yana ko'taradi.
         async Task Reasserted(Form window, string what)
