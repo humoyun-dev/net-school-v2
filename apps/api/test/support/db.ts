@@ -16,7 +16,7 @@ export interface TestDb {
   close(): Promise<void>;
 }
 
-const TABLES =
+export const TABLES =
   'thumbnail_watches, lesson_recording_grants, lesson_recordings, lesson_files, app_block_suspension_devices, app_block_suspensions, software_action_targets, software_actions, software_packages, account_action_targets, account_actions, policy_receipts, policy_assignments, policy_versions, power_action_targets, power_actions, power_schedules, idempotency_keys, outbox, events, command_receipts, command_targets, commands, control_leases, remote_sessions, help_requests, lesson_devices, lessons, ' +
   'central_link, campus_action_receipts, campus_actions, campus_audit_events, campus_sites, campus_pairings, campus_hubs, device_capabilities, mesh_bindings, ns_message_sessions, devices, enrollments, chromeos_enrollment_tokens, audit_events, auth_sessions, room_memberships, role_assignments, rooms, users, sites, organizations';
 

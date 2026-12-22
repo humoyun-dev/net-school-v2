@@ -1,6 +1,6 @@
 # E bosqichi runbook: reliz va ko'chirish
 
-Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01** va **E04** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
+Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01**, **E03** va **E04** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 
@@ -99,6 +99,101 @@ Quyidagilar **tavsiya**, egasi tasdiqlamagan. `cheklangan (qaror)` faqat tasdiqd
 - **Yozilmagan ssenariylar** (probe): 02, 03, 05, 06, 11, 13, 14 va 10 ning Compose qismi. Ular `E01_PROBE=1` da (yig'uvchi o'rnatadi) ro'yxatga kiradi va yiqiladi, oddiy `vitest run --project migration` ularni ko'rmaydi (CI qizarmasin). Go yo'llari paydo bo'lgach ssenariylar yozilishi kerak: 13 va 14 uchun avval NestJS'ga qarshi (`apps/api/test/self-update.test.ts` sozlamasi) sinab ko'rish tavsiya etiladi.
 - **Band 20** mavjud `native/helper/internal/software` testi linux/arm64 `golang` konteynerida yurdi va o'tdi. E01 qo'shimchasi (`packaging/linux/student` konteynerlarida uch xil natija) bajarilmagan.
 - **Band 18** lab `DeviceHost` binari manbasi (D commiti) noma'lum: dalilda `sourceCommit: noma'lum` yozilgan. S1 da D relizi bilan qayta yuriting.
+
+## E03 · Ma'lumotlarni ko'chirish
+
+`scripts/migration/data-check.sh` tiklangan bazani va saqlangan fayllarni manba bilan solishtiradi (M18 = yo'qolgan qator + yo'qolgan fayl). Mac'dagi sinov **mashq**: hech bir darvozani yopmaydi.
+
+```sh
+data-check.sh <manba DSN> <bo'sh DSN> <manba fayllar> <nishon fayllar> --out <json> [--environment lab|staging]
+```
+
+Ketma-ketlik: [`restore-check.sh`](migration-restore.md) manbani bo'sh nishonga tiklaydi, `netschool-admin migrate` faqat nishonda yuradi, so'ng solishtiriladi:
+
+- `public` dagi har jadval: qatorlar soni, kalitlar `md5`, manba ustunlari bo'yicha mazmun `md5`, FK. Yangi migratsiya jadvali bo'sh bo'lishi shart;
+- `lesson_files`, `lesson_recordings`, `software_packages` va oboi rasmi (`policy_versions`) fayllari: hajm va SHA-256. Manbada ham yo'q fayl xato hisoblanadi;
+- qatori yo'q fayllar `orphans` deb sanaladi, yo'qotishga kirmaydi.
+
+| Kod | Ma'nosi |
+| --- | --- |
+| 0 | Yo'qotish yo'q |
+| 1 | Farq bor: jadval nomi yoki fayl kaliti chiqadi |
+| 2 | Tayyorgarlik yoki vosita xatosi: hech narsa isbotlanmagan |
+
+`DATA_CHECK_VERIFY_ONLY=1` tiklamaydi va migratsiya qilmaydi: ko'chirilgan nishonni qayta solishtiradi (masalan, fayl qayta nusxalangach). Qolgan sozlamalar skript boshida.
+
+### Lokal sinov (Mac)
+
+`TEST_DATABASE_URL` bir martalik PostgreSQL'ni, `MIGRATION_GO_HUB` Go hub binarini ko'rsatadi. PG konteynerda bo'lsa `MIGRATION_GO_ADMIN_LINUX` ga `netschool-admin` ning linux binari beriladi (`go build ./cmd/netschool-admin`, `GOOS=linux`), aks holda `MIGRATION_GO_ADMIN`.
+
+```sh
+pnpm exec vitest run --project migration apps/api/test/migration/e03-data.e2e.ts
+```
+
+### Fizik qadamlar (S1, staging)
+
+Hub kompyuterida, repo ildizida, bitta terminalda. **Ma'lumot bu kompyuterdan chiqmaydi**: nusxa, log va xato matnini hech qayerga yubormang. Kerak: docker, python3 va fayllar hajmidan kamida 3 barobar bo'sh disk. Dars bo'lmagan vaqtda yuriting.
+
+1. Go hub imijini yig'ing (jonli imijlarga tegmaydigan nom):
+
+```sh
+docker build -f infra/compose/hub-go.Dockerfile -t nsmig-hub-go .
+```
+
+2. Bir martalik PostgreSQL oching:
+
+```sh
+e03=$(mktemp -d)
+docker run -d --name nsmig-e03-pg -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" postgres:17
+until docker exec nsmig-e03-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
+docker exec nsmig-e03-pg psql -q -h 127.0.0.1 -U postgres -c 'create role netschool' -c 'create database manba' -c 'create database nishon'
+```
+
+3. Oxirgi haqiqiy zaxirani `manba` ga tiklang:
+
+```sh
+backup=$(ls -t infra/compose/secrets/backup-netschool-auto-*.sql | head -1)
+docker exec -i nsmig-e03-pg psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d manba < "$backup" > /dev/null
+```
+
+4. Fayllarni oling: volume'lar faqat o'qish uchun ulanadi. `nishon` fayllari `tar` zaxirasidan tiklanadi.
+
+```sh
+mkdir -p "$e03"/manba/{packages,files,recordings} "$e03/nishon"
+for v in packages:packages lesson-files:files recordings:recordings; do
+  docker run --rm -v "netschool_${v%:*}:/from:ro" -v "$e03/manba/${v#*:}:/to" postgres:17 cp -r /from/. /to/
+done
+tar -C "$e03/manba" -cf "$e03/files.tar" .
+tar -C "$e03/nishon" -xf "$e03/files.tar"
+```
+
+Zaxiradan keyin o'chirilgan fayl (muddati o'tgan yozuv yoki dars fayli) `manbada yo'q` deb chiqadi. Shunday bo'lsa yangi zaxira oling va 2-qadamdan takrorlang.
+
+5. Bayonnomani tayyorlang: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e03-manual.md`. `- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlarini to'ldiring.
+
+6. Tekshiruvni yuriting. `<...>` o'rniga haqiqiy qiymatlarni yozing. `--host` — hub kompyuterining ID si. Unda `mac`, `macbook`, `darwin`, `wine` yoki `nsmig` kabi mashq belgisi bo'lsa skript rad etadi.
+
+```sh
+RESTORE_CHECK_DOCKER_NETWORK=container:nsmig-e03-pg \
+DATA_CHECK_ADMIN='docker run --rm --network container:nsmig-e03-pg -e DATABASE_URL -e PGSSLMODE=disable nsmig-hub-go netschool-admin' \
+bash scripts/migration/data-check.sh \
+  postgresql://postgres@127.0.0.1:5432/manba postgresql://postgres@127.0.0.1:5432/nishon \
+  "$e03/manba" "$e03/nishon" --environment staging \
+  --hub <versiya> --student <versiya> --teacher <versiya> --protocol results/<sana>-e03-manual.md \
+  --host <ID> --out docs/poc/results/<sana>-e03.json
+```
+
+`PGSSLMODE=disable` faqat shu konteyner ichidagi `127.0.0.1` ulanishi uchun: bir martalik bazada TLS yo'q ([`compose.go.yaml`](../../infra/compose/compose.go.yaml) ham ichki tarmoqda shunday).
+
+7. Natijani kiriting. Chiqish kodi 0 bo'lsa: `docs/poc/templates/migration-evidence.json` dan `E07.migratsiya` qadamli dalil yozing (`value` = bajarilmagan shartlar soni, 0) va [darvozalar](migration-gates.md) qatoriga bog'lang. M18 F07 da maqsadli serverda yana bir marta yopiladi. Kod 1 yoki 2 bo'lsa qatorni `passed` qilmang.
+
+8. Tozalang (nusxalar o'chadi, jonli volume'larga tegilmaydi):
+
+```sh
+docker rm -f -v nsmig-e03-pg
+docker run --rm -v "$e03:/e03" postgres:17 sh -c 'rm -rf /e03/*'
+rmdir "$e03"
+```
 
 ## E04 · Platformalar bo'yicha reliz sinovi
 
