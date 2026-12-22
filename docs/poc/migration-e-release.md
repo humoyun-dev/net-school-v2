@@ -204,7 +204,7 @@ function Test-Identity($before) {
 }
 ```
 
-Profil tekshiruvi qurilma shaxsi fayllarini solishtiradi. `companion\device.json`, `companion\device.key` va `helper\helper.key` bo'lishi shart. `helper\device.json` va ikkala katalogdagi `hub-ca.pem` 2-qadamda bor bo'lsa, o'zgarmay qoladi (`hub-ca.pem` faqat enroll'ga CA berilganda yoziladi). `helper\` dagi boshqa fayllar (`lock.json`, `baseline.json`, `os-state.json`, jurnallar, yangilash belgilari) ish holati: yaxshi yangilashda o'zgarishi mumkin, solishtirilmaydi.
+Profil tekshiruvi qurilma shaxsi fayllarini solishtiradi. `companion\device.json`, `companion\device.key` va `helper\helper.key` bo'lishi shart. `helper\device.json` va ikkala katalogdagi `hub-ca.pem` 2-qadamda bor bo'lsa, o'zgarmay qoladi (`hub-ca.pem` faqat enroll'ga CA berilganda yoziladi). Shu fayllardan biri 2-qadamda yo'q bo'lib, keyin paydo bo'lsa, bu ham farq: bayonnomaga yozing. `helper\` dagi boshqa fayllar (`lock.json`, `baseline.json`, `os-state.json`, jurnallar, yangilash belgilari) ish holati: yaxshi yangilashda o'zgarishi mumkin, solishtirilmaydi.
 
 2, 3 va 5-qadam `PROFIL: O'TDI` chiqmasa o'tmadi. Talaba qadamlarida qizil xato chiqsa ham qadam o'tmadi.
 
