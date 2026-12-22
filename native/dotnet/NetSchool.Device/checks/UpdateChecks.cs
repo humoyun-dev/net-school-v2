@@ -294,6 +294,9 @@ internal static class UpdateChecks
         Check.Eq(File.ReadAllText(target), "o'rnatilgan msi", "o'rnatilgan paket saqlandi");
         keep.Update().Keep(Source("boshqa"));
         Check.Eq(File.ReadAllText(target), "o'rnatilgan msi", "bir marta: ustiga yozilmaydi");
+        keep.Planted = true;
+        keep.Update().Keep(Source("haqiqiy msi"));
+        Check.Eq(File.ReadAllText(target), "haqiqiy msi", "ishonchsiz katalogdagi fayl saqlangan paket deb olinmaydi");
     }
 
     private static async Task Settle(SoftwareAgent agent, long now)

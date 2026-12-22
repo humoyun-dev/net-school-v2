@@ -261,8 +261,10 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
     // bo'lmasligi mumkin, shuning uchun o'rnatish manbasi (`[OriginalDatabase]`) o'chmasidan oldin ochiladi (`source`).
     public void Keep(Stream source)
     {
-        if (!Supported || File.Exists(Package(sequence))) return;
+        if (!Supported) return;
+        // Himoya tekshiruvdan oldin: ishonchsiz katalogdagi "saqlangan" fayl hisobga olinmaydi.
         prepare?.Invoke();
+        if (File.Exists(Package(sequence))) return;
         Directory.CreateDirectory(Path.GetDirectoryName(Package(sequence))!);
         var part = Package(sequence) + ".part";
         using (var copy = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
