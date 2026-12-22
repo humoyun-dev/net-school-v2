@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
+import type { Db } from '../../src/db/client.ts';
+import { commands } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
 import { setCapabilities, setHeartbeat } from '../support/caps.ts';
 import { type DeviceKey, makeDeviceKey, seedDevice, signingInput } from '../support/device.ts';
@@ -29,7 +31,7 @@ const scrub = (text: string) =>
     .replace(UUID, '<uuid>')
     .replace(TIME, '<time>')
     .replace(/"remainingSeconds":\d+/g, '"remainingSeconds":<n>')
-    .replace(/"(seq|cursor|sequence)":"\d+"/g, '"$1":"<n>"'); // voqealar seq'i ikki dunyo uchun umumiy hisoblagichdan
+    .replace(/"(seq|cursor)":"\d+"/g, '"$1":"<n>"'); // voqealar seq'i ikki dunyo uchun umumiy hisoblagichdan
 
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(600, 7)]);
 const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(300, 5)]);
@@ -84,14 +86,26 @@ async function world(app: TestApp, tag: string) {
 type World = Awaited<ReturnType<typeof world>>;
 
 // Bitta so'rovlar ketma-ketligi; har javob scrub qilinib yozib olinadi.
-function recorder(endpoint: Endpoint, w: World) {
+function recorder(endpoint: Endpoint, w: World, db: Db) {
   const steps: Step[] = [];
   let ts = Date.now();
   const stamp = () => {
     ts = Math.max(ts + 1, Date.now());
     return ts;
   };
-  const record = (label: string, res: Awaited<ReturnType<Endpoint['request']>>) => {
+  // `sequence` buyruqning global commands.seq'i (qurilma eskirgan buyruqni shu bo'yicha tashlaydi): ikki dunyoda qiymat farq qiladi,
+  // shuning uchun u dunyoning o'z buyruqlari ichidagi o'rniga (`#k`) almashtiriladi; DB'da yo'q yoki boshqa tartibdagi qiymat `#-1`/boshqa k beradi.
+  const ranked = async (text: string) => {
+    if (!text.includes('"sequence":"')) return text;
+    const rows = await db
+      .select({ seq: commands.seq })
+      .from(commands)
+      .where(eq(commands.organizationId, w.orgId))
+      .orderBy(commands.seq);
+    const seqs = rows.map((row) => String(row.seq));
+    return text.replace(/"sequence":"(\d+)"/g, (_m, n: string) => `"sequence":"#${seqs.indexOf(n)}"`);
+  };
+  const record = async (label: string, res: Awaited<ReturnType<Endpoint['request']>>) => {
     const json = (res.headers.get('content-type') ?? '').startsWith('application/json');
     const text = res.bytes.toString('utf8');
     steps.push({
@@ -104,7 +118,7 @@ function recorder(endpoint: Endpoint, w: World) {
         etag: json ? null : res.headers.get('etag'),
         'content-length': json ? null : res.headers.get('content-length'),
       },
-      body: json || res.status === 400 ? scrub(text) : `bin:${res.bytes.length}:${sha(res.bytes)}`,
+      body: json || res.status === 400 ? await ranked(scrub(text)) : `bin:${res.bytes.length}:${sha(res.bytes)}`,
     });
     return res;
   };
@@ -425,7 +439,7 @@ const fileSteps = async (r: Rec, w: World, lessonId: string, filesDir: string) =
   await r.as('download unknown', 'teacher', 'GET', `/api/v1/lesson-files/${randomUUID()}/content`);
   await r.as('download bad id', 'teacher', 'GET', '/api/v1/lesson-files/nope/content');
   await r.dev('device download', a, 'GET', `/api/v1/device/files/${fileId}`);
-  await r.dev('device download from another lesson', outside, 'GET', `/api/v1/device/files/${fileId}`);
+  await r.dev('device download outside', outside, 'GET', `/api/v1/device/files/${fileId}`);
   await r.dev('device download unknown', a, 'GET', `/api/v1/device/files/${randomUUID()}`);
 
   // O'quvchi ishi.
@@ -471,7 +485,7 @@ const fileSteps = async (r: Rec, w: World, lessonId: string, filesDir: string) =
 
 const helpSteps = async (r: Rec, w: World, lessonId: string) => {
   const { a, outside } = w.pcs;
-  await r.dev('help in another lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
+  await r.dev('help outside lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
   await r.dev('help invalid body', a, 'POST', '/api/v1/device/help-request', { body: { text: 'x' } });
   const raised = await r.dev('help raise', a, 'POST', '/api/v1/device/help-request', { body: {} });
   await r.dev('help raise again', a, 'POST', '/api/v1/device/help-request', { body: {} });
@@ -488,6 +502,21 @@ const helpSteps = async (r: Rec, w: World, lessonId: string) => {
   await r.dev('help withdraw none', a, 'DELETE', '/api/v1/device/help-request');
   await r.as('help events', 'teacher', 'GET', `/api/v1/events?roomId=${w.room}&after=0`);
   void lessonId;
+};
+
+// Boshqa xonaning faol darsi: uning a'zosi A darsining faylini ololmaydi, A darsiga fayl e'lon qilolmaydi, yordam B darsiga tushadi.
+const crossLessonSteps = async (r: Rec, w: World, lessonId: string) => {
+  const { outside } = w.pcs;
+  const material = Buffer.from('boshqa dars materiali');
+  const shared = await r.as('cross share', 'teacher', 'POST', `/api/v1/lessons/${lessonId}/files?name=cross.txt`, {
+    raw: material,
+    headers: OCTET,
+  });
+  await r.dev('device download from another lesson', outside, 'GET', `/api/v1/device/files/${shared.json.id}`);
+  await r.dev('declare from another lesson', outside, 'POST', '/api/v1/device/files', {
+    body: { lessonId, name: 'ish.zip', size: material.length, sha256: sha(material) },
+  });
+  await r.dev('help in another lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
 };
 
 // Ekran yozuvi: dars + ruxsat (heartbeat grant yaratadi), so'ng oyna vaqti soatlab orqaga suriladi (haqiqiy soat bilan segment tugagan bo'lishi uchun).
@@ -579,8 +608,8 @@ const recordingSteps = async (r: Rec, w: World, nest: TestApp, recordingsDir: st
 
 run('Go and Nest answer policies, wallpaper, device policy and suspensions with the same bytes', async ({ hub }) => {
   const worlds = [await world(hub.nest, 'a'), await world(hub.nest, 'b')] as const;
-  const nest = recorder(hub.nest, worlds[0]);
-  const go = recorder(hub.go, worlds[1]);
+  const nest = recorder(hub.nest, worlds[0], hub.nest.db.db);
+  const go = recorder(hub.go, worlds[1], hub.nest.db.db);
   for (const [r, w] of [
     [nest, worlds[0]],
     [go, worlds[1]],
@@ -597,20 +626,25 @@ migration.extend({ files: { maxBytes: 2 ** 20 } }).skipIf(!binary)(
   'Go and Nest answer lesson files, submissions, help requests and lesson policy with the same bytes',
   async ({ hub }) => {
     const worlds = [await world(hub.nest, 'c'), await world(hub.nest, 'd')] as const;
-    const nest = recorder(hub.nest, worlds[0]);
-    const go = recorder(hub.go, worlds[1]);
+    const nest = recorder(hub.nest, worlds[0], hub.nest.db.db);
+    const go = recorder(hub.go, worlds[1], hub.nest.db.db);
     for (const [r, w] of [
       [nest, worlds[0]],
       [go, worlds[1]],
     ] as const) {
       const lesson = await startLesson(hub.nest, w.cookies.teacher, w.room);
       expect(lesson.status).toBe(201);
-      // Boshqa xonadagi faol dars: uning a'zosi A darsining faylini ololmaydi (device download outside).
-      expect((await startLesson(hub.nest, w.cookies.other, w.outsideRoom)).status).toBe(201);
       await lessonPolicySteps(r, w, lesson.json.id);
       await fileSteps(r, w, lesson.json.id, hub.dirs.files);
       await helpSteps(r, w, lesson.json.id);
+      // Boshqa xonada dars boshlangach (yuqoridagi "outside" qadamlar faol darssiz o'tgan): qurilma boshqa dars a'zosi.
+      expect((await startLesson(hub.nest, w.cookies.other, w.outsideRoom)).status).toBe(201);
+      await crossLessonSteps(r, w, lesson.json.id);
     }
+    // `sequence` niqoblanmaydi, dunyo ichidagi o'ringa (`#k`) aylanadi: kamida bitta javobda uchrashi va ikki serverda bir xil bo'lishi shart.
+    expect(JSON.stringify(go.steps)).toMatch(/"sequence\\":\\"#\d+/);
+    // `#-1`: DB'da yo'q qiymat; ikkala dunyoda ham bo'lsa taqqoslash buni sezmaydi.
+    expect(JSON.stringify([nest.steps, go.steps])).not.toContain('#-1');
     compare(nest.steps, go.steps);
   },
 );
@@ -619,8 +653,8 @@ migration.extend({ recordings: true }).skipIf(!binary)(
   'Go and Nest answer recording declare, upload, listing and download with the same bytes',
   async ({ hub }) => {
     const worlds = [await world(hub.nest, 'e'), await world(hub.nest, 'f')] as const;
-    const nest = recorder(hub.nest, worlds[0]);
-    const go = recorder(hub.go, worlds[1]);
+    const nest = recorder(hub.nest, worlds[0], hub.nest.db.db);
+    const go = recorder(hub.go, worlds[1], hub.nest.db.db);
     for (const [r, w] of [
       [nest, worlds[0]],
       [go, worlds[1]],
@@ -651,7 +685,7 @@ migration.extend({ files: { maxBytes: 250 * MIB, quotaBytes: 1024 * MIB } }).ski
     const w = await world(hub.nest, 'g');
     const lesson = await startLesson(hub.nest, w.cookies.teacher, w.room);
     expect(lesson.status).toBe(201);
-    const go = recorder(hub.go, w);
+    const go = recorder(hub.go, w, hub.nest.db.db);
     const block = randomBytes(MIB);
     const total = 200 * MIB;
     const hash = createHash('sha256');

@@ -215,7 +215,7 @@ run('Go answers conditional and range requests on assets like NestJS', async ({ 
   const path = '/assets/app-abc123.js';
   const etag = `W/"e-${(1700000001000).toString(16)}"`;
   const lm = 'Tue, 14 Nov 2023 22:13:21 GMT';
-  for (const c of [
+  const conditionals: { headers: Record<string, string>; status: number }[] = [
     { headers: { 'if-none-match': etag }, status: 304 },
     { headers: { 'if-none-match': `"x", ${etag}` }, status: 304 },
     { headers: { 'if-none-match': etag.slice(2) }, status: 304 },
@@ -249,7 +249,8 @@ run('Go answers conditional and range requests on assets like NestJS', async ({ 
     { headers: { range: 'bytes=0-6', 'if-range': lm }, status: 206 },
     { headers: { range: 'bytes=0-6', 'if-range': 'Mon, 01 Jan 2001 00:00:00 GMT' }, status: 200 },
     { headers: { range: 'bytes=0-6', 'if-none-match': etag }, status: 304 },
-  ]) {
+  ];
+  for (const c of conditionals) {
     await same(h, { path, ...c });
     await same(h, { method: 'HEAD', path, ...c });
   }

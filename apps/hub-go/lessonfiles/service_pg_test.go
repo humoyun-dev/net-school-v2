@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -426,5 +428,55 @@ func TestDeviceCannotDownloadAnotherLessonsFile(t *testing.T) {
 	}
 	if _, err := f.svc.DeviceDownload(ctx, f.device, file.ID); err != nil {
 		t.Fatalf("o‘z darsining fayli: %v", err)
+	}
+}
+
+// afterFirstRead birinchi o‘qishda hook ishlatadi: dars yuklash O‘RTASIDA tugaydi (5 daqiqalik yuklash modeli).
+type afterFirstRead struct {
+	io.Reader
+	hook func()
+	once sync.Once
+}
+
+func (r *afterFirstRead) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.once.Do(r.hook)
+	return n, err
+}
+
+// Uzoq yuklash paytida dars tugasa DB bosqichi (qulf ostida qayta o‘qish) yuklashni rad etadi: qator, fayl va buyruq qolmaydi.
+func TestShareRefusedWhenTheLessonEndsDuringTheUpload(t *testing.T) {
+	f := newFixture(t)
+	body := &afterFirstRead{Reader: bytes.NewReader(bytes.Repeat([]byte{1}, 400)), hook: func() {
+		f.DB.Exec(`UPDATE lessons SET status = 'ended', ended_at = $2, end_reason = 'teacher' WHERE id = $1`, f.lesson, clock)
+	}}
+	var api *httpx.APIError
+	if _, err := f.svc.Share(t.Context(), f.teacher(), "c1", f.lesson, "a.bin", body); !errors.As(err, &api) || api.Code != "conflict" || api.Reason != "lesson_ended" {
+		t.Fatalf("yuklash paytida tugagan dars: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files`); n != 0 || len(f.names(t)) != 0 {
+		t.Fatalf("qator %d, fayllar %v", n, f.names(t))
+	}
+	if n := f.count(t, `SELECT count(*) FROM commands WHERE type = 'file.deliver'`); n != 0 {
+		t.Fatalf("buyruq qoldi: %d", n)
+	}
+}
+
+// Talaba ishi yuklanayotganda dars tugasa ham tayyor fayl qolmaydi.
+func TestSubmissionRefusedWhenTheLessonEndsDuringTheUpload(t *testing.T) {
+	f := newFixture(t)
+	work := bytes.Repeat([]byte{9}, 100)
+	declared, err := f.svc.Declare(t.Context(), f.device, DeclareInput{LessonID: f.lesson, Name: "ish.zip", Size: 100, SHA256: sum(work)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &afterFirstRead{Reader: bytes.NewReader(work), hook: func() {
+		f.DB.Exec(`UPDATE lessons SET status = 'ended', ended_at = $2, end_reason = 'teacher' WHERE id = $1`, f.lesson, clock)
+	}}
+	if err := f.svc.Receive(t.Context(), f.device, declared.ID, 100, body); code(err) != "scope_denied" {
+		t.Fatalf("yuklash paytida tugagan dars: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_files WHERE status = 'ready'`); n != 0 || len(f.names(t)) != 0 {
+		t.Fatalf("tayyor %d, fayllar %v", n, f.names(t))
 	}
 }
