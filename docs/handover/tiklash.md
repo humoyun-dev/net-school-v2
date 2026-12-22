@@ -5,6 +5,7 @@ IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari h
 - Buyruqlar Electron (H02) va NestJS yo'li (H04) hali olib tashlanmagan daraxt uchun yozilgan. O'chirishlar qo'llangach tegishli qadamlar va compose servis nomlari qayta tekshiriladi.
 - Buyruqlar boshqacha aytilmasa `infra/compose` ichida yuritiladi. Bu katalogdagi har `docker compose` buyrug'i `netschool` loyihasiga tegadi, shuning uchun staging alohida kompyuter bo'lsin.
 - `docker compose down -v` va volume o'chirish taqiqlanadi.
+- Jonli zaxiradan tiklangan staging hubida (4-bo'limni bajarganda ham) 3-bo'limdagi qoidalar amal qiladi: ajratilgan tarmoq, kampus overlay'i va kalitisiz, jonli IP'siz.
 - Zaxirada o'quvchi va o'qituvchi ma'lumotlari bor. U faqat hub kompyuterida yoki ajratilgan staging serverda ochiladi: noutbukka, repoga, bulutga va chatga tushmaydi. Tashuvchi shifrlangan bo'ladi.
 
 ## 1. Nima zaxiralanadi
@@ -144,7 +145,7 @@ git reset --keep <eski commit> || echo "TO'XTANG"
 
 Birinchi xatoda to'xtang va `up` qilmang. Tiklash bitta tranzaksiya: u yiqilsa yangi `netschool` bo'sh qoladi. Sababni tuzatib tiklash qatoridan davom eting. `alter database ... rename` ni qayta yurgizmang: `netschool_failed` asl ma'lumot.
 
-Blok xatosiz tugagach `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang (NestJS'ga qaytiladi), so'ng:
+Blok xatosiz tugagach: eski commit NestJS'da ishlagan yoki unda `compose.go.yaml` yo'q bo'lsa, `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang (NestJS'ga qaytiladi). So'ng:
 
 ```sh
 docker compose up -d --build
