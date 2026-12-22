@@ -138,8 +138,16 @@ for role in $roles; do
     expect nz "$role: boshqa noshirli Setup verify da rad etiladi" env NETSCHOOL_SIGN_LAB_DIR="$lab" node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$work/$role-neg" $allow
     why "noshir izi mos kelmadi"
     rm -rf "$work/$role-neg"
-    expect 2 "$role: --release lab imzoli reliz uchun verify ni ruxsat etmaydi (--scan-allow bilan)" env NETSCHOOL_SIGN_LAB_DIR="$lab" node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" --release --scan-allow x
-    why "NETSCHOOL_SIGN_LAB_DIR"
+    set -- --release --publisher-sha256 "$(der_sha "$lab/leaf.pem")" --ca "$lab/ca.pem" --crl "$lab/crl.pem" --tsa-ca "$lab/tsa-ca.pem" --tsa-crl "$lab/tsa-crl.pem"
+    expect 2 "$role: --release --scan-allow ni rad etadi" env -u NETSCHOOL_SIGN_LAB_DIR node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" "$@" --scan-allow x
+    why "scan-allow"
+    if [ -z "$tree" ]; then
+        expect 1 "$role: --release lab imzosini rad etadi (haqiqiy zanjir)" env -u NETSCHOOL_SIGN_LAB_DIR node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" "$@"
+        why "tashkilot imzosi"
+    else
+        echo "SKIP $role: --release lab imzosini rad etishi (daraxt toza emas)"
+        skipped=1
+    fi
     expect 2 "$role: --release verify lab katalogini rad etadi" env NETSCHOOL_SIGN_LAB_DIR="$lab" node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" --release
     why "NETSCHOOL_SIGN_LAB_DIR"
 

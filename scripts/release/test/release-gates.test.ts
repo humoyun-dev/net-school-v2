@@ -415,6 +415,17 @@ describe('bundle --release verifies what it signs', () => {
     expect(existsSync(nsu())).toBe(false);
   });
 
+  test('--release refuses --scan-allow, in verify and in bundle', () => {
+    staged({ files: ['NetSchool.Watch.exe'] });
+    fakeFleetKey();
+    const args = [...releaseArgs(), '--scan-allow', 'NetSchool.Watch.exe'];
+    refused(verify(args), 2, '--scan-allow');
+    expect(hasManifest()).toBe(false);
+    forged();
+    refused(bundle(args), 2, '--scan-allow');
+    expect(existsSync(nsu())).toBe(false);
+  });
+
   test('the package scan runs again', () => {
     staged({ files: ['electron.dll'] });
     fakeFleetKey();

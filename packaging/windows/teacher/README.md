@@ -46,7 +46,7 @@ python3 "$recipe/check-bundle.py" "$lab/signed-msi" "$lab/release-bootstrap"
 
 ### Skript bilan (E02)
 
-Quyidagi 1–4-qadamlarni [`scripts/release-dotnet.mjs`](../../../scripts/release-dotnet.mjs) aynan takrorlaydi. Har qadam alohida ishga tushadi, shuning uchun token bilan imzolash boshqa mashinada bajarilishi mumkin. Katalog standart `~/.netschool/releases/<rol>-<versiya>`, `--dir` bilan almashtiriladi. Sertifikat, kalit va PIN repodan tashqarida turadi: istalgan git nusxasi (asosiy checkout va boshqa worktree ham) ichidagi yo‘l 2 kodi bilan rad etiladi. PKCS#11 modulga faqat shu repo taqiqlanadi (Homebrew katalogining o‘zi git nusxasi).
+Quyidagi 1–4-qadamlarni [`scripts/release-dotnet.mjs`](../../../scripts/release-dotnet.mjs) aynan takrorlaydi. Har qadam alohida ishga tushadi, shuning uchun token bilan imzolash boshqa mashinada bajarilishi mumkin. Katalog standart `~/.netschool/releases/<rol>-<versiya>`, `--dir` bilan almashtiriladi. Sertifikat, kalit va PIN repodan tashqarida turadi: istalgan git nusxasi (asosiy checkout va boshqa worktree ham) ichidagi yo‘l 2 kodi bilan rad etiladi. PKCS#11 modulga faqat shu repo taqiqlanadi (Homebrew katalogining o‘zi git nusxasi). `--ca`, `--crl`, `--tsa-ca` va `--tsa-crl` fayllari ham shu qoidada: ularni `/opt/homebrew` kabi git katalogidan tashqariga nusxalang.
 
 `pkcs11` va `signtool` yo‘llari hali hech qachon ishga tushirilmagan: faqat argumentlari test bilan tekshirilgan. Birinchi haqiqiy yurish S1 sessiyasida.
 
