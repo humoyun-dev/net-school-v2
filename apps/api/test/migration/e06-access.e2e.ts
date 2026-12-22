@@ -178,17 +178,16 @@ async function scenario(hub: Hub, app: Endpoint, tag: 'n' | 'g', expire: (lesson
 
   const steps: unknown[] = [];
   let n = 0;
-  // expected undefined — faqat kuzatuv: ikkala server javobi oxirida solishtiriladi, qiymati talab qilinmaydi.
   const step = async (
     label: string,
     auth: Auth,
     c: Call,
-    expected?: [number, string?],
-    unchanged = (expected?.[0] ?? 0) >= 400,
+    expected: [number, string?],
+    unchanged = expected[0] >= 400,
   ): Promise<TestResponse> => {
     const corr = `e06-step-${++n}`;
     const name = `${tag === 'n' ? 'NestJS' : 'Go'}: ${label}`;
-    const before = unchanged ? await fingerprint(expected?.[0] === 401) : undefined;
+    const before = unchanged ? await fingerprint(expected[0] === 401) : undefined;
     const res = await app.request(c.method, c.path, {
       cookie: auth.cookie,
       origin: auth.sig ? null : undefined,
@@ -202,15 +201,13 @@ async function scenario(hub: Hub, app: Endpoint, tag: 'n' | 'g', expire: (lesson
     });
     const audit = await auditOf(corr);
     const status: [number, string?] = res.json?.error ? [res.status, res.json.error.code] : [res.status];
-    if (expected) {
-      expect(status, name).toEqual(expected);
-      // Faqat panel foydalanuvchisining 403 rad etishi audit qilinadi; qurilma rad etishlari ikkala serverda ham izsiz.
-      const denied = audit.filter((r) => / denied( site)?$/.test(r));
-      expect(denied.length, `${name} audit`).toBe(res.status === 403 && auth.cookie ? 1 : 0);
-      if (unchanged) {
-        expect(audit, `${name} audit`).toEqual(denied);
-        expect(await fingerprint(res.status === 401), `${name} iz qoldirdi`).toEqual(before);
-      }
+    expect(status, name).toEqual(expected);
+    // Faqat panel foydalanuvchisining 403 rad etishi audit qilinadi; qurilma rad etishlari ikkala serverda ham izsiz.
+    const denied = audit.filter((r) => / denied( site)?$/.test(r));
+    expect(denied.length, `${name} audit`).toBe(res.status === 403 && auth.cookie ? 1 : 0);
+    if (unchanged) {
+      expect(audit, `${name} audit`).toEqual(denied);
+      expect(await fingerprint(res.status === 401), `${name} iz qoldirdi`).toEqual(before);
     }
     steps.push({ label, status: res.status, error: res.json?.error ?? null, audit });
     return res;
@@ -497,22 +494,25 @@ async function scenario(hub: Hub, app: Endpoint, tag: 'n' | 'g', expire: (lesson
     [200],
   );
 
-  // 10. Muddati o‘tgan, lekin hali `active` dars: ishchi yopguncha oraliq. Javoblar faqat yozib olinadi.
+  // 10. Muddati o‘tgan, lekin hali `active` dars: ishchi yopguncha ikkala server ham amalni qabul qiladi (ma’lum chegara,
+  // runbook’da). Qiymatlar qat’iy: xulq o‘zgarsa sinov va runbook birga yangilanadi.
   await run(sql`update lessons set scheduled_end_at = now() - interval '10 minutes' where id = ${lessonA}`);
   // Yozuvda muddat darhol kuchga kiradi: rejalashtirilgan tugashdan oshgan segment rad etiladi.
   const beyond = segment(2, WEBM, 25 * 60_000);
   await step('overdue: recording beyond the end', dev(a, beyond), beyond, [403, 'scope_denied']);
   await delay(450);
   const overdueFrame = thumbnail(JPEG());
-  for (const [label, auth, c] of [
-    ['command', teacherA, message(lessonA)],
-    ['show', teacherA, post(show)],
-    ['file share', teacherA, upload('POST', filesPath, MP4)],
-    ['frame', dev(a, overdueFrame), overdueFrame],
-    ['file declare', dev(a, declare('muddat')), declare('muddat')],
-    ['help', dev(a, raise), raise],
-  ] as const) {
-    await step(`overdue: ${label}`, auth, c);
+  for (const [label, auth, c, expected] of [
+    ['command', teacherA, message(lessonA), [202]],
+    ['show', teacherA, post(show), [200]],
+    ['file share', teacherA, upload('POST', filesPath, MP4), [201]],
+    // MeshCentral’siz hub: 409 capability_unavailable — dars va ruxsat tekshiruvlaridan o‘tgan (yopilgan darsda 409 conflict).
+    ['remote session', teacherA, remoteOpen, [409, 'capability_unavailable']],
+    ['frame', dev(a, overdueFrame), overdueFrame, [204]],
+    ['file declare', dev(a, declare('muddat')), declare('muddat'), [201]],
+    ['help', dev(a, raise), raise, [200]],
+  ] as [string, Auth, Call, [number, string?]][]) {
+    await step(`overdue: ${label}`, auth, c, expected);
   }
 
   // 11. Dars muddati tugab yopilgan (har server o‘z ishchisi bilan).

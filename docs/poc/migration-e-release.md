@@ -400,7 +400,7 @@ Har HTTP rad etishdan keyin baza jadvallari va fayllar o'zgarmaganligi tekshiril
 Ma'lum chegaralar (NestJS va Go'da bir xil, tuzatilmagan):
 
 - Qurilma rad etishlari (401, 403, 409) va panelning 409 javoblari auditga yozilmaydi. `denied` qatori faqat panel foydalanuvchisining 403 javobida bo'ladi.
-- `scheduled_end_at` o'tgan, lekin ishchi hali yopmagan dars `active` hisoblanadi: buyruq (202), namoyish (200), dars fayli (201), kadr (204), fayl e'loni (201) va yordam so'rovi (200) qabul qilinadi. Faqat darsdan tashqariga chiqqan yozuv segmenti rad etiladi. Ishchi har 1 s yuradi; u to'xtab qolsa bu oraliq cheklanmaydi.
+- `scheduled_end_at` o'tgan, lekin ishchi hali yopmagan dars `active` hisoblanadi: buyruq (202), namoyish (200), dars fayli (201), masofaviy sessiya ochish, kadr (204), fayl e'loni (201) va yordam so'rovi (200) qabul qilinadi. Masofaviy sessiya MeshCentral'siz sinov hubida dars va ruxsat tekshiruvlaridan o'tib 409 `capability_unavailable` oladi: MeshCentral sozlangan hubda qolgan shartlar bajarilsa ochiladi (koddan, sinalmagan). Faqat darsdan tashqariga chiqqan yozuv segmenti rad etiladi. Bu oraliq odatda taxminan 1 s (ishchi har 1 s yuradi), lekin ishchi ishlamayotgan yoki tick xato bilan to'xtayotgan bo'lsa chegarasi yo'q.
 - `GET /rooms/:roomId/lesson-files` begona aktorga 403 emas, 200 va bo'sh ro'yxat beradi.
 - Dars ichida yozilgan segment dars tugagach ham yuklanadi (kech yuklash).
 - Ochiq kadr soketi dars tugashi bilan emas, keyingi kadrda (oxirgi tekshiruvdan kamida 5 s o'tgach) yopiladi.
