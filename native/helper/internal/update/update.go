@@ -2,7 +2,7 @@
 // ochiq kalit bilan tekshiradi, faqat SYSTEM yozadigan katalogga ochadi va paketdagi o'rnatuvchini ishga tushiradi.
 // Maxfiy kalit hub'da ham, repo'da ham yo'q, shuning uchun hub egallansa ham begona kod o'rnatilmaydi.
 //
-// Format (apps/companion/scripts/bundle.mjs): `NSUPDATE1\n<manifest JSON>\n<base64 imzo>\n<zip>`.
+// Format (scripts/release/bundle.mjs): `NSUPDATE1\n<manifest JSON>\n<base64 imzo>\n<zip>`.
 package update
 
 import (

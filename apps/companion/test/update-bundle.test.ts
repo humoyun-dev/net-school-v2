@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
-import { makeBundle, rawPublicKey } from '../scripts/bundle.mjs';
+import { makeBundle, rawPublicKey } from '../../../scripts/release/bundle.mjs';
 
 describe('signed update bundle', () => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');

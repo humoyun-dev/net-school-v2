@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const STATUSES = new Set(['not_tested', 'passed', 'partial', 'failed']);
 const CELL = /^(\w+)(?:\s*\(([^)]*)\))?$/;
 
-function checkCell(cell, where, baseDir) {
+export function checkCell(cell, where, baseDir) {
   const m = CELL.exec(cell);
   if (!m || !STATUSES.has(m[1])) return `${where}: unknown status "${cell}"`;
   const [, status, evidence] = m;

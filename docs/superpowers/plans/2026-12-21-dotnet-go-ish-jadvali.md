@@ -57,6 +57,8 @@ Egasining 2026-12-21 dagi qaroriga ko‘ra C bosqichi B06 qabulidan oldin boshla
 
 ## E. Reliz va migratsiya · 16–18-haftalar
 
+E–H bosqichlarining amalga oshirish rejasi: [E–H bosqichlari](2026-12-21-e-h-bosqichlari.md). Mezonlar va darvozalar indeksi: [`migration-criteria.md`](../../poc/migration-criteria.md), [`migration-gates.md`](../../poc/migration-gates.md).
+
 | Kod | Hafta | Mas’ul | Oldingi vazifalar | Vazifa va qabul sharti |
 | --- | --- | --- | --- | --- |
 | E01 | 16 | QA | D09, A06 | **Funksiyalar va kamchiliklarni tekshirish.** 11 ta P1 yopildi. Har bir P2 bo‘yicha tuzatish yoki tegishli funksiyani cheklash qarori bor. |

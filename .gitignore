@@ -3,6 +3,8 @@ node_modules/
 .env.*
 *.key
 *.pem
+*.pfx
+*.p12
 .DS_Store
 
 # MeshCentral lokal ishga tushirish ma'lumotlari (sertifikat va kalitlar bor)

@@ -1,0 +1,52 @@
+# M17: majburiy ssenariy fayllari (har qatorda repo ildizidan nisbiy fayl yo'li).
+# Ro'yxatda bor, lekin vitest natijasida yo'q fayl yiqilgan hisoblanadi; ro'yxat bo'sh bo'lsa evidence.py 2 kodi bilan chiqadi.
+# Ro'yxat repodagi e2e fayllar bilan mos turishi test_evidence.py da tekshiriladi.
+# apps/companion/e2e va apps/desktop/e2e ataylab kiritilmagan: ular eski Electron to'plami, H02 da olib tashlanadi.
+# apps/api/test/migration/e01-*.e2e.ts ham kiritilmagan: ular audit bandlari (E01) uchun, yo'li hali yo'q bandlarda ataylab yiqiladi va M17 ni emas, audit jadvalini to'ldiradi.
+
+# Migration loyihasi
+apps/api/test/migration/classroom.e2e.ts
+apps/api/test/migration/e03-data.e2e.ts
+apps/api/test/migration/e06-access.e2e.ts
+apps/api/test/migration/go-admin-actions.e2e.ts
+apps/api/test/migration/go-campus.e2e.ts
+apps/api/test/migration/go-cli.e2e.ts
+apps/api/test/migration/go-commands.e2e.ts
+apps/api/test/migration/go-content.e2e.ts
+apps/api/test/migration/go-devices.e2e.ts
+apps/api/test/migration/go-events.e2e.ts
+apps/api/test/migration/go-extension-policy.e2e.ts
+apps/api/test/migration/go-fallback.e2e.ts
+apps/api/test/migration/go-identity.e2e.ts
+apps/api/test/migration/go-ingress.e2e.ts
+apps/api/test/migration/go-lessons.e2e.ts
+apps/api/test/migration/go-message-recovery.e2e.ts
+apps/api/test/migration/go-messages.e2e.ts
+apps/api/test/migration/go-migrate.e2e.ts
+apps/api/test/migration/go-native-message.e2e.ts
+apps/api/test/migration/go-organization.e2e.ts
+apps/api/test/migration/go-pipeline.e2e.ts
+apps/api/test/migration/go-profile-client.e2e.ts
+apps/api/test/migration/go-profile.e2e.ts
+apps/api/test/migration/go-receipt.e2e.ts
+apps/api/test/migration/go-remote-sessions.e2e.ts
+apps/api/test/migration/go-two-gateways.e2e.ts
+apps/api/test/migration/go-web.e2e.ts
+apps/api/test/migration/go-workers.e2e.ts
+apps/api/test/migration/help-requests.e2e.ts
+apps/api/test/migration/lesson-lifecycle.e2e.ts
+apps/api/test/migration/message.e2e.ts
+apps/api/test/migration/restore-check.e2e.ts
+apps/api/test/migration/room-devices.e2e.ts
+apps/api/test/migration/room-directory.e2e.ts
+apps/api/test/migration/room-roster-live.e2e.ts
+apps/api/test/migration/routes.e2e.ts
+apps/api/test/migration/show.e2e.ts
+# tests/e2e
+tests/e2e/access.e2e.ts
+tests/e2e/overlay.e2e.ts
+tests/e2e/power.e2e.ts
+tests/e2e/remote.e2e.ts
+tests/e2e/smoke.e2e.ts
+# apps/web/e2e
+apps/web/e2e/web.e2e.ts

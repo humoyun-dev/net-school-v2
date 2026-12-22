@@ -1,0 +1,15 @@
+# E01 izolyatsiyalangan mashq qatlami. Faqat nsmig-compose.sh orqali ishlatiladi (jonli `netschool` loyihasiga tegmaydi).
+# Portlar faqat loopback'da; yig'ish konteksti lab nusxasidagi `../..` emas, repo (NSMIG_REPO).
+services:
+  meshcentral:
+    build:
+      context: ${NSMIG_REPO:?nsmig-compose.sh orqali ishga tushiring}
+  api-migrate:
+    build:
+      context: ${NSMIG_REPO:?nsmig-compose.sh orqali ishga tushiring}
+  api:
+    build:
+      context: ${NSMIG_REPO:?nsmig-compose.sh orqali ishga tushiring}
+    ports: !override
+      - "127.0.0.1:18443:8443"
+      - "127.0.0.1:18444:8444"

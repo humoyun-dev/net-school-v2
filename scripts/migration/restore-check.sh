@@ -18,18 +18,8 @@ src=$1 dst=$2
 [ "$src" != "$dst" ] || fail "manba va nusxa bir xil baza bo‘lishi mumkin emas"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-pg() {
-  local tool=$1
-  shift
-  if [ -z "${RESTORE_CHECK_DOCKER_NETWORK:-}" ]; then
-    command "$tool" "$@"
-    return
-  fi
-  local ca=()
-  [ -z "${PGSSLROOTCERT:-}" ] || ca=(-v "$PGSSLROOTCERT:/ca.pem:ro" -e PGSSLROOTCERT=/ca.pem)
-  docker run --rm -i --network "$RESTORE_CHECK_DOCKER_NETWORK" ${ca[@]+"${ca[@]}"} \
-    ${PGSSLMODE:+-e "PGSSLMODE=$PGSSLMODE"} ${PGPASSWORD:+-e PGPASSWORD} "${RESTORE_CHECK_PG_IMAGE:-postgres:17}" "$tool" "$@"
-}
+# shellcheck source=pg-tool.sh
+source "$here/pg-tool.sh"
 
 # Vositalarning stderr'i hech qachon uzatilmaydi: pg_restore xatosi "DETAIL: Key (...)=(...)" kabi qator mazmunini o‘z ichiga olishi mumkin.
 # O‘rniga qat'iy xabar, vosita nomi va chiqish kodi beriladi.

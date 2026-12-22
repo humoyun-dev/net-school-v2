@@ -44,6 +44,39 @@ python3 "$recipe/check-bundle.py" "$lab/signed-msi" "$lab/release-bootstrap"
 
 4. Tashqi reliz jarayoni yakuniy bir faylli Setup.exe ni **ayni sertifikat** bilan imzolaydi. Imzo qo‘yilgandan so‘ng `check-bundle.py` ni qaytaring. Windows x64 da quyidagi oflayn tekshiruv **0** qaytargandagina juftlik imzo darvozasidan o‘tadi. Tarqatishdan avval alohida toza Windows x64 mashinasida o‘rnatish va yangilash sinovi ham kerak.
 
+### Skript bilan (E02)
+
+Quyidagi 1–4-qadamlarni [`scripts/release-dotnet.mjs`](../../../scripts/release-dotnet.mjs) aynan takrorlaydi. Har qadam alohida ishga tushadi, shuning uchun token bilan imzolash boshqa mashinada bajarilishi mumkin. Katalog standart `~/.netschool/releases/<rol>-<versiya>`, `--dir` bilan almashtiriladi. Sertifikat, kalit va PIN repodan tashqarida turadi: istalgan git nusxasi (asosiy checkout va boshqa worktree ham) ichidagi yo‘l 2 kodi bilan rad etiladi. PKCS#11 modulga faqat shu repo taqiqlanadi (Homebrew katalogining o‘zi git nusxasi). `--ca`, `--crl`, `--tsa-ca` va `--tsa-crl` fayllari ham shu qoidada: ularni `/opt/homebrew` kabi git katalogidan tashqariga nusxalang.
+
+`pkcs11` va `signtool` yo‘llari hali hech qachon ishga tushirilmagan: faqat argumentlari test bilan tekshirilgan. Birinchi haqiqiy yurish S1 sessiyasida.
+
+```sh
+r="node scripts/release-dotnet.mjs"; d="$HOME/.netschool/releases/teacher-0.2.0"
+$r prepare --role teacher --version 0.2.0                  # 1: publish, MSI, manifest, verify.py (imzosiz)
+mkdir "$d/signed" && cp "$d/unsigned/NetSchool-Teacher.msi" "$d/signed/"
+$r sign "$d/signed/NetSchool-Teacher.msi"  --signer pkcs11 --release   # 2: MSI ni tashkilot sertifikati bilan
+$r stage --role teacher --dir "$d" --publisher-sha256 "$publisher_sha256"            # 2–3: stage-msi.py, PublisherSha256 bilan Setup, check-bundle.py
+$r sign "$d/setup/NetSchool-Teacher-Setup.exe"  --signer pkcs11 --release   # 4: Setup ni ayni sertifikat bilan
+$r verify --role teacher --dir "$d" --release --publisher-sha256 "$publisher_sha256" \
+  --ca "$ca_pem" --crl "$crl_pem" --tsa-ca "$tsa_ca_pem" --tsa-crl "$tsa_crl_pem"   # imzo, zanjir, barg izi, vaqt tamg‘asi, package-scan, release-manifest.json
+```
+
+`sign` uchun muhit: `pkcs11` — `NETSCHOOL_SIGN_PKCS11_MODULE`, `NETSCHOOL_SIGN_PKCS11_URI`, `NETSCHOOL_SIGN_CERT_CHAIN`, `NETSCHOOL_SIGN_TSA`; `signtool` (Windows) — `NETSCHOOL_SIGN_THUMBPRINT`, `NETSCHOOL_SIGN_TSA`; `lab` — `NETSCHOOL_SIGN_LAB_DIR`. PIN token oynasida kiritiladi yoki `NETSCHOOL_SIGN_PIN` orqali stdin’dan beriladi: argv va jurnalga tushmaydi, URI da `pin-value` rad etiladi. `sign --release` lab imzosini va RFC 3161 vaqt tamg‘asisiz (`NETSCHOOL_SIGN_TSA` yo‘q) imzoni rad etadi. Tashkilot sertifikatini sotib olish (qurilmali OV code signing) egasining qarori: bu repoda faraz qilinmaydi.
+
+`stage` MSI imzosidagi barg sertifikatining DER SHA-256 izini chiqaradi. `--publisher-sha256` berilsa, u MSI dagisiga teng bo‘lishi shart. Izni reliz egasi paketlardan mustaqil kanal orqali tasdiqlasin: `--release` da u majburiy va MSI ichidan o‘qilganiga ishonilmaydi.
+
+`verify` avval eski `release-manifest.json` ni o‘chiradi, muvaffaqiyatdan keyingina `{role, version, commit, signer: "org"|"lab", setupSha256, msiSha256, publisherSha256, timestamped, release}` yozadi. `--release` shartlari:
+
+- `--publisher-sha256`, `--ca` va `--tsa-ca` berilgan, `NETSCHOOL_SIGN_LAB_DIR` berilmagan. `--ca` kod imzolash ildizi, `--tsa-ca` vaqt tamg‘asi xizmatining ildizi (ommaviy TSA odatda boshqa zanjirda). Ikkalasi ham ildiz sertifikat: `NETSCHOOL_SIGN_CERT_CHAIN` (imzolash zanjiri) o‘rnini bosmaydi.
+- `prepare` toza daraxtda yoki `--source-rev` bilan qilingan. Tekshiruv paytida ham daraxt toza: o‘zgargan yoki untracked fayl bo‘lmasin.
+- Imzo lab imzosi emas va RFC 3161 vaqt tamg‘asi tasdiqlanadi.
+
+`prepare` ref ni emas, uning commit SHA sini yozadi. Toza daraxtda ham `git archive` shu commitidan yig‘iladi. Toza emas daraxt `+dirty` bilan belgilanadi va reliz bo‘lmaydi.
+
+`bundle --release` manifestga ishonmaydi: `verify --release` bilan bir xil argumentlarni talab qiladi, to‘liq tekshiruvni qayta bajaradi, zip qilinadigan baytlar xeshini manifest bilan solishtiradi va flot kalitini faqat shundan keyin o‘qiydi. Lab rejimi `~/.netschool/update-signing.key` ni (symlink va hardlink orqali ham) rad etadi.
+
+Laboratoriya mashqi (Mac, Docker, vaqtinchalik «NetSchool LAB — not for release» CA): `sh packaging/windows/check-signing-lab.sh`. U ikkala rolni ham imzolab tekshiradi, Setup dagi bitta bayt o‘zgarganda `verify` yiqilishini, Wine’da `--verify-only` ichki MSI xeshini chiqarishini ko‘rsatadi va kalitlarni o‘chiradi. Bu fizik Windows qabuli o‘rnini bosmaydi (E07.imzo).
+
 ## Windows’da oflayn tekshiruv
 
 Windows x64 sinov kompyuterini tarmoqdan uzing. Reliz egasidan paketlarga bog‘liq bo‘lmagan kanal orqali uchta SHA-256 qiymatini oling. Bular yakuniy Setup.exe, MSI va noshirning DER shaklidagi barg sertifikatiga tegishli. Repozitoriy ildizidan tekshiruvni ishga tushiring. Skript ikkala faylning xeshi va Authenticode imzosini tekshiradi. So‘ng Setup chiqaradigan ichki MSI xeshi va ikkala noshir izini solishtiradi. Muvaffaqiyat xabaridagi uchta xeshni qabul bayonnomasiga kiriting. [PowerShell imzo tekshiruvi](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1)

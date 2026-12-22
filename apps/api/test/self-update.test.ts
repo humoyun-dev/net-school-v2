@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { makeBundle, rawPublicKey } from '../../companion/scripts/bundle.mjs';
+import { makeBundle, rawPublicKey } from '../../../scripts/release/bundle.mjs';
 import { deviceCapabilities, devices, softwareActions } from '../src/db/schema.ts';
 import { readBundle } from '../src/modules/software/bundle.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';

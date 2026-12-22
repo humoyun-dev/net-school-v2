@@ -1,0 +1,26 @@
+{
+  "schema": "netschool-evidence/1",
+  "date": "YYYY-MM-DD",
+  "environment": "campus | windows-pc | staging | clean-build | release | decision",
+  "release": { "hub": "", "student": "", "teacher": "" },
+  "conditions": {
+    "server": { "cores": 16, "ramGiB": 32 },
+    "devices": [],
+    "izoh": "Sinov sharoiti: qurilmalar soni, tarmoq, yuk. Faqat raqam, qurilma ID si va hostname; o'quvchi ismi yozilmaydi."
+  },
+  "clockSync": { "maxOffsetMs": null, "hosts": [] },
+  "protocol": "results/YYYY-MM-DD-<nom>-manual.md",
+  "steps": [
+    {
+      "id": "K02",
+      "status": "not_tested",
+      "stat": "p95",
+      "value": null,
+      "limit": 50,
+      "unit": "ms",
+      "expected": null,
+      "observed": null,
+      "details": {}
+    }
+  ]
+}

@@ -290,6 +290,11 @@ func TestStudentPresentation(t *testing.T) {
 	} else if c, r := code(err); c != "conflict" || r != "not_showing" {
 		t.Fatalf("taqdim etuvchi/expected: %v", err)
 	}
+	if _, err := f.svc.Status(ctx, device); err == nil {
+		t.Fatal("o‘quvchi taqdimoti mahalliy ko‘ruvchiga ochiq")
+	} else if c, r := code(err); c != "conflict" || r != "not_showing" {
+		t.Fatalf("taqdimot holati: %v", err)
+	}
 }
 
 func TestWatch(t *testing.T) {
@@ -303,6 +308,8 @@ func TestWatch(t *testing.T) {
 		}
 	}
 	_, err := f.svc.Watch(ctx, device, nil)
+	notShowing(err)
+	_, err = f.svc.Status(ctx, device)
 	notShowing(err)
 	started, err := f.svc.Start(ctx, f.actor(f.Teacher), "c1", f.lesson, nil)
 	if err != nil {
@@ -320,6 +327,9 @@ func TestWatch(t *testing.T) {
 	if got, err := f.svc.Watch(ctx, device, &started.ShowID); err != nil || got.Role != "watch" {
 		t.Fatalf("pinned: %+v %v", got, err)
 	}
+	if got, err := f.svc.Status(ctx, device); err != nil || *got != (ShowStatus{LessonID: f.lesson, ShowID: started.ShowID}) {
+		t.Fatalf("status: %+v %v", got, err)
+	}
 	other := "22222222-2222-4222-8222-222222222222"
 	_, err = f.svc.Watch(ctx, device, &other)
 	notShowing(err)
@@ -330,6 +340,8 @@ func TestWatch(t *testing.T) {
 	if _, err := f.svc.Watch(ctx, device, nil); err != nil {
 		t.Fatalf("qulf expected’siz yo‘lni yopmaydi: %v", err)
 	}
+	_, err = f.svc.Status(ctx, device)
+	notShowing(err)
 	f.now = clock.Add(31 * time.Second)
 	_, err = f.svc.Watch(ctx, device, nil)
 	notShowing(err)

@@ -9,7 +9,10 @@ import { binary, classroom, migration } from './go-message-fixture.ts';
 const routeList = async (name: string) =>
   (await readFile(new URL(`../../../../tests/migration/${name}`, import.meta.url), 'utf8')).trimEnd().split('\n');
 
-test('the hub registers every HTTP method and path from the pilot v1 contract', async () => {
+// Ikki yo‘nalish: v1 ro‘yxatidagi yo‘l NestJS’da bor, NestJS’dagi yo‘l esa `go-routes.txt` da (Go tomoni: routes_test.go).
+// `GET /api/v1/device/show/status` pilotdan keyin qo‘shilgan, lekin go ⊂ v1 tekshiruvi uchun v1 ro‘yxatida turadi.
+// WS upgrade yo‘llari Express router’ida yo‘q, bu yerda ko‘rinmaydi.
+test('NestJS registers every pilot v1 route and has no route that the Go hub list lacks', async () => {
   const required = await routeList('v1-routes.txt');
   const app = await startTestApp();
   try {
@@ -26,6 +29,8 @@ test('the hub registers every HTTP method and path from the pilot v1 contract', 
     expect(new Set(routes).size).toBe(routes.length);
     const registered = new Set(routes);
     expect(required.filter((route) => !registered.has(route))).toEqual([]);
+    const ported = new Set(await routeList('go-routes.txt'));
+    expect([...registered].filter((route) => !ported.has(route))).toEqual([]);
   } finally {
     await app.close();
   }

@@ -7,7 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import type { CampusActionResult, CampusDeliveredAction } from '@netschool/contracts';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { makeBundle, rawPublicKey } from '../../companion/scripts/bundle.mjs';
+import { makeBundle, rawPublicKey } from '../../../scripts/release/bundle.mjs';
 import { run } from '../src/cli/run.ts';
 import {
   auditEvents,

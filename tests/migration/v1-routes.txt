@@ -32,6 +32,7 @@ GET /api/v1/device/helper/software-action
 GET /api/v1/device/mesh-agent
 GET /api/v1/device/policy
 GET /api/v1/device/show
+GET /api/v1/device/show/status
 GET /api/v1/device/wallpaper/:sha256
 GET /api/v1/devices/:deviceId/recordings
 GET /api/v1/events
