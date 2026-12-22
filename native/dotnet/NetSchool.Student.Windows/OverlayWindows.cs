@@ -266,6 +266,7 @@ internal sealed partial class OverlayWindow : Form
         // Alt+F4 DefWindowProc'da SC_CLOSE ga aylanadi; kichraytirish, siljitish va o'lchamni o'zgartirish ham rad etiladi.
         if (!releasing && m.Msg == WmSysCommand && ((int)m.WParam & 0xFFF0) is ScClose or ScMinimize or ScMaximize or ScMove or ScSize) return;
         base.WndProc(ref m);
+        RecordingIndicator.StayAbove(m.Msg);
     }
 
     [LibraryImport("user32.dll")]

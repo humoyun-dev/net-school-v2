@@ -116,6 +116,7 @@ internal sealed partial class WatchWindow : Form
         // Alt+F4 SC_CLOSE ga aylanadi; kichraytirish, siljitish va o'lcham o'zgartirish ham rad etiladi.
         if (!releasing && m.Msg == WmSysCommand && ((int)m.WParam & 0xFFF0) is ScClose or ScMinimize or ScMaximize or ScMove or ScSize) return;
         base.WndProc(ref m);
+        RecordingIndicator.StayAbove(m.Msg);
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

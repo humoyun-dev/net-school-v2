@@ -228,7 +228,7 @@ internal static class OverlayChecks
     }
 
     // `window` ro'yxatda `other` dan yuqorida (GW_HWNDPREV zanjiri).
-    private static bool IsAbove(nint window, nint other)
+    internal static bool IsAbove(nint window, nint other)
     {
         for (var h = GetWindow(other, 3); h != 0; h = GetWindow(h, 3))
             if (h == window) return true;
@@ -241,8 +241,8 @@ internal static class OverlayChecks
     [DllImport("user32.dll", ExactSpelling = true)] private static extern nint SendMessageTimeoutW(nint window, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll", ExactSpelling = true)] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(nint window);
-    [DllImport("user32.dll", ExactSpelling = true)] private static extern nint GetWindowLongPtrW(nint window, int index);
+    [DllImport("user32.dll", ExactSpelling = true)] internal static extern nint GetWindowLongPtrW(nint window, int index);
     [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindow(nint window, int command);
     [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool MoveWindow(nint window, int x, int y, int width, int height, [MarshalAs(UnmanagedType.Bool)] bool repaint);
-    [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

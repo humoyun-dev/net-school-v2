@@ -95,6 +95,7 @@ internal static class ShowChecks
                 await SessionLock(service, probe);
                 await Failures(service, probe);
                 await Presenting(service, probe);
+                await BadgesStayOnTop(service, probe);
                 await Disconnect(service, probe);
             }
             finally { await service.DisposeAsync(); }
@@ -384,6 +385,66 @@ internal static class ShowChecks
             CheckKit.Require(failed is { Reason: "indicator" } && probe.Presents.Count == presents, "belgi tasdiqlanmasa uzatish boshlanmaydi (kadr olinmaydi)");
         }
         finally { RenderConfirm.Flush = flush; }
+    }
+
+    // "Yozib olinmoqda" va "sinfga ko'rsatilmoqda" belgilari to'liq ekranli oynalarimiz (ko'rsatuv, lock) ustida qoladi: qaysi biri oldin ochilgan
+    // bo'lsa ham, oyna ko'tarilsa ham. Haqiqiy z-tartib yuriladi.
+    private static async Task BadgesStayOnTop(FakeService service, Probe probe)
+    {
+        service.Drain();
+        // Avval oyna, keyin belgilar.
+        await Opened(service, probe, Open(A), "z-tartib: ko'rsatuv oynasi belgilardan oldin ochildi");
+        var recording = new RecordingIndicator(Strings.Uzbek);
+        var presenting = new PresentIndicator(Strings.Uzbek);
+        bool Above(Form window) => OverlayChecks.IsAbove(recording.Handle, window.Handle) && OverlayChecks.IsAbove(presenting.Handle, window.Handle);
+        // Bosilgan oyna o'z qatlamining tepasiga chiqadi. Wine'da `BringToFront`/`Activate` eng ustki oynani ko'tarmaydi, shuning uchun HWND_TOPMOST.
+        static void Raise(Form window) => OverlayChecks.SetWindowPos(window.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        // Oyna eng ustki holatini yo'qotsa `Reassert` uni yana ko'taradi.
+        async Task Reasserted(Form window, string what)
+        {
+            // Oddiy oyna ortiga qo'yilgan oyna eng ustki holatini yo'qotadi. HWND_NOTOPMOST bilan emas: egasi yashirin oynani Wine goh tushirmaydi
+            // va tekshiruv bo'sh o'tadi, shuning uchun tushganini ham tekshiramiz.
+            using var plain = new Form();
+            plain.Show();
+            OverlayChecks.SetWindowPos(window.Handle, plain.Handle, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            CheckKit.Require((OverlayChecks.GetWindowLongPtrW(window.Handle, -20 /* GWL_EXSTYLE */) & 0x8) == 0, $"{what}: eng ustki holati tushirildi");
+            await CheckKit.Until(() => (OverlayChecks.GetWindowLongPtrW(window.Handle, -20 /* GWL_EXSTYLE */) & 0x8) != 0, $"{what}: Reassert eng ustki holatni qaytardi");
+            CheckKit.Require(Above(window), $"{what}: Reassert dan keyin ham belgilar ustida");
+        }
+        try
+        {
+            CheckKit.Require(await recording.ShowAsync(default) && await presenting.ShowAsync(default), "z-tartib: ikkala belgi ochildi");
+            CheckKit.Require(Above(Viewer()!), "keyin ochilgan belgilar ko'rsatuv oynasi ustida");
+            await service.SendAsync(new ShowCloseMessage { ShowId = A });
+            await CheckKit.Until(() => Viewer() == null, "z-tartib: oyna yopildi");
+
+            // Avval belgilar, keyin oyna.
+            await Opened(service, probe, Open(B), "z-tartib: ko'rsatuv oynasi belgilar turganda ochildi");
+            var window = Viewer()!;
+            CheckKit.Require(Above(window), "keyin ochilgan ko'rsatuv oynasi belgilarni yopmaydi");
+            Raise(window);
+            CheckKit.Require(Above(window), "ko'rsatuv oynasi ko'tarilsa ham belgilar ustida");
+            await service.SendAsync(new ShowConfirmMessage { ShowId = B });
+            await Reasserted(window, "ko'rsatuv oynasi");
+            await service.SendAsync(new ShowCloseMessage { ShowId = B });
+            await CheckKit.Until(() => Viewer() == null, "z-tartib: oyna yana yopildi");
+
+            // Lock overlay (yozuv dars qulfida ham davom etadi). Ko'rsatuv oynasisiz: yopilayotgan oyna ham belgilarni ko'taradi.
+            await service.SendAsync(Status(locked: true));
+            await CheckKit.Until(() => Application.OpenForms.OfType<OverlayWindow>().Any(), "z-tartib: lock overlay chiqdi");
+            var overlay = Application.OpenForms.OfType<OverlayWindow>().First();
+            CheckKit.Require(Above(overlay), "keyin ochilgan lock overlay belgilarni yopmaydi");
+            Raise(overlay);
+            CheckKit.Require(Above(overlay), "lock overlay ko'tarilsa ham belgilar ustida");
+            await Reasserted(overlay, "lock overlay");
+            await service.SendAsync(Status(locked: false));
+            await CheckKit.Until(() => !Application.OpenForms.OfType<OverlayWindow>().Any(), "z-tartib sinovi tugadi");
+        }
+        finally
+        {
+            ((IRecordingIndicator)recording).Close();
+            ((IRecordingIndicator)presenting).Close();
+        }
     }
 
     private static async Task Disconnect(FakeService service, Probe probe)

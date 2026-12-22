@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace NetSchool.Student.Windows;
 
 // Yozuv ko'rsatkichi ("Ekraningiz yozib olinmoqda"): yuqori o'ng burchakda 300x46, eng ustki, fokus olmaydi va sichqonchani o'tkazadi
@@ -15,7 +17,7 @@ internal interface IRecordingIndicator
     void Close();
 }
 
-internal class RecordingIndicator : Form, IRecordingIndicator
+internal partial class RecordingIndicator : Form, IRecordingIndicator
 {
     private const int WmNchittest = 0x0084, Httransparent = -1;
     private const int WsExToolwindow = 0x80, WsExNoactivate = 0x0800_0000;
@@ -103,6 +105,24 @@ internal class RecordingIndicator : Form, IRecordingIndicator
         lock (boundsGate) area = bounds;
         return Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area));
     }
+
+    // To'liq ekranli eng ustki oynalarimiz (ko'rsatuv, lock overlay) WndProc dan chaqiradi. Ular z-tartibda o'zgarsa (ochildi, ko'tarildi,
+    // bosildi) ochiq belgilar (yozuv va taqdimot) yana ustiga chiqadi: ko'rinmaydigan belgi bilan ekran olinmasin. UI oqimi.
+    internal static void StayAbove(int message)
+    {
+        const int WmWindowPosChanged = 0x0047;
+        const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoActivate = 0x10, SwpNoOwnerZOrder = 0x200;
+        if (message != WmWindowPosChanged) return;
+        foreach (var badge in Application.OpenForms.OfType<RecordingIndicator>().ToArray())
+            // Egasi (yashirin oyna) siljimaydi: aks holda uning boshqa oynalari ham ko'chishi mumkin.
+            if (badge.IsHandleCreated)
+                SetWindowPos(badge.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder);
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
     void IRecordingIndicator.Close()
     {
