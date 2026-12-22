@@ -22,15 +22,17 @@ import { binary, startEndpoint } from './go-message-fixture.ts';
 // Bu sinov yiqilsa: reliz eslatmasiga «N−1 ga qaytish bazani tiklashni talab qiladi» deb yoziladi.
 const previous = process.env.MIGRATION_GO_HUB_PREVIOUS;
 
-async function journal(url: string): Promise<{ id: number; hash: string; created_at: string }[]> {
+async function query(url: string, text: string, values: unknown[] = []) {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    return (await client.query('select id, hash, created_at from drizzle.__drizzle_migrations order by id')).rows;
+    return (await client.query(text, values)).rows;
   } finally {
     await client.end();
   }
 }
+const journal = (url: string) =>
+  query(url, 'select id, hash, created_at from drizzle.__drizzle_migrations order by id');
 
 test.skipIf(!binary || !previous || !process.env.TEST_DATABASE_URL)(
   'the N-1 hub starts on the schema N migrated and completes a message cycle',
@@ -67,14 +69,21 @@ test.skipIf(!binary || !previous || !process.env.TEST_DATABASE_URL)(
         );
 
       await (await hub(binary, migrationsFolder())).kill();
-      const upgraded = await journal(db.url);
       const older = `${previous}.drizzle`;
       const known: number[] = JSON.parse(readFileSync(join(older, 'meta', '_journal.json'), 'utf8')).entries.map(
         (entry: { when: number }) => entry.when,
       );
-      // Ortiqcha qator haqiqiy bo'lsin: bazada N−1 bilmaydigan migratsiya bor, aks holda sinov hech narsani isbotlamaydi.
-      expect(upgraded.length).toBeGreaterThan(known.length);
+      let upgraded = await journal(db.url);
+      // N−1 jurnali N jurnalining boshi.
       expect(upgraded.slice(0, known.length).map((row) => Number(row.created_at))).toEqual(known);
+      // Reliz migratsiya qo'shmagan bo'lsa, N−1 bilmaydigan yangiroq qator sun'iy yoziladi.
+      if (upgraded.length === known.length) {
+        await query(db.url, "insert into drizzle.__drizzle_migrations (hash, created_at) values ('synthetic-n', $1)", [
+          Math.max(...known) + 1,
+        ]);
+        upgraded = await journal(db.url);
+      }
+      expect(upgraded.length).toBeGreaterThan(known.length);
 
       const go = await hub(previous, older);
       expect(await journal(db.url)).toEqual(upgraded);

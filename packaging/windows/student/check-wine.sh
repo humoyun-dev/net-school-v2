@@ -185,6 +185,10 @@ if [ -e "$previous/NetSchool.Watch.exe" ]; then
     b04=1
     previous_account='NT AUTHORITY\\LocalService' previous_start=0x3
 fi
+# B04 paketi NETSCHOOLROLLBACK ni bilmaydi: u bilan yangilanishdan qaytish qadami o‘tkazib yuborilardi.
+if [ "$rollback" = 1 ] && [ "$b04" = 1 ]; then
+    die "rollback rejimiga B04 N−1 ($old) berilgan (NetSchool.Watch.exe bor): N−1 D18 yoki undan keyingi reliz bo‘lishi kerak."
+fi
 neighbor=b04-foreign.txt
 services='HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services'
 svc="$services\NetSchoolStudent"
@@ -254,12 +258,15 @@ check_installed() {
     cmp "$work/$1.layout" "$work/installed.layout"
     (cd "$app" && sha256sum -c --quiet "$work/$1.sha256")
     check_sentinels
-    if ! query_service 0; then
-        echo 'SCM so‘rovi o‘rnatilgan NetSchoolStudent xizmatini tasdiqlamadi.' >&2
-        exit 1
-    fi
-    list_services
-    grep -Fxiq "$svc" "$work/services.list"
+    # MSI qaytgach Wine SCM qaydi darhol ko‘rinmasligi mumkin (check_removed dagi kabi cheklangan kutish).
+    for attempt in 1 2 3 4 5 6 7 8; do
+        if query_service 0 && list_services && grep -Fxiq "$svc" "$work/services.list"; then break; fi
+        if [ "$attempt" = 8 ]; then
+            echo 'SCM so‘rovi o‘rnatilgan NetSchoolStudent xizmatini tasdiqlamadi.' >&2
+            exit 1
+        fi
+        sleep 0.25
+    done
     "$wine" reg query "$svc" /v ObjectName | tr -d '\r' | grep -Eiq "REG_SZ[[:blank:]]+$account\$"
     "$wine" reg query "$svc" /v Start | tr -d '\r' | grep -Eq "REG_DWORD[[:blank:]]+$start\$"
     # NetSchool xizmatlaridan faqat talaba xizmati.

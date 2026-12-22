@@ -405,9 +405,7 @@ N−1 manbasi o'zini yangilaydigan (D18 va keyingi) bo'lishi shart. Versiya N ni
 
 ### Hubni N−1 ga qaytarish (Go)
 
-Migratsiyalar faqat oldinga ketadi: baza N sxemasida qoladi. N−1 manbasidan `compose.go.yaml` bilan qayta yig'ing (`up -d --build`). `api-migrate` dagi `netschool-admin migrate` jurnaldagi yangiroq qatorlarni ko'radi va hech narsa qo'llamaydi.
-
-Har reliz oldidan lab sinovi majburiy. **U yiqilsa, reliz eslatmasiga «N−1 ga qaytish bazani tiklashni talab qiladi» deb yoziladi** (tiklash tartibi: E03).
+Migratsiyalar faqat oldinga ketadi: baza N sxemasida qoladi. `api-migrate` dagi `netschool-admin migrate` jurnaldagi yangiroq qatorlarni ko'radi va hech narsa qo'llamaydi. N−1 hubi shu sxemada ishlashi har reliz oldidan lab sinovi bilan tekshiriladi:
 
 ```sh
 source ~/.netschool/migration-lab/env.sh
@@ -419,7 +417,22 @@ pnpm exec vitest run --project migration apps/api/test/migration/hub-rollback.e2
 MIGRATION_GO_HUB=$MIGRATION_GO_HUB_PREVIOUS pnpm exec vitest run --project migration apps/api/test/migration/go-pipeline.e2e.ts
 ```
 
-`hub-rollback.e2e.ts` N−1 jurnalida N nikidan kam qator bo'lishini talab qiladi: sxema farqi yo'q juftlik hech narsani isbotlamaydi va sinov yiqiladi. Bunday juftlikda (N migratsiya qo'shmagan) sinov kerak emas.
+`hub-rollback.e2e.ts` N−1 jurnali N jurnalining boshi ekanini tekshiradi va N−1 ni o'zi bilmaydigan yangiroq qator bor bazada ishga tushiradi. Reliz migratsiya qo'shmagan bo'lsa, shu qatorni sinovning o'zi yozadi (bunda sxema farqi yo'q). **Sinov yiqilsa, reliz eslatmasiga «N−1 ga qaytish bazani tiklashni talab qiladi» deb yoziladi.** Istisno: jurnal boshi mos kelmagani uchun yiqilsa, `<N−1 rev>` noto'g'ri tanlangan. `go-pipeline.e2e.ts` N−1 javoblarini N dagi NestJS bilan solishtiradi: u N da o'zgargan xatti-harakat tufayli ham yiqiladi, shuning uchun uning farqlari alohida o'qiladi.
+
+Hub kompyuterida, darsdan tashqari vaqtda, egasi bilan. Ikki shart:
+
+- shu juftlik uchun `hub-rollback.e2e.ts` o'tgan. O'tmagan bo'lsa, 3 va 4-bandlar orasida bazani N o'rnatilishidan **oldingi** zaxiradan (`secrets/backup-netschool-auto-*` yoki F07 zaxirasi) tiklang: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 5-banddagi tiklash blokining faqat baza qismi (`git reset` va oxirgi `up` siz). Zaxiradan keyingi yozuvlar yo'qoladi;
+- N−1 commit'ida Go image va `netschool-admin` bor: `git cat-file -e <N−1>:infra/compose/hub-go.Dockerfile && git cat-file -e <N−1>:apps/hub-go/cmd/netschool-admin/main.go && echo bor`. `bor` chiqmasa bu yo'l yo'q: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1), 1-band (NestJS'ga qaytish).
+
+Buyruqlar `infra/compose` ichida. Avtomatik yangilash xizmati muhitida `COMPOSE_FILE` berilgan bo'lsa, avval ayni qiymatni `export COMPOSE_FILE=...` qiling.
+
+1. Avtomatik yangilash vazifasini to'xtating va o'chirib qo'ying: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1) boshidagi tartib. Aks holda u 5 daqiqada yana N ga o'tkazadi.
+2. Faol dars yo'q: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi `0`.
+3. N commit'ini yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-n1-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo'lsin.
+4. `git switch --detach <N−1>`, so'ng `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build`. `-f` bermang: u `COMPOSE_FILE` ni bekor qiladi va overlay'lar (`compose.go.yaml`, media) tushib qoladi.
+5. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xonaga xabar tasdig'i.
+
+**N ga qaytish.** `git switch main`, `git rev-parse HEAD` 3-banddagi commit'ga teng bo'lsin (teng bo'lmasa `git switch --detach <N>`). Ayni `up -d --build`, `healthz` va xabar tasdig'i. So'ng vazifani qayta yoqing: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 6 va 7-bandlar.
 
 ### Mijoz (Mac, Wine)
 
@@ -446,7 +459,20 @@ MIGRATION_ROLLBACK_LAB="$lab" pnpm exec vitest run --project migration apps/api/
 
 .NET N−1 o'rnatilgan va ro'yxatdan o'tgan Windows x64 PC. Qurilma ID sini paneldan yozib oling («Kompyuterlar»).
 
-1. **1-yo'l.** Ataylab buzilgan N (hubga yetolmaydigan) ni paneldan tarqating. `rolled_back` gacha ketgan vaqtni yozing.
+1. **1-yo'l.** Ataylab buzilgan reliz yasalmaydi. Yaxshi N (versiyasi o'rnatilgandan katta) ni panelda **faqat bitta** sinov PC'siga tarqating va yangi xizmat hubga yetolmasligi uchun tasdiq oynasida shu PC'ning tarmog'ini uzing. Tarqatishdan oldin PC konsolida (masofadan emas) administrator PowerShell'da yurgizib qo'ying (Windows'da hali sinalmagan):
+
+   ```powershell
+   $plan = "$env:ProgramData\NetSchool\service\update\plan.json"
+   while (-not (Test-Path $plan)) { Start-Sleep -Milliseconds 200 }  # paket yuklandi, o'rnatish boshlanyapti
+   $nic = Get-NetAdapter -Physical | Where-Object Status -eq 'Up'
+   $nic | Disable-NetAdapter -Confirm:$false
+   $t = Get-Date
+   while ((Test-Path $plan) -and -not (Select-String -Quiet -SimpleMatch 'rolled_back' -Path $plan) -and ((Get-Date) - $t).TotalMinutes -lt 10) { Start-Sleep 1 }
+   "rolled_back gacha: $([int]((Get-Date) - $t).TotalSeconds) s"
+   $nic | Enable-NetAdapter -Confirm:$false
+   ```
+
+   Chiqqan vaqtni yozing. Tarmoq ulangach panelda «Yangi versiya ishlamadi, eskisi qaytarildi» va PC'da N−1 bo'lishi kerak. «Bajarildi» chiqsa, tarmoq kech uzilgan: yangiroq versiya bilan takrorlang.
 2. **2-yo'l.** N ni o'rnating, so'ng `msiexec /x {N productCode} /qn` va imzolangan N−1 Setup.
 3. **3-yo'l.** Qaytaruvchi relizni yuqoridagi tartibda tarqating.
 4. Har yo'ldan keyin: qurilma ID si o'sha; paneldan xabar yuboring va tasdiqlanganini yozing; `Get-Process` da va uninstall kalitlarida Electron yo'qligini [`legacy-scan.ps1`](../../scripts/migration/legacy-scan.ps1) `-Role Student -Out <json>` bilan tekshiring (chiqish kodi 0).
