@@ -735,3 +735,15 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 - hech bir jarayon qayta ishga tushmagan. Tushgan bo‘lsa sababini yozing va 8 soatni boshidan boshlang.
 
 `passed` bo‘lsa ham medianalarni ko‘ring. Qoida ketma-ket o‘sishni talab qiladi: o‘rtada bitta pasaygan bo‘lak ketma-ketlikni uzadi. Oxirgi mediana birinchisidan sezilarli katta bo‘lsa, bayonnomaga izoh yozing.
+
+### Mashq (Mac, lab)
+
+2026-12-22, 1 soat, `--bucket 10m`: bitta Go shlyuzi va HAProxy (`gateways/run.sh 1`, fon ishchilari yoqilgan), 10 xonada 300 `load-agents.mjs` agenti (qurilmalar bazaga yozilgan), har xonaga daqiqada bitta xabar (`fanout`), yozuvchilar `--interval 10`. 610 buyruqning 18 300 nishoni ham yakunlandi. Vaqtinchalik ishga tushiruvchi skript repoga kiritilmagan.
+
+| Qator | Bo‘lak medianalari (birinchi → oxirgi) | Natija |
+| --- | --- | --- |
+| hub RSS | 80,2 → 82,4 MiB, oltalasi ham o‘sgan, +2,8 % | `passed` |
+| HAProxy RSS | 67,3 → 86,0 MiB, oltalasi ham o‘sgan, +28 % | `failed` |
+| outbox | hammasi 0 (alohida namunalarda 814 gacha) | `passed` |
+
+1 soat isinishni oqishdan ajratmaydi: HAProxy natijasini S2 dagi 8 soatlik yurish hal qiladi. Mashq F06 haqida xulosa bermaydi. Hub qurilmaning WSS sessiyasini 5 daqiqada yopadi (`apps/hub-go/commands/stream.go`), shuning uchun agentlarda qayta ulanish ko‘p bo‘lishi kutilgan hol.
