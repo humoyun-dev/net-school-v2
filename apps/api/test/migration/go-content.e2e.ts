@@ -515,6 +515,39 @@ run('Go and Nest answer policies, wallpaper, device policy and suspensions with 
   compare(nest.steps, go.steps);
 });
 
+// Yuqoridagi testda fayl ombori o'chiq (oboi yo'llari faqat rad etishni solishtiradi): bu yerda muvaffaqiyatli javoblar.
+migration.extend({ files: { maxBytes: 2 ** 20 } }).skipIf(!binary)(
+  'Go and Nest serve an uploaded wallpaper to the panel and the device with the same bytes',
+  async ({ hub }) => {
+    const worlds = [await world(hub.nest, 'wp'), await world(hub.nest, 'wq')] as const;
+    const nest = recorder(hub.nest, worlds[0], hub.nest.db.db);
+    const go = recorder(hub.go, worlds[1], hub.nest.db.db);
+    const sha256 = createHash('sha256').update(JPEG).digest('hex');
+    const image = { sha256, contentType: 'image/jpeg', size: JPEG.length };
+    for (const [r, w] of [
+      [nest, worlds[0]],
+      [go, worlds[1]],
+    ] as const) {
+      const site = `?siteId=${w.siteId}`;
+      await r.as('upload', 'admin', 'POST', `/api/v1/policies/wallpaper-image${site}`, { raw: JPEG, headers: OCTET });
+      await r.as('policy', 'admin', 'PUT', `/api/v1/policies/baseline${site}`, {
+        body: { schemaVersion: 1, os: { wallpaperImage: image, lockWallpaper: true } },
+        headers: { 'if-match': '0' },
+      });
+      // Panel faqat bazaviy siyosatda turgan rasmni o'qiydi, shuning uchun siyosatdan keyin.
+      await r.as('read', 'admin', 'GET', `/api/v1/policies/wallpaper-image/${sha256}${site}`);
+      await r.dev('device wallpaper', w.pcs.a, 'GET', `/api/v1/device/wallpaper/${sha256}`);
+    }
+    compare(nest.steps, go.steps);
+    expect(Object.fromEntries(nest.steps.map((s) => [s.label, s.status]))).toEqual({
+      upload: 201,
+      policy: 201,
+      read: 200,
+      'device wallpaper': 200,
+    });
+  },
+);
+
 migration.extend({ files: { maxBytes: 2 ** 20 } }).skipIf(!binary)(
   'Go and Nest answer lesson files, submissions, help requests and lesson policy with the same bytes',
   async ({ hub }) => {

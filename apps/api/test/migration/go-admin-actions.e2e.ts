@@ -405,6 +405,13 @@ const softwareSteps = async (r: Rec, w: World, other: Other) => {
   await report('result', held, actionId, { outcome: 'done', rebootRequired: true });
   await report('result again', held, actionId, { outcome: 'failed', code: 'msi_1603' });
   await action('get after result', `/${id}`);
+  // Muvaffaqiyatli davom ettirish: to'xtatilgan amal va navbatdagi partiya bazada qo'yiladi (bu dunyoda xato chegarasiga
+  // yetilmaydi).
+  await w.db.execute(sql`update software_actions set status = 'paused' where id = ${id}`);
+  await w.db.execute(
+    sql`update software_action_targets set status = 'queued', released_at = null where action_id = ${id} and status = 'pending'`,
+  );
+  await action('resume', `/${id}/resume`, 'POST');
   await action('cancel teacher', `/${id}/cancel`, 'POST', 'teacher');
   await action('cancel', `/${id}/cancel`, 'POST', 'it');
   await action('cancel again', `/${id}/cancel`, 'POST');
@@ -514,6 +521,7 @@ migration.extend({ software: PACKAGES }).skipIf(!binary)(
       create: 202,
       package: 200,
       result: 204,
+      resume: 200,
       cancel: 200,
       retire: 204,
       'preview other org package': 404,
