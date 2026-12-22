@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { expect } from 'vitest';
-import { makeBundle, rawPublicKey } from '../../../companion/scripts/bundle.mjs';
+import { makeBundle, rawPublicKey } from '../../../../scripts/release/bundle.mjs';
 import { devices, meshBindings, sites } from '../../src/db/schema.ts';
 import type { TestApp } from '../support/app.ts';
 import { setCapabilities, setHeartbeat } from '../support/caps.ts';
