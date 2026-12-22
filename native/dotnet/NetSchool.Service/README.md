@@ -105,13 +105,14 @@ Eski fayllar band bo‘lsa, .NET baribir ishlaydi va o‘chirish har 60 s da qay
 
 Faqat `-p:UpdatePublicKey` va `-p:UpdateSequence` bilan yig‘ilgan xizmat `features` da `update` ni e’lon qiladi. Paket — `.nsu` (`NSUPDATE1`), zip ichida faqat `NetSchool-Student.msi`.
 
-1. Xizmat paketni `helper\packages` ga yuklaydi, imzo, maqsad, arch (`amd64`), OS, `sequence`, hajm va SHA-256 ni tekshiradi.
+1. Xizmat paketni `helper\packages` ga yuklaydi, imzo, maqsad, arch (shu build’niki, mashinaniki emas), OS, `sequence`, hajm va SHA-256 ni tekshiradi.
 2. MSI `service\update\msi\<sequence>.msi` ga chiqariladi; oilasi, mashina doirasi va `NETSCHOOLSEQUENCE` tekshiriladi. Hozirgi versiya paketi (N−1) saqlanmagan bo‘lsa, yangilanmaydi (`no_rollback_package`).
 3. Dars paytida o‘rnatilmaydi. `service\update\plan.json` yoziladi va Task Scheduler’da `NetSchoolUpdate` (SYSTEM, hozir va har yonishda) qat’iy drayverni yurgizadi (`NetSchool.Device/Helper/update-driver.ps1`).
-4. Drayver: `msiexec /i N`. Yangi xizmat hubga yetgach `service\update\alive` ga o‘z raqamini yozadi. 180 s da yozmasa: `msiexec /i N−1 NETSCHOOLROLLBACK=1` (bitta tranzaksiya, `/x` yo‘q, cheklovlar qoladi).
-5. Ishlayotgan xizmat natijani yuboradi: `done`, `failed/install_failed` yoki `failed/rolled_back`.
+4. Drayver: `msiexec /i N`. O‘rnatishning har qanday xatosi (1618 va 3010 dan tashqari) ham qaytishga o‘tadi: uzilgan yangilashdan keyin eski xizmat olingan bo‘lishi mumkin. Yangi xizmat hubga yetgach `service\update\alive` ga o‘z raqamini yozadi. 180 s da yozmasa: `msiexec /i N−1 NETSCHOOLROLLBACK=1` (bitta tranzaksiya, `/x` yo‘q, cheklovlar qoladi). Qaytish yiqilsa shu yurishda 5 martagacha, keyin har yonishda qayta uriniladi.
+5. Ishlayotgan xizmat natijani yuboradi: `done` yoki `failed/rolled_back` (drayver ishga tushmasa `failed/install_failed`). Qaytish bajarilmaguncha natija ham, tozalash ham yo‘q va boshqa dastur amallari kutadi.
+6. Mahsulot o‘chirilsa (`msiexec /x`), birinchi qadam `NetSchoolUpdate` vazifasini va `plan.json` ni olib tashlaydi.
 
-N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat manbani SCM’ga javob berishdan oldin ochadi va fonda (`sequence` i o‘ziniki bo‘lsa) saqlaydi.
+N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat manbani SCM’ga javob berishdan oldin ochadi va fonda (`sequence` i o‘ziniki bo‘lsa) saqlaydi. Manba faqat administrator yoza oladigan fayl bo‘lsa olinadi (fayl va uning katalogi: egasi Administrators/SYSTEM, boshqalar faqat o‘qiydi; havolasiz; tekshirilgan dastakning o‘zi nusxalanadi): aks holda u keyin SYSTEM nomidan o‘rnatiladigan begona paket bo‘lib qolardi. Oddiy hisob Setup oynasidan o‘rnatganda staging shu qoidadan o‘tmaydi, birinchi yangilanish `no_rollback_package` beradi.
 
 ### Nosozliklar
 
@@ -125,6 +126,7 @@ N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInsta
 | Brauzerda Go yozgan qiymatlar qoldi | Go keshi bo‘sh bo‘lsa, ular begona deb qoladi va qo‘lda o‘chiriladi |
 | `D:\NetSchool\yozuvlar\<o‘quvchi>-…` papkalari | Eski Companion yozuvlari, faqat egasi va administratorlar o‘qiydi. Kerak bo‘lmasa administrator o‘chiradi |
 | Yangilanish `no_rollback_package` | Avval panel orqali shu yoki yangiroq MSI’ni «o‘rnatish» amali bilan qo‘ying |
+| EventLog: «yangilanishdan qaytish hali bajarilmadi», dastur amallari turib qoldi | N−1 o‘rnatilmayapti (`service\update\msi`). Sababni bartaraf etib, kompyuterni qayta yuklang |
 
 ## B03 · bo‘sh holat o‘lchagichi
 
