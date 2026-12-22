@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32;
 using NetSchool.Service;
 
@@ -149,7 +151,9 @@ internal static class EnvFilterChecks
         var session = ConsoleSessions.Active();
         Check.True(session != null, $"faol konsol sessiyasi va foydalanuvchisi aniqlandi ({session})");
         string[] planted = ["DOTNET_STARTUP_HOOKS", "COMPlus_EnableDiagnostics", "ProgramData"];
-        using (var env = Registry.CurrentUser.CreateSubKey("Environment"))
+        // `setx` o'quvchining o'z hive'iga yozadi. SYSTEM ostida `Registry.CurrentUser` SYSTEM'niki: sinov bo'sh o'tardi.
+        var hive = $@"{session!.UserSid}\Environment";
+        using (var env = Registry.Users.CreateSubKey(hive))
         {
             env.SetValue(planted[0], @"C:\evil\hook.dll");
             env.SetValue(planted[1], "0");
@@ -158,7 +162,12 @@ internal static class EnvFilterChecks
         try
         {
             var launcher = new SessionLauncher(Environment.ProcessPath!);
-            var output = Path.Combine(Path.GetTempPath(), $"ns-child-{Guid.NewGuid():N}.txt");
+            // Bola konsol foydalanuvchisi nomidan yozadi, SYSTEM'ning temp katalogi unga yopiq.
+            var output = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), $"ns-child-{Guid.NewGuid():N}.txt");
+            File.WriteAllText(output, "");
+            var acl = new FileInfo(output).GetAccessControl();
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(session.UserSid), FileSystemRights.FullControl, AccessControlType.Allow));
+            new FileInfo(output).SetAccessControl(acl);
             using (var child = launcher.Start(session!, $"--child-env \"{output}\""))
             {
                 await Until(() => child.HasExited, "muhit bola jarayoni tugadi");
@@ -191,7 +200,7 @@ internal static class EnvFilterChecks
         }
         finally
         {
-            using var env = Registry.CurrentUser.CreateSubKey("Environment");
+            using var env = Registry.Users.CreateSubKey(hive);
             foreach (var name in planted) env.DeleteValue(name, false);
         }
     }

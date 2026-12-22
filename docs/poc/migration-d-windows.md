@@ -44,7 +44,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 3.6 | Tez foydalanuvchi almashuvi | UI yangi sessiyaga o'tadi | — | ochiq |
 | 3.7 | Xizmat to'xtatiladi va qulatiladi | UI va uning bola jarayonlari ham tugaydi (Job) | — | ochiq |
 | 3.8 | Boshqa foydalanuvchi sessiya quvuriga ulanadi | Rad etiladi (DACL) | — | ochiq |
-| 3.9 | `ServiceCheck.exe --windows` | Kod 0; Wine'da `SKIP` bo'lgan DACL, `FILE_FLAG_FIRST_PIPE_INSTANCE` (soxta quvurga qarshi xato 5), recovery va MeshWatch bandlari ham o'tadi | — | ochiq |
+| 3.9 | NetSchool o'rnatilmagan toza PC (`NetSchoolHelper` xizmati, Electron Companion va NetSchool Student MSI yo'q, `%SystemRoot%\System32\AppLocker\MDM` bo'sh), jismoniy konsolda foydalanuvchi kirgan (RDP emas; Hyper-V «enhanced session» ham RDP sanaladi), `ServiceCheck` hamma o'qiy oladigan katalogda (masalan `C:\ns-check`). `ServiceCheck.exe --windows` ikki marta, ketma-ket: (a) ko'tarilgan administrator, shu sessiyada, boshqa ish qilinmay (skaner yangi jarayonlarni o'ldiradi); (b) SYSTEM: `psexec -s C:\ns-check\ServiceCheck.exe --windows` | Ikkalasi kod 0; har biri ikkinchisiga tegishli qismni sababi bilan `SKIP` deb yozadi. (a) yana ikki qator chiqaradi: «standart qoida bilan haqiqiy fayl» `SKIP` i (18.14 da sinaladi) va konsol tokeni haqidagi `--` qatori (bu o'qish ikkala yurishda ham sinalmaydi, 14.4 da). Wine'da `SKIP` bo'lgan DACL, `FILE_FLAG_FIRST_PIPE_INSTANCE` (xato 5), recovery va MeshWatch bandlari (a) da o'tadi; sessiyada ishga tushirish, muhit filtri va guard'ni konsol sessiyasiga ochish (b) da | — | ochiq |
 | 3.10 | O'quvchi kirgan paytda xizmat qayta ishga tushadi, o'quvchi quvur nomini birinchi egallaydi (ADR 0014 qoldig'i) | UI ochilmaydi (ko'rinadigan nosozlik); soxta UI qabul qilinmaydi | — | ochiq |
 | 3.11 | `%ProgramData%\NetSchool` haqiqiy NTFS ACL va junction bilan | Ishonchsiz yoki havola bo'lgan katalog ishonchli sanalmaydi | — | ochiq |
 | 3.12 | Program Files'dagi Companion va Downloads'dagi nusxasi ishlab turgan holat | Program Files'dagisi .NET darvozasini yopadi, Downloads nusxasi yopmaydi | — | ochiq |
@@ -158,13 +158,13 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 
 | № | Sinov sharti | Kutilgan natija | O'lchov (mezon) | Natija |
 | --- | --- | --- | --- | --- |
-| 13.1 | SYSTEM xizmati bilan bloklash; yangi begona exe va `taskmgr`; UI qulab qayta ochiladi | Baseline dasturlar yashaydi, begonalari o'ladi; UI, Media va guard omon | — | ochiq |
+| 13.1 | Talaba MSI si bilan o'rnatilgan PC'da SYSTEM xizmati bloklaydi; bloklash davomida yangi begona exe va `taskmgr` ochiladi, UI qulab qayta ochiladi | Baseline dasturlar yashaydi, begonalari o'ladi; UI, Media va guard omon | — | ochiq |
 | 13.2 | Bloklash paytida Mesh Agent masofaviy ish stoli | Ishlaydi | — | ochiq |
 | 13.3 | Bloklash paytida va ochilgandan keyin ish stoli (`dllhost`, `RuntimeBroker`, `LockApp` ham to'xtatiladi) | Explorer qaytadi, ko'k ekran yo'q, ish stoli sog' | — | ochiq |
 | 13.4 | Bloklangan PC'ga kirish (logon grace) | Ish stoli normal ochiladi | — | ochiq |
 | 13.5 | Education/Enterprise: Ctrl+Alt+Del va Win+L; bloklash paytida xizmat o'ldiriladi va qayta ishga tushadi | To'siladi, ochilgach qaytadi; qoldiq qaytariladi; `Get-WindowsOptionalFeature` 30 s ga sig'adi | ≤ 30 s | ochiq |
 | 13.6 | Pro va Home | `sas_block` = `unsupported/edition` | — | ochiq |
-| 13.7 | Kritik tizim jarayoni (`IsProcessCritical` o'rnidagi so'rov) | Kritik jarayon o'ldirilmaydi | — | ochiq |
+| 13.7 | Kritik jarayon himoyasi (`ProcessBreakOnTermination` so'rovi) | Bu runbook uni qo'zg'ata olmaydi: bloklashdan oldingi jarayonlar (baseline) va ruxsat ro'yxati baribir o'ldirilmaydi, bloklashdan keyin kritik jarayon ochadigan yordamchi dastur esa yo'q (yozilmagan). Himoya Wine'da ham sinalmagan (so'rov qo'llanmaydi) | — | ochiq |
 | 13.8 | `StartShell` | Explorer o'quvchi huquqi bilan ochiladi, xizmat huquqi bilan emas | — | ochiq |
 | 13.9 | Bloklash paytida xizmat to'xtaydi va kompyuter o'chiriladi | Ctrl+Alt+Del qaytadi (yoki keyingi bootda jurnaldan) | — | ochiq |
 
@@ -214,7 +214,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 17.5 | Olib tashlashda tiklash majburan yiqitiladi | 1603; mahsulot to'liq qaytadi, xizmat ishlaydi, natija fayli va hodisa yoziladi | — | ochiq |
 | 17.6 | Major upgrade | Tiklash amali ishlamaydi | — | ochiq |
 | 17.7 | Administrator `browser-restore` | Ishlaydi (`Access denied` yo'q) | — | ochiq |
-| 17.8 | To'g'ri himoyalangan ildiz, deny-DACL li papka, standart foydalanuvchi oldindan yaratgan papka; `mklink /J` bilan `ServiceCheck.exe --junction <katalog>` | To'g'ri ildiz saqlanadi; ishonchsizi chetga olinadi; SYSTEM havola orqali boshqa joyni o'chirmaydi | — | ochiq |
+| 17.8 | NetSchool o'rnatilmagan PC (`%SystemRoot%\System32\AppLocker\MDM` bo'sh), ko'tarilgan administrator: to'g'ri himoyalangan ildiz, deny-DACL li papka, standart foydalanuvchi oldindan yaratgan papka. Havola sinovi (`cmd`): `mkdir C:\ns-j\target\helper`, `echo x > C:\ns-j\target\helper\keep`, `mklink /J C:\ns-j\link C:\ns-j\target`, so'ng `ServiceCheck.exe --junction C:\ns-j` | To'g'ri ildiz saqlanadi, ishonchsizi chetga olinadi. `--junction` kod 0: havola ishonchsiz sanaladi, o'chirish qadamlari havola orqali `target\helper\keep` ga tegmaydi | — | ochiq |
 | 17.9 | [Tiklash yo'riqnomasi](../handover/tiklash.md)dagi qayta ro'yxatdan o'tkazish (`Setup --force`, token muhit o'zgaruvchisida) | Qurilma qayta ulanadi; token buyruq qatorida va jurnalda yo'q | — | ochiq |
 
 ## Yangilash va Go helper'dan o'tish (Task 18)
@@ -233,10 +233,10 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 18.9 | Soat oldinga va orqaga tuzatiladi; CMOS batareyasi o'lik PC; PowerShell 5.1 `"boot": null` rejani o'qiydi va yozadi | `LastBootUpTime` ga ta'siri yoziladi; yangilash va u bilan dastur amallari qulflanib qolsa, kamchilik | — | ochiq |
 | 18.10 | Yangilash o'rtasida olib tashlash | Vazifa o'chadi, hech narsa qayta paydo bo'lmaydi | — | ochiq |
 | 18.11 | Upgrade va rollback cheklovlar yoqilgan PC'da | Cheklovlar saqlanadi; tiklash amali ishlamaydi | — | ochiq |
-| 18.12 | Takeover ACL'i (`TightenInPlace`), D: qayta egalik; `ServiceCheck.exe --tighten-link <katalog>`, `--probe-msi <msi> <raqam>` | DACL kutilgandek; havolali katalogga tegilmaydi; MSI qiymatlari o'qiladi | — | ochiq |
+| 18.12 | Takeover ACL'i (`TightenInPlace`) va D: qayta egalik. Ko'tarilgan administrator (`cmd`): `mkdir <k>\real <k>\outer`, `echo x > <k>\real\device.key`, `mklink /J <k>\link <k>\real`, `mklink /J <k>\outer\inner <k>\real`, `ServiceCheck.exe --tighten-link <k>`; `<k>` bir marta tizim diskida, bir marta D: yoki NTFS fleshkada. `ServiceCheck.exe --probe-msi <msi> <n>`: talaba MSI si, `<n>` — shu relizning `prepare.json` dagi `sequence` (reliz `--update-pubkey` bilan tayyorlangan) | DACL kutilgandek. `--tighten-link` kod 0: havola va ichida havola bor katalogga tegilmaydi, havola orqali manba olinmaydi; «boshqa hajm» bandi tizim diskida `SKIP`, D: da o'tadi. `--probe-msi` kod 0: MSI oilasi, mashina doirasi va tartib raqami mos | — | ochiq |
 | 18.13 | Go PC'da interaktiv `Setup.exe` | Profil tekshiruvi takeover o'zgartirishidan oldin tugaydi (30 s) | ≤ 30 s | ochiq |
 | 18.14 | N−1 manbasi: SYSTEM tayyorlagan Setup, panel va Go o'rnatgan manba; Installer paketni ushlab turgan holat; tayyorlangan USB NTFS fleshka | C: dagi manbalar qabul qilinadi (aks holda PC jimgina qaytish nuqtasisiz qoladi); fleshka rad etiladi | — | ochiq |
-| 18.15 | Bir martalik domensiz VM: `check-windows.ps1 -Packages <katalog> -DisposableVM` (hozir faqat parse qilingan) | Kod 0 | — | ochiq |
+| 18.15 | `packaging/windows/student/check-windows.ps1` (hozir faqat parse qilingan). Talablar: bir martalik, domenga ulanmagan x64 virtual mashina (`Win32_ComputerSystem.Model`: `Virtual Machine`, `VMware Virtual Platform`, `VirtualBox`, `KVM`, `QEMU`, `Standard PC (…)` yoki `Parallels Virtual Platform`), PowerShell 7.2+ x64, administrator; NetSchool MSI qaydi, papkalari, yorliqlari va `NetSchoolStudent`, `NetSchoolHelper`, `Mesh Agent` xizmatlari yo'q; `<katalog>\previous` va `<katalog>\current` da `NetSchool-Student.msi` va `manifest.json` (relizlarning `staged\` katalogi, `current` versiyasi kattaroq). Repo ildizidan: `pwsh packaging\windows\student\check-windows.ps1 -Packages <katalog> -DisposableVM` | Kod 0 | — | ochiq |
 
 ## Birga sinov (Task 20, D09)
 
