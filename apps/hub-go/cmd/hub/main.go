@@ -75,6 +75,8 @@ type services struct {
 	gateway *gateway.Gateway
 	agents  devices.MeshAgentSource
 	remote  *remotesessions.Service
+	// routes buildRoutes yig‘gan to‘liq ro‘yxat: TestRouteCoverage uni v1 shartnomasi bilan solishtiradi.
+	routes []httpx.Route
 	// classify buildRoutes’dan: route_usage jurnali uchun so‘rov → (yo‘l naqshi, fallback).
 	classify func(*http.Request) (string, bool)
 }
@@ -177,7 +179,7 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	if fallback != nil && cfg.Mesh == nil && !cfg.WorkersGo {
 		served = slices.DeleteFunc(slices.Clone(list), nestOwned)
 	}
-	svc.classify = routeusage.Classifier(served, list, cfg.WebDir != "")
+	svc.routes, svc.classify = list, routeusage.Classifier(served, list, cfg.WebDir != "")
 	return httpx.Mux(db, cfg.PublicOrigin, served, fallback)
 }
 

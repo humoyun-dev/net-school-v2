@@ -2,17 +2,19 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 )
 
-// go-routes.txt dagi har yo‘l Go’da bor va pilot v1 shartnomasidan olingan.
+// Go mux’i ro‘yxatga olgan yo‘llar, go-routes.txt va pilot v1 shartnomasi aynan bir to‘plam (141).
 func TestRouteCoverage(t *testing.T) {
 	read := func(name string) []string {
 		body, err := os.ReadFile("../../../../tests/migration/" + name)
@@ -21,9 +23,12 @@ func TestRouteCoverage(t *testing.T) {
 		}
 		return strings.Split(strings.TrimSpace(string(body)), "\n")
 	}
-	contract := map[string]bool{}
-	for _, line := range read("v1-routes.txt") {
-		contract[line] = true
+	contract := slices.Sorted(slices.Values(read("v1-routes.txt")))
+	if len(contract) != 141 {
+		t.Fatalf("v1-routes.txt: %d yo‘l, kutilgan 141", len(contract))
+	}
+	if ported := slices.Sorted(slices.Values(read("go-routes.txt"))); !slices.Equal(ported, contract) {
+		t.Errorf("go-routes.txt != v1-routes.txt: %s", difference(ported, contract))
 	}
 	// Yopiq baza: ishlovchi javob beradi, lekin hech narsa yozmaydi.
 	db, err := sql.Open("postgres", "")
@@ -31,12 +36,30 @@ func TestRouteCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	mux := routes(db, &commands.Channels{}, "", nil)
+	svc, err := newServices(db, settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := buildRoutes(db, &commands.Channels{}, settings{}, nil, svc)
+	braces := regexp.MustCompile(`\{([A-Za-z0-9]+)\}`)
+	var registered []string
+	for _, rt := range svc.routes {
+		registered = append(registered, rt.Method+" "+braces.ReplaceAllString(rt.Pattern, ":$1"))
+	}
+	slices.Sort(registered)
+	// v1-routes.txt Express router ro‘yxati: WebSocket upgrade yo‘llari unda yo‘q. Birinchi uchtasi NestJS’da upgrade
+	// ishlovchisi (thumbnail-ingest.ts, thumbnail-stream.ts); /device/messages/ws faqat Go’da (C05 WSS shlyuzi).
+	sockets := []string{
+		"GET /api/v1/device/thumbnails",
+		"GET /api/v1/lessons/:lessonId/thumbnails/stream",
+		"GET /api/v1/rooms/:roomId/thumbnails/stream",
+		"GET /api/v1/device/messages/ws",
+	}
+	if want := slices.Sorted(slices.Values(append(sockets, contract...))); !slices.Equal(registered, want) {
+		t.Errorf("Go mux != v1-routes.txt + WebSocket yo‘llari: %s", difference(registered, want))
+	}
 	param := regexp.MustCompile(`:[A-Za-z]+`)
-	for _, line := range read("go-routes.txt") {
-		if !contract[line] {
-			t.Errorf("%s: v1-routes.txt da yo‘q", line)
-		}
+	for _, line := range contract {
 		method, path, _ := strings.Cut(line, " ")
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(method, param.ReplaceAllString(path, "sample"), nil))
@@ -44,6 +67,19 @@ func TestRouteCoverage(t *testing.T) {
 			t.Errorf("%s: Go’da ro‘yxatdan o‘tmagan", line)
 		}
 	}
+}
+
+// difference ikki tartiblangan ro‘yxatning farqi: xato xabari uchun.
+func difference(got, want []string) string {
+	only := func(a, b []string) (out []string) {
+		for _, v := range a {
+			if !slices.Contains(b, v) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	return fmt.Sprintf("ortiqcha %q, yetishmaydi %q, soni %d/%d", only(got, want), only(want, got), len(got), len(want))
 }
 
 // Gibrid rejimda (Go’da MeshCentral yo‘q, orqada NestJS, egasi nest) MeshCentral’ga yoki NestJS sozlamasidagi paket

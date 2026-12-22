@@ -75,47 +75,44 @@ test('a native teacher can only renew and close their own current show', async (
   expect(await currentShow()).toEqual([{ id: null }]);
 });
 
-// Go hub o'zi javob beradi; `/media` hali NestJS'da (fallback), ko'rsatuv yo'llari Go'da.
-lessonsMigration.extend({ fallback: true }).skipIf(!binary)(
-  'the Go hub binds teacher show leases to the hub and lesson',
-  async ({ hub }) => {
-    const { go, nest } = hub;
-    const db = nest.db.db;
-    const { orgId, siteId } = await seedOrg(db);
-    const roomId = await seedRoom(db, orgId, siteId, '101');
-    for (const name of ['teacher1', 'teacher2']) {
-      await seedUser(db, orgId, name, [{ role: 'teacher', siteId }], { roomIds: [roomId] });
-    }
-    const cookie = await loginAs(nest, 'teacher1');
-    const other = await loginAs(nest, 'teacher2');
-    const started = await go.request('POST', `/api/v1/rooms/${roomId}/lessons`, {
-      cookie,
-      body: {},
-      headers: { 'idempotency-key': 'show-lease-0001' },
-    });
-    expect(started.status).toBe(201);
-    const lessonId: string = started.json.id;
-    const path = `/api/v1/lessons/${lessonId}/show`;
-    const media = await go.request('GET', '/api/v1/media', { cookie });
-    expect([media.status, media.json]).toEqual([200, { enabled: true }]);
-    const grants = [
-      await go.request('POST', path, { cookie: other, body: {} }),
-      await go.request('POST', path, { cookie, body: {} }),
-      await go.request('POST', path, { cookie, body: {} }),
-    ];
-    expect(grants.map((row) => row.status)).toEqual([403, 200, 200]);
-    const old = grants[1]?.json.showId;
-    const current = grants[2]?.json.showId;
-    expect(old).not.toBe(current);
-    expect(grants[2]?.json.role).toBe('publish');
-    const renew = (id: string, as = cookie) => go.request('POST', `${path}/renew?showId=${id}`, { cookie: as });
-    const stop = (id: string, as = cookie) => go.request('DELETE', `${path}?showId=${id}`, { cookie: as });
-    const applied = [await renew(old), await stop(old), await renew(current), await stop(current, other)];
-    expect(applied.map((row) => row.status)).toEqual([409, 204, 204, 403]);
-    const currentShow = () => db.select({ id: lessons.showId }).from(lessons).where(eq(lessons.id, lessonId));
-    expect(await currentShow()).toEqual([{ id: current }]);
-    const ended = [await stop(current), await renew(current)];
-    expect(ended.map((row) => row.status)).toEqual([204, 409]);
-    expect(await currentShow()).toEqual([{ id: null }]);
-  },
-);
+// Go hub o'zi javob beradi (NestJS'ga uzatish yo'q): `/media` ham, ko'rsatuv yo'llari ham Go'da.
+lessonsMigration.skipIf(!binary)('the Go hub binds teacher show leases to the hub and lesson', async ({ hub }) => {
+  const { go, nest } = hub;
+  const db = nest.db.db;
+  const { orgId, siteId } = await seedOrg(db);
+  const roomId = await seedRoom(db, orgId, siteId, '101');
+  for (const name of ['teacher1', 'teacher2']) {
+    await seedUser(db, orgId, name, [{ role: 'teacher', siteId }], { roomIds: [roomId] });
+  }
+  const cookie = await loginAs(nest, 'teacher1');
+  const other = await loginAs(nest, 'teacher2');
+  const started = await go.request('POST', `/api/v1/rooms/${roomId}/lessons`, {
+    cookie,
+    body: {},
+    headers: { 'idempotency-key': 'show-lease-0001' },
+  });
+  expect(started.status).toBe(201);
+  const lessonId: string = started.json.id;
+  const path = `/api/v1/lessons/${lessonId}/show`;
+  const media = await go.request('GET', '/api/v1/media', { cookie });
+  expect([media.status, media.json]).toEqual([200, { enabled: true }]);
+  const grants = [
+    await go.request('POST', path, { cookie: other, body: {} }),
+    await go.request('POST', path, { cookie, body: {} }),
+    await go.request('POST', path, { cookie, body: {} }),
+  ];
+  expect(grants.map((row) => row.status)).toEqual([403, 200, 200]);
+  const old = grants[1]?.json.showId;
+  const current = grants[2]?.json.showId;
+  expect(old).not.toBe(current);
+  expect(grants[2]?.json.role).toBe('publish');
+  const renew = (id: string, as = cookie) => go.request('POST', `${path}/renew?showId=${id}`, { cookie: as });
+  const stop = (id: string, as = cookie) => go.request('DELETE', `${path}?showId=${id}`, { cookie: as });
+  const applied = [await renew(old), await stop(old), await renew(current), await stop(current, other)];
+  expect(applied.map((row) => row.status)).toEqual([409, 204, 204, 403]);
+  const currentShow = () => db.select({ id: lessons.showId }).from(lessons).where(eq(lessons.id, lessonId));
+  expect(await currentShow()).toEqual([{ id: current }]);
+  const ended = [await stop(current), await renew(current)];
+  expect(ended.map((row) => row.status)).toEqual([204, 409]);
+  expect(await currentShow()).toEqual([{ id: null }]);
+});
