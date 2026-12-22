@@ -28,51 +28,58 @@ test('refuses to start without --lab-hub, on a public host or without TLS', () =
   }
 });
 
-test('a device that loses its socket stops counting as online and the run exits 1', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ns-load-'));
-  const [cert, key, fleet] = [join(dir, 'cert.pem'), join(dir, 'key.pem'), join(dir, 'fleet.jsonl')];
-  const request = 'req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=127.0.0.1';
-  execFileSync(
-    'openssl',
-    [...request.split(' '), '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert],
-    {
-      stdio: 'ignore',
-    },
-  );
-  const device = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'der' });
-  writeFileSync(fleet, `${JSON.stringify({ id: randomUUID(), key: device.toString('base64url') })}\n`);
+test.each(['socket', 'heartbeat'])(
+  'a device that loses its %s stops counting as online and the run exits 1',
+  async (lost) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ns-load-'));
+    const [cert, key, fleet] = [join(dir, 'cert.pem'), join(dir, 'key.pem'), join(dir, 'fleet.jsonl')];
+    const request = 'req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=127.0.0.1';
+    execFileSync(
+      'openssl',
+      [...request.split(' '), '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert],
+      {
+        stdio: 'ignore',
+      },
+    );
+    const device = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'der' });
+    writeFileSync(fleet, `${JSON.stringify({ id: randomUUID(), key: device.toString('base64url') })}\n`);
 
-  // Soxta hub: heartbeat 200; bitta soket ochiladi, keyin uziladi va qayta ulanish rad etiladi.
-  const hub = createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (_, res) => res.end('{}'));
-  const sockets = new WebSocketServer({ noServer: true });
-  let gone = false;
-  hub.on('upgrade', (req, socket, head) => {
-    if (gone) return socket.destroy();
-    sockets.handleUpgrade(req, socket, head, () => {});
-  });
-  hub.listen(0, '127.0.0.1');
-  await once(hub, 'listening');
-  const origin = `https://127.0.0.1:${(hub.address() as AddressInfo).port}`;
-  const args = ['run', '--lab-hub', '--origin', origin, '--ca', cert, '--fleet', fleet, '--heartbeat-ms', '100'];
-  const child = spawn(process.execPath, [script, ...args, '--frames', join(dir, 'frames.csv')], {
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  const lines: string[] = [];
-  const reader = createInterface({ input: child.stdout }).on('line', (line) => lines.push(line));
-  try {
-    await once(reader, 'line');
-    expect(lines).toEqual(['ready {"devices":1}']);
-    gone = true;
-    for (const socket of sockets.clients) socket.terminate();
-    await new Promise((done) => setTimeout(done, 1000));
-    child.kill('SIGINT');
-    const [code] = await once(child, 'close');
-    expect(JSON.parse(lines.at(-1) as string)).toMatchObject({ devices: 1, online: 0, ready: true });
-    expect(code).toBe(1);
-  } finally {
-    child.kill('SIGKILL');
-    hub.closeAllConnections();
-    hub.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 30_000);
+    // Soxta hub: avval heartbeat 200 va soket ochiladi; keyin soket uziladi (qayta ulanish rad etiladi) yoki heartbeat 503.
+    let gone = false;
+    const hub = createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (_, res) => {
+      res.statusCode = gone && lost === 'heartbeat' ? 503 : 200;
+      res.end('{}');
+    });
+    const sockets = new WebSocketServer({ noServer: true });
+    hub.on('upgrade', (req, socket, head) => {
+      if (gone) return socket.destroy();
+      sockets.handleUpgrade(req, socket, head, () => {});
+    });
+    hub.listen(0, '127.0.0.1');
+    await once(hub, 'listening');
+    const origin = `https://127.0.0.1:${(hub.address() as AddressInfo).port}`;
+    const args = ['run', '--lab-hub', '--origin', origin, '--ca', cert, '--fleet', fleet, '--heartbeat-ms', '100'];
+    const child = spawn(process.execPath, [script, ...args, '--frames', join(dir, 'frames.csv')], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const lines: string[] = [];
+    const reader = createInterface({ input: child.stdout }).on('line', (line) => lines.push(line));
+    try {
+      await once(reader, 'line');
+      expect(lines).toEqual(['ready {"devices":1}']);
+      gone = true;
+      if (lost === 'socket') for (const socket of sockets.clients) socket.terminate();
+      await new Promise((done) => setTimeout(done, 1000));
+      child.kill('SIGINT');
+      const [code] = await once(child, 'close');
+      expect(JSON.parse(lines.at(-1) as string)).toMatchObject({ devices: 1, online: 0, ready: true });
+      expect(code).toBe(1);
+    } finally {
+      child.kill('SIGKILL');
+      hub.closeAllConnections();
+      hub.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
