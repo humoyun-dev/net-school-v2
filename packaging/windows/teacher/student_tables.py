@@ -2,7 +2,8 @@
 from pathlib import Path
 import subprocess
 
-from build import OWNER_KEY, SERVICE_ARGS, SERVICE_COMMANDS, SERVICE_FILE, SERVICE_GUARD, SERVICE_KEY, STUDENT
+from build import (OWNER_KEY, PACKAGE_VALUE, RESTORE_ACTION, RESTORE_CONDITION, SERVICE_ARGS, SERVICE_COMMANDS, SERVICE_FILE,
+                   SERVICE_GUARD, SERVICE_KEY, SERVICE_TABLES, STUDENT, sequence, service_rows)
 
 
 def require(ok, message):
@@ -15,9 +16,9 @@ def verify_student(msi, rows, payload, files):
         _SummaryInformation _ForceCodepage Media AdminUISequence AdminExecuteSequence AdvtExecuteSequence
         InstallUISequence InstallExecuteSequence Property Upgrade Shortcut Registry FeatureComponents
         File Directory RemoveFile LaunchCondition Component ServiceControl ServiceInstall Feature
-        MsiFileHash RegLocator AppSearch
-    """.split())
-    empty = set("ActionText Binary Condition CreateFolder CustomAction Environment Error Icon IniFile RemoveIniFile Signature".split())
+        MsiFileHash RegLocator AppSearch CustomAction
+    """.split()) | {table for table, _, _ in SERVICE_TABLES}
+    empty = set("ActionText Binary Condition CreateFolder Environment Error Icon IniFile RemoveIniFile Signature".split())
     tables = set(subprocess.check_output(["msiinfo", "tables", msi], text=True).splitlines())
     require(not tables - allowed - empty and not any(rows(t) for t in empty & tables),
             "Kutilmagan MSI jadvali yoki qo‘shimcha amal.")
@@ -28,8 +29,12 @@ def verify_student(msi, rows, payload, files):
     media, = rows("Media")
     require(media["Cabinet"] == "#student.cab" and not media["Source"], "Ichki student.cab kerak.")
     props = {r["Property"] for r in rows("Property")}
-    require(props == set("ProductCode ProductVersion ProductName ProductLanguage Manufacturer UpgradeCode ALLUSERS SecureCustomProperties".split()),
-            "MSI katalogi yoki xatti-harakatini o‘zgartiruvchi xossa.")
+    number = sequence(payload)
+    require(props == set("ProductCode ProductVersion ProductName ProductLanguage Manufacturer UpgradeCode ALLUSERS SecureCustomProperties REINSTALLMODE".split())
+            | ({"NETSCHOOLSEQUENCE"} if number else set()), "MSI katalogi yoki xatti-harakatini o‘zgartiruvchi xossa.")
+    require({r["Property"]: r["Value"] for r in rows("Property")}["REINSTALLMODE"] == "amus", "Fayllar versiyadan qat’i nazar yozilishi kerak.")
+    require(not number or {r["Property"]: r["Value"] for r in rows("Property")}["NETSCHOOLSEQUENCE"] == number,
+            "MSI dagi tartib raqami publish'nikidan farq qiladi.")
 
     def dir_id(path):
         return "StudentDirectory" if path == Path(".") else STUDENT.ident("D", path.as_posix())
@@ -73,12 +78,18 @@ def verify_student(msi, rows, payload, files):
     service_id = STUDENT.ident("C", SERVICE_FILE)
     install, = rows("ServiceInstall")
     require(install == dict(ServiceInstall="InstallStudent", Name="NetSchoolStudent", DisplayName="NetSchool Student",
-                            ServiceType="16", StartType="3", ErrorControl="32769", LoadOrderGroup="", Dependencies="",
-                            StartName=r"NT AUTHORITY\LocalService", Password="", Arguments="--student-service",
+                            ServiceType="16", StartType="2", ErrorControl="32769", LoadOrderGroup="", Dependencies="",
+                            StartName="LocalSystem", Password="", Arguments="--student-service",
                             Component_=service_id, Description=""), "Xizmat konfiguratsiyasi xato.")
     control, = rows("ServiceControl")
-    require(control == dict(ServiceControl="ControlStudent", Name="NetSchoolStudent", Event="162", Arguments="",
-                            Wait="1", Component_=service_id), "Xizmatni to‘xtatish/o‘chirish shartlari xato.")
+    # 163 = o'rnatishda boshlash (1) va to'xtatish (2), o'chirishda to'xtatish (32) va o'chirish (128).
+    require(control == dict(ServiceControl="ControlStudent", Name="NetSchoolStudent", Event="163", Arguments="",
+                            Wait="1", Component_=service_id), "Xizmatni ishga tushirish/to‘xtatish/o‘chirish shartlari xato.")
+    for table, expected_row in service_rows(service_id).items():
+        require(rows(table) == [expected_row], f"{table} (xizmat DACL'i yoki recovery) xato.")
+    require({r["Registry"]: r for r in rows("Registry")}.get("SourcePackage") ==
+            dict(Registry="SourcePackage", Root="2", Key=OWNER_KEY, Name=PACKAGE_VALUE, Value="[OriginalDatabase]", Component_=service_id),
+            "O'rnatish manbasi belgisi xato.")
     target = "[#" + STUDENT.ident("F", SERVICE_FILE) + "]"
     markers = {r["Registry"]: r for r in rows("Registry")}
     searches = {"SvcType": (SERVICE_KEY, "Type"), "SvcImage": (SERVICE_KEY, "ImagePath")}
@@ -97,18 +108,26 @@ def verify_student(msi, rows, payload, files):
         CostInitialize FileCost CostFinalize AppSearch FindRelatedProducts LaunchConditions ValidateProductID
         MigrateFeatureStates InstallValidate InstallInitialize RemoveExistingProducts ProcessComponents UnpublishFeatures
         StopServices DeleteServices RemoveRegistryValues RemoveShortcuts RemoveFiles InstallFiles CreateShortcuts
-        WriteRegistryValues InstallServices StartServices RegisterUser RegisterProduct PublishFeatures PublishProduct
-        InstallFinalize ExecuteAction InstallAdminPackage
+        WriteRegistryValues InstallServices MsiConfigureServices StartServices RegisterUser RegisterProduct PublishFeatures
+        PublishProduct InstallFinalize ExecuteAction InstallAdminPackage
     """.split())
+    action, = rows("CustomAction")
+    # 3090 = o'rnatilgan exe (18) + deferred (1024) + impersonate'siz (2048); davom etish biti (64) yo'q.
+    require((action["Action"], action["Type"], action["Source"], action["Target"]) ==
+            (RESTORE_ACTION, "3090", STUDENT.ident("F", SERVICE_FILE), "uninstall"), "Cheklovlarni qaytarish amali xato.")
     for table in sorted(t for t in tables if t.endswith("Sequence")):
         seq = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(table)}
-        require(not set(seq) - allowed_actions, "Ruxsat berilmagan MSI amali.")
+        custom = {RESTORE_ACTION} if table == "InstallExecuteSequence" else set()
+        require(not set(seq) - allowed_actions - custom and custom <= set(seq), "Ruxsat berilmagan yoki yetishmayotgan MSI amali.")
         if table in ("InstallUISequence", "InstallExecuteSequence"):
             require(not any(seq[a][1] for a in ("FindRelatedProducts", "AppSearch", "LaunchConditions")) and
                     max(seq["FindRelatedProducts"][0], seq["AppSearch"][0]) < seq["LaunchConditions"][0],
                     "LaunchConditions dan oldin egalik tekshirilishi kerak.")
         if table == "InstallExecuteSequence":
             order = ["LaunchConditions", "InstallInitialize", "RemoveExistingProducts", "StopServices", "DeleteServices",
-                     "RemoveFiles", "InstallFiles", "InstallServices", "InstallFinalize"]
+                     "RemoveFiles", "InstallFiles", "InstallServices", "MsiConfigureServices", "StartServices", "InstallFinalize"]
             require(all(seq[a][0] < seq[b][0] for a, b in zip(order, order[1:])) and
-                    seq["RemoveExistingProducts"][1] == "OLDERSTUDENT", "Xizmat tranzaksiyasi tartibi xato.")
+                    seq["RemoveExistingProducts"][1] == "OLDERSTUDENT OR REMOVENEWERSTUDENT", "Xizmat tranzaksiyasi tartibi xato.")
+            # Xizmat to'xtagach, o'chirilishidan va fayllardan oldin; yangilashda emas.
+            require(seq["StopServices"][0] < seq[RESTORE_ACTION][0] < seq["DeleteServices"][0] < seq["RemoveFiles"][0]
+                    and seq[RESTORE_ACTION][1] == RESTORE_CONDITION, "Cheklovlarni qaytarish amalining tartibi yoki sharti xato.")

@@ -7,9 +7,10 @@ namespace NetSchool.Service;
 // katalog o'zgaruvchilari Known Folders'dan, `Path`/`PATHEXT`/`ComSpec` esa tizim blokidan (tokensiz) majburan qo'yiladi.
 internal static class EnvironmentFilter
 {
-    // Harf kattaligidan qat'i nazar. `DOTNET_`, `COMPlus_`, `CORECLR_`, `CORE_LIBRARIES`: .NET xosti va runtime sozlamalari.
+    // Harf kattaligidan qat'i nazar. `DOTNET_`, `COMPlus_`, `COREHOST_`, `CORECLR_`, `CORE_LIBRARIES`: .NET xosti va runtime
+    // sozlamalari; `WEBVIEW2_`: brauzer komponentiga argument va boshqa binar.
     private static readonly string[] DroppedPrefixes =
-        ["ELECTRON_", "NODE_", "NETSCHOOL_", "NPM_CONFIG_", "CHROME_", "OPENSSL_", "DOTNET_", "COMPLUS_", "CORECLR_", "CORE_LIBRARIES"];
+        ["ELECTRON_", "NODE_", "NETSCHOOL_", "NPM_CONFIG_", "CHROME_", "OPENSSL_", "DOTNET_", "COMPLUS_", "COREHOST_", "CORECLR_", "CORE_LIBRARIES", "WEBVIEW2_"];
     private static readonly string[] DroppedNames = ["SSLKEYLOGFILE", "__COMPAT_LAYER"];
     private static readonly string[] SystemNames = ["Path", "PATHEXT", "ComSpec"];
 

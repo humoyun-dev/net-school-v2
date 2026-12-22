@@ -77,7 +77,28 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
         }
     }
 
+    // Go helper'dan o'tishdan oldin: shaxs o'qiladi va hub shu CA bilan javob beradi. So'rov IMZOSIZ (Go helper turganda bu
+    // kalit bilan imzolanmaydi), shuning uchun 401 ham "yetildi" degani. false: TLS/tarmoq.
+    public async Task<bool> ReachableAsync()
+    {
+        var (origin, ca, _) = Identity();
+        using var client = new HubClient(origin, ca, null);
+        try
+        {
+            await client.SendRawAsync(HttpMethod.Get, "/api/v1/device/helper/lock-state", null, HubCall.Default, default);
+            return true;
+        }
+        catch (HubException e) { return e.Kind == HubErrorKind.Http; }
+    }
+
     private HubClient Load()
+    {
+        var (origin, ca, signer) = Identity();
+        return new HubClient(origin, ca, signer);
+    }
+
+    // device.json, hub-ca.pem va helper.key: hammasi o'qilmasa istisno.
+    public (Uri Origin, string? Ca, RequestSigner Signer) Identity()
     {
         if (!dirReady()) throw new InvalidOperationException("helper katalogi tekshiruvdan o'tmadi");
         using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "device.json")));
@@ -90,6 +111,6 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
         // Bo'sh hub-ca.pem "CA yo'q" emas, buzilgan fayl: tizim ildizlariga qaytilmaydi.
         if (ca != null && string.IsNullOrWhiteSpace(ca)) throw new InvalidOperationException("hub-ca.pem bo'sh");
         var key = DeviceKey.FromPem(File.ReadAllText(Path.Combine(directory, "helper.key")));
-        return new HubClient(origin, ca, new RequestSigner(key, device, "helper", () => clock.WallMs));
+        return (origin, ca, new RequestSigner(key, device, "helper", () => clock.WallMs));
     }
 }

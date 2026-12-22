@@ -1,9 +1,21 @@
 #!/bin/sh
 # Repo ichidagi manbadan ikki mustaqil win-x64 publish yig‘adi. Bitta bo‘sh yoki yangi chiqish katalogi kerak.
+# O‘zini yangilash (ADR 0021): NETSCHOOL_UPDATE_PUBLIC_KEY va NETSCHOOL_UPDATE_SEQUENCE ikkalasi birga. Raqam publish
+# DAN OLDIN tanlanadi va aynan shu qiymat `.nsu` manifestiga yoziladi (bundle.mjs).
 set -eu
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     echo "Foydalanish: sh publish-student.sh OUTPUT" >&2
     exit 2
+fi
+key=${NETSCHOOL_UPDATE_PUBLIC_KEY:-}
+sequence=${NETSCHOOL_UPDATE_SEQUENCE:-}
+if [ -n "$key$sequence" ]; then
+    if [ -z "$key" ] || [ -z "$sequence" ]; then
+        echo "NETSCHOOL_UPDATE_PUBLIC_KEY va NETSCHOOL_UPDATE_SEQUENCE birga beriladi." >&2
+        exit 2
+    fi
+    printf '%s' "$key" | grep -Eqx '[A-Za-z0-9+/]{43}=' || { echo "Yangilanish ochiq kaliti xom 32 bayt base64 bo‘lishi kerak." >&2; exit 2; }
+    printf '%s' "$sequence" | grep -Eqx '[1-9][0-9]{0,17}' || { echo "Yangilanish tartib raqami musbat butun son bo‘lishi kerak." >&2; exit 2; }
 fi
 root=$(CDPATH= cd "$(dirname "$0")/../../.." && pwd)
 name=$(basename "$1")
@@ -34,7 +46,10 @@ cd "$work/src/native/dotnet"
 dotnet publish NetSchool.Student.Windows/NetSchool.Student.Windows.csproj \
     -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" -o "$stage"
 dotnet publish NetSchool.Service/NetSchool.Service.csproj \
-    -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" -o "$stage/Service"
+    -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" \
+    "-p:UpdatePublicKey=$key" "-p:UpdateSequence=$sequence" -o "$stage/Service"
+# build.py shu fayldan MSI ga NETSCHOOLSEQUENCE yozadi.
+if [ -n "$sequence" ]; then printf '%s' "$sequence" > "$stage/Service/update.sequence"; fi
 
 for file in NetSchool.Student.exe NetSchool.Student.dll NetSchool.Media.exe \
             NetSchool.Media.Windows.dll NetSchool.Student.runtimeconfig.json coreclr.dll hostpolicy.dll \
@@ -45,4 +60,4 @@ done
 # Bir fayl tizimida aynan OUTPUT nomidagi butun katalogni bitta rename bilan joylaymiz.
 # Parallel yig‘ilish OUTPUT ni oldin to‘ldirsa, mv uni almashtira olmaydi.
 mv "$stage" "$parent/"
-echo "Talaba oynasi va LocalService xizmati yig‘ildi: $output"
+echo "Talaba oynasi va xizmati yig‘ildi: $output"

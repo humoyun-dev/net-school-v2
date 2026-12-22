@@ -137,7 +137,7 @@ internal static class DutyServiceChecks
         var installer = new Tamper();
         var action = new SoftwareAction("0b6c1f3e-5a2d-4c8b-9e1f-2a3b4c5d6e7f", "install", "msi", sha, content.Length, [installer.Publisher]);
         var result = await SoftwareInstall.RunAsync(action, () => dir, new Packages(content), installer, default);
-        Check.True(result.Outcome == "done" && installer.Checked == 2, "tekshiruv va o'rnatish davomida fayl qulflangan");
+        Check.True(result!.Outcome == "done" && installer.Checked == 2, "tekshiruv va o'rnatish davomida fayl qulflangan");
     }
 
     private sealed class Tamper : IInstaller

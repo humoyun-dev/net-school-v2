@@ -16,6 +16,11 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);checks/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
+    <!-- O'zini yangilash (ADR 0021): reliz yig'ishda `-p:UpdatePublicKey=<base64> -p:UpdateSequence=<n>`; bo'sh bo'lsa o'chiq. -->
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+    <AssemblyMetadata Include="UpdateSequence" Value="$(UpdateSequence)" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <ProjectReference Include="../NetSchool.Device/NetSchool.Device.csproj" />
   </ItemGroup>

@@ -15,5 +15,7 @@
     <InternalsVisibleTo Include="DeviceCheck" />
     <!-- AppLocker qoidalarining yagona manbasi (PoC bilan bir xil; Go nusxasini ham shu bilan solishtiradi). -->
     <EmbeddedResource Include="../../../scripts/poc/applocker/rules.xml" LogicalName="NetSchool.Device.applocker.xml" />
+    <!-- O'zini yangilash drayveri: bitta manba, DeviceCheck uni pwsh bilan sinaydi. -->
+    <EmbeddedResource Include="Helper/update-driver.ps1" LogicalName="NetSchool.Device.update-driver.ps1" />
   </ItemGroup>
 </Project>

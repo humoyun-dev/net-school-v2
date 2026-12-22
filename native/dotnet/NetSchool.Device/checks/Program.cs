@@ -35,6 +35,20 @@ if (args is ["--duties"])
     await DutyChecks.RunAsync();
     return 0;
 }
+// `--setup`: ro'yxatdan o'tish, bir qadamli o'rnatish va o'chirishda qaytarish (Task 17).
+if (args is ["--setup"])
+{
+    await EnrollChecks.RunAsync();
+    await SetupChecks.RunAsync();
+    await UninstallChecks.RunAsync();
+    return 0;
+}
+// `--update`: o'zini yangilash va drayver (Task 18).
+if (args is ["--update"])
+{
+    await UpdateChecks.RunAsync();
+    return 0;
+}
 // `--web`: veb siyosati (PolicySync, web quvuri, HKLM brauzer siyosati).
 if (args is ["--web"])
 {
@@ -61,7 +75,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --duties | --web | --show");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --duties | --web | --setup | --update | --show");
     return 64;
 }
 SignerChecks.Run();
@@ -85,6 +99,10 @@ await OsChecks.RunAsync();
 await DutyChecks.RunAsync();
 await WebChecks.RunAsync();
 BrowserChecks.Run();
+await EnrollChecks.RunAsync();
+await SetupChecks.RunAsync();
+await UninstallChecks.RunAsync();
+await UpdateChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

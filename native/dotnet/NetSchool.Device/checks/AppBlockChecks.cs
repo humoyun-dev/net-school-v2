@@ -4,7 +4,7 @@ using NetSchool.Device.Helper;
 // Go `applocker/block_test.go` va `async.go` holatlari: jurnal tartibi, begona siyosatga tegmaslik, drift, olib turish, qaytarish.
 internal static partial class OsChecks
 {
-    private sealed class FakeAppLocker : IAppLockerSystem
+    internal sealed class FakeAppLocker : IAppLockerSystem
     {
         public int BuildNumber = 22631;
         public bool Domain, Srp, NoStart, Blind;
