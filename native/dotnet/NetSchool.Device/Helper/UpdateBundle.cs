@@ -135,7 +135,7 @@ public interface IUpdateHost
     Task LaunchAsync();
 }
 
-// `plan.json`: xizmat va drayver o'rtasidagi yagona holat. Phase: install → confirm → done | rollback → rolled_back.
+// `plan.json`: xizmat va drayver o'rtasidagi yagona holat. Phase: install → [reboot →] confirm → done | rollback → rolled_back.
 // O'rnatish yiqilsa ham rollback: elektr uzilgan yangilashda eski xizmat allaqachon olingan bo'lishi mumkin.
 public sealed record UpdatePlan(string Id, long Sequence, long Previous, string Phase);
 
@@ -227,9 +227,10 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
         };
         if (result == null)
         {
-            // Qaytish bajarilmaguncha hech narsa hal qilinmaydi va o'chirilmaydi (drayver har yonishda qayta urinadi):
-            // aks holda ishlayotgan buzilgan reliz "done" deb yozilib, N−1 paketi o'chirilardi.
-            if (plan.Phase == "rollback") return null;
+            // Qaytish bajarilmaguncha (drayver har yonishda qayta urinadi) va qayta yuklash kutilayotganda (3010: ishlayotgani
+            // hali yakuniy fayllar emas) hech narsa hal qilinmaydi va o'chirilmaydi: aks holda buzilgan reliz "done" deb
+            // yozilib, N−1 paketi o'chirilardi.
+            if (plan.Phase is "rollback" or "reboot") return null;
             if (clock.MonotonicMs - (_seenAt ??= clock.MonotonicMs) < StaleMs) return null;
             result = plan.Sequence == sequence ? new(SoftwareResult.Done) : new(SoftwareResult.Failed, "rolled_back");
         }

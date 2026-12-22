@@ -256,19 +256,24 @@ internal static class UpdateChecks
             rig.Phase(phase);
             Check.Eq(older.Finished(), (Id, new SoftwareResult(outcome, code)), $"{phase} natijasi");
         }
-        foreach (var phase in new[] { "install", "confirm", "rollback" })
+        foreach (var phase in new[] { "install", "reboot", "confirm", "rollback" })
         {
             rig.Phase(phase);
             Check.True(older.Finished() == null, $"{phase}: kutiladi");
         }
         // Qaytish bajarilmaguncha natija yo'q va paketlar o'chmaydi: aks holda buzilgan reliz qolib, N−1 yo'qolardi.
-        rig.Phase("rollback");
-        foreach (var version in new[] { older, newer })
+        foreach (var phase in new[] { "rollback", "reboot" })
         {
-            version.Finished();
-            rig.Clock.Advance(48 * 60 * 60_000);
-            Check.True(version.Finished() == null, "qaytish bosqichi hech qachon yakunlangan deb olinmaydi");
+            rig.Phase(phase);
+            foreach (var version in new[] { older, newer })
+            {
+                version.Finished();
+                rig.Clock.Advance(48 * 60 * 60_000);
+                Check.True(version.Finished() == null, $"{phase} bosqichi hech qachon yakunlangan deb olinmaydi");
+            }
         }
+        newer.Alive();
+        Check.True(!File.Exists(alive), "qayta yuklash kutilayotganda tasdiq yozilmaydi");
         rig.Phase("confirm");
         older.Finished();
         rig.Clock.Advance(2 * 60 * 60_000);
@@ -351,6 +356,12 @@ internal static class UpdateChecks
         blocked.Hint(Id);
         for (var i = 0; i < 3; i++) await Settle(blocked, i);
         Check.True(hub.Fetches == fetches && said.Count(l => l.Contains("qaytish")) == 1, "qaytish kutilmoqda: amal olinmaydi, sabab bir marta yoziladi");
+        waiting.Phase("reboot");
+        said.Clear();
+        blocked = new SoftwareAgent(hub, installer, () => dir, Path.Combine(Temp(), "software-journal.json"), said.Add, waiting.Update());
+        blocked.Hint(Id);
+        for (var i = 0; i < 3; i++) await Settle(blocked, i);
+        Check.True(hub.Fetches == fetches && said.Count(l => l.Contains("qayta yuklash")) == 1, "qayta yuklash kutilmoqda: sabab bir marta yoziladi");
 
         // Yangi xizmat: hubga yetdi, drayver "done" yozdi.
         agent = New(rig.Update(own: Next));
@@ -390,7 +401,7 @@ internal static class UpdateChecks
 
         // `codes`: ketma-ket chaqiruvlarning chiqish kodlari; `alive`: N o'rnatilgach yangi xizmat yozadigan matn.
         // `during`: msiexec chaqirilganda bajariladigan qo'shimcha shell satri (`$DIR` — drayver katalogi).
-        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "")
+        async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "", bool confirms = false)
         {
             var dir = Temp();
             var rig = new Rig();
@@ -407,6 +418,15 @@ internal static class UpdateChecks
                 start.ArgumentList.Add(argument);
             using var process = Process.Start(start)!;
             var error = process.StandardError.ReadToEndAsync();
+            while (confirms && !process.HasExited)
+            {
+                if (File.ReadAllText(Path.Combine(dir, "plan.json")).Contains("\"confirm\""))
+                {
+                    File.WriteAllText(Path.Combine(dir, "alive"), "2000");
+                    break;
+                }
+                await Task.Delay(50);
+            }
             await process.StandardOutput.ReadToEndAsync();
             await process.WaitForExitAsync();
             if ((await error).Trim() is { Length: > 0 } text) Console.WriteLine($"drayver stderr: {text}");
@@ -429,9 +449,12 @@ internal static class UpdateChecks
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",
             [.. install, .. rollback]);
-        await Expect("3010: tasdiq yonishdan keyin, hozir qaytarilmaydi", await Run("install", [194]), 0, "confirm", [.. install]);
+        await Expect("3010: yonishgacha na tasdiq, na qaytish", await Run("install", [194]), 0, "reboot", [.. install]);
+        // Drayver navbatdagi marta faqat yonishda ishlaydi: yonishgacha yozilgan tasdiq yangi fayllarniki emas.
+        await Expect("yonishdan keyin eski tasdiq hisobga olinmaydi", await Run("reboot", [0]), 0, "rolled_back", [.. rollback]);
+        await Expect("yonishdan keyin tasdiq keldi", await Run("reboot", [], confirms: true), 0, "done");
+        await Expect("qaytishda 3010: yonishgacha `rollback` da qoladi", await Run("rollback", [194]), 0, "rollback", [.. rollback]);
         await Expect("boshqa o'rnatish ketyapti: kutib qayta", await Run("install", [82, 82, 0], alive: "2000"), 0, "done", [.. install, .. install, .. install]);
-        await Expect("qaytishda ham 3010 muvaffaqiyat", await Run("rollback", [194]), 0, "rolled_back", [.. rollback]);
         await Expect("elektr uzilgan (confirm): tasdiq bor", await Run("confirm", [0]), 0, "done");
         await Expect("elektr uzilgan (rollback): qayta bajariladi", await Run("rollback", [0]), 0, "rolled_back", [.. rollback]);
         await Expect("qaytish bir marta yiqildi: shu yurishda qayta", await Run("rollback", [1, 0]), 0, "rolled_back", [.. rollback, .. rollback]);

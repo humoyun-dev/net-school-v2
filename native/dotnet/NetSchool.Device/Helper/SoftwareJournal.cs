@@ -204,7 +204,7 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
     private Task<byte[]>? _fetch;
     private (string Id, Task<SoftwareResult?> Task, long Started)? _job;
     private volatile bool _lesson;
-    private bool _saidRollback;
+    private bool _saidWaiting;
     private (string Id, SoftwareResult Result)? _result;
     private (string Id, Task Task)? _report;
     private long _openAt, _fetchAt, _reportAt;
@@ -278,11 +278,16 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
     {
         if (_job != null || _want.Length == 0 || _journal!.Done(_want)) return;
         // Drayver o'rnatayotganda boshqa amal olinmaydi (msiexec band va shu yangilanish qayta boshlanmasin). Qaytish
-        // bajarilmaguncha ham: sababi bir marta yoziladi.
+        // bajarilmaguncha va qayta yuklash kutilayotganda ham: sababi bir marta yoziladi.
         if (update?.Plan() is { } plan)
         {
-            if (plan.Phase == "rollback" && !_saidRollback) log?.Invoke("yangilanishdan qaytish hali bajarilmadi: boshqa dastur amallari kutadi (drayver har yonishda qayta urinadi)");
-            _saidRollback |= plan.Phase == "rollback";
+            if (plan.Phase is "rollback" or "reboot" && !_saidWaiting)
+            {
+                _saidWaiting = true;
+                log?.Invoke(plan.Phase == "reboot"
+                    ? "yangilanish qayta yuklashni kutmoqda: kompyuterni qayta ishga tushiring, ungacha boshqa dastur amallari kutadi"
+                    : "yangilanishdan qaytish hali bajarilmadi: boshqa dastur amallari kutadi (drayver har yonishda qayta urinadi)");
+            }
             return;
         }
         if (_fetch == null)

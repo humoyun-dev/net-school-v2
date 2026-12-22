@@ -46,13 +46,19 @@ Assert-Plan
 $plan = [IO.File]::ReadAllText($planFile) | ConvertFrom-Json
 if ("$($plan.sequence)" -notmatch '^[0-9]+$' -or "$($plan.previous)" -notmatch '^[0-9]+$') { Stop-Driver }
 
+if ($plan.phase -eq 'reboot') {
+    # Vazifaning yagona triggeri yonish: qayta yuklash bo'ldi. Undan oldin yozilgan tasdiq yangi fayllarniki emas.
+    Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $aliveFile
+    Save-Phase 'confirm'
+}
 if ($plan.phase -eq 'install') {
     Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $aliveFile
     $code = Install-Package $plan.sequence @()
     if ($code -eq 1618) { exit 1 }
     if ($code -eq 3010) {
-        # Fayllar qayta yonganda almashadi: tasdiq shundan keyin kutiladi (vazifa yonishda qayta ishlaydi).
-        Save-Phase 'confirm'
+        # Fayllar qayta yonganda almashadi: tasdiq shundan keyin kutiladi (vazifa yonishda qayta ishlaydi). Ungacha
+        # xizmat natijani hal qilmaydi va N−1 paketini o'chirmaydi.
+        Save-Phase 'reboot'
         exit 0
     }
     # Boshqa har qanday xatoda ham qaytish: eski xizmat joyida bo'lsa u hech narsa o'zgartirmaydi, elektr uzilgan
@@ -80,6 +86,9 @@ if ($plan.phase -eq 'rollback') {
         if ($try -ge 5) { exit 1 }
         Start-Sleep -Seconds $BusySeconds
     }
+    # 3010: N−1 fayllari qayta yonganda almashadi. Reja `rollback` da qoladi; yonishda shu buyruq qayta beriladi (N−1
+    # o'rnatilgan, o'zgarish yo'q) va 0 bilan yakunlanadi.
+    if ($code -eq 3010) { exit 0 }
     Save-Phase 'rolled_back'
 }
 Stop-Driver
