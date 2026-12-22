@@ -31,6 +31,9 @@ switch (args)
         SetupServiceChecks.RunPortable();
         if (OperatingSystem.IsWindows()) SetupServiceChecks.RunWindows();
         return 0;
+    case ["--junction", var dir] when OperatingSystem.IsWindows():
+        SetupServiceChecks.RunJunction(dir);
+        return 0;
     case ["--duties"]:
         await DutyServiceChecks.RunPortableAsync();
         if (OperatingSystem.IsWindows()) await DutyServiceChecks.RunWindowsAsync();

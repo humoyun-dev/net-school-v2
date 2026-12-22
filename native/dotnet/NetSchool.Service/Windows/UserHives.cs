@@ -47,8 +47,8 @@ internal sealed partial class UserHives : IUserHives, IProfileList
 
     public IDisposable Load(string sid, string ntuserDat)
     {
-        Enable("SeBackupPrivilege");
-        Enable("SeRestorePrivilege");
+        ProcessSecurity.EnablePrivilege("SeBackupPrivilege");
+        ProcessSecurity.EnablePrivilege("SeRestorePrivilege");
         // Reg* funksiyalari xato kodini qaytaradi (GetLastError emas).
         var error = RegLoadKeyW(HkeyUsers, sid, ntuserDat);
         return error == 0 ? new Unload(sid) : throw new Win32Exception(error, $"{ntuserDat} yuklanmadi");
@@ -68,42 +68,9 @@ internal sealed partial class UserHives : IUserHives, IProfileList
         }
     }
 
-    private static void Enable(string privilege)
-    {
-        if (!OpenProcessToken(-1 /* GetCurrentProcess */, 0x20 | 0x8 /* ADJUST_PRIVILEGES | QUERY */, out var raw))
-            throw new Win32Exception(Marshal.GetLastPInvokeError(), "jarayon tokeni ochilmadi");
-        using var token = new KernelHandle(raw);
-        if (!LookupPrivilegeValueW(null, privilege, out var luid)) throw new Win32Exception(Marshal.GetLastPInvokeError(), privilege);
-        var state = new TokenPrivileges { Count = 1, Luid = luid, Attributes = 2 /* SE_PRIVILEGE_ENABLED */ };
-        // Huquq tokenda bo'lmasa chaqiruv muvaffaqiyatli qaytadi, xato esa 1300 (ERROR_NOT_ALL_ASSIGNED).
-        if (!AdjustTokenPrivileges(token, false, in state, 0, 0, 0) || Marshal.GetLastPInvokeError() == 1300)
-            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{privilege} yoqilmadi");
-    }
-
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    private struct TokenPrivileges
-    {
-        public uint Count;
-        public long Luid;
-        public uint Attributes;
-    }
-
     [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int RegLoadKeyW(nint key, string subKey, string file);
 
     [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int RegUnLoadKeyW(nint key, string subKey);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool OpenProcessToken(nint process, uint access, out nint token);
-
-    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool LookupPrivilegeValueW(string? system, string name, out long luid);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool AdjustTokenPrivileges(KernelHandle token, [MarshalAs(UnmanagedType.Bool)] bool disableAll, in TokenPrivileges state,
-        uint length, nint previous, nint returnLength);
 }

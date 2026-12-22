@@ -35,7 +35,7 @@ NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hu
 
 `--token` Setup.exe buyruq satrida ko‘rinadi (jarayon auditi yoqilgan bo‘lsa jurnalga ham tushadi). Qisqa muddatli, `maxDevices` chegarali xona tokenidan foydalaning.
 
-O‘chirish (Sozlamalar > Ilovalar yoki `msiexec /x`) NetSchool qo‘ygan cheklovlarni qaytaradi. Qaytarib bo‘lmasa, o‘chirish bekor bo‘ladi. [Tafsilot](../../../native/dotnet/NetSchool.Service/README.md#royxatdan-otish-ornatish-va-ochirish-task-17)
+O‘chirish (Sozlamalar > Ilovalar yoki `msiexec /x`) NetSchool qo‘ygan cheklovlarni qaytaradi. Qaytarish faqat LocalSystem hisobida ishlaydi: uni Windows Installer chaqiradi, qo‘lda yurgizilmaydi. Qaytarib bo‘lmasa, o‘chirish bekor bo‘ladi. [Tafsilot](../../../native/dotnet/NetSchool.Service/README.md#royxatdan-otish-ornatish-va-ochirish-task-17)
 
 ## Mahalliy yig‘ish
 

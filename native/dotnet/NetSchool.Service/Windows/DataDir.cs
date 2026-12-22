@@ -47,18 +47,40 @@ internal static partial class DataDir
                 Apply(path, sddl);
                 return null;
         }
-        var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Environment.ProcessId}";
-        if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
-        if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
-        else Seal(aside);
+        var moved = MoveAside(path);
         Create(path, sddl);
-        return aside;
+        return moved;
     }
 
-    // `%ProgramData%\NetSchool` ni o'rnatishdan oldin oddiy foydalanuvchi yaratib qo'yishi mumkin (ProgramData bunga ruxsat
-    // beradi): ishonchsiz bo'lsa chetga olinib yangisi yaratiladi (Go `HardenHelperData`). Yo'q yoki ishonchli bo'lsa
-    // tegilmaydi. Faqat eski stek yo'q bo'lganda chaqiriladi.
-    public static string? RepairRoot(string root) => Trust(root) == false ? EnsureProtected(root, ReadableDir) : null;
+    // `%ProgramData%\NetSchool` ning o'zi. Otasi tizim ProgramData'si va tekshirilmaydi (Go `HardenHelperData` kabi). Oddiy
+    // foydalanuvchi (standart ProgramData DACL'i ruxsat beradi) yoki texnik qo'lda oldindan yaratishi mumkin: ishonchsiz bo'lsa
+    // chetga olinadi (ichidagiga ishonilmaydi) va yangisi yaratiladi. Faqat eski stek yo'qligi ma'lum bo'lganda: administrator buyruqlaridan va xizmatning agent/yozuv yo'lidan.
+    // Chetga olingan yo'lni qaytaradi (bo'sh katalog o'chiriladi: null).
+    public static string? EnsureRoot(string path)
+    {
+        // Egasi o'quvchi bo'lgan katalog DACL'i bilan administratorni ham to'sishi mumkin (Go `EnablePrivileges`).
+        ProcessSecurity.EnablePrivilege("SeBackupPrivilege");
+        ProcessSecurity.EnablePrivilege("SeRestorePrivilege");
+        string? moved = null;
+        switch (Trust(path))
+        {
+            case true: return null;
+            case false: moved = MoveAside(path); break;
+        }
+        Create(path, ReadableDir);
+        return moved;
+    }
+
+    // Katalogni (yoki uning o'rnidagi havola/faylni) havolani kuzatmasdan chetga qayta nomlaydi. Bo'sh bo'lsa o'chiriladi
+    // (null), aks holda DACL'i yopilib chetda qoladi.
+    public static string? MoveAside(string path)
+    {
+        var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+        if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
+        if (RemoveDirectoryW(aside) || DeleteFileW(aside)) return null;
+        Seal(aside);
+        return aside;
+    }
 
     // Hajm ildizi (`D:\`) ostidagi to'liq yo'l: yo'q daraja Private bilan yaratiladi (ota yuqoridagi tekshirilgan yoki o'zimiz yaratgan daraja),
     // mavjud daraja ishonchli bo'lishi shart va uning DACL'i Private'ga qayta qo'yiladi (ega va himoya to'g'ri bo'lsa ham
@@ -78,17 +100,6 @@ internal static partial class DataDir
                 case false: throw new UnauthorizedAccessException($"{level} ishonchsiz: egasi Administrators/SYSTEM emas yoki DACL meros oladi");
                 case true: Apply(level, PrivateDir); break;
             }
-    }
-
-    // Katalogning o'ziga (havola kuzatilmaydi, bolalarga yoyilmaydi) ega va DACL qo'yiladi. false: yo'q, reparse point yoki
-    // katalog emas.
-    public static bool Reown(string path)
-    {
-        using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
-        if (dir == null || !GetFileInformationByHandle(dir, out var info) ||
-            (info.Attributes & (AttributeDirectory | AttributeReparsePoint)) != AttributeDirectory) return false;
-        Set(dir, PrivateDir, path);
-        return true;
     }
 
     // Companion profili (Go `fsacl` Readable: ega Administrators/SYSTEM, boshqalar faqat o'qiydi) o'chirilmasdan va baytlari
@@ -175,12 +186,16 @@ internal static partial class DataDir
             throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
     }
 
-    // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
-    private static void Seal(string path)
+    // Katalogning o'zini (bolalar ACL'i o'zgarmaydi, havola kuzatilmaydi) Private'ga o'tkazadi: chetga olingan katalog va D:
+    // dagi eski yozuv darajalari. Havola yoki fayl bo'lsa tegilmaydi va false: qayta nomlash bilan yopish orasida qo'yilgan
+    // hard link boshqa joydagi faylni SYSTEM/Administrators ga qulflardi.
+    internal static bool Seal(string path)
     {
         using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
-        if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
+        if (dir == null || !GetFileInformationByHandle(dir, out var info) ||
+            (info.Attributes & (AttributeDirectory | AttributeReparsePoint)) != AttributeDirectory) return false;
         Set(dir, PrivateDir, path);
+        return true;
     }
 
     // Hajm ildizi DACL'idagi ruxsat yozuvlari (`RecordingDirs.RootAllowsStudents` uchun): faqat Allow, ildizning o'ziga ta'sir qiladiganlari belgilanadi.

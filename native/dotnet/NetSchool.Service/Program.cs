@@ -135,6 +135,7 @@ internal static class StudentHost
             var spools = new SpoolHolder();
             IDisposable? StartMaintenance()
             {
+                SecureRoot(programData, log);
                 var paths = RecordingDirs.ResolveForService(message => log.LogWarning("{Message}", message));
                 var spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp, paths.Verify);
                 // Tekshiruv yiqilsa spool ajratiladi (yozuv boshlanmaydi), tiklansa qayta ulanadi.
@@ -209,7 +210,6 @@ internal static class StudentHost
             nextCheck = clock.UptimeMs + 60_000;
             try
             {
-                if (DataDir.RepairRoot(Path.GetDirectoryName(directory)!) is { } moved) log.LogWarning("Ishonchsiz NetSchool katalogi chetga olindi: {Dir}", moved);
                 if (DataDir.EnsureProtected(directory) is { } aside) log.LogWarning("Ishonchsiz helper katalogi chetga olindi: {Dir}", aside);
                 trusted = DataDir.IsTrusted(directory);
             }
@@ -290,8 +290,20 @@ internal static class StudentHost
         }
     }
 
+    // MSI yo'lida (`setup`siz) o'quvchi oldindan yaratgan `%ProgramData%\NetSchool` xizmatni abadiy to'xtatib qo'ymasin.
+    // Faqat "eski stek yo'q" javobidan keyin yuradigan yo'llardan: eski o'rnatishning profili chetga olinmaydi.
+    private static void SecureRoot(string programData, ILogger log)
+    {
+        try
+        {
+            if (DataDir.EnsureRoot(Path.Combine(programData, "NetSchool")) is { } aside) log.LogWarning("Ishonchsiz NetSchool katalogi chetga olindi: {Dir}", aside);
+        }
+        catch (Exception e) { log.LogWarning("NetSchool katalogi himoyalanmadi: {Error}", e.Message); }
+    }
+
     private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, SpoolHolder spools, HelperHost helper, DeviceHub device, WebPipeServer web, ILogger log, Action<EnrollmentIssue?> report)
     {
+        SecureRoot(Path.GetDirectoryName(Path.GetDirectoryName(companion))!, log);
         DeviceProfile? profile;
         try
         {
@@ -455,8 +467,7 @@ internal static class MachineCommands
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static EnrollmentStore Store() => new(Path.Combine(Root, "companion"), Path.Combine(Root, "helper"), path =>
     {
-        foreach (var aside in new[] { DataDir.RepairRoot(Root), DataDir.EnsureProtected(path) })
-            if (aside != null) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+        if (DataDir.EnsureProtected(path) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
     });
 
     private static string? MachineGuid()
@@ -481,6 +492,13 @@ internal static class MachineCommands
             Console.Error.WriteLine(Legacy);
             return 2;
         }
+        // Profil o'qilishidan va claim'dan oldin: oldindan yaratilgan ishonchsiz ildiz chetga olinadi.
+        try { new SetupSystem(StudentHost.ServiceName, Root).SecureDataRoot(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"cannot write the machine directory; run as an administrator: {e.Message}");
+            return 2;
+        }
         return await EnrollCli.RunAsync(args, token, Console.In.ReadLine, MachineGuid, Store(), Console.WriteLine, Console.Error.WriteLine);
     }
 
@@ -497,7 +515,7 @@ internal static class MachineCommands
         if (stdin) token = Console.In.ReadLine();
         try
         {
-            return await Setup.RunAsync(parsed, token?.Trim(), new SetupSystem(StudentHost.ServiceName), Store(), MachineGuid(),
+            return await Setup.RunAsync(parsed, token?.Trim(), new SetupSystem(StudentHost.ServiceName, Root), Store(), MachineGuid(),
                 Console.WriteLine, Console.Error.WriteLine);
         }
         catch (Exception e)
@@ -510,11 +528,6 @@ internal static class MachineCommands
     public static async Task<int> UninstallAsync()
     {
         if (!OperatingSystem.IsWindows()) return 1;
-        if (!ProcessSecurity.IsAdministrator())
-        {
-            Console.Error.WriteLine("uninstall'ni Windows Installer chaqiradi: paketni Sozlamalar > Ilovalar yoki `msiexec /x` bilan o'chiring.");
-            return 1;
-        }
         Console.OutputEncoding = Encoding.UTF8;
         return await Uninstall.RunAsync(new UninstallHost(StudentHost.ServiceName, Path.Combine(Root, "helper")));
     }

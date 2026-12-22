@@ -86,7 +86,7 @@ internal static class RecordingDirs
         if (!FixedNtfs(DRoot) || !Directory.Exists(DRoot)) return;
         RequireSafeRoot(Path.GetPathRoot(DRoot)!);
         foreach (var level in new[] { Path.GetDirectoryName(DRoot)!, DRoot })
-            if (!DataDir.Reown(level)) throw new UnauthorizedAccessException($"{level} qayta egallanmadi (havola yoki katalog emas)");
+            if (!DataDir.Seal(level)) throw new UnauthorizedAccessException($"{level} qayta egallanmadi (havola yoki katalog emas)");
         log("D: eski yozuv papkasi qayta egallandi; o'quvchi papkalari o'z joyida qoldi");
     }
 

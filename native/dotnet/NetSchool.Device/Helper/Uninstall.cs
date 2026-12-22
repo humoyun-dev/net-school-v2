@@ -38,6 +38,8 @@ public static class UserProfiles
 // `uninstall` buyrug'ining Windows qismi (sinovda soxta).
 public interface IUninstallHost
 {
+    // MDM bridge faqat SYSTEM'ga ishlaydi: o'chirish faqat Windows Installer (yoki SYSTEM) nomidan.
+    bool IsLocalSystem();
     // Go `NetSchoolHelper` qaydi; null — so'rov xato berdi.
     bool? HelperRegistered();
     // Xizmat to'xtaguncha kutadi; to'xtamasa istisno.
@@ -91,21 +93,29 @@ public static class Uninstall
     {
         if (!journal.Pending) return;
         var loaded = new List<IDisposable>();
+        var errors = new List<string>();
         try
         {
             foreach (var sid in journal.Load().Select(e => e.Sid).Where(s => s.Length > 0).Distinct().ToList())
-            {
-                if (hives.Loaded(sid)) continue;
-                if (hives.Profile(sid) is { } file) loaded.Add(hives.Load(sid, file));
-                // Profil o'chirilgan: qaytaradigan hive ham yo'q.
-                else journal.Save([.. journal.Load().Where(e => e.Sid != sid)]);
-            }
-            journal.Restore();
+                // Bitta profil aniqlanmasa ham qolganlar (HKLM va boshqa foydalanuvchilar) qaytariladi; u jurnalda qoladi.
+                try
+                {
+                    if (hives.Loaded(sid)) continue;
+                    if (hives.Profile(sid) is { } file) loaded.Add(hives.Load(sid, file));
+                    // Profil o'chirilgan: qaytaradigan hive ham yo'q.
+                    else journal.Save([.. journal.Load().Where(e => e.Sid != sid)]);
+                }
+                catch (Exception e) { errors.Add($"SID {sid}: {e.Message}"); }
+            try { journal.Restore(); }
+            catch (PolicyException e) { errors.Add(e.Message); }
         }
         finally
         {
-            foreach (var hive in loaded) hive.Dispose();
+            foreach (var hive in loaded)
+                try { hive.Dispose(); }
+                catch (Exception e) { errors.Add($"hive yuklanganicha qoldi, kompyuterni qayta ishga tushiring: {e.Message}"); }
         }
+        if (errors.Count > 0) throw new PolicyException(string.Join("; ", errors));
     }
 
     // 0 — cheklov qolmadi (yoki ular Go helper'niki). 1 — qaytmadi: o'chirish bekor bo'lsin (MSI amali xato qaytaradi) va
@@ -119,6 +129,9 @@ public static class Uninstall
             host.Report(text, code != 0);
             return code;
         }
+
+        if (!host.IsLocalSystem())
+            return Finish(1, "NetSchool o'chirish: XATO. LocalSystem hisobi talab qilinadi, hech narsa o'zgartirilmadi: paketni Sozlamalar > Ilovalar yoki `msiexec /x` bilan o'chiring.");
 
         switch (host.HelperRegistered())
         {
@@ -137,7 +150,7 @@ public static class Uninstall
                 catch (Exception e) { failed.Add($"{name}: {e.Message}"); }
         }
         catch (Exception e) { failed.Add(e.Message); }
-        if (failed.Count == 0) return Finish(0, "NetSchool o'chirish: ok. Barcha cheklovlar qaytarildi, xizmat to'xtatildi.");
+        if (failed.Count == 0) return Finish(0, "NetSchool o'chirish: ok. Jurnallardagi cheklovlar qaytarildi, xizmat to'xtatildi.");
 
         var code = Finish(1, "NetSchool o'chirish: XATO, cheklovlar qaytmadi:\n- " + string.Join("\n- ", failed) +
             "\nO'chirish bekor qilinadi va xizmat qayta ishga tushiriladi. Sababni bartaraf etib, qayta o'chiring.");

@@ -78,9 +78,16 @@ msi() {
     if [ -f "$packages/wine/$phase/NetSchool-Student.msi" ]; then source="$packages/wine/$phase/NetSchool-Student.msi"; fi
     path=$("$wine" winepath -w "$source")
     # O‘chirishda MSI `NetSchool.Service.exe uninstall` ni chaqiradi: .NET uchun Wine’ning mscoree’si kerak (o‘chiq bo‘lsa
-    # "Module not found"). winedbg o‘chiq: yiqilgan amal tekshiruvni osib qo‘ymasin.
-    # Wine RemoveExistingProducts da UPGRADINGPRODUCTCODE ni qo‘ymaydi, shuning uchun bu yerda amal yangilashda ham yuradi.
-    WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' "$wine" msiexec "$mode" "$path" "$@" /qn /norestart '/L*v' "C:\\$log.log"
+    # "Module not found"). winedbg o‘chiq: yiqilgan amal tekshiruvni osib qo‘ymasin. eventlog kanali: amalning sababi shu yerda.
+    WINEDEBUG=-all,err+eventlog WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' \
+        "$wine" msiexec "$mode" "$path" "$@" /qn /norestart '/L*v' "C:\\$log.log" > "$work/$log.trace" 2>&1 ||
+        { code=$?; tail -n 5 "$work/$log.trace" >&2; return "$code"; }
+}
+# Wine’da LocalSystem yo‘q (xizmat jarayonlari ham oddiy foydalanuvchida yuradi), shuning uchun haqiqiy o‘chirish amali bu yerda
+# har doim rad etadi. Hayot sikli qadamlarida (yangilash va o‘chirish) u hech narsa qilmaydigan dastur bilan almashtiriladi,
+# amalning o‘zi oxirgi qadamda tekshiriladi. Wine yana UPGRADINGPRODUCTCODE ni qo‘ymaydi: amal yangilashda ham chaqiriladi.
+no_action() {
+    cp "$drive/windows/system32/attrib.exe" "$app/Service/NetSchool.Service.exe"
 }
 # Ikki argumentli eski sinovda N−1 tarkibi check-build.sh dagi ikki o‘zgarishdan hosil bo‘ladi.
 if [ "$#" -eq 3 ]; then
@@ -98,8 +105,6 @@ if [ -e "$previous/NetSchool.Watch.exe" ]; then
     b04=1
     previous_account='NT AUTHORITY\\LocalService' previous_start=0x3
 fi
-# O‘tish qilingan PC: Go helper qoldirgan shaxs fayllari. Faqat B04 dan yangilashda (o‘chirish amali yo‘q paket):
-# Wine yaratgan `helper` katalogi ishonchsiz, amal esa yangilashda ham yurib, uni rad etardi.
 helper="$drive/ProgramData/NetSchool/helper"
 neighbor=b04-foreign.txt
 services='HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services'
@@ -118,6 +123,7 @@ check_sentinels() {
     (cd "$profile" && sha256sum -c --quiet "$work/profile.sha256")
     test -f "$app/$neighbor" && test ! -L "$app/$neighbor" || exit 1
     cmp "$work/neighbor" "$app/$neighbor"
+    if [ -f "$work/helper.sha256" ]; then (cd "$helper" && sha256sum -c --quiet "$work/helper.sha256"); fi
 }
 # Mavjud Winsock2 qatori so‘rov haqiqatan SCM kalitlarini sanaganini tasdiqlaydi.
 list_services() {
@@ -133,10 +139,6 @@ query_service() {
     tr -d '\r' < "$work/sc.raw" > "$work/sc.list" || return 1
     grep -Fxq "B04-SCM=$1" "$work/sc.list" || return 1
     if [ "$1" = 0 ]; then grep -Fxiq 'SERVICE_NAME: NetSchoolStudent' "$work/sc.list"; fi
-}
-check_helper() {
-    test "$b04" = 1 || return 0
-    (cd "$helper" && sha256sum -c --quiet "$work/helper.sha256")
 }
 check_installed() {
     case "$1" in
@@ -194,23 +196,14 @@ msi /i previous previous
 test ! -e "$app/$neighbor" && test ! -L "$app/$neighbor" || exit 1
 cp "$work/neighbor" "$app/$neighbor"
 check_installed previous 'N−1 o‘rnatildi'
-if [ "$b04" = 1 ]; then
-    mkdir -p "$helper"
-    for name in helper.key device.json hub-ca.pem; do printf 'sinov %s\n' "$name" > "$helper/$name"; done
-    (cd "$helper" && sha256sum helper.key device.json hub-ca.pem) > "$work/helper.sha256"
-fi
+# O‘tish qilingan PC: Go helper qoldirgan shaxs fayllari. Keyingi hamma qadamda baytma-bayt o‘zgarmasligi shart.
+mkdir -p "$helper"
+for name in helper.key device.json hub-ca.pem; do printf 'sinov %s\n' "$name" > "$helper/$name"; done
+(cd "$helper" && sha256sum helper.key device.json hub-ca.pem) > "$work/helper.sha256"
+no_action
 msi /i current upgrade
 check_installed current 'N ga yangilandi'
-check_helper
-if [ "$b04" = 1 ]; then
-    echo 'N−1 (B04) dan yangilashda profil va helper shaxs fayllari baytma-bayt saqlandi.'
-    # Keyingi qadamlardagi o‘chirish amali Wine’ning ishonchsiz katalogini rad etadi.
-    rm -rf "$helper"
-    b04=0
-    b04_previous=1
-else
-    b04_previous=0
-fi
+echo 'N−1 dan yangilashda profil va helper shaxs fayllari baytma-bayt saqlandi.'
 if msi /i previous downgrade; then
     echo 'Quyi versiya qabul qilindi.' >&2; exit 1
 fi
@@ -218,12 +211,15 @@ grep -Eq '^Property\([CS]\): NEWERSTUDENT = \{[[:xdigit:]-]+\}' "$drive/downgrad
 check_installed current 'Bevosita quyi versiya rad etildi'
 # Yangilanishdan qaytish (drayver buyrug‘i): yangiroq paket o‘rnatilgan holda N−1 bitta tranzaksiyada. B04 paketi buni
 # bilmaydi, shuning uchun faqat shu build’ning N−1 ida.
-if [ "$b04_previous" = 0 ]; then
+if [ "$b04" = 0 ]; then
+    no_action
     msi /i previous rollback NETSCHOOLROLLBACK=1
     check_installed previous 'NETSCHOOLROLLBACK bilan N−1 ga qaytildi'
+    no_action
     msi /i current again
     check_installed current 'N qayta o‘rnatildi (qaytishdan keyin)'
 fi
+no_action
 msi /x current remove-current
 grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'
@@ -235,14 +231,23 @@ if [ "$enrolled" = 1 ]; then
     (cd /b04-restored && sha256sum -c --quiet "$work/profile.sha256")
     echo 'Qayta o‘rnatilgan N−1 profilidan uchta sinov fayli xesh bo‘yicha tekshirildi.'
 fi
+no_action
 msi /x previous remove-previous
 check_removed 'N−1 olib tashlandi'
-# Cheklovni qaytarib bo‘lmasa (bu yerda: Wine yaratgan `helper` katalogi ishonchsiz) o‘chirish bekor bo‘ladi: amal xato
-# qaytaradi, fayllar va xizmat qaydi qoladi. Oxirgi qadam: Wine muvaffaqiyatsiz o‘chirishdan mahsulot qaydini tiklamaydi.
+# Haqiqiy amal. Bu hisob LocalSystem emas, shuning uchun u 1 va sababini qaytaradi, o‘chirish esa bekor bo‘ladi: fayllar va
+# xizmat qaydi qoladi. Oxirgi qadam: Wine muvaffaqiyatsiz o‘chirishdan mahsulot qaydini tiklamaydi.
 msi /i current blocked-install
 check_installed current 'N qayta o‘rnatildi'
-mkdir -p "$drive/ProgramData/NetSchool/helper"
-if msi /x current blocked-current; then
-    echo 'Cheklov qaytmagan bo‘lsa ham o‘chirish muvaffaqiyatli bo‘ldi.' >&2; exit 1
+reason='LocalSystem hisobi talab qilinadi'
+code=0
+WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' "$wine" "$app/Service/NetSchool.Service.exe" uninstall > "$work/direct" 2>&1 || code=$?
+if [ "$code" != 1 ] || ! grep -aq "$reason" "$work/direct"; then
+    echo "O‘chirish amali 1 va sababini qaytarmadi (kod $code)." >&2; cat "$work/direct" >&2; exit 1
 fi
-check_installed current 'Cheklov qaytmadi: o‘chirish bekor qilindi'
+if msi /x current blocked-current; then
+    echo 'Amal rad etgan bo‘lsa ham o‘chirish muvaffaqiyatli bo‘ldi.' >&2; exit 1
+fi
+if ! grep -aq "$reason" "$work/blocked-current.trace" || grep -aq 'Unhandled exception' "$work/blocked-current.trace"; then
+    echo 'O‘chirish amalning o‘z sababi bilan emas, boshqa narsadan bekor bo‘ldi.' >&2; cat "$work/blocked-current.trace" >&2; exit 1
+fi
+check_installed current 'Amal rad etdi (exit 1, sababi bilan): o‘chirish bekor qilindi'

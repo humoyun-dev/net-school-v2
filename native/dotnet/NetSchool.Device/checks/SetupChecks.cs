@@ -28,6 +28,14 @@ internal static class SetupChecks
 
         public bool IsAdmin() => Admin;
         public bool LegacyStackPresent() => Legacy;
+        public Exception? RootError;
+        public Action? OnSecureRoot;
+        public void SecureDataRoot()
+        {
+            Calls.Add("root");
+            if (RootError is { } error) throw error;
+            OnSecureRoot?.Invoke();
+        }
         public Task TrustCaAsync(string pem)
         {
             Calls.Add("trustCa");
@@ -109,14 +117,14 @@ internal static class SetupChecks
         await using (var rig = new Rig())
         {
             Check.Eq(await rig.Run(), 0, "to'liq yo'l: 0");
-            Check.Eq(string.Join(", ", rig.Calls), $"trustCa, claim, service restart, download arch={Enrollment.Arch}, install, bind", "qadamlar tartibi");
+            Check.Eq(string.Join(", ", rig.Calls), $"root, trustCa, claim, service restart, download arch={Enrollment.Arch}, install, bind", "qadamlar tartibi");
             Check.True(rig.Err.Count == 0 && rig.System.Trusted == rig.Hub.Ca.Pem && rig.System.Installed == "MZ-agent", "CA aynan o'qilgan matn; agent o'rnatiladi");
             Check.Eq(rig.Leftovers.Length, 0, "yuklangan MeshAgent o'chiriladi");
 
             // Ikkinchi ishga tushirish: claim yo'q, MeshAgent qayta yuklanmaydi, xizmat qayta ishga tushirilmaydi.
             rig.Calls.Clear();
             Check.Eq(await rig.Run(token: null, ca: false), 0, "ikkinchi marta: token kerak emas, 0");
-            Check.Eq(string.Join(", ", rig.Calls), "heartbeat, service, bind", "ikkinchi marta: saqlangan kalit tekshiriladi, o'tkazib yuboriladi");
+            Check.Eq(string.Join(", ", rig.Calls), "root, heartbeat, service, bind", "ikkinchi marta: saqlangan kalit tekshiriladi, o'tkazib yuboriladi");
         }
         await using (var rig = new Rig())
         {
@@ -126,7 +134,7 @@ internal static class SetupChecks
         await using (var rig = new Rig())
         {
             Check.Eq(await rig.Run(noMesh: true, quiet: true), 0, "--no-meshagent: 0");
-            Check.Eq(string.Join(", ", rig.Calls), "trustCa, claim, service restart", "--no-meshagent: xizmat o'rnatiladi, agent va bog'lash yo'q");
+            Check.Eq(string.Join(", ", rig.Calls), "root, trustCa, claim, service restart", "--no-meshagent: xizmat o'rnatiladi, agent va bog'lash yo'q");
             Check.Eq(rig.Out.Count, 0, "--quiet: oddiy chiqish yo'q");
         }
         await using (var rig = new Rig())
@@ -137,6 +145,21 @@ internal static class SetupChecks
         }
         await using (var rig = new Rig())
         {
+            // O'quvchi oldindan yaratgan katalogdagi soxta profil "ro'yxatdan o'tgan" deb olinmaydi: katalog avval chetga olinadi.
+            Directory.CreateDirectory(rig.Root.Companion);
+            File.WriteAllText(Path.Combine(rig.Root.Companion, "device.json"), "{}");
+            rig.System.OnSecureRoot = () => { if (Directory.Exists(rig.Root.Companion) && rig.Count("claim") == 0) Directory.Delete(rig.Root.Companion, true); };
+            Check.Eq(await rig.Run(noMesh: true), 0, "soxta profil o'rnatishni to'smaydi");
+            Check.Eq(string.Join(", ", rig.Calls), "root, trustCa, claim, service restart", "katalog hamma o'qishdan oldin himoyalanadi");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.System.RootError = new UnauthorizedAccessException("chetga olinmadi");
+            Check.Eq(await rig.Run(), 6, "katalog himoyalanmadi: 6");
+            Check.True(rig.Errors.Contains("chetga olinmadi") && string.Join(", ", rig.Calls) == "root", "claim va sertifikat yo'q");
+        }
+        await using (var rig = new Rig())
+        {
             rig.System.Legacy = true;
             Check.Eq(await rig.Run(), 6, "Go helper / Electron bor: 6");
             Check.True(rig.Calls.Count == 0 && !Directory.Exists(rig.Root.Companion) && !Directory.Exists(rig.Root.Helper), "mashina kataloglariga tegilmaydi");
@@ -144,15 +167,15 @@ internal static class SetupChecks
         await using (var rig = new Rig())
         {
             Check.Eq(await rig.Run(token: null), 2, "ro'yxatdan o'tmagan va token yo'q: 2");
-            Check.True(rig.Calls.Count == 0, "claim yo'q");
+            Check.True(rig.Count("claim") == 0 && rig.Count("trustCa") == 0, "claim yo'q");
             await rig.Run(noMesh: true);
             rig.Calls.Clear();
             rig.Err.Clear();
             Check.Eq(await rig.Run(token: null, force: true), 2, "--force token'siz: 2");
-            Check.True(rig.Errors.Contains("--force") && rig.Calls.Count == 0, "--force xabari");
+            Check.True(rig.Errors.Contains("--force") && rig.Count("claim") == 0, "--force xabari");
             rig.Hub.Device = Guid.NewGuid();
             Check.Eq(await rig.Run(force: true, noMesh: true), 0, "--force: qayta ro'yxatdan o'tadi");
-            Check.Eq(string.Join(", ", rig.Calls), "trustCa, claim, service restart", "--force: claim va xizmat qayta ishga tushadi");
+            Check.Eq(string.Join(", ", rig.Calls), "root, root, trustCa, claim, service restart", "--force: claim va xizmat qayta ishga tushadi");
             Check.Eq(rig.Root.Store.Load()!.DeviceId, rig.Hub.Device, "--force: yangi identitet");
         }
         await using (var rig = new Rig())
@@ -174,7 +197,7 @@ internal static class SetupChecks
             rig.Calls.Clear();
             rig.Heartbeat = () => EnrollChecks.Envelope(401, "unauthenticated");
             Check.Eq(await rig.Run(token: null), 4, "hub qurilmani tanimaydi: 4");
-            Check.True(rig.Errors.Contains("--force") && rig.Calls.All(c => c is "trustCa" or "heartbeat"), "xizmat va MeshAgent'ga o'tilmaydi");
+            Check.True(rig.Errors.Contains("--force") && rig.Calls.All(c => c is "root" or "trustCa" or "heartbeat"), "xizmat va MeshAgent'ga o'tilmaydi");
             rig.Heartbeat = () => EnrollChecks.Envelope(503, "upstream_unavailable");
             rig.Err.Clear();
             Check.Eq(await rig.Run(token: null, noMesh: true), 0, "tekshirib bo'lmadi: ogohlantirish va davom");

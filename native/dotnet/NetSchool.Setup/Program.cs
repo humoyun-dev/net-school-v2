@@ -74,7 +74,7 @@ internal static class Program
 
         PackageMsi.CheckIdentity(stage.MsiPath, release);
 #if STUDENT_SETUP
-        var machine = StudentMachine.Inspect();
+        var machine = StudentMachine.Inspect(options.Unattended);
         string status = " " + machine.Status;
 #else
         const string status = "";

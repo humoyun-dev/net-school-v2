@@ -42,6 +42,8 @@ internal static class UninstallChecks
         public readonly HelperChecks.FakeRegistry Registry = new();
         public readonly HashSet<string> Unloaded = [], Gone = [];
         public Exception? ProfileError, LoadError, UnloadError;
+        // Profili aniqlanmaydigan SID'lar (`.bak`, tarmoq profili).
+        public readonly HashSet<string> Broken = [];
         public bool BrokenLoad;
         public readonly List<string> Calls = [];
 
@@ -51,6 +53,7 @@ internal static class UninstallChecks
         {
             Calls.Add($"profile {sid}");
             if (ProfileError is { } error) throw error;
+            if (Broken.Contains(sid)) throw new IOException($"ProfileList\\{sid}.bak bor");
             return Gone.Contains(sid) ? null : sid + "/NTUSER.DAT";
         }
         public IDisposable Load(string sid, string ntuserDat)
@@ -209,6 +212,25 @@ internal static class UninstallChecks
         }
         using (var machine = new Machine())
         {
+            // Bitta profil aniqlanmasa ham HKLM qiymati va boshqa foydalanuvchiniki qaytadi.
+            var registry = machine.Hives.Registry;
+            var journal = new PolicyJournal(registry, Path.Combine(machine.Dir, "policy-journal.json"));
+            journal.Apply(SidB);
+            machine.Hives.Unloaded.Add(SidB);
+            try { journal.Apply(SidA); }
+            catch (PolicyException) { }
+            machine.Hives.Broken.Add(SidB);
+            machine.Hives.Unloaded.Add(SidA);
+            Check.True(registry.Values.Keys.Any(k => k.StartsWith("HKLM", StringComparison.Ordinal)), "jurnalda HKLM va ikki foydalanuvchi");
+            var failed = await machine.RunAll();
+            Check.True(failed.Contains("bloklash siyosati") && failed.Contains(SidB), "aniqlanmagan profil aytiladi");
+            Check.True(registry.Values.Count > 0 && registry.Values.Keys.All(k => k.Contains(SidB)), "HKLM va A qaytadi, faqat B qoladi");
+            var left = File.ReadAllText(Path.Combine(machine.Dir, "policy-journal.json"));
+            Check.True(left.Contains(SidB) && !left.Contains(SidA) && !left.Contains("HKLM"), "jurnalda faqat B");
+            Check.True(machine.Hives.Unloaded.Contains(SidA) && machine.Hives.Calls.Contains($"unload {SidA}"), "A'ning hive'i qayta tushiriladi");
+        }
+        using (var machine = new Machine())
+        {
             new PolicyJournal(machine.Hives.Registry, Path.Combine(machine.Dir, "policy-journal.json")).Apply(SidA);
             machine.Hives.Unloaded.Add(SidA);
             machine.Hives.LoadError = new IOException("band");
@@ -221,10 +243,12 @@ internal static class UninstallChecks
     {
         public readonly List<string> Calls = [];
         public bool? Registered = false;
+        public bool System = true;
         public bool StepFails;
         public Exception? Stop, Prepare;
         public string Result = "";
 
+        public bool IsLocalSystem() => System;
         public bool? HelperRegistered() => Registered;
         public void StopService()
         {
@@ -269,6 +293,11 @@ internal static class UninstallChecks
         host = new Host { Stop = new TimeoutException("to'xtamadi") };
         Check.True(await Uninstall.RunAsync(host) == 1 && !host.Calls.Contains("steps") && host.Result.Contains("to'xtamadi") && host.Calls[^1] == "start",
             "xizmat to'xtamasa hech narsaga tegilmaydi va u ishlab qoladi");
+
+        // MDM bridge faqat SYSTEM'ga ishlaydi: administrator qo'lda yurgizsa hech narsaga tegilmaydi (`applocker-restore` kabi).
+        host = new Host { System = false };
+        Check.True(await Uninstall.RunAsync(host) == 1 && !host.Calls.Contains("stop") && !host.Calls.Contains("steps") && !host.Calls.Contains("start") &&
+            host.Result.Contains("LocalSystem") && host.Calls.Contains("report xato"), "LocalSystem emas: 1, hech narsa o'zgartirilmaydi");
 
         host = new Host { Registered = true };
         Check.True(await Uninstall.RunAsync(host) == 0 && !host.Calls.Contains("stop") && !host.Calls.Contains("steps"), "Go helper bor: uning sozlamalariga tegilmaydi (0)");
