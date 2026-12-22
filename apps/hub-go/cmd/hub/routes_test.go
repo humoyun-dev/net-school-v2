@@ -56,16 +56,16 @@ func TestHybridRoutesForwardToNest(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	// Shartning o‘zi (nestOwned emas): yangi yo‘l qo‘shilsa son o‘zgaradi va guruhi ongli tanlanadi.
-	nestPath := regexp.MustCompile(`/mesh-|remote-sessions|/power-(actions|schedules)|/software(/|-action)|/helper/packages/`)
+	nestPath := regexp.MustCompile(`/mesh-|remote-sessions|/power-(actions|schedules)|/software(/|-action)|/helper/packages/|/campus/packages/`)
 	forwarded := 0
 	for _, line := range lines {
 		if nestPath.MatchString(line) {
 			forwarded++
 		}
 	}
-	// 12 mesh/remote, 9 quvvat, 9 software, 3 helper (software-action, natija, paket).
-	if forwarded != 33 {
-		t.Fatalf("NestJS’ga uzatiladigan yo‘llar: %d, kutilgan 33", forwarded)
+	// 12 mesh/remote, 9 quvvat, 9 software, 3 helper (software-action, natija, paket), 1 kampus paketi.
+	if forwarded != 34 {
+		t.Fatalf("NestJS’ga uzatiladigan yo‘llar: %d, kutilgan 34", forwarded)
 	}
 	db, err := sql.Open("postgres", "")
 	if err != nil {

@@ -128,3 +128,14 @@ POST /api/v1/software/actions/preview
 POST /api/v1/software/packages
 PUT /api/v1/device/helper/account-action/:id/result
 PUT /api/v1/device/helper/software-action/:id/result
+GET /api/v1/campus-hubs
+GET /api/v1/campus-hubs/:id
+GET /api/v1/campus-hubs/:id/actions
+GET /api/v1/campus-hubs/:id/audit
+GET /api/v1/campus/packages/:sha256
+POST /api/v1/campus-hubs/:id/actions
+POST /api/v1/campus-hubs/:id/actions/:actionId/cancel
+POST /api/v1/campus-hubs/:id/revoke
+POST /api/v1/campus-hubs/pairings
+POST /api/v1/campus/claim
+POST /api/v1/campus/sync

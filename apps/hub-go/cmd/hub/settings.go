@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/campus"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/policy"
@@ -52,6 +53,10 @@ type settings struct {
 	Mesh *meshSettings
 	// Software paket ombori (config.ts `software`); nil — PACKAGES_DIR berilmagan.
 	Software *software.Config
+	// Central kampus rejimi (config.ts `campus`); nil — CENTRAL_URL berilmagan. Sinxronlashni faqat ishchilar egasi qiladi.
+	Central *campus.Config
+	// CampusSync HUB_CAMPUS_SYNC_MS: kampus sinxronlash oralig‘i; 0 — 60 s.
+	CampusSync time.Duration
 }
 
 type meshSettings struct {
@@ -171,6 +176,16 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	default:
 		return s, errors.New("HUB_WORKERS_OWNER must be nest or go")
 	}
+	if raw := getenv("HUB_CAMPUS_SYNC_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil || ms < 1 || ms > 3_600_000 {
+			return s, errors.New("HUB_CAMPUS_SYNC_MS must be a whole number of milliseconds between 1 and 3600000")
+		}
+		s.CampusSync = time.Duration(ms) * time.Millisecond
+	}
+	if s.Central, err = loadCampus(getenv); err != nil {
+		return s, err
+	}
 	if raw := getenv("HUB_EVENTS_POLL_MS"); raw != "" {
 		ms, err := strconv.Atoi(raw)
 		if err != nil || ms < 1 || ms > 3_600_000 {
@@ -206,6 +221,29 @@ var (
 )
 
 // loadSoftware config.ts: PACKAGES_DIR, SOFTWARE_MAX_BYTES, SOFTWARE_PUBLISHERS, UPDATE_PUBLIC_KEY (NestJS bilan bir xil ombor).
+// loadCampus config.ts `loadCampusConfig`: CENTRAL_URL berilsa CA (pin) va kalit fayli majburiy.
+func loadCampus(getenv func(string) string) (*campus.Config, error) {
+	url, err := readEnv(getenv, "CENTRAL_URL")
+	if err != nil || url == "" {
+		return nil, err
+	}
+	if !isHTTPSOrigin(url) {
+		return nil, errors.New("CENTRAL_URL must be an https origin without a path")
+	}
+	ca, err := readEnv(getenv, "CENTRAL_CA")
+	if err != nil {
+		return nil, err
+	}
+	if ca == "" {
+		return nil, errors.New("CENTRAL_CA_FILE is required when CENTRAL_URL is set")
+	}
+	keyFile := getenv("CAMPUS_KEY_FILE")
+	if keyFile == "" {
+		return nil, errors.New("CAMPUS_KEY_FILE is required when CENTRAL_URL is set")
+	}
+	return &campus.Config{CentralURL: url, CA: []byte(ca), KeyFile: keyFile}, nil
+}
+
 func loadSoftware(getenv func(string) string) (*software.Config, error) {
 	dir, err := readEnv(getenv, "PACKAGES_DIR")
 	if err != nil {

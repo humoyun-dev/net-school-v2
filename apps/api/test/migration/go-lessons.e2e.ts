@@ -1051,4 +1051,4 @@ profileMigration.skipIf(!binary)(
 // Task 10 (media.close, expireShows, muddati o'tgan darsni yopish) go-workers.e2e.ts da jonli sinaladi.
 // Dars tugashi masofaviy sessiyalarning shlyuz soketlarini uzishi haqiqiy MeshCentral bilan tests/contracts/go-meshcentral.contract.ts da
 // ('ending the lesson closes viewer sockets within two seconds and deletes the principal').
-test.todo('Task 14: policy.lesson_changed carries centralActor when a campus action changes the policy');
+// Markaz amallarida dars qatlami yo‘q (faqat bino siyosati): `centralActor` audit’i go-campus.e2e.ts da tekshiriladi.

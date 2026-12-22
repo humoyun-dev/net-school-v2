@@ -2,6 +2,7 @@
 package deviceauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -49,8 +50,26 @@ func validSignature(der []byte, method, uri, stamp string, body, signature []byt
 	if err != nil || !ok {
 		return false
 	}
-	input := fmt.Sprintf("NSDEV1\n%s\n%s\n%s\n%x", method, uri, stamp, sha256.Sum256(body))
-	return ed25519.Verify(public, []byte(input), signature)
+	return ed25519.Verify(public, SigningInput(method, uri, stamp, body), signature)
+}
+
+// SigningInput device-keys.ts `deviceSigningInput`: qurilma va kampus hub imzosi shu baytlar ustida.
+func SigningInput(method, uri, stamp string, body []byte) []byte {
+	return fmt.Appendf(nil, "NSDEV1\n%s\n%s\n%s\n%x", method, uri, stamp, sha256.Sum256(body))
+}
+
+// ParsePublicKey device-keys.ts `parseDevicePublicKey`: faqat Ed25519 SPKI DER, kanonik kodlashda (bir kalit — bitta izi).
+func ParsePublicKey(encoded string) (ed25519.PublicKey, []byte) {
+	der := DecodeBase64URL(encoded)
+	parsed, err := x509.ParsePKIXPublicKey(der)
+	key, ok := parsed.(ed25519.PublicKey)
+	if err != nil || !ok {
+		return nil, nil
+	}
+	if canonical, err := x509.MarshalPKIXPublicKey(key); err != nil || !bytes.Equal(canonical, der) {
+		return nil, nil
+	}
+	return key, der
 }
 
 func lookupError(err error) error {

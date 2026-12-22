@@ -62,15 +62,16 @@ const magicMax = 8
 
 var extension = regexp.MustCompile(`\.(msi|nsu|deb|rpm|pkg)$`)
 
-// format fayl nomi kengaytmasidan (yuklash so‘rovi kengaytmani regex bilan cheklaydi).
-func formatOf(fileName string) string {
+// FormatOf fayl nomi kengaytmasidan (yuklash so‘rovi kengaytmani regex bilan cheklaydi).
+func FormatOf(fileName string) string {
 	if m := extension.FindStringSubmatch(strings.ToLower(fileName)); m != nil {
 		return m[1]
 	}
 	return "msi"
 }
 
-func kindOf(format string) string {
+// KindOf contracts `softwarePackageSchema.kind`.
+func KindOf(format string) string {
 	if format == "nsu" {
 		return "netschool"
 	}
@@ -125,7 +126,7 @@ func (s *Service) List(ctx context.Context, a *access.Actor, corr string) ([]Pac
 		if err := rows.Scan(&p.ID, &format, &p.Name, &p.Version, &p.FileName, &p.Size, &p.SHA256, &created); err != nil {
 			return nil, err
 		}
-		p.Kind, p.CreatedAt = kindOf(format), httpx.Time(created)
+		p.Kind, p.CreatedAt = KindOf(format), httpx.Time(created)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -195,7 +196,7 @@ func (s *Service) Upload(ctx context.Context, a *access.Actor, corr string, meta
 	if got.TooLarge {
 		return nil, invalid("File is too large")
 	}
-	format, target, targetArch := formatOf(meta.FileName), "windows", (*string)(nil)
+	format, target, targetArch := FormatOf(meta.FileName), "windows", (*string)(nil)
 	name, version := meta.Name, meta.Version
 	if format == "nsu" {
 		var manifest Manifest
@@ -222,7 +223,7 @@ func (s *Service) Upload(ctx context.Context, a *access.Actor, corr string, meta
 		return nil, err
 	}
 	defer tx.Rollback()
-	out := &Package{Kind: kindOf(format), Name: name, Version: version, FileName: meta.FileName, Size: got.Size, SHA256: got.SHA256}
+	out := &Package{Kind: KindOf(format), Name: name, Version: version, FileName: meta.FileName, Size: got.Size, SHA256: got.SHA256}
 	var created time.Time
 	// Takror (parallel yuklash ham) qisman unique indeks bilan rad etiladi.
 	err = tx.QueryRowContext(ctx, `INSERT INTO software_packages (organization_id, name, version, file_name, size, sha256, os, arch, format,

@@ -16,6 +16,8 @@ type Route struct {
 	// Public: sessiyasiz (login, healthz). Device: cookie va Origin o‘rniga qurilma imzosi.
 	Public, Device, AllowDuringPasswordChange bool
 	Handle                                    func(*Ctx)
+	// Limit JSON tana chegarasi (nil — BodyLimit). Tana o‘qilishidan oldin chaqiriladi, shuning uchun imzo hali tekshirilmagan.
+	Limit func(http.ResponseWriter, *http.Request) int64
 }
 
 // Ctx Nest requestContext va authenticatedUser ning Go ko‘rinishi. Public va Device yo‘llarida Actor va Session nil.
@@ -32,7 +34,11 @@ type Ctx struct {
 // Mos yo‘l bo‘lmasa so‘rov fallback’ga o‘zgarishsiz uzatiladi, fallback nil bo‘lsa 404 not_found.
 func Mux(db *sql.DB, publicOrigin string, routes []Route, fallback http.Handler) http.Handler {
 	inner := http.NewServeMux()
+	limits := map[string]func(http.ResponseWriter, *http.Request) int64{}
 	for _, rt := range routes {
+		if rt.Limit != nil {
+			limits[rt.Method+" "+rt.Pattern] = rt.Limit
+		}
 		inner.HandleFunc(rt.Method+" "+rt.Pattern, func(w http.ResponseWriter, r *http.Request) {
 			c := &Ctx{W: w, R: r, DB: db, CorrelationID: w.Header().Get(CorrelationHeader)}
 			if !rt.Device && !sameOrigin(r, publicOrigin) {
@@ -55,7 +61,13 @@ func Mux(db *sql.DB, publicOrigin string, routes []Route, fallback http.Handler)
 		}
 		w.Header().Set(CorrelationHeader, correlationID(r.Header))
 		// Nest body-parser’i router’dan oldin ishlaydi: tana xatosi 404, 403 va 401 dan ustun.
-		if _, _, err := readJSON(r, BodyLimit); err != nil {
+		limit := int64(BodyLimit)
+		if target != nil && len(limits) > 0 {
+			if _, pattern := inner.Handler(target); limits[pattern] != nil {
+				limit = limits[pattern](w, target)
+			}
+		}
+		if _, _, err := readJSON(r, limit); err != nil {
 			failBody(w, r, err)
 			return
 		}

@@ -502,6 +502,9 @@ func (s *Service) find(ctx context.Context, a *access.Actor, corr, table, target
 	return sites, actionType, nil
 }
 
+// View amal targetlarsiz, ruxsat tekshirilmaydi (kampus executor’i o‘zi boshlagan amalni kuzatadi).
+func View(ctx context.Context, q Queryer, id string) (*Action, error) { return view(ctx, q, id, false) }
+
 // Get GET /power-actions/:id (targetlar bilan).
 func (s *Service) Get(ctx context.Context, a *access.Actor, corr, id string) (*Action, error) {
 	if _, _, err := s.find(ctx, a, corr, "power_actions", "power_action", id); err != nil {

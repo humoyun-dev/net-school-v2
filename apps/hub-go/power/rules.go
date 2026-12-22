@@ -33,6 +33,9 @@ var (
 	TargetStatuses = []string{"pending", "sent", "succeeded", "failed", "unknown", "cancelled"}
 )
 
+// ValidType contracts `powerActionTypeSchema`.
+func ValidType(t string) bool { return slices.Contains(types, t) }
+
 // Observation MeshCentral kuzatuvi; nil — node ro‘yxatda yo‘q (ma’lumot yo‘q).
 type Observation struct {
 	AgentOnline bool   `json:"agentOnline"`

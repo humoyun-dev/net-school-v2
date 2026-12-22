@@ -17,11 +17,13 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/accounts"
 	"github.com/humoyun-dev/net-school/apps/hub-go/auditlog"
+	"github.com/humoyun-dev/net-school/apps/hub-go/campus"
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
 	"github.com/humoyun-dev/net-school/apps/hub-go/enrollments"
@@ -132,7 +134,7 @@ func routes(db *sql.DB, channels *commands.Channels, publicOrigin string, fallba
 
 // buildRoutes fallback (nil bo‘lishi mumkin) Go ko‘chirmagan yo‘llarni NestJS’ga uzatadi.
 func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback http.Handler, svc *services) http.Handler {
-	check := health.Handler(db, svc.meshConnected(), false, time.Now)
+	check := health.Handler(db, svc.meshConnected(), cfg.Central != nil, time.Now)
 	list := []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/healthz", Public: true, Handle: func(c *httpx.Ctx) {
 			ctx, cancel := context.WithTimeout(c.R.Context(), 3*time.Second)
@@ -160,6 +162,11 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, power.Routes(power.Deps{DB: db, Mesh: svc.mesh})...)
 	list = append(list, accounts.Routes(accounts.Deps{DB: db})...)
 	list = append(list, software.Routes(software.Deps{DB: db, Config: cfg.Software})...)
+	var packagesDir string
+	if cfg.Software != nil {
+		packagesDir = cfg.Software.Dir
+	}
+	list = append(list, campus.Routes(campus.Deps{DB: db, PackagesDir: packagesDir, TrustedProxies: cfg.TrustedProxies})...)
 	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. nestOwned yo‘llari ro‘yxatga olinmaydi va
 	// NestJS’ga uzatiladi. `go` egasida uzatilmaydi: masalan sessiyaning remote.revoke qatori bajarilmay qolardi.
 	if fallback != nil && cfg.Mesh == nil && !cfg.WorkersGo {
@@ -172,11 +179,12 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 //   - mesh-* va remote-sessions: MeshCentral faqat NestJS’da;
 //   - power-actions va power-schedules: preview onlayn sonlari va ijro (PowerWorker) MeshCentral’ga bog‘liq;
 //   - software/* va helper software-action/packages: paket fayllari, noshirlar va reliz kaliti NestJS sozlamasida,
-//     rollout’ni NestJS maintenance suradi.
+//     rollout’ni NestJS maintenance suradi;
+//   - campus/packages: markaz paketlari shu NestJS omboridan beriladi.
 //
 // Qolganlari (jumladan account-actions) Go’da: faqat baza, muddatini NestJS maintenance tugatadi.
 func nestOwned(r httpx.Route) bool {
-	for _, part := range []string{"/mesh-", "remote-sessions", "/power-", "/software", "/device/helper/packages/"} {
+	for _, part := range []string{"/mesh-", "remote-sessions", "/power-", "/software", "/device/helper/packages/", "/campus/packages/"} {
 		if strings.Contains(r.Pattern, part) {
 			return true
 		}
@@ -213,6 +221,16 @@ func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.
 	return m
 }
 
+// newSchool kampus tomoni: markaz amallari panel yo‘llari bilan bir xil sozlamali xizmatlarda bajariladi.
+func newSchool(db *sql.DB, cfg settings, svc *services) (*campus.School, error) {
+	return campus.NewSchool(campus.SchoolDeps{
+		DB:       db,
+		Power:    &power.Service{DB: db, Mesh: svc.mesh},
+		Policy:   &policy.Service{DB: db, FilesDir: cfg.FilesDir, Extensions: cfg.Extensions},
+		Software: &software.Service{DB: db, Config: cfg.Software},
+	}, *cfg.Central)
+}
+
 // nestFallback HUB_NEST_UPSTREAM berilsa ko‘chirilmagan yo‘llarni uzatuvchi ishlovchi qaytaradi; bo‘sh bo‘lsa nil (404).
 // Upstream berilib, CA berilmasa hub ishga tushmaydi: TLS tekshiruvi hech qachon o‘chirilmaydi.
 func nestFallback(upstream, caFile string) (http.Handler, error) {
@@ -231,9 +249,6 @@ func run(ctx context.Context) error {
 	dsn := os.Getenv("DATABASE_URL")
 	if cert == "" || key == "" || dsn == "" {
 		return errors.New("TLS_CERT_FILE, TLS_KEY_FILE va DATABASE_URL talab qilinadi")
-	}
-	if os.Getenv("CENTRAL_URL") != "" {
-		return errors.New("bu prototip faqat mustaqil hub rejimida ishlaydi")
 	}
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -345,11 +360,20 @@ func run(ctx context.Context) error {
 			powerWorker.Connected = svc.client.Connected
 		}
 		workerCtx, stopWorkers := context.WithCancel(ctx)
-		done := make(chan struct{}, 3)
-		go func() { defer func() { done <- struct{}{} }(); outbox.Run(workerCtx) }()
-		go func() { defer func() { done <- struct{}{} }(); maintenance.Run(workerCtx) }()
-		go func() { defer func() { done <- struct{}{} }(); powerWorker.Run(workerCtx) }()
-		defer func() { stopWorkers(); <-done; <-done; <-done }() // qulf ulanishi yopilgach baza yopiladi
+		var running sync.WaitGroup
+		running.Go(func() { outbox.Run(workerCtx) })
+		running.Go(func() { maintenance.Run(workerCtx) })
+		running.Go(func() { powerWorker.Run(workerCtx) })
+		defer func() { stopWorkers(); running.Wait() }() // qulf ulanishi yopilgach baza yopiladi
+		// Kampus sinxronlashi ham ishchi: `nest` egasida (gibrid ham) uni NestJS bajaradi.
+		if cfg.Central != nil {
+			school, err := newSchool(db, cfg, svc)
+			if err != nil {
+				return err
+			}
+			defer school.Close()
+			running.Go(func() { workers.Campus(workerCtx, db, cfg.CampusSync, school.Tick) })
+		}
 	}
 	go func() {
 		for n := range listener.Notify {

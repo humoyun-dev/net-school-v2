@@ -29,7 +29,6 @@ type Version struct {
 
 // Service policy.service.ts: bazaviy qatlam (IT admin) va dars qatlami (o‘qituvchi); versiyalar immutable, yozish `If-Match` bilan.
 // Now nil bo‘lsa soat vaqti. FilesDir bo‘sh bo‘lsa oboi rasmi saqlanmaydi (`capability_unavailable`).
-// shortcut: markaz aktori (centralActor) audit’i Task 14 (kampus) da.
 type Service struct {
 	DB       *sql.DB
 	Now      func() time.Time
