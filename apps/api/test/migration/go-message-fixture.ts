@@ -15,8 +15,12 @@ type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void> };
 type Hub = {
   nest: TestApp;
   go: Gateway;
+  // Shlyuzlarning ishchi katalogi va TLS juftligi: o'z ingress konfiguratsiyasini yozadigan sinov uchun.
+  dir: string;
+  tls: { cert: string; key: string };
   // extraEnv: shu nusxaga qo'shimcha o'zgaruvchilar (masalan, ishchilarni keyinroq yoqish uchun HUB_WORKERS_OWNER).
-  startGateway(extraEnv?: Record<string, string>): Promise<Gateway>;
+  // fixedPort: qayta ishga tushirilgan shlyuz eski manzilida ko'tarilishi uchun.
+  startGateway(extraEnv?: Record<string, string>, fixedPort?: number): Promise<Gateway>;
   startIngress(backup: Gateway, executable: string): Promise<Gateway>;
   // HTTP rejimli ingress (TLS ochiladi): thumbnail yo'llari doim `pinned` shlyuzga, qolgani ikkalasiga navbat bilan.
   startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
@@ -26,8 +30,9 @@ async function startEndpoint(
   ca: string,
   stops: (() => Promise<void>)[],
   launch: (port: number) => ChildProcess | Promise<ChildProcess>,
+  fixedPort?: number,
 ): Promise<Gateway> {
-  const port = await freePort();
+  const port = fixedPort ?? (await freePort());
   const endpoint = localHttps(port, ca);
   const child = await launch(port);
   let spawnError: Error | undefined;
@@ -139,8 +144,8 @@ export const migration = test.extend<{
           const key = join(dir, 'key.pem');
           await writeFile(cert, tls.cert, { mode: 0o600 });
           await writeFile(key, tls.key, { mode: 0o600 });
-          const startGateway = (extraEnv: Record<string, string> = {}) =>
-            startEndpoint(tls.cert, stops, (port) =>
+          const startGateway = (extraEnv: Record<string, string> = {}, fixedPort?: number) => {
+            const launch = (port: number) =>
               spawn(resolve(binary), [], {
                 cwd: dir,
                 stdio: ['ignore', 'ignore', 'inherit'],
@@ -163,8 +168,9 @@ export const migration = test.extend<{
                   ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
                   ...extraEnv,
                 },
-              }),
-            );
+              });
+            return startEndpoint(tls.cert, stops, launch, fixedPort);
+          };
           const go = await startGateway();
           const startIngress = (backup: Gateway, executable: string) =>
             startEndpoint(tls.cert, stops, (port) => {
@@ -225,7 +231,7 @@ backend shared
 `);
               return proxy;
             });
-          await use({ nest, go, startGateway, startIngress, startPinnedIngress });
+          await use({ nest, go, dir, tls, startGateway, startIngress, startPinnedIngress });
         } finally {
           await Promise.all(stops.map((stop) => stop()));
           await rm(dir, { recursive: true, force: true });

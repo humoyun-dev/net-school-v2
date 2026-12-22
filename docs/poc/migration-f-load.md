@@ -536,3 +536,87 @@ Ichki LiveKit, vaqtinchalik CA, tashqariga chiqmaydigan tarmoq. Hech bir mezonni
 ```
 
 Mac’da o‘lchangan (6 s yuk): 120/120 tomoshabin kadr oldi, eng yomon xonada birinchi kadr p95 1,0 s, kanal p95 0,36 s, yo‘qotish 0. 4 xonalik 45 s yurishda kanal p95 1,2 s (yuk mashinasining 4 yadrosi to‘lgan edi; SFU’ning bitta porti ham sabab bo‘lishi mumkin). Ichki SFU ham hub kabi bitta UDP mux portdan (7882) ishlaydi, shuning uchun 5 va undan ko‘p xonada yo‘qotish kutiladi; hubning port ochilishi va firewall’i bu mashqda tekshirilmaydi.
+
+## F05 · Xizmat uzilishi
+
+Maqsad: shlyuz, baza (PG) va media server (LiveKit) uzilishidan keyin mijozlar o‘zi qaytishi. Mezonlar: K05 (bir xonaning kommutator porti uziladi, p95 ≤ 2 s) va K06 (hub qayta ishga tushiriladi, p95 ≤ 5 s). Har uzilish **alohida** qilinadi va har birida qaytganlar va qolganlar soni yoziladi.
+
+### Nima o‘lchanadi
+
+`reconnect_watch.py watch` har 250 ms da hub bazasini o‘qiydi (faqat o‘qish, `ns_report` roli, F01). Qurilma **tiklandi** deb, belgidan keyin uning heartbeat’i ham, sinov xabari («Tarmoq sinovi») tasdig‘i ham `--timeout` (60 s) ichida ko‘rilsa hisoblanadi; vaqti — ikkalasidan kechrog‘i. Qaytmagan qurilma p95 ga 60 s bilan kiradi va `observed` dan tushadi (`details.notReturnedDevices`); o‘rtacha olib yashirilmaydi. K05 — eng yomon xona p95 i, K06 — hamma qurilma p95 i.
+
+Skript avval 25 s sog‘lom holatni kuzatadi va `TAYYOR` chiqaradi. **`TAYYOR` chiqmaguncha hech narsani uzmang.** Belgi (`t_restore`, baza soati):
+
+- `--mark enter` — operator tiklashdan **oldin** Enter bosadi. Har qurilma Enter paytida kamida 15 s jim turgan bo‘lishi shart (10 s lik heartbeat), shuning uchun uzilish **kamida 30 s** bo‘lsin.
+- `--mark healthz:https://<hub>` — healthz ketma-ket yiqilib, keyin birinchi 200 qaytgan so‘rov. Belgi oxirgi muvaffaqiyatsiz so‘rov boshiga qo‘yiladi (natija kech emas, ortiqcha chiqishi mumkin).
+
+2 kodi (dalil yozilmaydi): xonada faol dars yoki darsda qurilma yo‘q; 25 s oynada biror qurilmada 2 tadan kam heartbeat (heartbeat yozuvi siyrak yoki PC o‘chiq — uni yoqing yoki darsdan chiqaring); uzilish ko‘rinmadi; sinov xabarini hub qabul qilmadi; tasdiq belgidan oldin (soatlar mos emas).
+
+### Kerak
+
+- F01 dagi hamma narsa (server 16 yadro / 32 GB, yuk mashinasida `python3`, `psql`, `ns_report`, `chrony`), PC’lar onlayn va har xonada faol dars.
+- Drayver: `go build -o classroom-probe tests/migration/classroom_probe.go`.
+- `rooms.txt` — o‘lchanadigan xonalar UUID si (har qatorda bittadan).
+- `accounts.json` — sinov xabarini yuboradigan o‘qituvchilar: `{"origin": "https://<hub>", "rooms": [{"roomId": "…", "username": "…", "password": "…"}]}`, har xonadan bittadan. `umask 077` bilan yarating, repoga qo‘ymang, o‘lchovdan keyin o‘chiring.
+- `chrony.json` — F01 dagi `clock_collect.py merge` chiqishi.
+
+### K05: bir xonaning kommutator porti
+
+```sh
+python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark enter --ca hub-ca.pem --timeout 60 --scope room \
+  --probe ./classroom-probe --clock chrony.json --environment campus --protocol results/<sana>-f05-manual.md \
+  --conditions '{"server":{"cores":16,"ramGiB":32}}' --hub <versiya> --student <versiya> --teacher <versiya> \
+  --out docs/poc/results/<sana>-f05-k05.json < accounts.json
+```
+
+1. `TAYYOR` dan keyin xonaning kommutator portini uzing va kamida 30 s kuting.
+2. Kabelni ulashdan **oldin** Enter bosing, so‘ng darhol ulang.
+
+### K06: hub qayta ishga tushirilishi
+
+`rooms.txt` — hamma xona. 100 xonadan kam bo‘lsa dalil `partial` qoladi.
+
+```sh
+python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark healthz:https://<hub> --ca hub-ca.pem --timeout 60 --scope campus \
+  --probe ./classroom-probe --clock chrony.json --environment campus --protocol results/<sana>-f05-manual.md \
+  --conditions '{"server":{"cores":16,"ramGiB":32}}' --hub <versiya> --student <versiya> --teacher <versiya> \
+  --out docs/poc/results/<sana>-f05-k06.json < accounts.json
+```
+
+`TAYYOR` dan keyin hub xizmatini qayta ishga tushiring (hamma shlyuz birga). Skript qolganini o‘zi qiladi.
+
+### Shlyuz va PG uzilishi
+
+K06 buyrug‘i (`--out` nomini almashtiring, masalan `-f05-gateway.json`, `-f05-db.json`), `TAYYOR` dan keyin:
+
+- **Shlyuz:** shlyuz jarayonini yoki quvvatini o‘chiring, 30 s dan keyin yoqing. `healthz` faqat butun xizmat yiqilsa ko‘rinadi: bir nechta shlyuzdan bittasi o‘chib qolgani ishlab tursa skript «uzilish ko‘rinmadi» bilan tugaydi — bu holat bu asbob bilan o‘lchanmaydi, bayonnomaga alohida yozing.
+- **PG:** PG xizmatini 30 s to‘xtating va qayta yoqing.
+
+`details.returnedBy5s` va `observed` — 5 s va 60 s ichida qaytganlar; qolgani `expected` dan ayirmasi.
+
+### LiveKit tugunini to‘xtatish
+
+`reconnect_watch.py` buni o‘lchamaydi (heartbeat va xabar uzilmaydi), qo‘lda sanaladi:
+
+1. O‘qituvchi ko‘rsatuvni boshlaydi; 30 PC’da video borligini tekshiring.
+2. LiveKit tugunini to‘xtating, 30 s dan keyin yoqing. Yoqilganidan 5 s va 60 s o‘tib videosi **o‘zi** qaytgan PC’larni sanang.
+3. O‘qituvchi ko‘rsatuvni to‘xtatib qayta boshlaydi; yana 5 s va 60 s da sanang.
+
+Qaytganlar, qolganlar va o‘qituvchi nima qilgani bayonnomaga yoziladi.
+
+Lab mashqida tugun qayta ishga tushgach tomoshabinlar **o‘zi qaytmadi** (60 s da 0/30): xonalar tugun xotirasida edi va `room.auto_create: false`, hub esa ko‘rsatuvni faol deb turadi. Video faqat o‘qituvchi ko‘rsatuvni qayta boshlagach keldi (30/30). Fizik sinovda ham shunday bo‘lsa, o‘qituvchiga shu qadam aytiladi.
+
+### Mashq (Mac, lab)
+
+`apps/api/load/outage.load.ts` ikki Go shlyuzi, `gateways/haproxy.cfg.tmpl`, `DeviceHost` agentlari (D shoxida yig‘ilgan) va sinov drayveri bilan yuradi. Umumiy lab bazasi **pauza qilinmaydi**: baza sinovi uchun alohida konteyner oching va `TEST_DATABASE_URL` ni unga qarating. LiveKit uchun alohida konteyner (`room.auto_create: false`, signal va media portlari host va konteynerda bir xil). `netschool-*` nomli konteyner rad etiladi.
+
+```sh
+# TEST_DATABASE_URL (PGSSLMODE=verify-full), MIGRATION_GO_HUB, MIGRATION_HAPROXY, MIGRATION_DEVICE_HOST, MIGRATION_CLASSROOM_PROBE
+OUTAGE=gateway pnpm vitest run --project load apps/api/load/outage.load.ts
+OUTAGE=db OUTAGE_DB_CONTAINER=<pg konteyneri> pnpm vitest run --project load apps/api/load/outage.load.ts
+OUTAGE=media OUTAGE_LIVEKIT_CONTAINER=<sfu konteyneri> OUTAGE_LIVEKIT_PORT=<port> OUTAGE_LIVEKIT_KEY=<kalit> OUTAGE_LIVEKIT_SECRET=<sir> \
+  pnpm vitest run --project load apps/api/load/outage.load.ts
+python3 tests/migration/test_reconnect_watch.py
+```
+
+`db` mashqi `docker pause` qiladi (javobsiz baza), fizik sinovdagi to‘xtatilgan xizmat emas. Mashq natijasi doim `partial` va `docs/poc/results/` ga yozilmaydi.

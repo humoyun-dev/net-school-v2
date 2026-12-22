@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"crypto/tls"
@@ -163,12 +164,16 @@ func main() {
 // F01 `fanout`: N o'qituvchi kiradi, darslar ochiladi, har to'siqdan keyin hamma bir vaqtda xabar yuboradi.
 // stdin: {origin, ca, messages, intervalMs, endLessons, text, rooms:[{roomId, lessonId?, username, password}]}.
 // stdout CSV: command_id, room_id, sent_at_ms (so'rov yuborilishidan oldin, mikrosekund aniqligida), http202_ms. Parollar faqat stdin orqali.
+// gate (reconnect_watch.py watch): kirishdan keyin stdout'ga `ready` yoziladi, stdin'dan `go` qatori kutiladi; hub qabul
+// qilmagan xabar (masalan, xona hali oflayn: 503 device_offline) retrySeconds gacha har 250 ms qayta yuboriladi.
 type fanoutRoom struct{ RoomID, LessonID, Username, Password string }
 type fanoutInput struct {
 	Origin, CA, Text string
 	Messages         int
 	IntervalMs       int
 	EndLessons       bool
+	Gate             bool
+	RetrySeconds     int
 	Rooms            []fanoutRoom
 }
 type fanoutRow struct {
@@ -230,9 +235,27 @@ func settled(client *http.Client, origin, commandID, cookie string) bool {
 	return command.Summary.Pending+command.Summary.Sent+command.Summary.Acknowledged == 0
 }
 
+// waitForGo: hamma xonada dars berilganini tekshiradi (drayver o'zi dars ochmasin), `ready` yozadi va `go` ni kutadi.
+func waitForGo(stdin io.Reader, rooms []fanoutRoom) error {
+	for i, room := range rooms {
+		if room.LessonID == "" {
+			return fmt.Errorf("gate: xona %d uchun lessonId kerak", i+1)
+		}
+	}
+	fmt.Println("ready")
+	lines := bufio.NewScanner(stdin)
+	for lines.Scan() {
+		if lines.Text() == "go" {
+			return nil
+		}
+	}
+	return fmt.Errorf("gate: `go` kelmadi")
+}
+
 func fanout() error {
 	var in fanoutInput
-	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
+	decoder := json.NewDecoder(os.Stdin)
+	if err := decoder.Decode(&in); err != nil {
 		return err
 	}
 	roots := x509.NewCertPool()
@@ -282,6 +305,11 @@ func fanout() error {
 			lessons[i], started[i] = lesson.ID, true
 		}
 	}
+	if in.Gate {
+		if err := waitForGo(io.MultiReader(decoder.Buffered(), os.Stdin), in.Rooms); err != nil {
+			return err
+		}
+	}
 	var (
 		mu   sync.Mutex
 		rows []fanoutRow
@@ -300,14 +328,26 @@ func fanout() error {
 				body := map[string]any{"type": "message.show", "payload": map[string]string{"text": fmt.Sprintf("%s %d", in.Text, round+1)}}
 				ready.Done()
 				<-gate
-				sent := time.Now()
-				res, data, err := post(clients[i], in.Origin, "/api/v1/lessons/"+lessons[i]+"/commands", cookies[i], body)
-				elapsed := time.Since(sent)
 				var command struct{ ID string }
+				var sent time.Time
+				var elapsed time.Duration
+				accepted, status := false, 0
+				for retryUntil := time.Now().Add(time.Duration(in.RetrySeconds) * time.Second); ; time.Sleep(250 * time.Millisecond) {
+					sent = time.Now()
+					res, data, err := post(clients[i], in.Origin, "/api/v1/lessons/"+lessons[i]+"/commands", cookies[i], body)
+					elapsed = time.Since(sent)
+					if err == nil {
+						status = res.StatusCode
+						accepted = status == http.StatusAccepted && json.Unmarshal(data, &command) == nil && command.ID != ""
+					}
+					if accepted || !time.Now().Before(retryUntil) {
+						break
+					}
+				}
 				mu.Lock()
 				defer mu.Unlock()
-				if err != nil || res.StatusCode != http.StatusAccepted || json.Unmarshal(data, &command) != nil || command.ID == "" {
-					errs = append(errs, fmt.Errorf("xona %d, xabar %d yuborilmadi", i+1, round+1))
+				if !accepted {
+					errs = append(errs, fmt.Errorf("xona %d, xabar %d yuborilmadi (oxirgi HTTP holati %d)", i+1, round+1, status))
 					return
 				}
 				last[i] = command.ID

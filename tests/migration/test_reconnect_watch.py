@@ -1,5 +1,10 @@
+import contextlib
 import csv
+import io
+import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -127,6 +132,185 @@ class PsqlFetchTest(unittest.TestCase):
         options = patched.call_args.kwargs["env"]["PGOPTIONS"]
         self.assertIn("-c default_transaction_read_only=on", options)
         self.assertIn("statement_timeout=5000", options)
+
+
+LESSON = "00000000-0000-4000-8000-0000000000e1"
+
+
+class FakeWorld:
+    """`watch` dunyosi: soxta soat (monotonic), undan `skew` s oldinda yuradigan baza soati, hub va sinov xabari.
+
+    Barcha vaqtlar monotonic soniyada: beats {qurilma: [heartbeat]}, acks {qurilma: ack}, down (boshi, oxiri) healthz yiqiq."""
+
+    def __init__(self, beats, acks=None, *, down=(None, None), enter_at=40, skew=0, members=None, accepts=True):
+        self.beats, self.acks, self.down, self.enter_at, self.skew = beats, acks or {}, down, enter_at, skew
+        self.rows = members if members is not None else [(ROOM, LESSON, device) for device in beats]
+        self.accepts, self.sent_at, self.prepared, self.t = accepts, None, False, 0.0
+
+    def db(self, seconds):
+        return T0 + timedelta(seconds=seconds + self.skew)
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+
+    def members(self, rooms):
+        return self.rows
+
+    def poll(self, lessons, since):
+        beats = {d: self.db(max(x for x in times if x <= self.t))
+                 for d, times in self.beats.items() if any(x <= self.t for x in times)}
+        sent = self.sent_at is not None and self.accepts
+        acks = {d: self.db(at) for d, at in self.acks.items() if sent and at <= self.t}
+        return reconnect_watch.Snapshot(self.db(self.t), beats, acks, {LESSON} if sent else set())
+
+    def healthz(self):
+        begin, end = self.down
+        return begin is None or not begin <= self.t < end
+
+    def wait_enter(self):
+        self.t = max(self.t, self.enter_at)
+
+    def probe_prepare(self, lessons, retry_seconds):
+        self.prepared = True
+
+    def probe_send(self):
+        self.sent_at = self.t
+
+    def probe_close(self):
+        return None
+
+
+def steady(*after, until=30):
+    """Uzilishgacha har 10 s da heartbeat, keyin berilgan vaqtlar."""
+    return [*range(1, until, 10), *after]
+
+
+class WatchTest(unittest.TestCase):
+    def watch(self, world, *, mark="enter", scope="room", rooms=(ROOM,)):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        base = Path(scratch.name).resolve()
+        (base / "rooms.txt").write_text("\n".join(rooms) + "\n", encoding="utf-8")
+        (base / "clock.json").write_text(json.dumps({"maxOffsetMs": 0, "hosts": ["rehearsal-single-host"]}), encoding="utf-8")
+        argv = ["watch", "--rooms", str(base / "rooms.txt"), "--mark", mark, "--ca", str(base / "ca.pem"), "--timeout", "60",
+                "--scope", scope, "--probe", "unused", "--clock", str(base / "clock.json"), "--environment", "lab",
+                "--protocol", "results/2026-12-22-f05-manual.md", "--hub", "h1", "--student", "s1", "--teacher", "t1",
+                "--out", str(base / "out.json")]
+        self.stdout, self.stderr = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(base)}), \
+                contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+            code = reconnect_watch.run(argv, world)
+        out = base / "out.json"
+        return code, json.loads(out.read_text(encoding="utf-8"))["steps"][0] if out.exists() else None
+
+    def test_recovery_waits_for_probe_ack(self):
+        code, step = self.watch(FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41.8}))
+        self.assertEqual((code, step["id"], step["unit"], step["value"]), (0, "K05", "s", 1.8), self.stderr.getvalue())
+        self.assertEqual((step["expected"], step["observed"], step["details"]["withinLimit"]), (1, 1, True))
+
+    def test_never_returned_counted(self):
+        world = FakeWorld({DEVICE: steady(40.5), OTHER: steady()}, {DEVICE: 41})
+        code, step = self.watch(world)
+        self.assertEqual(code, 1, self.stderr.getvalue())
+        self.assertEqual((step["expected"], step["observed"], step["value"], step["status"]), (2, 1, 60, "partial"))
+        self.assertEqual(step["details"]["notReturnedDevices"], [OTHER])
+        self.assertEqual((step["details"]["returnedBy5s"], step["details"]["withinLimit"]), (1, False))
+
+    def test_one_lost_device_of_forty_is_not_averaged_away(self):
+        devices = [f"00000000-0000-4000-8000-{n:012d}" for n in range(40)]
+        world = FakeWorld({d: steady(40.5) if d != devices[0] else steady() for d in devices}, {d: 41 for d in devices})
+        code, step = self.watch(world)
+        self.assertEqual((code, step["value"], step["expected"], step["observed"]), (1, 1.0, 40, 39))
+
+    def test_heartbeat_or_ack_alone_is_not_recovery(self):
+        world = FakeWorld({DEVICE: steady(40.5), OTHER: steady()}, {OTHER: 41})
+        code, step = self.watch(world)
+        self.assertEqual((code, step["observed"]), (1, 0))
+        self.assertEqual((step["details"]["noHeartbeat"], step["details"]["noProbeAck"]), (1, 1))
+
+    def test_recovery_after_the_timeout_is_not_counted(self):
+        code, step = self.watch(FakeWorld({DEVICE: steady(100.25)}, {DEVICE: 100.25}))  # 60,25 s
+        self.assertEqual((code, step["observed"], step["value"]), (1, 0, 60))
+
+    def test_restore_time_from_db_clock(self):
+        code, step = self.watch(FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41}, skew=1000))
+        self.assertEqual((code, step["value"]), (0, 1.0), self.stderr.getvalue())
+        self.assertEqual(step["details"]["restoredAt"], stamp(1040))
+
+    def test_healthz_mark_starts_at_the_last_failed_request(self):
+        # Hub 30..35 s yiqiq. Oxirgi muvaffaqiyatsiz so'rov 34,75 s da boshlangan: tiklanish shu paytdan (kechroq emas).
+        world = FakeWorld({DEVICE: steady(35.5)}, {DEVICE: 36.75}, down=(30, 35), skew=1000)
+        code, step = self.watch(world, mark="healthz:https://hub.test", scope="campus")
+        self.assertEqual((code, step["id"], step["value"]), (0, "K06", 2.0), self.stderr.getvalue())
+        self.assertEqual(step["details"]["restoredAt"], stamp(1034.75))
+        self.assertEqual(step["status"], "partial")
+
+    def test_healthz_without_an_observed_outage_exits_2(self):
+        world = FakeWorld({DEVICE: list(range(1, 700, 10))})
+        code, step = self.watch(world, mark="healthz:https://hub.test")
+        self.assertEqual((code, step, world.sent_at), (2, None, None))
+        self.assertIn("uzilish ko'rinmadi", self.stderr.getvalue())
+
+    def test_enter_with_a_device_that_never_went_silent_exits_2(self):
+        world = FakeWorld({DEVICE: steady(), OTHER: list(range(1, 100, 10))})
+        code, step = self.watch(world)
+        self.assertEqual((code, step, world.sent_at), (2, None, None))
+        self.assertIn(OTHER, self.stderr.getvalue())
+
+    def test_sparse_heartbeat_exits_2(self):
+        world = FakeWorld({DEVICE: steady(), OTHER: [1, 40.5]})
+        code, step = self.watch(world)
+        self.assertEqual((code, step, world.sent_at), (2, None, None))
+        self.assertIn("heartbeat yozuvi siyrak", self.stderr.getvalue())
+        self.assertNotIn("TAYYOR", self.stdout.getvalue())  # operator uzilishni boshlamasdan to'xtaydi
+
+    def test_no_active_lesson_exits_2(self):
+        for members in ([(ROOM, "", "")], [(ROOM, LESSON, "")]):
+            world = FakeWorld({}, members=members)
+            code, step = self.watch(world)
+            self.assertEqual((code, step, world.prepared), (2, None, False))
+
+    def test_probe_never_accepted_while_devices_are_back_exits_2(self):
+        code, step = self.watch(FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41}, accepts=False))
+        self.assertEqual((code, step), (2, None))
+        self.assertIn("sinov xabari", self.stderr.getvalue())
+
+    def test_ack_before_restore_means_clocks_disagree(self):
+        code, step = self.watch(FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 39}))
+        self.assertEqual((code, step), (2, None))
+
+
+
+class RunbookTest(unittest.TestCase):
+    """F05 runbook'idagi `watch` buyruqlari hujjat matnidan olinib, soxta dunyo bilan yurgiziladi."""
+
+    def commands(self):
+        text = (ROOT / "docs/poc/migration-f-load.md").read_text(encoding="utf-8")
+        for block in re.findall(r"```sh\n(.*?)```", text[text.index("## F05 "):], re.S):
+            for line in block.replace("\\\n", " ").splitlines():
+                if "reconnect_watch.py watch" in line:
+                    yield shlex.split(line.split("reconnect_watch.py ", 1)[1].rsplit(" < ", 1)[0])
+
+    def test_documented_commands_run(self):
+        commands = list(self.commands())
+        self.assertEqual(sorted(argv[argv.index("--scope") + 1] for argv in commands), ["campus", "room"])
+        for argv in commands:
+            with self.subTest(argv[argv.index("--scope") + 1]), tempfile.TemporaryDirectory() as scratch:
+                base = Path(scratch)
+                (base / "rooms.txt").write_text(ROOM + "\n")
+                (base / "chrony.json").write_text(json.dumps({"maxOffsetMs": 0.4, "hosts": ["hub-1", "driver-1"]}))
+                swap = {"rooms.txt": str(base / "rooms.txt"), "chrony.json": str(base / "chrony.json")}
+                for i, word in enumerate(argv):
+                    word = word.replace("<sana>", "2026-12-22").replace("<versiya>", "1.0.0")
+                    argv[i] = swap.get(word, word)
+                argv[argv.index("--out") + 1] = str(base / "out.json")
+                world = FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41}, down=(30, 40))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = reconnect_watch.run(argv, world)
+                self.assertIn(code, (0, 1), err.getvalue())
 
 
 if __name__ == "__main__":

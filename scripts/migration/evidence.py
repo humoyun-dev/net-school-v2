@@ -123,7 +123,8 @@ def _step(raw, lab, scale_only=False):
 
 
 def write(path, *, environment, release, conditions, protocol, steps, clock_sync=None, date=None, scale_only=False,
-          extra=None):
+          extra=None, dry_run=False):
+    """`dry_run`: hamma tekshiruv, fayl yozilmaydi (uzilish kabi qaytarib bo'lmaydigan o'lchovdan oldin)."""
     if environment not in ENVIRONMENTS:
         raise ValueError(f"unknown environment {environment!r}")
     if not (isinstance(release, dict) and set(release) == RELEASE_KEYS
@@ -160,6 +161,8 @@ def write(path, *, environment, release, conditions, protocol, steps, clock_sync
             "release": release, "conditions": conditions, "protocol": protocol,
             **({"clockSync": clock_sync} if clock_sync else {}),
             **extra, "steps": [_step(s, lab, scale_only) for s in steps]}
+    if dry_run:
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "x", encoding="utf-8") as out:  # "x": yozilgan dalil ustidan yozilmaydi.
         json.dump(body, out, indent=2, ensure_ascii=False)
