@@ -1,5 +1,6 @@
 import { MeshControlClient } from '@netschool/meshcentral-adapter';
 import { vi } from 'vitest';
+import { meshListeners } from '../../contracts/harness/go.ts';
 
 export interface MeshRequest {
   action: string;
@@ -22,5 +23,16 @@ export function spyOnMesh(): MeshSpy {
     requests.push({ action: args[0], payload: (args[1] ?? {}) as Record<string, unknown> });
     return original.apply(this, args) as Promise<never>;
   });
-  return { requests, restore: () => spy.mockRestore() };
+  // E2E_HUB=go: hub so'rovlari boshqa jarayonda, ular MeshCentral proksisidan keladi.
+  const listener = (msg: { action: string } & Record<string, unknown>) => {
+    requests.push({ action: msg.action, payload: msg });
+  };
+  meshListeners.add(listener);
+  return {
+    requests,
+    restore: () => {
+      meshListeners.delete(listener);
+      spy.mockRestore();
+    },
+  };
 }

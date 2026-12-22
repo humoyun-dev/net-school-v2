@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { UpstreamDeviceRef } from '@netschool/domain';
-import { makeCert } from '@netschool/test-support';
+import { makeCert, type TestCert } from '@netschool/test-support';
 import WebSocket, { WebSocketServer } from 'ws';
 import { localHttps } from '../../../apps/api/test/support/app.ts';
 import { Browser, type RealCredentials, spkiSha256Base64 } from './gateway.ts';
@@ -74,6 +74,20 @@ export interface MeshProxy {
   close(): Promise<void>;
 }
 
+// Go hub alohida jarayon: uning MeshCentral'ga yuborgan buyruqlari faqat proksida ko'rinadi (e2e `spyOnMesh`).
+export const meshListeners = new Set<(msg: { action: string } & Record<string, unknown>) => void>();
+function observe(text: string): void {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(text);
+  } catch {
+    return; // relay kadrlari JSON emas
+  }
+  const action = (msg as { action?: unknown } | null)?.action;
+  if (typeof action !== 'string') return;
+  for (const listener of meshListeners) listener(msg as { action: string } & Record<string, unknown>);
+}
+
 export async function startMeshProxy(mc: MeshCentralInstance): Promise<MeshProxy> {
   const tls = await makeCert('localhost');
   const target = new URL(mc.url);
@@ -138,7 +152,10 @@ export async function startMeshProxy(mc: MeshCentralInstance): Promise<MeshProxy
     upstream.once('open', () =>
       wss.handleUpgrade(req, socket, head, (client) => {
         sockets.add(client).add(upstream);
-        client.on('message', (data, isBinary) => upstream.send(data, { binary: isBinary }));
+        client.on('message', (data, isBinary) => {
+          if (!isBinary) observe(String(data));
+          upstream.send(data, { binary: isBinary });
+        });
         upstream.on('message', (data, isBinary) => client.send(patch(data, isBinary), { binary: isBinary }));
         client.on('close', () => upstream.terminate());
         upstream.on('close', (code) => client.close(code >= 1000 && code < 1005 ? code : 1000));
@@ -168,6 +185,8 @@ export interface GoHub {
   // stderr satrlari (adapter xato kodlari log’da).
   logs: string[];
   kill(): Promise<void>;
+  // SIGTERM bilan to'xtatadi (tartibli yopilish); fayllar qoladi, `start` shu portlarda qayta ishga tushiradi.
+  halt(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -175,16 +194,24 @@ export interface GoHub {
 // Go hub MeshCentral (proksi orqali) va shlyuz bilan, HUB_WORKERS_OWNER=go (remote.revoke va reconciler Go’da).
 export async function startGoHub(
   binary: string,
-  opts: { databaseUrl: string; meshUrl: string; meshCa: string; username: string; password: string },
+  opts: {
+    databaseUrl: string;
+    meshUrl: string;
+    meshCa: string;
+    username: string;
+    password: string;
+    // Berilmasa yangi sertifikat va bo'sh portlar.
+    listen?: { tls: TestCert; port: number; gatewayPort: number };
+  },
 ): Promise<GoHub> {
-  const tls = await makeCert('localhost');
+  const tls = opts.listen?.tls ?? (await makeCert('localhost'));
   const dir = await mkdtemp(join(tmpdir(), 'ns-go-mesh-'));
   const cert = join(dir, 'cert.pem');
   const key = join(dir, 'key.pem');
   await writeFile(cert, tls.cert, { mode: 0o600 });
   await writeFile(key, tls.key, { mode: 0o600 });
-  const port = await freePort();
-  const gatewayPort = await freePort();
+  const port = opts.listen?.port ?? (await freePort());
+  const gatewayPort = opts.listen?.gatewayPort ?? (await freePort());
   const gatewayOrigin = `https://localhost:${gatewayPort}`;
   const api = localHttps(port, tls.cert);
   const logs: string[] = [];
@@ -236,6 +263,7 @@ export async function startGoHub(
     browser: () => new Browser(gatewayPort, tls.cert),
     logs,
     kill: () => stopWith('SIGKILL'),
+    halt: () => stopWith('SIGTERM'),
     start,
     async stop() {
       await stopWith('SIGTERM');

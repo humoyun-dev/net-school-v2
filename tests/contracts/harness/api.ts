@@ -19,6 +19,7 @@ import { makeDeviceKey, seedDevice } from '../../../apps/api/test/support/device
 import { seedBinding } from '../../../apps/api/test/support/remote.ts';
 import { cookieFrom, PASSWORD, seedRoom, seedUser } from '../../../apps/api/test/support/seed.ts';
 import { Browser } from './gateway.ts';
+import { type GoHub, goBinary, startGoHub, startMeshProxy } from './go.ts';
 import { freePort, type MeshCentralInstance } from './meshcentral.ts';
 
 const MESH_INSTANCE_ID = 'local';
@@ -70,14 +71,16 @@ export interface ApiInstance {
 }
 
 interface Running {
-  app: Awaited<ReturnType<typeof createApp>>;
-  mesh: MeshControlClient;
-  stopMesh: () => void;
+  halt(): Promise<void>;
 }
 
 // Production ulanishi (apps/api/src/main.ts) bilan bir xil: createApp → keepConnected → app.listen → gateway.listen.
 // Yagona farq: real agent yo'q, shuning uchun seed qilingan node'lar `agentOnline: true` ko'rsatiladi.
+// E2E_HUB=go: NestJS ilovasi yaratilmaydi, o'sha manzillarda Go hub jarayoni ishlaydi (HUB_WORKERS_OWNER=go) va
+// MeshCentral'ga proksi orqali ulanadi; agent holati proksida ko'rsatiladi. `pnpm test:e2e` shunday ham o'tishi kerak.
 export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
+  const useGo = process.env.E2E_HUB === 'go';
+  if (useGo && !goBinary) throw new Error('E2E_HUB=go uchun MIGRATION_GO_HUB kerak');
   const tls: TestCert = await makeCert('localhost');
   const port = await freePort();
   const gatewayPort = await freePort();
@@ -116,7 +119,8 @@ export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
   const adminId = await seedUser(db.db, orgId, 'admin1', [{ role: 'school_admin', siteId }]);
   const inventory = new MeshCentralDeviceManagement(admin, new Map([[siteId, scope]]));
 
-  const online = new Set<string>();
+  const proxy = useGo ? await startMeshProxy(mc) : undefined;
+  const online = proxy?.online ?? new Set<string>();
   const withSeededAgents = (port: DeviceManagementPort): DeviceManagementPort => ({
     listDevices: async (id) =>
       (await port.listDevices(id)).map((d) =>
@@ -129,7 +133,24 @@ export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
     forcePowerAction: (request) => port.forcePowerAction(request),
   });
 
-  const launch = async (): Promise<Running> => {
+  let hub: GoHub | undefined;
+  const launchGo = async (): Promise<Running> => {
+    if (hub) await hub.start();
+    else {
+      const { databaseUrl } = db;
+      if (!databaseUrl || !proxy) throw new Error('E2E_HUB=go TEST_DATABASE_URL (PostgreSQL) talab qiladi');
+      hub = await startGoHub(goBinary as string, {
+        databaseUrl,
+        meshUrl: proxy.url,
+        meshCa: proxy.ca,
+        ...mc.admin,
+        listen: { tls, port, gatewayPort },
+      });
+    }
+    return { halt: () => (hub as GoHub).halt() };
+  };
+
+  const launchNest = async (): Promise<Running> => {
     const mesh = new MeshControlClient({ ...meshConnection, requestTimeoutMs: 3_000 });
     const app = await createApp(config, {
       db: db.db,
@@ -145,13 +166,15 @@ export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
     const gateway = app.get(RemoteGateway);
     if (!gateway.enabled) throw new Error('remote gateway is not enabled');
     await gateway.listen(gatewayPort, config.host);
-    return { app, mesh, stopMesh };
+    return {
+      async halt() {
+        await app.close();
+        stopMesh();
+        await mesh.close();
+      },
+    };
   };
-  const halt = async ({ app, mesh, stopMesh }: Running) => {
-    await app.close();
-    stopMesh();
-    await mesh.close();
-  };
+  const launch = useGo ? launchGo : launchNest;
   let running = await launch();
 
   const request: ApiInstance['request'] = (method, path, init = {}) => {
@@ -192,7 +215,7 @@ export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
     online.add(node.upstream.meshNodeId);
     return node.upstream.meshNodeId;
   };
-  const stop = () => halt(running);
+  const stop = () => running.halt();
   const relaunch = async () => {
     running = await launch();
   };
@@ -242,7 +265,9 @@ export async function startApi(mc: MeshCentralInstance): Promise<ApiInstance> {
     halt: stop,
     relaunch,
     async close() {
-      await halt(running);
+      await running.halt();
+      await hub?.stop();
+      await proxy?.close();
       await admin.close();
       await db.close();
     },
