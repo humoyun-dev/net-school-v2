@@ -177,7 +177,7 @@ internal static class ShowHoldChecks
         rig.Lose();
         rig.Tick(retry, "ulanish paytida");
         rig.Stop.Cancel();
-        rig.StartGate.SetResult();
+        rig.StartGate!.SetResult();
         await rig.EndAsync("ulanish paytida");
         rig.Expect("start1 publish1 renew1 start2 close2", "yangi ko'rsatuv ham yopiladi");
 
