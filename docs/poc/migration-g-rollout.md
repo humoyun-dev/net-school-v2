@@ -244,6 +244,18 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 4. M14: `scripts/migration/package-scan.sh` hub `packages` volume'i va chiqarilgan relizlar ustida, `--evidence` bilan. Muhit `release`.
 5. Bayonnoma imzolanadi (`- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlari to'ldiriladi). `M13`, `M14` va `H01` kataklari faqat checker xatosiz o'tgandan keyin yangilanadi.
 
+### H04 ni qo'llash (`prep/h04-nest-removal`)
+
+Shartlar: `gate G05` va `gate H01` yopiq; `route_usage.py` kampus jurnalida `fallbackHits` = 0 (`apply-gated.sh` buni o'qimaydi, natijani odam ko'radi); hamma hub Go'da. NestJS'da qolgan hubda avval `infra/compose/README.md` dagi «NestJS'li o'rnatishdan yangilash» bajariladi. Merge hubni qayta deploy qiladi: darsdan tashqari vaqtda bajaring.
+
+`prep/f07-rollout` qo'llangan daraxtda `apply-gated.sh` `infra/compose/compose.yaml` konfliktida to'xtaydi va merge'ni bekor qiladi. Darvozani chetlab o'tmang: konfliktni oldindan prep shoxida hal qiling.
+
+1. Prep shoxiga o'ting va qo'llash boradigan shoxni unga qo'shing: `git switch prep/h04-nest-removal && git merge <qo'llash boradigan shox>` (prep shox boshqa worktree'da ochiq bo'lsa, o'sha yerda).
+2. `infra/compose/compose.yaml`: har konflikt blokida prep shoxining (`HEAD`) tomonini qoldiring: `image`, `dockerfile: infra/compose/hub-go.Dockerfile`, `labels`. Yorliq ikkala servisda qolishi shart: usiz avtomatik yangilash har bir yangilanishni orqaga qaytaradi.
+3. `infra/compose/test/compose.test.ts`, «release label» sinovi: filtrdagi `'apps/api/Dockerfile'` ni `'infra/compose/hub-go.Dockerfile'` ga almashtiring (aks holda u servis topmaydi va yiqiladi).
+4. `pnpm vitest run --project unit infra/compose scripts/auto-update` va `pnpm lint` o'tsin. Boshqa fayllarda ham konflikt chiqqan bo'lsa, ularni hal qilgach `E2E_HUB=go pnpm test:e2e` ni ham yurgizing.
+5. `git commit`, qo'llash boradigan shoxga qayting va `scripts/migration/apply-gated.sh prep/h04-nest-removal G05 H01`.
+
 ## 10. Yig'uvchilar va runbook buyruqlari
 
 | Yig'uvchi | Reja vazifasi | Qaerda ishlatiladi |
