@@ -337,7 +337,11 @@ class CollectTest(unittest.TestCase):
                 run = self.run_cli(scans, generated=generated)
                 self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
                 self.assertFalse((self.tmp / "lab/h01.json").exists())
-        self.assertEqual(self.run_cli([], since="2026-12-01T00:00:00").returncode, 2)  # mintaqasiz
+        shutil.rmtree(self.tmp)
+        (self.tmp / "scans").mkdir(parents=True)
+        run = self.run_cli([scan("Student", "S-1"), scan("Teacher", "T-1")], since="2026-12-01T00:00:00")
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertIn("without a zone", run.stderr)
 
     def test_expected_devices_and_rooms_file_are_the_denominator(self):
         scans = [scan("Student", "S-1"), scan("Teacher", "T-1")]
