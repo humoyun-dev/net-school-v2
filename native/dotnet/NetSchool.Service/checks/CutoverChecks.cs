@@ -17,7 +17,7 @@ internal sealed class FakeCutover : ICutoverHost
     public bool? Registered = true;
     public bool Running = true, Disabled, Identity = true, Reachable = true, Busy, Electron = true, StopHangs;
     public readonly List<string> Calls = [];
-    public int FailAt = -1;
+    public int FailAt = -1, FileFailures;
     private int _mutations;
 
     private void Mutate(string call)
@@ -63,12 +63,13 @@ internal sealed class FakeCutover : ICutoverHost
     [
         ("siyosat", () => Mutate("siyosat")),
         ("yiqiladigan qadam", () => throw new IOException("D: yo'q")),
-        ("fayllar", () =>
-        {
-            Mutate("fayllar");
-            Electron = false;
-        }),
     ];
+    public void RemoveLegacy()
+    {
+        if (FileFailures-- > 0) throw new IOException("fayl band");
+        Mutate("fayllar");
+        Electron = false;
+    }
 }
 
 internal static class CutoverChecks
@@ -115,6 +116,16 @@ internal static class CutoverChecks
         host.Calls.Clear();
         Check.Eq(await new Cutover(host, clock, log.Add).StepAsync(), CutoverState.Done, "toza kompyuter: darhol Done");
         Check.Eq(host.Calls.Count, 0, "toza kompyuterda hech narsa qilinmaydi");
+
+        // Fayl band: o'tish tugamagan hisoblanadi, keyingi urinishda faqat fayllar (siyosat qaytarish qayta yurmaydi).
+        host = new FakeCutover { FileFailures = 2 };
+        log.Clear();
+        cutover = new Cutover(host, clock, log.Add);
+        await Drive(cutover, clock, 9);
+        Check.True(host.Electron && host.Calls.Count(c => c == "siyosat") == 1 && await cutover.StepAsync() != CutoverState.Waiting, "fayl o'chmasa .NET baribir ishlaydi (Waiting emas)");
+        Check.Eq(await Drive(cutover, clock, 5), CutoverState.Done, "keyingi urinishda fayllar o'chadi");
+        Check.True(!host.Electron && host.Calls.Count(c => c == "siyosat") == 1 && log.Count(l => l.Contains("fayl band")) == 1,
+            "siyosat qaytarish bir marta, band fayl bir marta yoziladi");
 
         host = new FakeCutover { StopHangs = true };
         cutover = new Cutover(host, clock, log.Add);
@@ -457,6 +468,8 @@ internal static class CutoverChecks
                 try { step(); }
                 catch (Exception e) { failed.Add($"{name}: {e.Message}"); }
             Check.Eq(string.Join("; ", failed), "", "hamma tozalash qadami o'tdi");
+            host.RemoveLegacy();
+            host.RemoveLegacy();
             Check.True(!host.Leftovers() && !Directory.Exists(legacy), "autostart va Go/Electron fayllari yo'q");
             Check.True(new[] { "helper.key", "device.json", "hub-ca.pem", "baseline.json" }.All(n => File.ReadAllText(Path.Combine(helper, n)) == "sinov " + n),
                 "helper shaxs fayllari va keshi baytma-bayt joyida");

@@ -265,18 +265,16 @@ internal static class UpdateChecks
 
         // O'rnatish manbasidan N−1 nusxasi.
         var keep = new Rig();
-        var source = Path.Combine(keep.Dir, "source.msi");
-        File.WriteAllText(source, "o'rnatilgan msi");
         keep.Host.Facts = keep.Host.Facts with { Sequence = Own };
         var target = keep.Update().Package(Own);
-        keep.Update().Keep(null);
-        keep.Update().Keep(Path.Combine(keep.Dir, "yo'q.msi"));
-        keep.Update(own: Next).Keep(source);
-        Check.True(!File.Exists(target) && !File.Exists(keep.Update().Package(Next)), "boshqa raqamli yoki yo'q manba saqlanmaydi");
-        keep.Update().Keep(source);
+        static MemoryStream Source(string text) => new(Encoding.UTF8.GetBytes(text));
+        keep.Update(own: Next).Keep(Source("boshqa raqam"));
+        Check.True(Directory.GetFiles(Path.Combine(keep.Dir, "msi")).Length == 0, "boshqa raqamli manba saqlanmaydi");
+        keep.Update(own: 0).Keep(Source("dev"));
+        Check.True(!File.Exists(target), "dev build hech narsa saqlamaydi");
+        keep.Update().Keep(Source("o'rnatilgan msi"));
         Check.Eq(File.ReadAllText(target), "o'rnatilgan msi", "o'rnatilgan paket saqlandi");
-        File.WriteAllText(source, "boshqa");
-        keep.Update().Keep(source);
+        keep.Update().Keep(Source("boshqa"));
         Check.Eq(File.ReadAllText(target), "o'rnatilgan msi", "bir marta: ustiga yozilmaydi");
     }
 

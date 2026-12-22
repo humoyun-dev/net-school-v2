@@ -29,8 +29,11 @@ internal interface ICutoverHost
     // `%ProgramFiles%\NetSchool` dagi jarayonlar (Go helper, guard, Electron).
     void KillLegacyProcesses();
     void DeleteHelper();
-    // Tartib muhim: oxirgisi fayllarni o'chiradi (u qolsa o'tish keyingi ishga tushishda davom etadi).
+    // Bir marta: siyosat, profil va boshqa qoldiqlar.
     IReadOnlyList<(string Name, Action Run)> Cleanup();
+    // Autostart, jarayonlar va fayllar. Takrorlash xavfsiz; yiqilsa istisno. Oxirgi qadam: fayllar qolsa o'tish keyingi
+    // tekshiruvda (yoki ishga tushishda) davom etadi.
+    void RemoveLegacy();
 }
 
 internal enum CutoverState { Done, Waiting, Blocked }
@@ -49,6 +52,7 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
     private const long StopMs = 90_000;
     private long? _idleSince, _stopSince;
     private string? _noted;
+    private bool _cleaned;
 
     public async Task<CutoverState> StepAsync()
     {
@@ -72,6 +76,8 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
         }
         if (host.InstallerBusy())
         {
+            // Cheksiz kutish (yoki mutex ochilmasligi) jim qolmasin.
+            Note("o'tish kutmoqda: Windows Installer band");
             _idleSince = null;
             return CutoverState.Waiting;
         }
@@ -99,9 +105,19 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
             log("NetSchoolHelper to'xtatildi va qaydi olib tashlandi");
             return CutoverState.Waiting;
         }
-        foreach (var (name, run) in host.Cleanup())
-            try { run(); }
-            catch (Exception e) { log($"o'tish, {name}: {e.Message}"); }
+        // Faqat bir marta: keyin .NET bloklashni yuritadi va siyosat qaytarish uning qiymatlarini o'chirardi.
+        if (!_cleaned)
+            foreach (var (name, run) in host.Cleanup())
+                try { run(); }
+                catch (Exception e) { log($"o'tish, {name}: {e.Message}"); }
+        _cleaned = true;
+        // Companion exe qolsa o'quvchi uni ochib darvozani yopadi: o'chguncha har tekshiruvda qayta uriniladi.
+        try { host.RemoveLegacy(); }
+        catch (Exception e)
+        {
+            Note($"eski fayllar hali o'chmadi, qayta urinadi: {e.Message}");
+            return CutoverState.Blocked;
+        }
         log("Go helper va Electron'dan o'tish tugadi");
         return CutoverState.Done;
     }
@@ -232,11 +248,6 @@ internal sealed partial class CutoverHost(string helperService, string dataRoot,
         // Avval jurnal bo'yicha qaytariladi, keyin Electron qoldig'i: aks holda "oldingi qiymat" sifatida 1 qaytib yozilardi.
         ("bloklash siyosati", () => Uninstall.RestoreLock(new PolicyJournal(new RegistryPolicy(), Path.Combine(Helper, "policy-journal.json")), new UserHives())),
         ("Electron siyosati", () => LegacyLockPolicy.Clean(new RegistryPolicy(), new UserHives(), UserSids())),
-        ("Electron autostart", () =>
-        {
-            using var run = Registry.LocalMachine.OpenSubKey(RunKey, writable: true);
-            run?.DeleteValue(RunValue, throwOnMissingValue: false);
-        }),
         // Go exe'siga ishora qiladi; .NET veb siyosatini qo'llaganda o'zinikini yozadi.
         ("brauzer manifesti", () =>
         {
@@ -249,12 +260,15 @@ internal sealed partial class CutoverHost(string helperService, string dataRoot,
             if (Directory.Exists(companion) && !DataDir.TightenInPlace(companion))
                 log($"{companion} Readable qoidasiga mos emas: o'zgartirilmadi, qurilma qayta ro'yxatdan o'tkazilsin");
         }),
-        ("eski fayllar", () =>
-        {
-            KillLegacyProcesses();
-            if (Directory.Exists(legacyRoot)) Directory.Delete(legacyRoot, recursive: true);
-        }),
     ];
+
+    public void RemoveLegacy()
+    {
+        using (var run = Registry.LocalMachine.OpenSubKey(RunKey, writable: true))
+            run?.DeleteValue(RunValue, throwOnMissingValue: false);
+        KillLegacyProcesses();
+        if (Directory.Exists(legacyRoot)) Directory.Delete(legacyRoot, recursive: true);
+    }
 
     // Yuklangan va `ProfileList` dagi mahalliy/domen foydalanuvchilari.
     private static List<string> UserSids()

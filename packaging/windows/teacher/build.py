@@ -218,6 +218,9 @@ def author(version, files, role=TEACHER, number=None):
         # Yangilanishdan qaytish (drayver): shu paket yangirog'ini o'zi olib tashlab o'rnatiladi, bitta tranzaksiyada.
         removing = "REMOVENEWERSTUDENT"
         sub(upgrade, "UpgradeVersion", Minimum=version, IncludeMinimum="no", Property=removing)
+        # Fayl xarajati eski mahsulot o'chirilishidan OLDIN hisoblanadi: diskda shu yoki yangiroq versiyali fayl bo'lsa u
+        # "o'rnatilmaydi" deb belgilanib, keyin eski mahsulot bilan birga yo'qolardi (ayniqsa qaytishda). Hamma fayl yoziladi.
+        sub(product, "Property", Id="REINSTALLMODE", Value="amus")
         allowed += f" OR ({ROLLBACK_PROPERTY} AND {removing})"
         if number:
             sub(product, "Property", Id="NETSCHOOLSEQUENCE", Value=number)

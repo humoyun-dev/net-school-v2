@@ -254,17 +254,22 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
     }
 
     // O'rnatilgan paketning nusxasi: keyingi yangilanishning qaytish nuqtasi (N−1). Windows Installer keshidagi nusxada CAB
-    // bo'lmasligi mumkin, shuning uchun o'rnatish manbasi (`[OriginalDatabase]`) o'chmasidan oldin olinadi.
-    public void Keep(string? package)
+    // bo'lmasligi mumkin, shuning uchun o'rnatish manbasi (`[OriginalDatabase]`) o'chmasidan oldin ochiladi (`source`).
+    public void Keep(Stream source)
     {
-        if (!Supported || string.IsNullOrEmpty(package) || File.Exists(Package(sequence)) || !File.Exists(package)) return;
-        if (host.Probe(package) is not { PerMachine: true } facts || facts.Sequence != sequence ||
-            !string.Equals(facts.UpgradeCode, Family, StringComparison.OrdinalIgnoreCase)) return;
+        if (!Supported || File.Exists(Package(sequence))) return;
         prepare?.Invoke();
         Directory.CreateDirectory(Path.GetDirectoryName(Package(sequence))!);
         var part = Package(sequence) + ".part";
-        File.Copy(package, part, overwrite: true);
-        File.Move(part, Package(sequence), overwrite: true);
+        using (var copy = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            source.CopyTo(copy);
+            copy.Flush(true);
+        }
+        if (host.Probe(part) is { PerMachine: true } facts && facts.Sequence == sequence &&
+            string.Equals(facts.UpgradeCode, Family, StringComparison.OrdinalIgnoreCase))
+            File.Move(part, Package(sequence), overwrite: true);
+        else File.Delete(part);
     }
 
     // Drayver matni o'zgarmas: unga hubdan kelgan hech narsa qo'shilmaydi.

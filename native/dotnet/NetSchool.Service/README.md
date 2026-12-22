@@ -99,7 +99,7 @@ Go helper panelning P2g «o‘rnatish» amali bilan talaba MSI’sini o‘rnatad
 
 `helper.key`, ikkala `device.json`, `hub-ca.pem`, `device.key` va jurnallar o‘sha joyda va formatda qoladi. Holat alohida saqlanmaydi, shuning uchun elektr uzilishidan keyin qadamlar boshidan xavfsiz takrorlanadi. Go jurnalidagi yuborilmagan P2g natijasini .NET yuboradi; Go natijani yozishga ulgurmagan bo‘lsa, hub amalni qayta beradi va .NET o‘sha MSI’ni yana yurgizadi (o‘rnatilgan mahsulotda hech narsa o‘zgarmaydi).
 
-Faqat Electron turgan (helper kaliti yo‘q) kompyuterga tegilmaydi: u boshqarilmay qolmasin. `netschool-helper uninstall` o‘tish uchun ishlatilmaydi: u `baseline.json` ni o‘chiradi va brauzer kalitlarini qoldiradi.
+Eski fayllar band bo‘lsa, .NET baribir ishlaydi va o‘chirish har 60 s da qayta uriniladi. Faqat Electron turgan (helper kaliti yo‘q) kompyuterga tegilmaydi: u boshqarilmay qolmasin. `netschool-helper uninstall` o‘tish uchun ishlatilmaydi: u `baseline.json` ni o‘chiradi va brauzer kalitlarini qoldiradi.
 
 ### O‘zini yangilash
 
@@ -111,7 +111,7 @@ Faqat `-p:UpdatePublicKey` va `-p:UpdateSequence` bilan yig‘ilgan xizmat `feat
 4. Drayver: `msiexec /i N`. Yangi xizmat hubga yetgach `service\update\alive` ga o‘z raqamini yozadi. 180 s da yozmasa: `msiexec /i N−1 NETSCHOOLROLLBACK=1` (bitta tranzaksiya, `/x` yo‘q, cheklovlar qoladi).
 5. Ishlayotgan xizmat natijani yuboradi: `done`, `failed/install_failed` yoki `failed/rolled_back`.
 
-N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat uni ishga tushishidan oldin (`sequence` i o‘ziniki bo‘lsa) saqlaydi.
+N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat manbani SCM’ga javob berishdan oldin ochadi va fonda (`sequence` i o‘ziniki bo‘lsa) saqlaydi.
 
 ### Nosozliklar
 

@@ -30,8 +30,9 @@ def verify_student(msi, rows, payload, files):
     require(media["Cabinet"] == "#student.cab" and not media["Source"], "Ichki student.cab kerak.")
     props = {r["Property"] for r in rows("Property")}
     number = sequence(payload)
-    require(props == set("ProductCode ProductVersion ProductName ProductLanguage Manufacturer UpgradeCode ALLUSERS SecureCustomProperties".split())
+    require(props == set("ProductCode ProductVersion ProductName ProductLanguage Manufacturer UpgradeCode ALLUSERS SecureCustomProperties REINSTALLMODE".split())
             | ({"NETSCHOOLSEQUENCE"} if number else set()), "MSI katalogi yoki xatti-harakatini o‘zgartiruvchi xossa.")
+    require({r["Property"]: r["Value"] for r in rows("Property")}["REINSTALLMODE"] == "amus", "Fayllar versiyadan qat’i nazar yozilishi kerak.")
     require(not number or {r["Property"]: r["Value"] for r in rows("Property")}["NETSCHOOLSEQUENCE"] == number,
             "MSI dagi tartib raqami publish'nikidan farq qiladi.")
 

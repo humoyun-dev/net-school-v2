@@ -171,14 +171,28 @@ internal static class StudentHost
                 startupLog.LogWarning("NetSchoolStudent qulaganda qayta ishga tushmaydi: 1/1/5 s recovery o'rnatilmagan");
         }
         catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
-        // SCM'ga "ishga tushdi" deyilishidan OLDIN: msiexec xizmatni kutib turgan paytda o'rnatish manbasi o'chmagan bo'ladi.
+        // O'rnatish manbasi SCM'ga "ishga tushdi" deyilishidan OLDIN ochiladi (msiexec hali kutib turibdi, fayl joyida), nusxa
+        // esa keyin fonda: katta faylni nusxalash SCM'ning 30 s ida o'rnatishni yiqitmasin. `Delete` ulashilgan: Go helper
+        // yoki Setup manbani o'chira oladi, ochiq dastak o'qishda davom etadi.
+        FileStream? source = null;
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NetSchool\StudentInstaller");
-            CreateUpdate(programData, startupLog).Keep(key?.GetValue("Package") as string);
+            if (key?.GetValue("Package") is string package && File.Exists(package))
+                source = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         }
-        catch (Exception e) { startupLog.LogWarning("O'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Error}", e.Message); }
-        await host.RunAsync();
+        catch (Exception e) { startupLog.LogWarning("O'rnatish manbasi ochilmadi: {Error}", e.Message); }
+        await host.StartAsync();
+        var keep = Task.Run(() =>
+        {
+            using (source)
+                try
+                {
+                    if (source != null) CreateUpdate(programData, startupLog).Keep(source);
+                }
+                catch (Exception e) { startupLog.LogWarning("O'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Error}", e.Message); }
+        });
+        await host.WaitForShutdownAsync();
         return 0;
     }
 
