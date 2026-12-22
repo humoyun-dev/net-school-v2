@@ -426,6 +426,9 @@ internal static class PipeChecks
             var (pipe, run) = await Connect(ui, sid);
             ui.Notice(new StudentNotice(NoticeKind.DiskFull));
             var first = await Next<NoticeMessage>(pipe.Client);
+            // Navbatda qolgan belgi ham o'qiladi: mijoz uni kutmay uzilsa, server yozuvi yiqilib o'qishni bekor qiladi va
+            // endigina yuborilgan tasdiq o'qilmay qoladi (Linux'da taxminan har to'rtinchi yurish).
+            if (first != marker) Check.Eq(await Next<NoticeMessage>(pipe.Client), marker, "natijadan keyin belgi keladi");
             if (act != null) await act(pipe);
             await pipe.Client.DisposeAsync();
             await run.WaitAsync(TimeSpan.FromSeconds(5));
