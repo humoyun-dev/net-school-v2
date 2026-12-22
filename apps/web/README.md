@@ -28,4 +28,5 @@ Vite `/api` so'rovlarini (WS ham) API'ga proxy qiladi va `Origin` headerini API 
 ```bash
 pnpm test               # unit (jsdom, soxta API)
 pnpm test:e2e:web       # build + real API + headless Chromium (ekranga hech narsa chiqmaydi)
+E2E_HUB=go pnpm test:e2e:web   # xuddi shu, lekin brauzer Go hubga ulanadi (panelni Go beradi); MIGRATION_GO_HUB va TEST_DATABASE_URL kerak
 ```
