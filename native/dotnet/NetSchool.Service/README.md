@@ -112,7 +112,7 @@ Faqat `-p:UpdatePublicKey` va `-p:UpdateSequence` bilan yig‘ilgan xizmat `feat
 5. Ishlayotgan xizmat natijani yuboradi: `done` yoki `failed/rolled_back` (drayver ishga tushmasa `failed/install_failed`). Qaytish bajarilmaguncha natija ham, tozalash ham yo‘q va boshqa dastur amallari kutadi.
 6. Mahsulot o‘chirilsa (`msiexec /x`), birinchi qadam `NetSchoolUpdate` vazifasini va `plan.json` ni olib tashlaydi.
 
-N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat manbani SCM’ga javob berishdan oldin ochadi va fonda (`sequence` i o‘ziniki bo‘lsa) saqlaydi. Manba faqat administrator yoza oladigan fayl bo‘lsa olinadi (fayl va uning katalogi: egasi Administrators/SYSTEM, boshqalar faqat o‘qiydi; havolasiz; tekshirilgan dastakning o‘zi nusxalanadi): aks holda u keyin SYSTEM nomidan o‘rnatiladigan begona paket bo‘lib qolardi. Oddiy hisob Setup oynasidan o‘rnatganda staging shu qoidadan o‘tmaydi, birinchi yangilanish `no_rollback_package` beradi.
+N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInstaller\Package` ga yozadi, xizmat manbani SCM’ga javob berishdan oldin ochadi va fonda (`sequence` i o‘ziniki bo‘lsa) saqlaydi. Manba faqat administrator yoza oladigan fayl bo‘lsa olinadi (fayl va uning katalogi: egasi Administrators/SYSTEM, boshqalar faqat o‘qiydi; havolasiz; tekshirilgan dastakning o‘zi nusxalanadi): aks holda u keyin SYSTEM nomidan o‘rnatiladigan begona paket bo‘lib qolardi. SYSTEM’dan boshqa har qanday `Setup.exe` yurishi (administrator sifatida ham) va foydalanuvchi yozadigan joydan yoki tarmoq papkasidan `msiexec` bu qoidadan o‘tmaydi: birinchi yangilanish `no_rollback_package` beradi.
 
 ### Nosozliklar
 
@@ -125,7 +125,7 @@ N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInsta
 | `browser.*` = `apply_failed` doim | Go’ning siyosat keshi o‘qilmaydi: ataylab ko‘rinadigan xato. `helper\baseline.json` qo‘lda ko‘rib chiqiladi |
 | Brauzerda Go yozgan qiymatlar qoldi | Go keshi bo‘sh bo‘lsa, ular begona deb qoladi va qo‘lda o‘chiriladi |
 | `D:\NetSchool\yozuvlar\<o‘quvchi>-…` papkalari | Eski Companion yozuvlari, faqat egasi va administratorlar o‘qiydi. Kerak bo‘lmasa administrator o‘chiradi |
-| Yangilanish `no_rollback_package` | Avval panel orqali shu yoki yangiroq MSI’ni «o‘rnatish» amali bilan qo‘ying |
+| Yangilanish `no_rollback_package` | Panel orqali yangiroq MSI’ni «o‘rnatish» amali bilan qo‘ying (o‘sha MSI’ni qayta o‘rnatish hech narsani qayta yozmaydi; fizik Windows’da tekshirilmagan) |
 | EventLog: «yangilanishdan qaytish hali bajarilmadi», dastur amallari turib qoldi | N−1 o‘rnatilmayapti (`service\update\msi`). Sababni bartaraf etib, kompyuterni qayta yuklang |
 
 ## B03 · bo‘sh holat o‘lchagichi
