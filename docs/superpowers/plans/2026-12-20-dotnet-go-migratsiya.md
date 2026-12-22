@@ -435,9 +435,234 @@ Student paketi va Go helper alohida tarqatiladi. Helper’ni repo ildizidan `NET
 
 Haqiqiy Linux ish stoli, fizik Intel Mac va kampus qurilmasida dars amallari alohida qabul qilinadi.
 
+## C. Go serveri: NestJS bilan moslik natijalari
+
+2026-12-22 da `feat/dotnet-go-migration` tarmog‘ida (macOS, PostgreSQL 17, pinlangan MeshCentral) tekshirildi. Tarmoqqa hech narsa yuborilmagan.
+
+### C08. Tekshiruv natijalari
+
+| Tekshiruv | Natija |
+| --- | --- |
+| `TestRouteCoverage` | `go-routes.txt` = `v1-routes.txt` = 141 amal; Go `mux`’ida shu 141 ta va 4 ta WebSocket yo‘li |
+| Rad etish javoblari (`routes.e2e.ts`, zaxira proksisiz) | 141 amal, 535 solishtirish, 0 farq. So‘rovchilar: anonim, maktab admini, o‘qituvchi, `Origin`siz va imzolangan qurilma; mavjud bo‘lmagan ID va bo‘sh tana |
+| `vitest --project migration` | 35 fayl, 119 o‘tdi, 0 yiqildi, 0 o‘tkazib yuborildi |
+| `E2E_HUB=go vitest --project e2e` (§15.1, NestJS jarayonisiz) | 5 fayl, 29/29; uch marta yugurildi, har safar 29/29 |
+| `vitest --project contract` | 8 fayl, 72/72 (Go adapteri va shlyuzi ham) |
+| `go test -race ./...` va `go vet` | 376 o‘tdi (329 yuqori daraja), 0 yiqildi; 8 paketda test fayli yo‘q |
+| `vitest --project unit` (PG 17) | 201 fayl, 2503 o‘tdi, 1 o‘tkazib yuborildi |
+| `pnpm typecheck`, `pnpm lint` | xatosiz |
+| `E2E_HUB=go vitest --project web-e2e` | 7/7, **ammo NestJS zaxira proksisi bilan**: quvvat, dasturlar va mesh yo‘llarini NestJS berdi |
+
+O‘tkazib yuborilgan yagona test: `apps/companion/test/pack-mac.test.ts` (haqiqiy macOS paketi), chunki bu nusxada `native/helper/dist/netschool-helper-darwin-arm64` yig‘ilmagan. Beqaror test kuzatilmadi. Zaxira proksi ataylab yoqilgan yagona migratsiya fayli `go-fallback.e2e.ts`: u proksining o‘zini sinaydi.
+
+To‘liq regressiya `b203f55` da yugurildi. Shundan keyin faqat ikkita solishtirish sinovi qo‘shildi (`07ad42e`: oboi va tarqatishni davom ettirishning muvaffaqiyatli javoblari), `migration` to‘plami shu commit holatida qayta yugurildi.
+
+### C08. Mezon
+
+«Majburiy ssenariylardan o‘tmaganlari 0»: yugurilgan §15.1, migratsiya va shartnoma ssenariylarida yiqilgani **0**. Bu NestJS va Go to‘liq bir xil degani emas: quyidagi farqlar bor va C bosqichida tuzatilmadi. Muvaffaqiyatli javob 141 amalning hammasida ham yonma-yon solishtirilmagan ([amallar jadvali](#c08-har-amal-boyicha)).
+
+### C08. Farqlar jadvali
+
+So‘rov yoki chaqiruv bilan tasdiqlangan:
+
+| № | So‘rov yoki holat | NestJS | Go | Sabab |
+| --- | --- | --- | --- | --- |
+| 1 | `GET /API/V1/ME` (admin cookie) | 200 | 404 | Express registrni farqlamaydi, Go `ServeMux` farqlaydi |
+| 2 | `GET /api/v1/%6De` (admin cookie) | 404 | 200 | Go yo‘lni dekodlab moslaydi |
+| 3 | `POST /api/v1/auth/login`, `Content-Encoding: gzip`, tana `{"username":"nobody","password":"x"}` | 401 | 500 `internal` | Go siqilgan tanani ochmaydi (`httpx/body.go`) |
+| 4 | Shu tana UTF-16LE baytlarda, `Content-Type: application/json; charset=utf-16` | 401 | 500 `internal` | Go faqat UTF-8 o‘qiydi |
+| 5 | `GET /api/v1/device/messages/ws` (imzosiz) | 404 | 400 | C05 WSS yo‘li faqat Go’da (ataylab) |
+| 6 | `POST /api/v1/power-schedules`, `rule.timezone` = `PST`, `SystemV/EST5` yoki `IST` | 201 | 400 | Go vaqt bazasida ICU taxalluslari yo‘q |
+| 7 | `уб` va `ўа` nomlarini saralash (HTTP emas, ikkala funksiya to‘g‘ridan-to‘g‘ri) | `ўа`, `уб` | `уб`, `ўа` | `x/text` CLDR eski |
+
+Go egaligiga o‘tishdan oldin 6-farq uchun `power_schedules.timezone` qiymatlarini tekshirish kerak: bunday zonali eski jadval Go ishchisida ishlamasligi mumkin.
+
+Kodda o‘qilgan yoki oldingi hisobotlardan olingan, **bu tekshiruvda so‘rov bilan qayta ko‘rsatilmagan**:
+
+| № | Holat | Farq |
+| --- | --- | --- |
+| 8 | Arxiv belgi fayli yo‘q, bazada esa fayl qatorlari bor | Go yozishni 503 `upstream_unavailable` bilan rad etadi va qatorlarni tozalamaydi; NestJS’da bu himoya yo‘q (ataylab) |
+| 9 | Markaz paneli: `actions` so‘rovida bo‘sh kalit (`?=1`) | Go qabul qiladi, NestJS 400 |
+| 10 | Maktab hubiga markaz javobi | Go 32 MiB va 10 000 qavat JSON bilan cheklaydi (ataylab) |
+| 11 | Kampus yuklashi davomida admin shu faylni katalogga qo‘shadi | Go mavjud paket bilan davom etadi, NestJS rad etadi |
+| 12 | Panel statik fayllari (v1 emas) | Go HTTP sanasini qat’iyroq o‘qiydi; papka yo‘naltirishida `Location` qayta kodlanmaydi |
+| 13 | Veb-siyosat domeni | IDNA kutubxonasi boshqa; ayrim `xn--` yorliqlari faqat Node’da o‘tadi |
+| 14 | Dastur nashriyotchisi kaliti | `strings.ToUpper`, JS `toUpperCase()` emas (`ß` kabi belgilar) |
+| 15 | `audit-events` cursor’i qo‘lda buzilgan | Go base64url’ni qat’iy o‘qiydi |
+| 16 | MeshCentral’dan 10 000 qavatdan chuqur boshqaruv kadri | Go shlyuzi uni faqat xom sizish tekshiruvidan o‘tkazib uzatadi |
+| 17 | `campus-join` CLI’da ortiqcha argument | Go argumentni qaytarib yozmaydi (ataylab) |
+| 18 | URL’da buzuq foiz-kodlash (`/%zz`) | Go server ishlovchigacha 400 matn beradi |
+| 19 | Sozlama | `MESHCENTRAL_URL` faqat `HUB_WORKERS_OWNER=go` bilan; `PUBLIC_ORIGIN` va bo‘sh `SOFTWARE_MAX_BYTES` talqini biroz boshqa |
+| 20 | Eski tarixiy sanalardagi vaqt zonasi | Go vaqt bazasi ICU’dan farq qilishi mumkin |
+
+Tekshirilib, farq emasligi aniqlangan: 60 ta emoji’li xona nomi (ikkalasi 201), yaroqsiz UTF-8 li xona nomi (almashtirish belgilari bir xil), `GET /users` da takrorlangan `siteId` (ikkalasi 403).
+
+### C08. Har amal bo‘yicha
+
+«Rad etish» — 141 amalning hammasida yuqoridagi so‘rovlarga holat kodi, `Content-Type`, `Cache-Control`, `ETag` va tana bir xil (vaqt belgilari niqoblangan; boshqa sarlavhalar solishtirilmagan). «Muvaffaqiyatli javob» ustuni:
+
+- **ikkalasi** (132): yonma-yon to‘plamda NestJS ham, Go ham 2xx berdi (so‘rovlar kuzatuvi va yangi solishtirishlar; `campus/claim` va `campus/packages` aralash kampus sinovlarida);
+- **Go + MeshCentral** (5): 2xx faqat Go hubida haqiqiy MeshCentral bilan ko‘rildi, NestJS bilan yonma-yon emas;
+- **Go PG sinovi** (4): muvaffaqiyatli yo‘l faqat soxta MeshCentral’li Go testida o‘tdi.
+
+1, 2 va 18-farqlar hamma amallarga, 3 va 4 tanali amallarga tegishli; ular jadvalda takrorlanmaydi.
+
+<details>
+<summary>141 amal</summary>
+
+| Amal | Rad etish | Muvaffaqiyatli javob | Farq № |
+| --- | --- | --- | --- |
+| `DELETE /api/v1/device/files/:fileId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/device/help-request` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/devices/:deviceId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/devices/:deviceId/mesh-binding` | bir xil | Go PG sinovi | — |
+| `DELETE /api/v1/enrollments/:enrollmentId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/help-requests/:helpRequestId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/lesson-files/:fileId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/lessons/:lessonId/restart` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/lessons/:lessonId/show` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/power-schedules/:id` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/remote-sessions/:sessionId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/rooms/:roomId/teachers/:userId` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/software/packages/:id` | bir xil | ikkalasi | — |
+| `DELETE /api/v1/users/:userId/roles/:assignmentId` | bir xil | ikkalasi | — |
+| `GET /api/v1/account-actions` | bir xil | ikkalasi | — |
+| `GET /api/v1/account-actions/:id` | bir xil | ikkalasi | — |
+| `GET /api/v1/account-actions/inventory` | bir xil | ikkalasi | 7 |
+| `GET /api/v1/audit-events` | bir xil | ikkalasi | 15 |
+| `GET /api/v1/campus-hubs` | bir xil | ikkalasi | — |
+| `GET /api/v1/campus-hubs/:id` | bir xil | ikkalasi | — |
+| `GET /api/v1/campus-hubs/:id/actions` | bir xil | ikkalasi | 9 |
+| `GET /api/v1/campus-hubs/:id/audit` | bir xil | ikkalasi | — |
+| `GET /api/v1/campus/packages/:sha256` | bir xil | ikkalasi | — |
+| `GET /api/v1/commands/:commandId` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/commands` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/files/:fileId` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/helper/account-action` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/helper/lock-state` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/helper/packages/:sha256` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/helper/policy` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/helper/software-action` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/mesh-agent` | bir xil | Go PG sinovi | — |
+| `GET /api/v1/device/policy` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/show` | bir xil | ikkalasi | — |
+| `GET /api/v1/device/wallpaper/:sha256` | bir xil | ikkalasi | — |
+| `GET /api/v1/devices/:deviceId/recordings` | bir xil | ikkalasi | 7 |
+| `GET /api/v1/events` | bir xil | ikkalasi | — |
+| `GET /api/v1/healthz` | bir xil | ikkalasi | — |
+| `GET /api/v1/lesson-files/:fileId/content` | bir xil | ikkalasi | — |
+| `GET /api/v1/lessons/:lessonId` | bir xil | ikkalasi | — |
+| `GET /api/v1/lessons/:lessonId/devices/:deviceId/thumbnail` | bir xil | ikkalasi | — |
+| `GET /api/v1/lessons/:lessonId/policy` | bir xil | ikkalasi | — |
+| `GET /api/v1/me` | bir xil | ikkalasi | — |
+| `GET /api/v1/media` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/app-block-suspensions` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/baseline` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/baseline/impact` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/baseline/versions` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/status` | bir xil | ikkalasi | — |
+| `GET /api/v1/policies/wallpaper-image/:sha256` | bir xil | ikkalasi | — |
+| `GET /api/v1/power-actions` | bir xil | ikkalasi | — |
+| `GET /api/v1/power-actions/:id` | bir xil | ikkalasi | — |
+| `GET /api/v1/power-schedules` | bir xil | ikkalasi | — |
+| `GET /api/v1/recordings/:id/content` | bir xil | ikkalasi | — |
+| `GET /api/v1/remote-sessions/:sessionId` | bir xil | ikkalasi | — |
+| `GET /api/v1/rooms/:roomId/devices` | bir xil | ikkalasi | — |
+| `GET /api/v1/rooms/:roomId/lesson-files` | bir xil | ikkalasi | — |
+| `GET /api/v1/rooms/:roomId/lessons/active` | bir xil | ikkalasi | — |
+| `GET /api/v1/rooms/:roomId/recordings` | bir xil | ikkalasi | 7 |
+| `GET /api/v1/rooms/:roomId/restart` | bir xil | ikkalasi | — |
+| `GET /api/v1/rooms/:roomId/teachers` | bir xil | ikkalasi | — |
+| `GET /api/v1/sites` | bir xil | ikkalasi | — |
+| `GET /api/v1/sites/:siteId/devices` | bir xil | ikkalasi | — |
+| `GET /api/v1/sites/:siteId/enrollments` | bir xil | ikkalasi | — |
+| `GET /api/v1/sites/:siteId/enrollments/chromeos` | bir xil | ikkalasi | — |
+| `GET /api/v1/sites/:siteId/mesh-nodes` | bir xil | Go + MeshCentral | — |
+| `GET /api/v1/sites/:siteId/rooms` | bir xil | ikkalasi | — |
+| `GET /api/v1/software/actions` | bir xil | ikkalasi | — |
+| `GET /api/v1/software/actions/:id` | bir xil | ikkalasi | — |
+| `GET /api/v1/software/packages` | bir xil | ikkalasi | — |
+| `GET /api/v1/users` | bir xil | ikkalasi | — |
+| `PATCH /api/v1/power-schedules/:id` | bir xil | ikkalasi | 6 |
+| `PATCH /api/v1/rooms/:roomId` | bir xil | ikkalasi | — |
+| `PATCH /api/v1/sites/:siteId` | bir xil | ikkalasi | — |
+| `PATCH /api/v1/users/:userId` | bir xil | ikkalasi | — |
+| `POST /api/v1/account-actions` | bir xil | ikkalasi | — |
+| `POST /api/v1/account-actions/preview` | bir xil | ikkalasi | 7 |
+| `POST /api/v1/auth/login` | bir xil | ikkalasi | — |
+| `POST /api/v1/auth/logout` | bir xil | ikkalasi | — |
+| `POST /api/v1/auth/password` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus-hubs/:id/actions` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus-hubs/:id/actions/:actionId/cancel` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus-hubs/:id/revoke` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus-hubs/pairings` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus/claim` | bir xil | ikkalasi | — |
+| `POST /api/v1/campus/sync` | bir xil | ikkalasi | — |
+| `POST /api/v1/device/commands/:commandId/receipt` | bir xil | ikkalasi | — |
+| `POST /api/v1/device/files` | bir xil | ikkalasi | 8 |
+| `POST /api/v1/device/heartbeat` | bir xil | ikkalasi | — |
+| `POST /api/v1/device/help-request` | bir xil | ikkalasi | — |
+| `POST /api/v1/device/mesh-binding/auto` | bir xil | Go PG sinovi | — |
+| `POST /api/v1/device/recordings` | bir xil | ikkalasi | 8 |
+| `POST /api/v1/device/thumbnails` | bir xil | ikkalasi | — |
+| `POST /api/v1/devices/:deviceId/remote-sessions` | bir xil | Go PG sinovi | — |
+| `POST /api/v1/enrollments` | bir xil | ikkalasi | — |
+| `POST /api/v1/enrollments/batch` | bir xil | ikkalasi | — |
+| `POST /api/v1/enrollments/chromeos` | bir xil | ikkalasi | — |
+| `POST /api/v1/enrollments/chromeos/:tokenId/revoke` | bir xil | ikkalasi | — |
+| `POST /api/v1/enrollments/claim` | bir xil | ikkalasi | — |
+| `POST /api/v1/lessons/:lessonId/commands` | bir xil | ikkalasi | — |
+| `POST /api/v1/lessons/:lessonId/end` | bir xil | ikkalasi | — |
+| `POST /api/v1/lessons/:lessonId/files` | bir xil | ikkalasi | 8 |
+| `POST /api/v1/lessons/:lessonId/remote-sessions` | bir xil | Go + MeshCentral | — |
+| `POST /api/v1/lessons/:lessonId/restart` | bir xil | ikkalasi | — |
+| `POST /api/v1/lessons/:lessonId/show` | bir xil | ikkalasi | — |
+| `POST /api/v1/lessons/:lessonId/show/renew` | bir xil | ikkalasi | — |
+| `POST /api/v1/policies/app-block-suspensions` | bir xil | ikkalasi | — |
+| `POST /api/v1/policies/app-block-suspensions/:id/cancel` | bir xil | ikkalasi | — |
+| `POST /api/v1/policies/baseline/versions/:id/restore` | bir xil | ikkalasi | — |
+| `POST /api/v1/policies/wallpaper-image` | bir xil | ikkalasi | 8 |
+| `POST /api/v1/power-actions` | bir xil | ikkalasi | — |
+| `POST /api/v1/power-actions/:id/cancel` | bir xil | ikkalasi | — |
+| `POST /api/v1/power-actions/preview` | bir xil | ikkalasi | — |
+| `POST /api/v1/power-schedules` | bir xil | ikkalasi | 6 |
+| `POST /api/v1/remote-sessions/:sessionId/renew` | bir xil | Go + MeshCentral | — |
+| `POST /api/v1/remote-sessions/:sessionId/ticket` | bir xil | Go + MeshCentral | — |
+| `POST /api/v1/rooms/:roomId/lessons` | bir xil | ikkalasi | — |
+| `POST /api/v1/sites` | bir xil | ikkalasi | — |
+| `POST /api/v1/sites/:siteId/rooms` | bir xil | ikkalasi | — |
+| `POST /api/v1/software/actions` | bir xil | ikkalasi | — |
+| `POST /api/v1/software/actions/:id/cancel` | bir xil | ikkalasi | — |
+| `POST /api/v1/software/actions/:id/resume` | bir xil | ikkalasi | — |
+| `POST /api/v1/software/actions/preview` | bir xil | ikkalasi | — |
+| `POST /api/v1/software/packages` | bir xil | ikkalasi | — |
+| `POST /api/v1/users` | bir xil | ikkalasi | — |
+| `POST /api/v1/users/:userId/password-reset` | bir xil | ikkalasi | — |
+| `POST /api/v1/users/:userId/roles` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/capabilities` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/files/:fileId/content` | bir xil | ikkalasi | 8 |
+| `PUT /api/v1/device/helper/account-action/:id/result` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/helper/policy/receipt` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/helper/software-action/:id/result` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/helper/status` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/policy/receipt` | bir xil | ikkalasi | — |
+| `PUT /api/v1/device/recordings/:id/content` | bir xil | ikkalasi | 8 |
+| `PUT /api/v1/devices/:deviceId/mesh-binding` | bir xil | Go + MeshCentral | — |
+| `PUT /api/v1/devices/:deviceId/room` | bir xil | ikkalasi | — |
+| `PUT /api/v1/lessons/:lessonId/policy` | bir xil | ikkalasi | 13 |
+| `PUT /api/v1/policies/baseline` | bir xil | ikkalasi | 13, 14 |
+| `PUT /api/v1/rooms/:roomId/teachers/:userId` | bir xil | ikkalasi | — |
+| `PUT /api/v1/sites/:siteId/mesh-domain` | bir xil | ikkalasi | — |
+
+</details>
+
+### C bosqichida qilinmagan tekshiruvlar
+
+Fizik Windows, amd64 image yig‘ish, MeshCentral’li Compose to‘plamini ishga tushirish, yuk sinovi va NestJS zaxirasisiz veb-panel sinovi bajarilmadi. Go’da kechikkan audit qatorini markazga qayta yuborish uchun alohida test yo‘q (NestJS’da bor). B06 va 18 ta qabul mezoni ochiq qoladi.
+
 ## Navbatdagi qabul
 
 1. A01/A03 uchun fizik xona inventarini tekshirish va 30 ta PC bilan tugmadan tasdiqqacha vaqt, video, CPU hamda RAMni o‘lchash.
 2. A05 uchun faqat ruxsatli darsdagi ko‘rinadigan indikatorni, oflayn kirishni, dars tugashini va qayta ishga tushishni pilot Windows qurilmasida tekshirish.
 3. B02–B04 uchun fizik Windows x64 mashinasida ekrandan ekrangacha kechikishni, xizmatning 15 daqiqalik CPU/RAM sarfini, imzolangan paketning oflayn o‘rnatilishi va avvalgi versiyaga qaytishini tekshirish.
-4. B06 qarori ochiq. Unix oynasi va Linux paketlash sinovlari qayd etildi. C bosqichiga o‘tish uchun rejadagi video, mijoz va o‘rnatish sinovlarining qabul natijalari kerak.
+4. B06 qarori ochiq. Unix oynasi va Linux paketlash sinovlari qayd etildi. Egasining qaroriga ko‘ra C bosqichi bu qabuldan oldin bajarildi; rejadagi video, mijoz va o‘rnatish sinovlarining qabul natijalari hali kerak.
