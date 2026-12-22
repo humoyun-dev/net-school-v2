@@ -69,7 +69,8 @@ switch (args)
             Console.WriteLine("SKIP quvur, guard, reyestr, skaner, brauzer, o'rnatish va yangilash tekshiruvlari: SYSTEM ostida guard rejimi " +
                 "osilib qoladi va skaner session 0 jarayonlarini o'ldiradi (ko'tarilgan administrator yurishi)");
             await EnvFilterChecks.RunWindowsAsync();
-            GuardChecks.SystemLaunch();
+            // `psexec -s` session 0 da ishlaydi: guard yo'li o'quvchi (konsol) sessiyasiga sinaladi.
+            GuardChecks.SystemLaunch(NetSchool.Service.ConsoleSessions.Active()!.Id);
             return 0;
         }
         await PipeChecks.RunWindowsAsync();

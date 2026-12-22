@@ -37,7 +37,7 @@ internal static class GuardChecks
         await RealPipe(sid);
         RealRegistry(sid);
         RealHook();
-        if (PipeChecks.IsWine) SystemLaunch();
+        if (PipeChecks.IsWine) SystemLaunch((uint)Process.GetCurrentProcess().SessionId);
         else Console.WriteLine("SKIP guard'ni sessiyaga ochish: tokenga sessiya yozish LocalSystem (SeTcbPrivilege) talab qiladi (SYSTEM yurishi)");
         Check.Eq(await GuardHost.RunAsync(), 1, "guard SYSTEM bo'lmagan tokenni rad etadi");
     }
@@ -138,14 +138,14 @@ internal static class GuardChecks
     // SYSTEM-sessiyada ishga tushirishning mexanikasi (token nusxasi, sessiya raqami, himoyalangan jarayon, Job). SeTcbPrivilege'ning
     // haqiqiy ta'siri va guard'ning SYSTEM bo'lib chiqishi fizik Windows'da.
     [SupportedOSPlatform("windows")]
-    public static void SystemLaunch()
+    public static void SystemLaunch(uint session)
     {
         var launcher = new SessionLauncher(Environment.ProcessPath!);
-        using var self = Process.GetCurrentProcess();
         Check.Throws<ArgumentException>(() => launcher.StartSystem("guard.exe", 1, "--guard"), "nisbiy exe yo'li rad etiladi");
-        using var child = launcher.StartSystem(Environment.ProcessPath!, (uint)self.SessionId, "--child-sleep");
+        using var child = launcher.StartSystem(Environment.ProcessPath!, session, "--child-sleep");
         Thread.Sleep(500);
         Check.True(!child.HasExited, "guard yo'li bilan jarayon ochildi va ishlayapti");
+        using (var started = Process.GetProcessById(child.Id)) Check.Eq((uint)started.SessionId, session, "jarayon so'ralgan sessiyada");
         child.Kill();
         for (var i = 0; i < 200 && !child.HasExited; i++) Thread.Sleep(10);
         Check.True(child.HasExited, "Job bilan o'ldiriladi");
