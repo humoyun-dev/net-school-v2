@@ -553,13 +553,16 @@ internal static class GuardChecks
         foreach (var (present, fail, failRegistered) in new[] { (false, true, false), (true, false, true) })
         {
             (legacy.Value, legacy.Fail, legacy.FailRegistered) = (present, fail, failRegistered);
-            service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+            var pipe = new FakeWebPipe();
+            service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host, web: pipe);
             var fetched = rig.PolicyHub.Fetches;
             await For(service, 4);
             Check.True(rig.Host.Active && rig.PolicyHub.Fetches == fetched, "Go helper holati noma'lum: OS siyosati boshlanmaydi");
+            Check.True(pipe.Last == null, "Go helper holati noma'lum: web quvuri ochilmaydi");
             (legacy.Value, legacy.Fail, legacy.FailRegistered) = (false, false, false);
             await For(service, 2);
             Check.True(rig.PolicyHub.Fetches > fetched, "eski stek yo'qligi ma'lum: OS siyosati olinadi");
+            Check.True(pipe.Last != null, "eski stek yo'qligi ma'lum: web quvuri ochiladi");
             await service.ShutdownAsync();
         }
     }
