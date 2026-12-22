@@ -77,6 +77,8 @@ internal static class FixedProcess
             WorkingDirectory = Path.GetDirectoryName(program)!,
         };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        // Bekor qilingan chaqiruv (xizmat to'xtayapti) skriptni boshlamaydi: boshlangan skript yarmida o'ldirilardi.
+        token.ThrowIfCancellationRequested();
         using var job = SessionLauncher.NewJob();
         using var process = Process.Start(start) ?? throw new IOException($"{name} ishga tushmadi");
         // shortcut: bola Job'ga ishga tushgandan keyin qo'shiladi (shu lahzada ochgan nevarasi tashqarida qoladi); PowerShell bola

@@ -15,8 +15,21 @@ internal static partial class LockdownChecks
     {
         Scanner();
         await Filter();
+        await CancelledRunner();
         // Go manbasi faqat repo ko'rinadigan joyda (Wine'ga faqat publish katalogi ulanadi).
         if (!OperatingSystem.IsWindows()) Scripts();
+    }
+
+    // Bekor qilingan chaqiruv dasturni umuman ishga tushirmaydi (xizmat to'xtayotganda yangi skript boshlanmaydi).
+    private static async Task CancelledRunner()
+    {
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        var missing = Path.Combine(Path.GetTempPath(), "netschool-yoq", "dastur.exe");
+#pragma warning disable CA1416 // token tekshiruvi har platformada birinchi bo'lib ishlaydi
+        await Check.ThrowsAsync<OperationCanceledException>(() => FixedProcess.RunAsync(missing, [], TimeSpan.FromSeconds(1), stopped.Token),
+            "bekor qilingan chaqiruv dastur ishga tushirmaydi");
+#pragma warning restore CA1416
     }
 
     private static ProcInfo P(uint pid, uint parent, string image, long created, uint session = Student) =>
