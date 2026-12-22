@@ -235,6 +235,13 @@ migration.skipIf(!binary)(
         409,
         'capability_unavailable',
       ]);
+      // MeshAgent o‘rnatuvchisi ham: go-fallback’da bu yo‘l Nest’ga uzatiladi, Go’ning o‘z javobi shu yerda tekshiriladi.
+      const path = '/api/v1/device/mesh-agent?arch=x64';
+      const agent = await deviceRequest(server, key, deviceId, 'GET', path, undefined, ++stamp);
+      expect([agent.status, (agent.json as { error: { code: string } }).error.code]).toEqual([
+        409,
+        'capability_unavailable',
+      ]);
     }
     expect(await db.select().from(meshBindings)).toEqual([]);
 
