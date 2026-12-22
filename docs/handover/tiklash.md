@@ -49,7 +49,9 @@ done
 docker run --rm -v "$out:/out:ro" postgres:17 sh -ec 'cd /out && [ "$(wc -l < SHA256SUMS)" -eq 7 ] && sha256sum -c SHA256SUMS' || echo "TO'XTANG: zaxira to'liq emas"
 ```
 
-4. Hubni qayta yoqing va `healthz` ni tekshiring:
+**2 yoki 3-qadamda `TO'XTANG` chiqsa ham 4-qadamni bajaring** (hub to'xtab qolgan), sababini keyin qidiring.
+
+4. Hubni qayta yoqing va `healthz` ni tekshiring. `curl` darhol xato bersa, hub hali ko'tarilmagan: bir daqiqagacha qayta urinib ko'ring:
 
 ```sh
 docker compose start
@@ -163,7 +165,7 @@ docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP
 Har tiklash bitta tranzaksiya: xatoda o'sha baza bo'sh qoladi, yarim holat yo'q. Sababni tuzatib faqat yiqilgan (va undan keyingi) qatorni qayta yuriting.
 
 5. Hubni ishga tushirishdan oldin tiklangan bazani va fayllarni manbaga solishtiring: [F07, 1-bo'lim, 3–5-bandlar](../poc/migration-f-load.md) (`RESTORE_CHECK_VERIFY_ONLY=1`, `data-check.sh`).
-6. `docker compose up -d`, so'ng `"db":"ok","mesh":"ok"` ni tekshiring. Staging'da jonli nom bilan, lekin staging manziliga ulaning (TLS tekshiruvi yoqiq qoladi):
+6. `docker compose up -d`, so'ng `"db":"ok","mesh":"ok"` ni tekshiring (`curl` darhol xato bersa, bir daqiqagacha qayta urining). Staging'da jonli nom bilan, lekin staging manziliga ulaning (TLS tekshiruvi yoqiq qoladi):
 
 ```sh
 curl --cacert secrets/hub-ca.pem --connect-to <jonli IP>:443:<staging IP>:443 https://<jonli IP>/api/v1/healthz
@@ -173,7 +175,7 @@ Haqiqiy almashtirishda boshqa LAN kompyuteridan `curl --cacert hub-ca.pem https:
 
 ### Nima mashq qilingan
 
-2026-12-22, bitta Mac (Docker Desktop), bir martalik `nsmig-` loyihalari, haqiqiy MeshCentral va PostgreSQL, NestJS hubining tayyor imijlari. 1-bo'limning 2–4-qadamlari (zsh) va 3-bo'limning 3, 4, 6-qadamlari (bash) shu yerdagi matn bilan yurgizildi: faqat loyiha nomi, yo'l, manzil va port almashtirildi. 7 arxiv tekshiruvdan o'tdi, tiklangan volume'larda fayllar, egalik va ruxsatlar manbadagidek, MeshCentral sertifikatlari o'sha, `healthz` da `db` va `mesh` `ok`. Bo'sh bo'lmagan volume, buzilgan arxiv va mavjud bo'lmagan volume nomi rad etildi. `pgdata.tar` yo'li ham ishladi.
+2026-12-22, bitta Mac (Docker Desktop), bir martalik `nsmig-` loyihalari, haqiqiy MeshCentral va PostgreSQL, NestJS hubining oldin yig'ilgan imijlari (shu daraxtdan emas). 1-bo'limning 2–4-qadamlari (zsh) va 3-bo'limning 3, 4, 6-qadamlari (bash) shu yerdagi matn bilan yurgizildi: faqat loyiha nomi, yo'l, manzil va port almashtirildi, `curl` oldidan esa hub ko'tarilishi kutildi. 7 arxiv tekshiruvdan o'tdi, tiklangan volume'larda fayllar, egalik va ruxsatlar manbadagidek, MeshCentral sertifikatlari o'sha, `healthz` da `db` va `mesh` `ok`. Bo'sh bo'lmagan volume, buzilgan arxiv va mavjud bo'lmagan volume nomi rad etildi. `pgdata.tar` yo'li ham ishladi.
 
 **Sinalmagan:** haqiqiy hub; Windows'dagi WSL2 (tashuvchining `/mnt/...` yo'li, fayl egaligi, tirnoqlar; PowerShell'da bu buyruqlar ishlamaydi); Go hub; katta hajmdagi yozuvlar va zaxira davomiyligi; ajratilgan tarmoq; 3-bo'limning 1, 2 va 5-qadamlari.
 
