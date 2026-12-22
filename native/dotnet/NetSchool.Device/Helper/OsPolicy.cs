@@ -208,6 +208,8 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
             }
         }
         catch (Exception e) { log?.Invoke($"siyosat keshi o'qilmadi: {e.Message}"); }
+        // Birinchi so'rovdan (kesh yozilishidan) oldin; yiqilsa `ApplyBrowser` qayta urinadi.
+        TakeOverBrowser();
         if (_current == null) _needFetch = true;
     }
 
@@ -296,6 +298,12 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
     private HelperPolicy Effective => _current! with { Lesson = _lesson };
 
     // Yangi siyosat, dars boshlanishi/tugashi yoki 60 s drift. Shu kalitdagi o'zgarish drift hisoblanadi.
+    private void TakeOverBrowser()
+    {
+        try { browser?.TakeOver(_legacy); }
+        catch (Exception e) { log?.Invoke($"brauzer jurnali tayyorlanmadi: {e.Message}"); }
+    }
+
     private void ApplyBrowser(long now)
     {
         if (browser == null || now < _nextBrowser) return;

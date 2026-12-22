@@ -216,18 +216,36 @@ public sealed class BrowserPolicy(BrowserJournal journal, string manifestPath, s
     private const long DetectMs = 10_000;
 
     private bool _failed, _foreignAllow;
+    private string? _manifestError;
     private (uint Session, long At, RuleResult Result)? _only;
 
     // `legacy`: agent ishga tushganda diskda bo'lgan siyosat keshi. Jurnal yo'q bo'lsa uning qiymatlari Go helper yozgani
-    // deb qabul qilinadi (toza o'rnatishda kesh yo'q).
+    // deb qabul qilinadi; kesh bo'lmasa (toza o'rnatish) bo'sh jurnal yaratiladi. .NET keshni yozishidan oldin chaqiriladi,
+    // aks holda keyingi ishga tushish o'z keshini Go'niki deb o'qib, bir xil begona qiymatni o'zlashtirardi.
+    public void TakeOver(HelperPolicy? legacy)
+    {
+        if (!journal.Exists)
+            journal.Adopt(legacy == null ? [] : [.. BrowserPlan.Build(legacy, manifestPath), .. BrowserPlan.Build(legacy with { Lesson = null }, manifestPath)]);
+    }
+
     public List<string> Apply(HelperPolicy policy, HelperPolicy? legacy)
     {
         try
         {
-            if (!journal.Exists && legacy != null)
-                journal.Adopt([.. BrowserPlan.Build(legacy, manifestPath), .. BrowserPlan.Build(legacy with { Lesson = null }, manifestPath)]);
-            if (policy.Browser.Managed) WriteManifest(policy);
-            var changed = journal.Apply(BrowserPlan.Build(policy, manifestPath));
+            TakeOver(legacy);
+            var plan = BrowserPlan.Build(policy, manifestPath);
+            string? manifestError = null;
+            if (policy.Browser.Managed)
+                try { WriteManifest(policy); }
+                catch (Exception e)
+                {
+                    // Cheklovlar baribir qo'llanadi; yozib bo'lmagan (ehtimol ishonchsiz) manifestga host ro'yxatga olinmaydi.
+                    manifestError = e.Message;
+                    plan.RemoveAll(entry => manifestPath.Equals(entry.Data));
+                }
+            if (manifestError != null && manifestError != _manifestError) log?.Invoke($"native host manifesti yozilmadi: {manifestError}");
+            _manifestError = manifestError;
+            var changed = journal.Apply(plan);
             (_foreignAllow, _failed) = (journal.ForeignAllowlist(), false);
             return changed;
         }
@@ -256,7 +274,8 @@ public sealed class BrowserPolicy(BrowserJournal journal, string manifestPath, s
         var rules = new Dictionary<string, RuleResult>(StringComparer.Ordinal);
         if (policy.Browser.Managed)
         {
-            rules["browser.managed"] = !_failed && (policy.ChromeId == null || policy.EdgeId == null) ? new("failed", "extension_unpublished") : Written;
+            rules["browser.managed"] = _failed || _manifestError != null ? new("failed", "apply_failed")
+                : policy.ChromeId == null || policy.EdgeId == null ? new("failed", "extension_unpublished") : RuleResult.Applied;
             rules["browser.onlyManaged"] = OnlyManaged(session);
         }
         if (policy.Blocked.Count > 0) rules["web.blocked"] = Web;

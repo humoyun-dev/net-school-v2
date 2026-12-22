@@ -61,6 +61,17 @@ export async function hostRequest(profile: string, method: string, path: string,
   return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
 }
 
+// Helper kalitidagi hub javobini .NET parseridan o'tkazadi; natija o'qilgan maydonlar.
+export async function hostParse(kind: 'helper-policy' | 'lock-state', body: unknown): Promise<unknown> {
+  if (!deviceHost) throw new Error('MIGRATION_DEVICE_HOST sinov agentiga ishora qilishi kerak');
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(deviceHost, [kind, JSON.stringify(body)], { timeout: 30_000 }, (error, out) =>
+      error ? reject(error) : resolve(out),
+    );
+  });
+  return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+}
+
 // `run` rejimi: stdout'dagi JSON qatorlar (`status`, `message`, `notice`) yig'iladi, stdin'ga qator yoziladi.
 // biome-ignore lint/suspicious/noExplicitAny: xost qatorlari sinov ichida erkin o'qiladi
 export type HostLine = any;

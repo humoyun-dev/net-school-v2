@@ -23,10 +23,37 @@ using NetSchool.Device;
 //       har poll uchun `{"type":"poll","event":"begin"|"ok"|"fail"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va muvaffaqiyatli poll'ni o'lchaydi).
 //       Tarmoq hodisalari ulanmagan.
 //       stdin: faqat `quit`. Miniatura va yozuv bu rejimda yo'q.
+// `helper-policy <json>` va `lock-state <json>`: helper kalitidagi hub javobini xizmat parseridan o'tkazadi (maydon nomi mos
+// kelmasa e2e shu yerda ko'radi).
+if (args is ["helper-policy", var policyBody]) return HelperPolicyFields(policyBody);
+if (args is ["lock-state", var lockBody]) return LockStateFields(lockBody);
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
 Console.Error.WriteLine("Ishlatilishi: request --profile <dir> --method <M> --path <p> [--body <json>] | run --profile <dir> --state <dir>");
 return 64;
+
+static int HelperPolicyFields(string body)
+{
+    var policy = NetSchool.Device.Helper.HelperPolicy.Parse(Encoding.UTF8.GetBytes(body));
+    static JsonArray Strings(IEnumerable<string> values) => new([.. values.Select(v => (JsonNode?)JsonValue.Create(v))]);
+    Console.WriteLine(new JsonObject
+    {
+        ["blocked"] = Strings(policy.Blocked), ["managed"] = policy.Browser.Managed, ["chrome"] = policy.ChromeId, ["edge"] = policy.EdgeId,
+        ["lessonDropped"] = policy.LessonDropped,
+        ["lesson"] = policy.Lesson is not { } l ? null : new JsonObject
+        {
+            ["id"] = l.LessonId, ["version"] = l.Version, ["mode"] = l.Mode, ["patterns"] = Strings(l.Patterns), ["leaseSeconds"] = l.LeaseSeconds,
+        },
+    }.ToJsonString());
+    return 0;
+}
+
+static int LockStateFields(string body)
+{
+    var state = JsonSerializer.Deserialize(body, DeviceJson.Default.HelperLockState) ?? throw new InvalidDataException("bo'sh javob");
+    Console.WriteLine(new JsonObject { ["lessonId"] = state.Lesson?.LessonId, ["version"] = state.Lesson?.Version, ["org"] = state.Baseline?.Org }.ToJsonString());
+    return 0;
+}
 
 static Dictionary<string, string>? Options(string[] rest)
 {

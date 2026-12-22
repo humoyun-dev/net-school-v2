@@ -174,19 +174,20 @@ public static class BrowserProcesses
     }
 
     // Web quvuri mijozi ishonchlimi: bizning xizmat exe'si (native host rejimi), uni Program Files'dagi Chrome yoki Edge
-    // ochgan (to'g'ridan-to'g'ri yoki System32\cmd.exe orqali). Natija brauzer nomi yoki null. Har bo'g'in shu sessiyada
+    // ochgan (to'g'ridan-to'g'ri yoki System32\cmd.exe, 32-bit brauzerda SysWOW64\cmd.exe orqali). Natija brauzer nomi yoki null. Har bo'g'in shu sessiyada
     // va ota boladan oldin yaratilgan (PID qayta berilgan bo'lmasin). O'quvchi o'z jarayonining otasini soxtalashtirsa
     // yoki brauzeriga kod kiritsa bu tekshiruv to'xtatmaydi: HKLM siyosati va helper receipt'i bunga bog'liq emas.
     public static string? Host(IReadOnlyDictionary<uint, ProcInfo> processes, uint pid, uint session, string self, string system32, IReadOnlyList<string> programFiles)
     {
         if (!processes.TryGetValue(pid, out var child) || child.Session != session || child.Image != ProcDecision.Normalize(self)) return null;
         var cmd = ProcDecision.Normalize(system32.TrimEnd('\\') + @"\cmd.exe");
+        var wow = ProcDecision.Normalize(system32[..(system32.TrimEnd('\\').LastIndexOf('\\') + 1)] + @"SysWOW64\cmd.exe");
         for (var hop = 0; hop < 2; hop++)
         {
             if (child.Stale || child.Created == 0 || !processes.TryGetValue(child.ParentPid, out var parent) || parent.Session != session ||
                 parent.Created == 0 || parent.Created > child.Created)
                 return null;
-            if (hop == 0 && parent.Image == cmd)
+            if (hop == 0 && (parent.Image == cmd || parent.Image == wow))
             {
                 child = parent;
                 continue;

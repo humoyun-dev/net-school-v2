@@ -359,10 +359,12 @@ internal static class BrowserChecks
             P(60, 10, @"C:\Users\s\Downloads\chrome.exe", 200), P(61, 60, HostExe, 300), P(70, 22, cmd, 320), P(71, 70, HostExe, 330),
             P(80, 20, HostExe, 300, session: 3), P(81, 20, HostExe, 300, stale: true), P(90, 91, HostExe, 100), P(91, 1, chrome, 500),
             P(92, 20, @"C:\Users\s\cmd.exe", 300), P(93, 92, HostExe, 310), P(95, 999, HostExe, 300), P(96, 20, HostExe, 0),
+            P(97, 20, @"C:\Windows\SysWOW64\cmd.exe", 300), P(98, 97, HostExe, 310),
         }.ToDictionary(p => p.Pid);
         string? Browser(uint pid) => BrowserProcesses.Host(processes, pid, 2, HostExe, system32, programFiles);
         Check.Eq(Browser(21), "chrome", "Chrome to'g'ridan-to'g'ri ochgan");
         Check.Eq(Browser(23), "chrome", "Chrome cmd.exe orqali ochgan");
+        Check.Eq(Browser(98), "chrome", "32-bit Chrome SysWOW64 cmd.exe orqali ochgan");
         Check.Eq(Browser(31), "edge", "Edge ochgan");
         foreach (var (pid, what) in new (uint, string)[]
         {
@@ -431,6 +433,38 @@ internal static class BrowserChecks
             rig.Agent.Hint(new BaselineRevision(9, 0), null);
             rig.Step(60_000);
             Check.Eq(Rules(rig.Hub), "browser.managed=failed/extension_unpublished browser.onlyManaged=applied", "Edge ID yo'q: extension_unpublished");
+        }
+
+        // Toza o'rnatish: jurnal .NET o'z keshini yozishidan oldin yaratiladi, manifest yozilmasa ham cheklovlar qo'llanadi.
+        using (var rig = new OsChecks.PolicyRig())
+        {
+            var registry = new FakeBrowserRegistry();
+            var journal = Path.Combine(rig.Os.Dir, "browser-journal.json");
+            var manifest = Path.Combine(rig.Os.Dir, "host.json");
+            var untrusted = true;
+            rig.Browser = new BrowserPolicy(new BrowserJournal(registry, journal), manifest, HostExe,
+                () => { if (untrusted) throw new UnauthorizedAccessException("ishonchsiz katalog"); }, _ => [], rig.Clock);
+            rig.Restart();
+            rig.Hub.PolicyError = new IOException("offline");
+            rig.Step();
+            Check.True(File.Exists(journal) && !File.Exists(rig.Cache), "kesh yozilishidan oldin jurnal bor");
+            rig.Hub.PolicyError = null;
+            registry.Write(Blocklist, "3", ".bad.com");
+            rig.Hub.Body = full;
+            rig.Step(60_000);
+            Check.True(Values(registry, Blocklist) == "3=.bad.com" && registry.Read(Chrome, "IncognitoModeAvailability") is 1u, "manifest yozilmasa ham cheklovlar qo'llanadi");
+            Check.True(registry.Read(Host, "") == null && !File.Exists(manifest), "yozib bo'lmagan manifestga host ro'yxatga olinmaydi");
+            Check.True(Rules(rig.Hub).Contains("browser.managed=failed/apply_failed", StringComparison.Ordinal) &&
+                Rules(rig.Hub).Contains("web.blocked=applied", StringComparison.Ordinal), "faqat browser.managed apply_failed");
+            untrusted = false;
+            rig.Step(60_000);
+            Check.True(registry.Read(Host, "")!.Equals(manifest) && Rules(rig.Hub) == applied, "katalog tuzalgach host ro'yxatga olinadi");
+
+            // Keyingi ishga tushish: kesh bor, lekin jurnal ham bor -> bir xil begona yozuv o'zlashtirilmaydi.
+            rig.Restart();
+            rig.Hub.Body = Json(blocked: []);
+            rig.Step(60_000);
+            Check.Eq(Values(registry, Blocklist), "3=.bad.com", "o'z keshimiz Go qoldig'i deb o'qilmaydi");
         }
 
         var lesson = new LessonRevision(LessonId, 1);
