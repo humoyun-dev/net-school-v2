@@ -122,7 +122,8 @@ function Remove-FixtureFile([string]$path) {
 
 function Assert-Profile {
     if (!$profileFiles.Count) {
-        if (Test-Path -LiteralPath $data) { throw 'Toza oʻrnatishda Companion maʼlumotlari paydo boʻldi.' }
+        # Xizmat oʻrnatishda ishga tushib `NetSchool\service` ni o‘zi yaratadi; profil esa paydo bo‘lmasligi kerak.
+        if (Test-Path -LiteralPath $profileDir) { throw 'Toza oʻrnatishda Companion maʼlumotlari paydo boʻldi.' }
         return
     }
     Assert-OrdinaryPath $profileDir
@@ -186,17 +187,22 @@ function Get-StudentService {
 function Test-ServiceCycle {
     $s = Get-StudentService
     $command = '"' + $serviceExe + '" --student-service'
-    if ($null -eq $s -or $s.StartMode -ne 'Manual' -or $s.State -ne 'Stopped' -or $s.PathName -cne $command -or
-        $s.StartName -notin 'NT AUTHORITY\LocalService','NT AUTHORITY\LOCAL SERVICE') { throw 'SCM hisobi, manzili yoki ishga tushish rejimi xato.' }
+    if ($null -eq $s -or $s.StartMode -ne 'Auto' -or $s.PathName -cne $command -or $s.StartName -ne 'LocalSystem') {
+        throw 'SCM hisobi, manzili yoki ishga tushish rejimi xato.'
+    }
+    # MSI o‘rnatishda ishga tushiradi va 1/1/5 s recovery bilan DACLʻni o‘zi yozadi (Go helper bilan bir xil).
+    $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+    if (((& $sc qfailure $serviceName) -join "`n") -notmatch '1000[\s\S]*1000[\s\S]*5000') { throw 'Xizmat recovery 1/1/5 s emas.' }
+    if (((& $sc sdshow $serviceName) -join '') -cne 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)') { throw 'Xizmat DACLʻi kutilganidan boshqa.' }
     $controller = Get-Service -Name $serviceName
     try {
-        $controller.Start()
+        if ($s.State -ne 'Running') { $controller.Start() }
         $controller.WaitForStatus('Running', [timespan]::FromSeconds(30))
         $running = Get-StudentService
         if ($running.State -ne 'Running' -or $running.ProcessId -le 0) { throw 'SCM xizmat jarayonini koʻrsatmadi.' }
         $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($running.ProcessId)"
         $owner = Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid
-        if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne 'S-1-5-19' -or $proc.ExecutablePath -ne $serviceExe -or
+        if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne 'S-1-5-18' -or $proc.ExecutablePath -ne $serviceExe -or
             $proc.CommandLine -cne $command -or $proc.SessionId -ne 0) { throw 'Xizmat jarayoni, argumentlari yoki amaldagi tokeni xato.' }
         $controller.Stop()
         $controller.WaitForStatus('Stopped', [timespan]::FromSeconds(30))
@@ -245,7 +251,7 @@ function Assert-Installed($package) {
         ('"' + $serviceExe + '" --student-service')) { throw 'MSI komponent yoki xizmat egasi belgisi xato.' }
     Test-ServiceCycle
     Assert-Profile
-    Write-Output "$($package.version) — $($package.files.Count) fayl, MSI qaydi, yorliq va LocalService tekshirildi."
+    Write-Output "$($package.version) — $($package.files.Count) fayl, MSI qaydi, yorliq va SYSTEM xizmati tekshirildi."
 }
 
 function Assert-Uninstalled {
@@ -277,7 +283,7 @@ try {
     Run-Msi '/x' $new.productCode 'clean-uninstall' 0
     Assert-Uninstalled
 
-    New-FixtureDirectory $data
+    if (!(Test-Path -LiteralPath $data)) { New-FixtureDirectory $data }
     New-FixtureDirectory $profileDir
     $identity = @{
         deviceId = $fixtureID; siteId = [guid]::NewGuid().ToString(); hubOrigin = 'https://b04.invalid'
@@ -320,7 +326,7 @@ try {
     }
     Run-Msi '/i' $oldMsi 'recovery-install-previous' 0
     Assert-Installed $old
-    Write-Output "Operator $($new.version) dan $($old.version) ni tikladi; LocalService, profil va qoʻshni fayl tekshirildi."
+    Write-Output "Operator $($new.version) dan $($old.version) ni tikladi; SYSTEM xizmati, profil va qoʻshni fayl tekshirildi."
     Run-Msi '/x' $old.productCode 'final-remove-previous' 0
     Assert-Uninstalled
     $passed = $true

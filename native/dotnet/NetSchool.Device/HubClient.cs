@@ -31,13 +31,14 @@ public sealed class HubClient : IDisposable
     private readonly Uri _origin;
     private readonly string? _caPem;
     private readonly HttpClient _http;
-    private readonly RequestSigner _signer;
+    private readonly RequestSigner? _signer;
     private readonly SemaphoreSlim _control = new(1, 1);
     // Sertifikat tekshiruvi rad etgan handshake'lar soni: faqat shu o'zgarsa uzilish `Tls`, aks holda `Network` (hub qayta ishga tushayotganda
     // handshake uzilishi ham AuthenticationException beradi, lekin bu ishonch xatosi emas va tez qayta uriniladi).
     private int _certRejections;
 
-    public HubClient(Uri origin, string? caPem, RequestSigner signer)
+    // `signer` null: imzosiz mijoz (ro'yxatdan o'tish claim'i; kalit hubga hali ma'lum emas).
+    public HubClient(Uri origin, string? caPem, RequestSigner? signer)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.PathAndQuery != "/")
             throw new ArgumentException("Hub origin faqat https://host[:port] bo'lishi kerak.", nameof(origin));
@@ -60,7 +61,7 @@ public sealed class HubClient : IDisposable
 
     // WebSocket handshake (miniatura) HTTPS so'rovlari bilan bir xil imzo va TLS qoidalarini ishlatadi.
     internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body) =>
-        _signer.Sign(method.Method, pathAndQuery, body);
+        _signer?.Sign(method.Method, pathAndQuery, body) ?? [];
 
     internal bool ValidateServer(X509Certificate2? leaf, X509Chain? chain, SslPolicyErrors errors)
     {
@@ -98,7 +99,8 @@ public sealed class HubClient : IDisposable
     {
         var res = await OnceAsync(method, path, payload, call, ct);
         // 401: soat noto'g'ri yoki imzolar tartibi buzilgan bo'lishi mumkin. Soat Date bilan moslangan, bir marta qayta imzolanadi.
-        if (res.Status == 401)
+        // Imzosiz so'rovda qayta urinilmaydi (rad etilgan token hub cheklovini ikki marta urmasin).
+        if (res.Status == 401 && _signer != null)
         {
             await Task.Delay(RetryDelay, ct);
             res = await OnceAsync(method, path, payload, call, ct);
@@ -155,7 +157,7 @@ public sealed class HubClient : IDisposable
     // Hub vaqti bilan imzo soatini moslash: har javobdagi Date (soniya aniqligida).
     private void SyncClock(HttpResponseMessage response)
     {
-        if (response.Headers.Date is { } date) _signer.SyncClock(date.ToUnixTimeMilliseconds());
+        if (response.Headers.Date is { } date) _signer?.SyncClock(date.ToUnixTimeMilliseconds());
     }
 
     // Imzolangan matn aynan yuboriladigan `PathAndQuery`: Uri normalizatsiyasi imzoni buzmasin.
@@ -166,7 +168,7 @@ public sealed class HubClient : IDisposable
         var uri = new Uri(_origin, path);
         var request = new HttpRequestMessage(method, uri);
         request.Headers.Accept.ParseAdd("application/json");
-        foreach (var (name, value) in _signer.Sign(method.Method, uri.PathAndQuery, payload ?? []))
+        foreach (var (name, value) in Sign(method, uri.PathAndQuery, payload ?? []))
             request.Headers.TryAddWithoutValidation(name, value);
         return request;
     }

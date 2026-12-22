@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -22,6 +23,66 @@ internal static partial class ProcessSecurity
     public const string ServiceSddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
     public static IReadOnlyList<int> RecoveryDelaysMs { get; } = [1_000, 1_000, 5_000];
     public const int RecoveryResetSeconds = 86_400;
+
+    // O'rnatuvchi (administrator) `sc.exe` ga beradigan qat'iy argumentlar: SYSTEM va avtomatik start, o'quvchi to'xtata
+    // olmaydigan DACL, qulaganda (nol bo'lmagan kod ham) 1/1/5 s da qayta ishga tushish.
+    public static string[][] ServiceCommands(string name) =>
+    [
+        ["config", name, "obj=", "LocalSystem", "start=", "auto"],
+        ["sdset", name, ServiceSddl],
+        ["failure", name, "reset=", $"{RecoveryResetSeconds}", "actions=", string.Join('/', RecoveryDelaysMs.Select(ms => $"restart/{ms}"))],
+        ["failureflag", name, "1"],
+    ];
+
+    // `IsInRole` tokenni nusxalaydi (DuplicateTokenEx): faqat Query huquqi bilan ochilgan dastak "Access denied" beradi.
+    [SupportedOSPlatform("windows")]
+    public static bool IsAdministrator()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    [SupportedOSPlatform("windows")]
+    public static bool IsLocalSystem()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true;
+    }
+
+    // Token'da bor, lekin o'chirilgan huquqni yoqadi (jarayon oxirigacha).
+    [SupportedOSPlatform("windows")]
+    public static void EnablePrivilege(string privilege)
+    {
+        if (!OpenProcessToken(-1 /* GetCurrentProcess */, 0x20 | 0x8 /* ADJUST_PRIVILEGES | QUERY */, out var raw))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "jarayon tokeni ochilmadi");
+        using var token = new KernelHandle(raw);
+        if (!LookupPrivilegeValueW(null, privilege, out var luid)) throw new Win32Exception(Marshal.GetLastPInvokeError(), privilege);
+        var state = new TokenPrivileges { Count = 1, Luid = luid, Attributes = 2 /* SE_PRIVILEGE_ENABLED */ };
+        // Huquq tokenda bo'lmasa chaqiruv muvaffaqiyatli qaytadi, xato esa 1300 (ERROR_NOT_ALL_ASSIGNED).
+        if (!AdjustTokenPrivileges(token, false, in state, 0, 0, 0) || Marshal.GetLastPInvokeError() == 1300)
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{privilege} yoqilmadi");
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct TokenPrivileges
+    {
+        public uint Count;
+        public long Luid;
+        public uint Attributes;
+    }
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(nint process, uint access, out nint token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool LookupPrivilegeValueW(string? system, string name, out long luid);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AdjustTokenPrivileges(KernelHandle token, [MarshalAs(UnmanagedType.Bool)] bool disableAll, in TokenPrivileges state,
+        uint length, nint previous, nint returnLength);
 
     public const int AllAccess = 0x1f_ffff;
     // SYNCHRONIZE | READ_CONTROL | PROCESS_QUERY_LIMITED_INFORMATION.
@@ -54,7 +115,7 @@ internal static partial class ProcessSecurity
 
     // Qulaganda qayta ishga tushirish sozlanganmi (faqat o'qiladi). Xizmatning o'zi uni yoza olmaydi: ADR DACL'ida SYSTEM'da
     // SERVICE_CHANGE_CONFIG yo'q. Go'dagidek o'rnatuvchi (administrator) yozadi.
-    // TODO(Task 18): MSI `MsiServiceConfigFailureActions` (1/1/5 s, 86400, non-crash) va `MsiLockPermissionsEx` (ServiceSddl).
+    // MSI ham shuni yozadi: `MsiServiceConfigFailureActions` va `MsiLockPermissionsEx` (packaging/windows/teacher/build.py).
     [SupportedOSPlatform("windows")]
     public static unsafe bool RecoveryConfigured(string name)
     {

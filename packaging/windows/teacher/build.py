@@ -18,8 +18,38 @@ import xml.etree.ElementTree as ET
 EPOCH = 1704067200
 SERVICE_FILE = "Service/NetSchool.Service.exe"
 SERVICE_NAME = "NetSchoolStudent"
-SERVICE_ACCOUNT = r"NT AUTHORITY\LocalService"
+SERVICE_ACCOUNT = "LocalSystem"
 SERVICE_ARGS = "--student-service"
+# Xizmat DACL'i va recovery'ni o'rnatuvchi yozadi (ADR 0014; ProcessSecurity.ServiceSddl bilan bir xil): SYSTEM da o'z
+# DACL'ida config o'zgartirish huquqi yo'q. wixl bu jadvallarni bilmaydi, shuning uchun msibuild bilan qo'shiladi.
+SERVICE_SDDL = ("D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)"
+                "(A;;CCLCSWLOCRRC;;;SU)")
+# Event 5 = o'rnatishda va qayta o'rnatishda. 1/1/5 s da qayta ishga tushish, hisoblagich 86400 s; 4-turdagi qator: nol
+# bo'lmagan kod bilan chiqish ham qulash. (jadval, ta'rif, qator)
+SERVICE_TABLES = (
+    ("MsiServiceConfigFailureActions",
+     "`MsiServiceConfigFailureActions` CHAR(72) NOT NULL, `Name` CHAR(255) NOT NULL, `Event` SHORT NOT NULL, `ResetPeriod` LONG, "
+     "`RebootMessage` CHAR(255) LOCALIZABLE, `Command` CHAR(255) LOCALIZABLE, `Actions` CHAR(255), `DelayActions` CHAR(255), "
+     "`Component_` CHAR(72) NOT NULL",
+     dict(MsiServiceConfigFailureActions="Recovery", Name=SERVICE_NAME, Event="5", ResetPeriod="86400", RebootMessage="",
+          Command="", Actions="1[~]1[~]1", DelayActions="1000[~]1000[~]5000")),
+    ("MsiServiceConfig",
+     "`MsiServiceConfig` CHAR(72) NOT NULL, `Name` CHAR(255) NOT NULL, `Event` SHORT NOT NULL, `ConfigType` LONG NOT NULL, "
+     "`Argument` CHAR(255), `Component_` CHAR(72) NOT NULL",
+     dict(MsiServiceConfig="NonCrash", Name=SERVICE_NAME, Event="5", ConfigType="4", Argument="1")),
+    ("MsiLockPermissionsEx",
+     "`MsiLockPermissionsEx` CHAR(72) NOT NULL, `LockObject` CHAR(72) NOT NULL, `Table` CHAR(32) NOT NULL, "
+     "`SDDLText` CHAR(0) NOT NULL, `Condition` CHAR(255)",
+     dict(MsiLockPermissionsEx="ServiceDacl", LockObject="InstallStudent", Table="ServiceInstall", SDDLText=SERVICE_SDDL, Condition="")),
+)
+# O'rnatish manbasi: xizmat undan yangilanishning qaytish nuqtasini (N−1) saqlaydi.
+PACKAGE_VALUE = "Package"
+# Yig'ilgan yangilanish tartib raqami (publish-student.sh yozadi): yangilanishdan oldin MSI dan o'qiladi.
+SEQUENCE_FILE = "Service/update.sequence"
+ROLLBACK_PROPERTY = "NETSCHOOLROLLBACK"
+# Yagona MSI amali: o'chirishda xizmat exe'si cheklovlarni SYSTEM nomidan qaytaradi (PackageMsi.CheckRestoreAction bilan bir xil).
+RESTORE_ACTION = "RestoreRestrictions"
+RESTORE_CONDITION = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
 OWNER_KEY = r"Software\NetSchool\StudentInstaller"
 # RegLocator xom matnda REG_EXPAND_SZ turini alohida belgilaydi. SCM yozgan buyruq satri
@@ -30,8 +60,9 @@ SERVICE_COMMANDS = (
     ("OwnUE", "ExpandedBareCommand", "expandable", False),
     ("OwnUS", "BareCommand", "string", False),
 )
-SERVICE_GUARD = ("(NOT SvcType AND NOT SvcImage) OR ((Installed OR OLDERSTUDENT) AND SvcImage AND "
-                 "((SvcImage ~= OwnQE) OR (SvcImage ~= OwnQS) OR (SvcImage ~= OwnUE) OR (SvcImage ~= OwnUS)))")
+# Qaytishda (NETSCHOOLROLLBACK) o'rnatilgani yangiroq: u ham o'zimizniki.
+SERVICE_GUARD = ("(NOT SvcType AND NOT SvcImage) OR ((Installed OR OLDERSTUDENT OR (NETSCHOOLROLLBACK AND REMOVENEWERSTUDENT)) "
+                 "AND SvcImage AND ((SvcImage ~= OwnQE) OR (SvcImage ~= OwnQS) OR (SvcImage ~= OwnUE) OR (SvcImage ~= OwnUS)))")
 
 
 @dataclass(frozen=True)
@@ -112,6 +143,22 @@ def check_student_runtime(source, assembly, frameworks):
     check_pe(source / (assembly + ".exe"))
 
 
+def service_rows(cid):
+    """Qo'shimcha xizmat jadvallarining kutilgan qatorlari (`Component_` xizmat komponenti)."""
+    return {table: row if table == "MsiLockPermissionsEx" else dict(row, Component_=cid) for table, _, row in SERVICE_TABLES}
+
+
+def sequence(payload):
+    """Publish'ga yig'ilgan yangilanish tartib raqami; o'zini yangilamaydigan (dev) paketda None."""
+    path = payload / SEQUENCE_FILE
+    if not path.is_file():
+        return None
+    value = path.read_text().strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", value):
+        raise ValueError(f"Yangilanish tartib raqami yaroqsiz: {value}")
+    return value
+
+
 def check_publish(source, role=TEACHER):
     desktop = {"Microsoft.WindowsDesktop.App", "Microsoft.NETCore.App"}
     if role == STUDENT:
@@ -151,7 +198,7 @@ def snapshot(source, stage, role=TEACHER):
     return files
 
 
-def author(version, files, role=TEACHER):
+def author(version, files, role=TEACHER, number=None):
     sub = ET.SubElement
     ident, guid = role.ident, role.guid
     student = role == STUDENT
@@ -166,7 +213,18 @@ def author(version, files, role=TEACHER):
     upgrade = sub(product, "Upgrade", Id=product.get("UpgradeCode"))
     sub(upgrade, "UpgradeVersion", Maximum=version, IncludeMaximum="no", Property=older)
     sub(upgrade, "UpgradeVersion", Minimum=version, IncludeMinimum="yes", OnlyDetect="yes", Property=newer)
-    sub(product, "Condition", Message="Shu yoki yangiroq versiya o'rnatilgan.").text = "Installed OR NOT " + newer
+    allowed = "Installed OR NOT " + newer
+    if student:
+        # Yangilanishdan qaytish (drayver): shu paket yangirog'ini o'zi olib tashlab o'rnatiladi, bitta tranzaksiyada.
+        removing = "REMOVENEWERSTUDENT"
+        sub(upgrade, "UpgradeVersion", Minimum=version, IncludeMinimum="no", Property=removing)
+        # Fayl xarajati eski mahsulot o'chirilishidan OLDIN hisoblanadi: diskda shu yoki yangiroq versiyali fayl bo'lsa u
+        # "o'rnatilmaydi" deb belgilanib, keyin eski mahsulot bilan birga yo'qolardi (ayniqsa qaytishda). Hamma fayl yoziladi.
+        sub(product, "Property", Id="REINSTALLMODE", Value="amus")
+        allowed += f" OR ({ROLLBACK_PROPERTY} AND {removing})"
+        if number:
+            sub(product, "Property", Id="NETSCHOOLSEQUENCE", Value=number)
+    sub(product, "Condition", Message="Shu yoki yangiroq versiya o'rnatilgan.").text = allowed
     if student:
         sub(product, "Condition", Message="Mashina doirasida x64 o‘rnatish kerak.").text = 'VersionNT64 AND ALLUSERS = "1"'
         ownership = [(prop, OWNER_KEY, name) for prop, name, _, _ in SERVICE_COMMANDS]
@@ -177,7 +235,13 @@ def author(version, files, role=TEACHER):
     else:
         sub(product, "Condition", Message="O'rnatish faqat joriy foydalanuvchi uchun.").text = "NOT ALLUSERS"
     seq = sub(product, "InstallExecuteSequence")
-    sub(seq, "RemoveExistingProducts", Sequence="1501").text = older
+    # Yangiroq versiya faqat qaytishda shu yergacha yetadi (aks holda yuqoridagi shart to'xtatadi).
+    sub(seq, "RemoveExistingProducts", Sequence="1501").text = older + (" OR REMOVENEWERSTUDENT" if student else "")
+    if student:
+        # Yangilashda ishlamaydi (cheklovlar qoladi). Xatosi o'chirishni bekor qiladi (Return="check").
+        sub(product, "CustomAction", Id=RESTORE_ACTION, FileKey=ident("F", SERVICE_FILE), ExeCommand="uninstall",
+            Execute="deferred", Impersonate="no", Return="check")
+        sub(seq, "Custom", Action=RESTORE_ACTION, After="StopServices").text = RESTORE_CONDITION
 
     root = sub(product, "Directory", Id="TARGETDIR", Name="SourceDir")
     if student:
@@ -212,9 +276,12 @@ def author(version, files, role=TEACHER):
         if student and rel == SERVICE_FILE:
             file.set("KeyPath", "yes")
             sub(node, "ServiceInstall", Id="InstallStudent", Name=SERVICE_NAME, DisplayName=role.product,
-                Type="ownProcess", Start="demand", ErrorControl="normal", Account=SERVICE_ACCOUNT,
+                Type="ownProcess", Start="auto", ErrorControl="normal", Account=SERVICE_ACCOUNT,
                 Arguments=SERVICE_ARGS, Vital="yes")
-            sub(node, "ServiceControl", Id="ControlStudent", Name=SERVICE_NAME, Stop="both", Remove="uninstall", Wait="yes")
+            sub(node, "ServiceControl", Id="ControlStudent", Name=SERVICE_NAME, Start="install", Stop="both", Remove="uninstall",
+                Wait="yes")
+            sub(node, "RegistryValue", Id="SourcePackage", Root="HKLM", Key=OWNER_KEY, Name=PACKAGE_VALUE, Type="string",
+                Value="[OriginalDatabase]")
             for prop, name, kind, quoted in SERVICE_COMMANDS:
                 target = "[#" + file.get("Id") + "]"
                 command = (f'"{target}"' if quoted else target) + " " + SERVICE_ARGS
@@ -250,15 +317,28 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         files = snapshot(source, work / "payload", role)
-        wxs, code = author(args.version, files, role)
+        number = sequence(work / "payload") if role == STUDENT else None
+        wxs, code = author(args.version, files, role, number)
         (work / "package.wxs").write_bytes(wxs)
         package = role.guid("package/" + hashlib.sha256(wxs + Path(__file__).read_bytes()).hexdigest())
         frozen = ["faketime", "-f", "2024-01-01 00:00:00"]
         run(*frozen, "wixl", "-a", "x64", "-o", role.msi, "package.wxs", cwd=work)
         if role == STUDENT:
             # wixl 0.106 Vital="yes" bitini yozmaydi. SCM ro‘yxatga ololmasa MSI tranzaksiyasi qaytsin.
-            run(*frozen, "msibuild", role.msi, "-q",
-                "UPDATE `ServiceInstall` SET `ErrorControl` = 32769 WHERE `ServiceInstall` = 'InstallStudent'", cwd=work)
+            def query(text):
+                run(*frozen, "msibuild", role.msi, "-q", text, cwd=work)
+
+            query("UPDATE `ServiceInstall` SET `ErrorControl` = 32769 WHERE `ServiceInstall` = 'InstallStudent'")
+            rows = service_rows(role.ident("C", SERVICE_FILE))
+            for table, columns, _ in SERVICE_TABLES:
+                query(f"CREATE TABLE `{table}` ({columns} PRIMARY KEY `{table}`)")
+                filled = {name: value for name, value in rows[table].items() if value}
+                names = ",".join(f"`{name}`" for name in filled)
+                numbers = {"Event", "ResetPeriod", "ConfigType"}
+                values = ",".join(value if name in numbers else f"'{value}'" for name, value in filled.items())
+                query(f"INSERT INTO `{table}` ({names}) VALUES ({values})")
+            # InstallServices (5800) va StartServices (5900) orasida.
+            query("INSERT INTO `InstallExecuteSequence` (`Action`,`Sequence`) VALUES ('MsiConfigureServices', 5850)")
         run(*frozen, "msibuild", role.msi, "-s", role.product, "NetSchool", "x64;1033", package, cwd=work)
         manifest = dict(version=args.version, productCode=code, packageCode=package, files=files,
                         artifacts={role.msi: digest(work / role.msi)})
