@@ -7,6 +7,12 @@
 # Migration loyihasi
 apps/api/test/migration/campus-report-scale.e2e.ts
 apps/api/test/migration/classroom.e2e.ts
+apps/api/test/migration/device-agent.e2e.ts
+apps/api/test/migration/device-files.e2e.ts
+apps/api/test/migration/device-recording.e2e.ts
+apps/api/test/migration/device-show.e2e.ts
+apps/api/test/migration/device-signing.e2e.ts
+apps/api/test/migration/device-thumbnails.e2e.ts
 apps/api/test/migration/e03-data.e2e.ts
 apps/api/test/migration/e06-access.e2e.ts
 apps/api/test/migration/f01-rehearsal.e2e.ts
@@ -46,6 +52,7 @@ apps/api/test/migration/room-directory.e2e.ts
 apps/api/test/migration/room-roster-live.e2e.ts
 apps/api/test/migration/routes.e2e.ts
 apps/api/test/migration/show.e2e.ts
+apps/api/test/migration/teacher-commands.e2e.ts
 # tests/e2e
 tests/e2e/access.e2e.ts
 tests/e2e/overlay.e2e.ts
