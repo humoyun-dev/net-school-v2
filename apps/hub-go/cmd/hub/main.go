@@ -260,6 +260,31 @@ func nestFallback(upstream, caFile string) (http.Handler, error) {
 	return nestproxy.New(target, caFile)
 }
 
+// relay LISTEN xabarlarini tarqatadi. Bitta sikl hamma xonaga xizmat qiladi, shuning uchun bu yerda hech narsa kutilmaydi.
+type relay struct {
+	wakeAll, kick    func()
+	room, drop, wake func(string)
+}
+
+func (r relay) run(notifications <-chan *pq.Notification) {
+	for n := range notifications {
+		switch {
+		case n == nil: // LISTEN qayta ulandi: orada yo‘qolgan ishoralar o‘rniga hamma navbat qayta o‘qiladi
+			r.wakeAll()
+			r.kick()
+		case n.Channel == workers.OutboxChannel:
+			r.kick()
+		case n.Channel == workers.RoomsChannel:
+			r.room(n.Extra)
+		case n.Channel == remotesessions.ClosedChannel:
+			// Shlyuz brauzerga close kadri yozadi: osilgan brauzerda bu kutadi va boshqa xonalarning buyruqlari to‘xtab qolardi.
+			go r.drop(n.Extra)
+		default:
+			r.wake(n.Extra)
+		}
+	}
+}
+
 func run(ctx context.Context) error {
 	cert, key := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
 	dsn, err := env.Read(os.Getenv, "DATABASE_URL")
@@ -409,28 +434,17 @@ func run(ctx context.Context) error {
 			warnUnsyncedCampus(ctx, db)
 		}
 	}
-	go func() {
-		for n := range listener.Notify {
-			switch {
-			case n == nil: // LISTEN qayta ulandi: orada yo‘qolgan ishoralar o‘rniga hamma navbat qayta o‘qiladi
-				channels.WakeAll()
-				svc.rooms.WakeAll()
-				if outbox != nil {
-					outbox.Kick()
-				}
-			case n.Channel == workers.OutboxChannel:
-				if outbox != nil {
-					outbox.Kick()
-				}
-			case n.Channel == workers.RoomsChannel:
-				svc.rooms.Wake(n.Extra)
-			case n.Channel == remotesessions.ClosedChannel:
-				svc.gateway.Drop(n.Extra)
-			default:
-				channels.Wake(n.Extra)
+	go relay{
+		wakeAll: func() { channels.WakeAll(); svc.rooms.WakeAll() },
+		kick: func() {
+			if outbox != nil {
+				outbox.Kick()
 			}
-		}
-	}()
+		},
+		room: func(id string) { svc.rooms.Wake(id) },
+		drop: func(id string) { svc.gateway.Drop(id) },
+		wake: channels.Wake,
+	}.run(listener.Notify)
 	fallback, err := nestFallback(os.Getenv("HUB_NEST_UPSTREAM"), os.Getenv("HUB_NEST_CA"))
 	if err != nil {
 		return err
