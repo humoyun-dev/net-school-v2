@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Text.Json;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Media;
@@ -126,11 +125,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             {
                 using var abortStartup = startup.Token.Register(StopChild);
                 startup.CancelAfter(TimeSpan.FromSeconds(15));
-                var hello = JsonSerializer.SerializeToUtf8Bytes(new {
-                    origin = origin.GetLeftPart(UriPartial.Authority), url = grant.Url.GetLeftPart(UriPartial.Authority),
-                    room = grant.ShowId.ToString("D"), role = "publish", token = grant.Token, fps = Profile.Fps,
-                    keyframeFeedback = true
-                });
+                var hello = Profile.PublishHello(origin, grant);
                 var header = new byte[4];
                 BinaryPrimitives.WriteInt32BigEndian(header, hello.Length);
                 await input.WriteAsync(header, startup.Token).ConfigureAwait(false);
