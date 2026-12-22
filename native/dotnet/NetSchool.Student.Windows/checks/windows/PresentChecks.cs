@@ -15,6 +15,7 @@ internal static class PresentChecks
     {
         public volatile bool Shown = true;
         public Task<bool> ShowAsync(CancellationToken ct) => Task.FromResult(true);
+        public string LastReason => "";
         public bool IsShownNow() => Shown;
         void IRecordingIndicator.Close() => Shown = false;
     }
