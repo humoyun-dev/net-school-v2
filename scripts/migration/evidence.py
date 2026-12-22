@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Migratsiya dalili: yagona JSON formati (`netschool-evidence/1`), percentile va vitest hisoboti.
+"""Migratsiya dalili: yagona JSON formati (`netschool-evidence/1`), percentile, vitest va NetProbe hisobotlari.
 
 Dalil faqat raqam, qurilma ID si va hostname saqlaydi. Kadr, o'quvchi ismi yoki kalit yozilmaydi.
 `environment: lab` mashq hisoblanadi: holati har doim `partial`, fayl `docs/poc/results/` dan tashqarida.
@@ -191,27 +191,116 @@ def mandatory_failures(vitest, scenarios):
     return failures, listed, found
 
 
+def _netprobe_run(path):
+    """Bitta PC fayli (`tests/migration/NetProbe`). To'liq o'lchanmagan yurish rad etiladi."""
+    doc = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    counts = ("sent", "received", "rate", "seconds", "late", "duplicates", "reordered", "sendErrors")
+    try:
+        if doc["schema"] != "netschool-netprobe/1":
+            raise ValueError(f"{path}: netschool-netprobe/1 fayli emas")
+        run = {key: doc[key] for key in counts}
+        run["p95"] = doc["rttMs"]["p95"]
+        run["pc"], run["room"] = doc["pc"].strip(), doc["room"].strip()
+        run["start"], run["end"] = (datetime.fromisoformat(doc[key].replace("Z", "+00:00")).astimezone(timezone.utc)
+                                    for key in ("startedAt", "finishedAt"))
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError(f"{path}: NetProbe fayli to'liq emas: {error!r}") from None
+    if not (run["pc"] and run["room"]):
+        raise ValueError(f"{path}: pc yoki room bo'sh")
+    if not (all(_number(run[key]) and run[key] >= 0 for key in (*counts, "p95")) and 0 < run["received"] <= run["sent"]):
+        raise ValueError(f"{path}: server javob bermagan yoki sonlar yaroqsiz")
+    if run["sent"] != run["rate"] * run["seconds"]:
+        raise ValueError(f"{path}: yurish erta tugagan ({run['sent']} paket, kutilgan {run['rate'] * run['seconds']})")
+    return run
+
+
+def netprobe_steps(paths, *, expect_pcs, lab):
+    """K01 (eng yomon PC p95 i, xona p95 idan hech qachon yaxshi emas) va K07 (eng yomon xona yo'qotishi, %).
+
+    (qadamlar, anomaliyalar, PC nomlari, o'lchov sanasi). Yetishmagan, takror, eski yoki chala fayl ValueError."""
+    runs = [_netprobe_run(path) for path in paths]
+    if len(runs) != expect_pcs:
+        raise ValueError(f"{expect_pcs} ta PC kutilgan, {len(runs)} ta fayl: yo'q PC o'lchanmagan")
+    pcs = sorted(run["pc"] for run in runs)
+    if len({pc.lower() for pc in pcs}) != len(pcs):
+        raise ValueError("bitta PC ikki marta berilgan")
+    if not lab and any(run["seconds"] < 600 or run["rate"] < 50 for run in runs):
+        raise ValueError("har yurish kamida 600 s va 50 paket/s bo'lishi shart (video davomida 10 daqiqa)")
+    rooms = {}
+    for run in runs:
+        rooms.setdefault(run["room"], []).append(run)
+    for room, members in rooms.items():
+        if max(run["start"] for run in members) >= min(run["end"] for run in members):
+            raise ValueError(f"{room}-xona yurishlari bir vaqtda o'tmagan (eski fayl aralashganmi?)")
+    started = min(run["start"] for run in runs)
+    if max(run["end"] for run in runs) - started > timedelta(hours=24):
+        raise ValueError("fayllar orasida 24 soatdan ko'p: eski fayl aralashgan")
+
+    def loss(group):
+        return 100 * sum(run["sent"] - run["received"] for run in group) / sum(run["sent"] for run in group)
+
+    room_loss = {room: loss(members) for room, members in rooms.items()}
+    worst_room = max(room_loss, key=room_loss.get)
+    worst_pc = max(runs, key=lambda run: run["p95"])
+    over = sorted(run["pc"] for run in runs if loss([run]) > 0.1)
+    totals = {key: sum(run[key] for run in runs) for key in ("late", "duplicates", "reordered", "sendErrors")}
+    details = {"pcs": len(runs), "rooms": len(rooms), **totals}
+    steps = [{"id": "K01", "stat": "p95", "value": worst_pc["p95"], "limit": 2, "unit": "ms",
+              "details": {**details, "worstPc": worst_pc["pc"]}},
+             {"id": "K07", "stat": "ratio", "value": room_loss[worst_room], "limit": 0.1, "unit": "%",
+              "details": {**details, "worstRoom": worst_room, "roomLossPct": room_loss, "pcsOverLossLimit": over}}]
+    anomalies = []
+    if over:  # xona o'rtachasi buzuq PC ni yashirmasin
+        anomalies.append(f"yo'qotishi 0.1 % dan yuqori PC: {', '.join(over)}")
+    if totals["reordered"] or totals["duplicates"]:
+        anomalies.append(f"tartibi buzilgan {totals['reordered']} va takror {totals['duplicates']} paket")
+    return steps, anomalies, pcs, started.date().isoformat()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    cmd = sub.add_parser("from-vitest", help="M17: majburiy ssenariylardan o'tmaganlar soni")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--out", required=True)
+    common.add_argument("--environment", required=True)
+    common.add_argument("--protocol", required=True)
+    common.add_argument("--conditions", default="{}", help="JSON")
+    for key in sorted(RELEASE_KEYS):
+        common.add_argument(f"--{key}", required=True, help=f"{key} versiyasi")
+    cmd = sub.add_parser("from-vitest", parents=[common], help="M17: majburiy ssenariylardan o'tmaganlar soni")
     cmd.add_argument("vitest_json")
     cmd.add_argument("--scenarios", required=True)
-    cmd.add_argument("--out", required=True)
-    cmd.add_argument("--environment", required=True)
-    cmd.add_argument("--protocol", required=True)
-    cmd.add_argument("--conditions", default="{}", help="JSON")
-    for key in sorted(RELEASE_KEYS):
-        cmd.add_argument(f"--{key}", required=True, help=f"{key} versiyasi")
+    cmd = sub.add_parser("from-netprobe", parents=[common], help="K01/K07: NetProbe fayllari (har PC bittadan)")
+    cmd.add_argument("files", nargs="+")
+    cmd.add_argument("--expect-pcs", type=int, required=True, help="o'lchanishi shart bo'lgan PC soni")
+    cmd.add_argument("--stage", help="to'lqin yorlig'i (masalan G04): qadamlar `partial` qoladi, mezon qatorini yopmaydi")
     args = parser.parse_args(argv)
-    vitest = json.loads(Path(args.vitest_json).read_text(encoding="utf-8"))
-    value, listed, found = mandatory_failures(vitest, args.scenarios)
+    conditions = json.loads(args.conditions)
+    anomalies, day = [], None
+    if args.command == "from-vitest":
+        vitest = json.loads(Path(args.vitest_json).read_text(encoding="utf-8"))
+        value, listed, found = mandatory_failures(vitest, args.scenarios)
+        steps = [{"id": "M17", "stat": "count", "value": value, "limit": 0, "unit": "ta",
+                  "expected": listed, "observed": found}]
+    else:
+        steps, anomalies, pcs, day = netprobe_steps(args.files, expect_pcs=args.expect_pcs,
+                                                    lab=args.environment == "lab")
+        if not isinstance(conditions, dict):
+            raise ValueError("conditions must be an object")
+        conditions = {**conditions, "devices": pcs}  # qo'lda yozilmaydi: fayllardan
+        if args.stage:
+            for step in steps:
+                step["details"]["stage"] = args.stage
     path = write(args.out, environment=args.environment, release={k: getattr(args, k) for k in RELEASE_KEYS},
-                 conditions=json.loads(args.conditions), protocol=args.protocol,
-                 steps=[{"id": "M17", "stat": "count", "value": value, "limit": 0, "unit": "ta",
-                        "expected": listed, "observed": found}])
+                 conditions=conditions, protocol=args.protocol, steps=steps, date=day, scale_only=bool(anomalies or getattr(args, "stage", None)))
     print(path)
-    return 0
+    if args.command == "from-vitest":
+        return 0
+    for step in steps:
+        print(f"{step['id']}: {step['value']:.4g} {step['unit']} (chegara {step['limit']})")
+    for anomaly in anomalies:
+        print(f"evidence: DIQQAT: {anomaly}; qadamlar passed bo'lmaydi", file=sys.stderr)
+    return 1 if anomalies or any(step["value"] > step["limit"] for step in steps) else 0
 
 
 if __name__ == "__main__":

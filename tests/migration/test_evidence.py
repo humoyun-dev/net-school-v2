@@ -231,6 +231,107 @@ class FromVitestTest(unittest.TestCase):
         self.assertEqual(step["value"], 1)
 
 
+def netprobe_run(pc, room="101", sent=30000, lost=0, p95=0.6, minute=0, **extra):
+    """NetProbe bitta PC fayli (netschool-netprobe/1)."""
+    return {"schema": "netschool-netprobe/1", "pc": pc, "room": room, "target": "hub-1:7999",
+            "startedAt": f"2026-12-21T05:{minute:02d}:00.000Z", "finishedAt": f"2026-12-21T05:{minute + 10:02d}:01.000Z",
+            "rate": 50, "seconds": 600, "sent": sent, "received": sent - lost, "late": 0, "duplicates": 0,
+            "reordered": 0, "sendErrors": 0, "rttMs": {"p95": p95}, **extra}
+
+
+class FromNetprobeTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+
+    def report(self, runs, *, expect=None, environment="campus", extra=()):
+        files = []
+        for n, run in enumerate(runs):
+            path = self.dir / f"netprobe-{n}-{len(list(self.dir.iterdir()))}.json"
+            path.write_text(run if isinstance(run, str) else json.dumps(run))
+            files.append(str(path))
+        out = self.dir / f"out-{len(list(self.dir.iterdir()))}.json"
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/migration/evidence.py"), "from-netprobe", *files,
+             "--expect-pcs", str(len(runs) if expect is None else expect), "--environment", environment,
+             "--protocol", PROTOCOL, "--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0", "--out", str(out), *extra],
+            capture_output=True, text=True, env={**os.environ, "NETSCHOOL_LAB_EVIDENCE": str(self.dir)})
+        data = json.loads(out.read_text()) if out.exists() else None
+        return done, data, {s["id"]: s for s in data["steps"]} if data else {}
+
+    def refused(self, runs, **options):
+        done, data, _ = self.report(runs, **options)
+        self.assertEqual(done.returncode, 2, done.stderr + done.stdout)
+        self.assertIsNone(data)
+        self.assertTrue(done.stderr.startswith("evidence: "), done.stderr)  # argparse xatosi emas
+
+    def test_worst_pc_rtt_and_worst_room_loss(self):
+        runs = [netprobe_run("PC-01", lost=3, p95=0.4), netprobe_run("PC-02", lost=9, p95=1.7),
+                netprobe_run("PC-31", room="102", p95=0.9, minute=20)]
+        done, data, steps = self.report(runs)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(data["conditions"]["devices"], ["PC-01", "PC-02", "PC-31"])
+        self.assertEqual(data["date"], "2026-12-21")
+        k01, k07 = steps["K01"], steps["K07"]
+        self.assertEqual((k01["stat"], k01["unit"], k01["limit"], k01["value"], k01["status"]),
+                         ("p95", "ms", 2, 1.7, "passed"))
+        self.assertEqual((k07["stat"], k07["unit"], k07["limit"], k07["status"]), ("ratio", "%", 0.1, "passed"))
+        self.assertAlmostEqual(k07["value"], 100 * 12 / 60000)  # 101-xona: (3 + 9) / 60 000, foizda
+        self.assertEqual(k07["details"]["worstRoom"], "101")
+        self.assertNotIn("expected", k07)
+
+    def test_over_the_limit_is_failed_and_exits_1(self):
+        done, _, steps = self.report([netprobe_run("PC-01", lost=31, p95=2.001)])
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual((steps["K01"]["status"], steps["K07"]["status"]), ("failed", "failed"))
+
+    def test_one_broken_pc_is_not_averaged_into_a_passing_room(self):
+        runs = [netprobe_run(f"PC-{n:02d}") for n in range(1, 30)] + [netprobe_run("PC-30", lost=600)]
+        done, _, steps = self.report(runs)
+        self.assertLessEqual(steps["K07"]["value"], 0.1)  # xona: 600 / 900 000
+        self.assertEqual(steps["K07"]["status"], "partial")
+        self.assertEqual(steps["K07"]["details"]["pcsOverLossLimit"], ["PC-30"])
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("PC-30", done.stderr)
+
+    def test_reordering_keeps_the_steps_from_passing(self):
+        done, _, steps = self.report([netprobe_run("PC-01", reordered=2)])
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+        self.assertEqual(steps["K01"]["details"]["reordered"], 2)
+
+    def test_incomplete_or_unmeasured_inputs_write_nothing(self):
+        ok = netprobe_run("PC-01")
+        cases = {
+            "PC yetishmaydi": ([ok], dict(expect=2)),
+            "bitta PC ikki marta": ([ok, netprobe_run("pc-01")], {}),
+            "server javob bermadi": ([netprobe_run("PC-01", lost=30000)], {}),
+            "erta tugagan": ([netprobe_run("PC-01", sent=12000)], {}),
+            "qisqa yurish": ([{**netprobe_run("PC-01", sent=500), "seconds": 10}], {}),
+            "eski fayl": ([ok, netprobe_run("PC-02", minute=30)], {}),
+            "xona yo'q": ([netprobe_run("PC-01", room="")], {}),
+            "p95 yo'q": ([netprobe_run("PC-01", rttMs={})], {}),
+            "bo'sh fayl": ([""], {}),
+            "boshqa fayl": ([{"schema": "netschool-evidence/1"}], {}),
+        }
+        for name, (runs, options) in cases.items():
+            with self.subTest(name):
+                self.refused(runs, **options)
+
+    def test_lab_rehearsal_may_be_short_and_stays_partial(self):
+        run = {**netprobe_run("PC-01", sent=500), "seconds": 10}
+        done, data, steps = self.report([run], environment="lab")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+
+    def test_a_wave_stage_never_reads_as_the_full_campus_result(self):
+        done, data, steps = self.report([netprobe_run("PC-01")], extra=["--stage", "G04"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
+        self.assertEqual(steps["K01"]["details"]["stage"], "G04")
+
+
 class MandatoryScenariosDriftTest(unittest.TestCase):
     """mandatory-scenarios.txt repodagi e2e fayllar bilan mos: yangi fayl ro'yxatsiz yoki o'chirilgan fayl ro'yxatda qolmasin."""
 

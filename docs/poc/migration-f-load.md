@@ -91,7 +91,7 @@ Quyidagilarda skript hech narsa yozmaydi va 2 bilan chiqadi: oynada buyruq yo‘
 
 1. [`templates/migration-protocol.md`](templates/migration-protocol.md) dan nusxa oling va `results/<sana>-f01-manual.md` ga to‘ldiring: reliz, qatnashchilar rolda, PC ro‘yxati, soat farqi, yo‘qolgan yoki takroriy amallar.
 2. PC’lardan `lesson-*.json` fayllarini yig‘ing. Har PC bo‘yicha CPU o‘rtacha, p95 va RAM maksimumi bayonnomaga jadval bo‘lib kiradi. K08/K09 ni F02/F06 yopadi (`sample_host.py`).
-3. Uchta PC va o‘qituvchi PC’sidan NetProbe RTT (tayyor bo‘lgach), chrony offsetlari bayonnomaga yoziladi.
+3. Uchta PC va o‘qituvchi PC’sidan NetProbe RTT (yig‘ish va echo server: F04 bo‘limi, 1–2-qadam; mijoz: 4-qadam, `--seconds 60`, `--room` — xona raqami), chrony offsetlari bayonnomaga yoziladi.
 4. Bayonnomada `Imzo yoki tasdiq (rol):` qatorini to‘ldiring. Bo‘sh shablon yoki Mac mashqi mezonni yopmaydi.
 
 ### D qarori 4 tekshiruvi
@@ -370,3 +370,140 @@ MIGRATION_GO_HUB=<hub binari> MIGRATION_CLASSROOM_PROBE=<fanout binari> \
 ```
 
 `pg_stat_statements` yuklanmagan PostgreSQL’da mashq faqat `profile-capture.sh` ning 2 kodi bilan rad etishini tekshiradi. Natijalar `lab` va `partial`, standart `~/.netschool/migration-lab/evidence/f03/`. Mashq faqat asbob ishlashini ko‘rsatadi: hub, baza, HAProxy, generator va drayver bitta Mac’da, shuning uchun uning kechikish, CPU va RAM raqamlari topologiyalarni solishtirmaydi va mezon dalili emas. **3 000 agentlik F03 hali yurgizilmagan.**
+
+## F04 · 100 namoyish
+
+Maqsad: 99 ta virtual xona LiveKit’ni yuklaydi, 1 ta haqiqiy xonada 30 PC namoyishni ko‘radi. Yoziladi: birinchi kadr, ekran kechikishi (K04), LAN RTT (K01), paket yo‘qotish (K07), tarmoq yuki. Muhit `staging`: F04 hech bir mezon qatorini yopmaydi (ularni G05 `campus` da yopadi).
+
+### Boshlashdan oldin (bajarilmasa 99 xonaga o‘tmang)
+
+- **SFU media portlari.** LiveKit har ishtirokchiga bitta UDP port oladi. `infra/compose/compose.media.yaml` dagi 50000–50100 oralig‘i 101 ta port, ya’ni ko‘pi bilan 3 to‘liq xona (93 ishtirokchi); 4-xona ulanmaydi (Mac mashqida o‘lchangan). 100 xona 3 100 ishtirokchi. Yo‘llar: LiveKit `rtc.udp_port` (bitta umumiy port; ichki mashqda 124 ishtirokchi shu bilan ishladi) yoki kamida 3 100 portli oraliq. Ikkalasida ham compose `ports:` va maktab firewall’i o‘zgaradi: egasi hal qiladi.
+- **Tarmoq.** Har xona ≈ 3 Mbit/s × 30 = 90 Mbit/s SFU chiqishi; 100 xona ≈ 9 Gbit/s. SFU tugunining NIC’i shunga yetishi kerak. Yetmasa xonalar sonini kamaytiring va bayonnomaga yozing.
+- **Yuk mashinalari.** Linux x64, Docker, bash, shu repo, internet (birinchi yurishda image va Go modullari yuklanadi). Har xonaga ≈ 1 yadro va 0,5 GiB RAM (Mac Docker’da o‘lchangan: 4 xona 3,7 yadro, 1,8 GiB). 99 xona uchun bir nechta mashina kerak; xona nomlari UUID, mashinalar to‘qnashmaydi.
+- Yuk mashinasining CPU si 80 % dan oshsa, «kanal p95» SFU’niki emas, yuk mashinasiniki: mashina qo‘shing (mashqda 1 xona 62 ms, yadro tugaganda 4 xona 1,2 s).
+- Vaqt: hubda jonli dars yo‘q. Yuk darslarga xalaqit beradi.
+
+### 1. NetProbe: yig‘ish va tekshirish
+
+.NET 10 SDK bor mashinada, repo ildizida:
+
+```sh
+dotnet publish tests/migration/NetProbe -c Release -r win-x64 -o tests/migration/NetProbe/bin/win
+dotnet publish tests/migration/NetProbe -c Release -r linux-x64 -o tests/migration/NetProbe/bin/linux
+./tests/migration/NetProbe/bin/linux/NetProbe --self-test
+```
+
+Oxirgi buyruq Linux’da yuriladi va `self-test: o'tdi` bilan tugaydi. `bin/win/NetProbe.exe` (bitta fayl) PC’larga IT vositasi bilan (GPO yoki qo‘lda) nusxalanadi; birinchi PC’da `.\NetProbe.exe --self-test`.
+
+### 2. Echo server (SFU hostida)
+
+`bin/linux/NetProbe` ni SFU hostiga nusxalang va sinov davomida ishlatib turing:
+
+```sh
+./NetProbe --echo :7999
+```
+
+UDP 7999 ni IT faqat sinov vaqtida ochadi va keyin yopadi. Server faqat NetProbe paketiga o‘sha o‘lchamda javob beradi.
+
+### 3. Virtual xonalar (har yuk mashinasida)
+
+Repo ildizida, bash. Avval o‘z qiymatlaringizni yozing. `HUB` — hubning `PUBLIC_ORIGIN` idagi host va port; `hub-ca.pem` — hub CA fayli (quyidagi `scp`; TLS tekshiruvi o‘chirilmaydi). LiveKit’ning boshqaruv porti (7880) tashqariga ochilmagan, shuning uchun SSH tunnel kerak:
+
+```sh
+export HUB=hub.school.lan:8443 HUB_SSH=admin@hub.school.lan HUB_REPO=/opt/net-school ROOMS=12
+LK_IP=$(ssh "$HUB_SSH" "cd $HUB_REPO/infra/compose && docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \$(docker compose ps -q livekit)")
+ssh -f -N -M -S ~/.ssh/f04 -o ExitOnForwardFailure=yes -L "127.0.0.1:7880:$LK_IP:7880" "$HUB_SSH"
+```
+
+`ROOMS` — shu mashinaga to‘g‘ri keladigan xona soni (yuqoridagi yadro va RAM hisobi). Hamma mashinalardagi yig‘indi 99. Kalit va sir hubning `infra/compose/.env` faylida; sir ekranga va buyruq tarixiga yozilmaydi:
+
+```sh
+scp "$HUB_SSH:$HUB_REPO/infra/compose/secrets/hub-ca.pem" hub-ca.pem
+export LIVEKIT_API_KEY=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_KEY=' $HUB_REPO/infra/compose/.env | cut -d= -f2-")
+export LIVEKIT_API_SECRET=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_SECRET=' $HUB_REPO/infra/compose/.env | cut -d= -f2-")
+```
+
+Avval bitta mashinada qisqa sinov yurishi; u `kod=0` bo‘lmasa davom etmang:
+
+```sh
+./native/media/test-interop.sh --classroom --rooms 1 --seconds 30 --url "wss://$HUB" --ca hub-ca.pem \
+  --admin-url http://127.0.0.1:7880 --lab-hub; echo "kod=$?"
+```
+
+Yuk (15 daqiqa):
+
+```sh
+./native/media/test-interop.sh --classroom --rooms "$ROOMS" --seconds 900 --url "wss://$HUB" --ca hub-ca.pem \
+  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-load.log; echo "kod=${PIPESTATUS[0]}"
+```
+
+- Har mashinada `barcha N xona yuklandi` qatori chiqqach 4- va 5-qadamlarni boshlang.
+- `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=1`: log’da sababi (xona va tomoshabin ID si); `kod=2`: argument yoki muhit xatosi. `JAMI` qatorini (birinchi kadr p95, kanal p95, yo‘qotish — eng yomon xona) bayonnomaga yozing.
+- Tugagach tunnelni yoping: `ssh -S ~/.ssh/f04 -O exit "$HUB_SSH"`.
+
+### 4. NetProbe: 30 PC va o‘qituvchi PC (video davomida 10 daqiqa)
+
+Haqiqiy xonada o‘qituvchi namoyishni boshlaydi (Teacher ilovasi: **Darsni boshlash** → **Mahalliy ko‘rik uchun tanlash** → **Sinfga ulashish** → **Tasdiqlab ulashish**). Har PC’da IT vositasi bilan, hamma PC’da bir vaqtda, PowerShell’da (`NetProbe.exe` turgan katalogda):
+
+```powershell
+$hub = 'hub.school.lan'
+New-Item -ItemType Directory -Force C:\f04 | Out-Null
+.\NetProbe.exe --to "${hub}:7999" --room 101 --seconds 600 --out "C:\f04\netprobe-$env:COMPUTERNAME.json"
+"kod=$LASTEXITCODE"
+```
+
+- `--room` — haqiqiy xona raqami. Faylni `>` bilan yozmang (PowerShell 5.1 UTF-16 yozadi), `--out` ishlating. Fayl bor bo‘lsa qayta yozilmaydi.
+- `kod=0`: chegarada (RTT p95 ≤ 2 ms, yo‘qotish ≤ 0,1 %). `kod=1`: o‘lchandi, lekin chegaradan oshdi yoki paket tartibi buzildi — faylni baribir yig‘ing. `kod=2`: o‘lchanmadi (server javob bermadi, o‘lchov uzildi): sababni tuzatib qayta yurgizing.
+
+### 5. Kamera (K04) va server namunalari
+
+Haqiqiy xonada B02 runbook’i ([`migration-display-latency.md`](migration-display-latency.md)) bo‘yicha o‘qituvchi PC’sida `show-markers.ps1`, kamera kadrlaridan `display-latency.py`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\migration\show-markers.ps1 -Count 60
+```
+
+```sh
+python3 scripts/migration/display-latency.py frames.csv --fps 240 --markers 3 --receivers 1 --active-receivers 30 --profile 720p/15
+```
+
+Har LiveKit tugunida, hubda va har yuk mashinasida alohida (`--host` yorlig‘i bilan; `Ctrl+C` bilan to‘xtating). `proc` butun xostni o‘lchaydi, tarmoq yuki `nicRxBytes`/`nicTxBytes`:
+
+```sh
+python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f04-hub-1.csv
+python3 scripts/migration/sample_host.py record --source proc --interval 1 --host load-1 --out f04-load-1.csv
+```
+
+To‘liq yuk boshlanganda `FROM=$(date -u +%FT%TZ)`, yuk tugashidan oldin `TO=$(date -u +%FT%TZ)`.
+
+### 6. Hisobot
+
+Hamma `netprobe-*.json` va `f04-*.csv` fayllarni repo ildizidagi bitta katalogga (masalan `f04/`) yig‘ing. Qiymatlarni bir marta yozing (`DAY` — sinov kuni, versiyalar — haqiqiy reliz; `FROM`/`TO` — 5-qadamdagi qiymatlar, boshqa terminalda qayta `export` qiling):
+
+```sh
+export DAY=2027-01-15 OUT=f04
+REL=(--hub 1.0.0 --student 1.0.0 --teacher 1.0.0)
+python3 scripts/migration/evidence.py from-netprobe "$OUT"/netprobe-*.json --expect-pcs 31 --stage F04 --environment staging \
+  --protocol "results/$DAY-f04-manual.md" "${REL[@]}" --out "$OUT/$DAY-f04-net.json"; echo "kod=$?"
+python3 scripts/migration/sample_host.py summarize "$OUT/f04-hub-1.csv" "$OUT/f04-load-1.csv" --server hub-1 --central \
+  --from "$FROM" --to "$TO" --stage F04 --environment staging --protocol "results/$DAY-f04-manual.md" \
+  --conditions '{"hosts":["hub-1","load-1"]}' "${REL[@]}" --out "$OUT/$DAY-f04-host.json"
+```
+
+- `from-netprobe`: K01 — eng yomon PC’ning RTT p95 i, K07 — eng yomon xonaning yo‘qotishi. `kod=1`: chegaradan oshgan yoki bitta PC yomon (qadam `passed` bo‘lmaydi). `kod=2`: fayl yetishmaydi, takror, chala (600 s dan qisqa) yoki boshqa vaqtdagi fayl aralashgan — hech narsa yozilmaydi.
+- `…-f04-host.json` dagi `details.servers[]` da `load-1` ning CPU si 80 % dan yuqori bo‘lsa, «kanal p95» ni SFU natijasi deb yozmang.
+- `--server` markaziy hub xostining `--host` nomi. LiveKit alohida tugunda bo‘lsa uning CSV sini ham qo‘shing (u `central: false` bo‘lib turadi).
+
+### Bayonnoma va yopish
+
+[`templates/migration-protocol.md`](templates/migration-protocol.md) dan `results/<sana>-f04-manual.md`: reliz, virtual xonalar soni (har yuk mashinasida), haqiqiy xona PC lari, `JAMI` qatorlari, K04 natijasi, `from-netprobe` natijasi, hub va SFU CPU/RAM/NIC, to‘siqlar, `Imzo yoki tasdiq (rol):`.
+
+### Mashq (Mac, lab)
+
+Ichki LiveKit, vaqtinchalik CA, tashqariga chiqmaydigan tarmoq. Hech bir mezonni yopmaydi:
+
+```sh
+./native/media/test-interop.sh --classroom --rooms 4
+```
+
+Mac’da o‘lchangan (6 s yuk): 120/120 tomoshabin kadr oldi, eng yomon xonada birinchi kadr p95 1,0 s, kanal p95 0,36 s, yo‘qotish 0. 4 xonalik 45 s yurishda kanal p95 1,2 s (yuk mashinasining 4 yadrosi to‘lgan). Ichki SFU bitta umumiy UDP port ishlatadi, shuning uchun port cheklovini ko‘rsatmaydi.
