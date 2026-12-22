@@ -64,7 +64,7 @@ internal sealed partial class LegacyStack : ILegacyStack
     }
 
     [SupportedOSPlatform("windows")]
-    private static unsafe string? ImagePath(int pid)
+    internal static unsafe string? ImagePath(int pid)
     {
         var raw = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
         if (raw == 0) return null;

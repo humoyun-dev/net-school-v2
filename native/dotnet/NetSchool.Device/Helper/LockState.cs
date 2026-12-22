@@ -109,6 +109,8 @@ public sealed class LockLease(IClock clock, Func<string> bootId, LockFile file)
     private long _deadline;
 
     public bool Locked { get; private set; }
+    // Lease amalda. Boshqa oqimdan o'qiladi (process guard): sikl to'xtab qolsa ham muddati o'tgan lock uchun o'ldirilmaydi.
+    public bool Armed => clock.UptimeMs < Volatile.Read(ref _deadline);
     // Oxirgi saqlash amalining xatosi: lock'ni qo'llashga to'sqinlik qilmaydi, jurnalga yoziladi.
     public Exception? StoreError { get; private set; }
 
@@ -140,7 +142,7 @@ public sealed class LockLease(IClock clock, Func<string> bootId, LockFile file)
             : state.LeaseSeconds >= MaxLeaseMs / 1000 ? MaxLeaseMs
             : state.LeaseSeconds * 1000;
         Locked = true;
-        _deadline = clock.UptimeMs + lease;
+        Volatile.Write(ref _deadline, clock.UptimeMs + lease);
         Store(() => file.Save(new SavedLock(bootId(), _sequence, _deadline)));
     }
 
@@ -167,13 +169,15 @@ public sealed class LockLease(IClock clock, Func<string> bootId, LockFile file)
             Store(file.Clear);
             return;
         }
-        (Locked, _sequence, _deadline) = (true, saved.Sequence, saved.DeadlineUptimeMs);
+        (Locked, _sequence) = (true, saved.Sequence);
+        Volatile.Write(ref _deadline, saved.DeadlineUptimeMs);
     }
 
     private void Release()
     {
         if (!Locked) return;
-        (Locked, _deadline) = (false, 0);
+        Locked = false;
+        Volatile.Write(ref _deadline, 0);
         Store(file.Clear);
     }
 

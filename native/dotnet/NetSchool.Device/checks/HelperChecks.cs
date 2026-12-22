@@ -20,6 +20,8 @@ internal static class HelperChecks
         Statuses(doc.RootElement.GetProperty("status"));
         Outages();
         Facts();
+        Guarding();
+        CadOffLoop();
         await Hub();
     }
 
@@ -259,29 +261,124 @@ internal static class HelperChecks
                 (rig.Hub.ReportFails, rig.Hub.Attempted) = (Flag("reportFails"), false);
                 (rig.ApplyFails, rig.RestoreFails) = (Flag("applyFails"), Flag("restoreFails"));
                 var user = s.GetProperty("user").GetString()!;
+                (rig.NoShell, rig.StartFails, rig.Filter.BlockFails) = (Flag("noShell"), Flag("startFails"), Flag("blockFails"));
                 var (applied, restores, sent) = (rig.Policy.Applied.Count, rig.Policy.Restores, rig.Hub.Sent.Count);
-                if (rig.Loop == null || Flag("restart")) rig.Start();
+                var (starts, ensured) = (rig.Processes.Starts.Count, rig.Ensured.Count);
+                if (rig.Loop == null || Flag("restart"))
+                {
+                    rig.Start();
+                    starts = 0;
+                }
                 rig.Guard.Override = s.TryGetProperty("hook", out var hook) ? hook.GetString() : null;
                 if (Flag("stop")) rig.Loop!.Stop();
                 else rig.Loop!.Step(user.Length == 0 ? null : (2u, user), Flag("companion"));
 
                 var report = rig.Hub.Sent.Count > sent ? rig.Hub.Sent[^1] : null;
                 var actual = Line(rig.Loop!.Locked, rig.Guard.Locked, rig.Policy.Applied.Skip(applied), rig.Policy.Restores - restores,
-                    rig.Hub.Attempted, report == null ? null : $"{report.Hook}/{report.Policy}/{report.Companion}");
+                    rig.Hub.Attempted, report == null ? null : $"{report.Hook}/{report.Policy}/{report.ProcessGuard}/{report.Cad}/{report.Companion}")
+                    + $" starts={rig.Processes.Starts.Count - starts} ensured={rig.Ensured.Count - ensured}";
                 var expected = Line(s.GetProperty("locked").GetBoolean(), s.GetProperty("guardOn").GetBoolean(),
                     s.TryGetProperty("applied", out var a) ? a.EnumerateArray().Select(x => x.GetString()!) : [],
                     s.TryGetProperty("restores", out var r) ? r.GetInt32() : 0, Flag("attempted"),
-                    s.TryGetProperty("sent", out var v) ? $"{v.GetProperty("hook").GetString()}/{v.GetProperty("policy").GetString()}/{v.GetProperty("companion").GetString()}" : null);
+                    s.TryGetProperty("sent", out var v) ? string.Join('/', new[] { "hook", "policy", "processGuard", "cad", "companion" }.Select(k => v.GetProperty(k).GetString())) : null)
+                    + $" starts={(s.TryGetProperty("starts", out var st) ? st.GetInt32() : 0)} ensured={(s.TryGetProperty("ensured", out var en) ? en.GetInt32() : 0)}";
                 if (actual != expected) wrong.Add($"qadam {step}: olingan [{actual}] kutilgan [{expected}]");
                 step++;
             }
             Check.Eq(string.Join("; ", wrong), "", $"Go orkestr vektori ({step} qadam): {scenario.GetProperty("name").GetString()}");
             scenarios++;
         }
-        Check.True(scenarios >= 8, "orkestr vektorlari to'liq");
+        Check.True(scenarios >= 12, "orkestr vektorlari to'liq");
 
         static string Line(bool locked, bool guard, IEnumerable<string> applied, int restores, bool attempted, string? sent) =>
             $"locked={locked} guard={guard} applied={string.Join(',', applied)} restores={restores} attempted={attempted} sent={sent ?? "-"}";
+    }
+
+    // Process guard faqat amaldagi lease va tirik sikl paytida o'ldiradi; explorer guard to'xtagach tiklanadi.
+    private static void Guarding()
+    {
+        var rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        var armed = rig.Processes.Armed!;
+        Check.True(rig.Processes.State == "active" && armed(), "bloklashda guard yoqiladi va qurollangan");
+        rig.Clock.Advance(14_999);
+        Check.True(armed(), "sikl 15 s ichida: qurollangan");
+        rig.Clock.Advance(1);
+        Check.True(!armed(), "sikl 15 s jim: hech narsa o'ldirilmaydi");
+        rig.Loop.Step(UserA, true);
+        Check.True(armed(), "sikl tirilsa yana qurollanadi");
+        // Hub yo'q va sikl ishlab turibdi: lease muddatida (Step kutmasdan ham) qurolsizlanadi.
+        rig.Hub.State = null;
+        rig.Clock.Advance(110_000);
+        rig.Loop.Step(UserA, true);
+        Check.True(armed(), "muddatdan oldin qurollangan");
+        rig.Clock.Advance(10_000);
+        Check.True(!armed(), "lease tugadi: Step bo'lmasa ham qurolsiz");
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Processes.State == "off" && !rig.Loop.Locked, "muddat tugab guard to'xtaydi");
+        Check.Eq(string.Join(' ', rig.Order), "start stop ensure", "explorer guard to'xtagandan keyin tiklanadi");
+
+        // Go helper'ga topshirish: explorer, filtr va jurnalga tegilmaydi.
+        rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        rig.Filter.Calls.Clear();
+        rig.Loop.Stop(restore: false);
+        Check.True(rig.Processes.State == "off" && rig.Filter.Calls.Count == 0 && File.Exists(rig.CadPath) && rig.Ensured.Count == 0,
+            "topshirish: guard to'xtaydi, PowerShell yo'q, cad-journal.json qoladi");
+
+        // Xizmat to'xtashi: filtr qaytariladi, explorer tiklanadi.
+        rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        rig.Loop.Stop();
+        Check.True(rig.Processes.State == "off" && rig.Filter.Calls[^1] == "unblock" && !File.Exists(rig.CadPath) && rig.Ensured is [SidA]
+            && !rig.Processes.Armed!(), "Stop: guard to'xtaydi, CAD qaytariladi, explorer tiklanadi");
+    }
+
+    // PowerShell sekin: sikl uni kutmaydi.
+    private static void CadOffLoop()
+    {
+        var rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Filter.Hang = new TaskCompletionSource();
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        Check.True(rig.Filter.Calls is ["available", "block"] && rig.Loop.Locked, "Block fonda davom etyapti");
+        rig.Hub.State = null;
+        for (var t = 0; t < 120_000; t += 500)
+        {
+            rig.Clock.Advance(500);
+            rig.Loop.Step(UserA, true);
+        }
+        Check.True(!rig.Loop.Locked && rig.Processes.State == "off" && !rig.Guard.Locked, "osilgan PowerShell lease muddatini kechiktirmaydi");
+        Check.True(rig.Filter.Calls is ["available", "block"], "bitta vaqtda bitta PowerShell");
+        rig.Filter.Hang.SetResult();
+        rig.Filter.Hang = null;
+        for (var i = 0; i < 50 && File.Exists(rig.CadPath); i++)
+        {
+            Thread.Sleep(10);
+            rig.Clock.Advance(500);
+            rig.Loop.Step(UserA, true);
+        }
+        Check.True(rig.Filter.Calls is ["available", "block", "unblock"] && !File.Exists(rig.CadPath), "Block tugagach darhol qaytariladi");
+
+        // To'xtash davom etayotgan Block'ni to'xtatadi va filtrni qaytaradi.
+        rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Filter.Hang = new TaskCompletionSource();
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        var hang = rig.Filter.Hang;
+        rig.Filter.OnBlock = null;
+        rig.Filter.Hang = null;
+        rig.Loop.Stop();
+        Check.True(!hang.Task.IsCompleted && rig.Filter.Calls is ["available", "block", "unblock"] && !File.Exists(rig.CadPath),
+            "Stop: osilgan Block to'xtatiladi, keyin Unblock");
     }
 
     private static HelperLockState Locked(string sequence) => new() { Locked = true, Sequence = sequence, LeaseSeconds = 120 };
@@ -339,14 +436,25 @@ internal static class HelperChecks
         rig.Start();
         rig.Loop!.Step(UserA, true);
         Check.Eq(rig.Loop.HardLock, new HardLockFacts(true), "bloklash yo'q va hamma narsa joyida: kuchli bloklashga tayyor");
+        // Hub qulfsiz PC'da biror komponent `failed` bo'lmasa `hard` deydi (enforcement.ts).
+        Check.True(rig.Hub.Sent[^1] is { Hook: "off", Policy: "off", ProcessGuard: "off", Cad: "off" }, "qulfsiz sog'lom PC: hech bir komponent failed emas");
         Check.Eq(rig.Loop.Enforcement, Enforcement.Soft, "bloklash yo'q: soft");
         rig.Hub.State = Locked("1");
         rig.Clock.Advance(5_000);
         rig.Loop.Step(UserA, true);
         Check.Eq(rig.Loop.Enforcement, Enforcement.Hard, "lock + hook active + siyosat active: hard");
         var report = rig.Hub.Sent[^1];
-        Check.True(report is { ProcessGuard: "failed", Cad: "failed", MeshAgent: "running", Features: null, Version: "test" },
-            "hali ko'chirilmagan process guard va CAD 'failed' deyiladi (hub hard demaydi)");
+        Check.True(report is { ProcessGuard: "active", Cad: "blocked", MeshAgent: "running", Features: null, Version: "test" },
+            "bloklangan sog'lom PC: process guard active, CAD blocked");
+        rig.Processes.Failing = true;
+        rig.Clock.Advance(500);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.HardLock is { Enforced: false, Reason: "process_guard_failed" } && rig.Loop.Enforcement == Enforcement.Soft,
+            "snapshot yiqildi: process_guard_failed, soft");
+        rig.Processes.Failing = false;
+        rig.Clock.Advance(500);
+        rig.Loop.Step(UserA, true);
+        Check.Eq(rig.Loop.Enforcement, Enforcement.Hard, "tiklansa yana hard");
         rig.Guard.Override = "failed";
         rig.Clock.Advance(500);
         rig.Loop.Step(UserA, true);
@@ -512,9 +620,57 @@ internal static class HelperChecks
         }
     }
 
+    // Go `fakeProcGuard` kabi.
+    private sealed class FakeProcesses(Rig rig) : IProcessGuard
+    {
+        private bool _running, _failed;
+        // Ishlayotgan skan yiqilgani (Start xatosisiz `failed`).
+        public bool Failing;
+        public List<uint> Starts { get; } = [];
+        public Func<bool>? Armed;
+        public string State => _failed || (_running && Failing) ? "failed" : _running ? "active" : "off";
+        public Exception? LastError => null;
+
+        public bool Start(uint session, Func<bool> armed)
+        {
+            Starts.Add(session);
+            Armed = armed;
+            rig.Order.Add("start");
+            (_running, _failed) = (!rig.StartFails, rig.StartFails);
+            return _running;
+        }
+
+        public void Stop()
+        {
+            if (_running) rig.Order.Add("stop");
+            (_running, _failed) = (false, false);
+        }
+    }
+
+    private sealed class FakeShell(Rig rig) : IShell
+    {
+        public bool Running(uint session) => !rig.NoShell;
+        public void Ensure(uint session, string userSid)
+        {
+            rig.Order.Add("ensure");
+            rig.Ensured.Add(userSid);
+        }
+    }
+
     private sealed class Rig
     {
-        public Rig() => Policy = new FakePolicy(this);
+        public Rig()
+        {
+            Policy = new FakePolicy(this);
+            Processes = new FakeProcesses(this);
+        }
+        public FakeProcesses Processes { get; private set; }
+        public FakeFilter Filter { get; } = new();
+        public List<string> Ensured { get; } = [];
+        public List<string> Order { get; } = [];
+        public bool NoShell { get; set; }
+        public bool StartFails { get; set; }
+        public string CadPath => Path.Combine(Path.GetDirectoryName(LockPath)!, "cad-journal.json");
         public FakeClock Clock { get; } = new() { UptimeMs = 3_600_000 };
         public string Boot { get; set; } = "reg:7";
         public FakeHub Hub { get; } = new();
@@ -530,7 +686,9 @@ internal static class HelperChecks
         public void Start()
         {
             Guard = new FakeGuard();
-            Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Clock, "test", () => DirReady);
+            Processes = new FakeProcesses(this);
+            Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
+                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady);
             Loop.Start();
         }
     }

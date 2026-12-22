@@ -1,6 +1,7 @@
 package service
 
-// .NET `NetSchool.Device/Helper` sinovlari uchun vektorlar: qiymatlar Go helper kodining o'zidan hosil qilinadi.
+// .NET `NetSchool.Device/Helper` sinovlari uchun vektorlar: qiymatlar Go helper kodining o'zidan hosil qilinadi
+// (process guard va Ctrl+Alt+Del: vectors_guard_test.go).
 // Yangilash: sh scripts/migration/helper-vectors.sh. NETSCHOOL_WRITE_VECTORS bo'lmasa test faqat repodagi fayllar
 // Go xatti-harakatidan ortda qolmaganini tekshiradi.
 
@@ -200,9 +201,11 @@ func (s *vStore) Save(v lock.Saved) error { s.saved = &v; return nil }
 func (s *vStore) Clear() error            { s.saved = nil; return nil }
 
 type vStatus struct {
-	Hook      string `json:"hook"`
-	Policy    string `json:"policy"`
-	Companion string `json:"companion"`
+	Hook         string `json:"hook"`
+	Policy       string `json:"policy"`
+	ProcessGuard string `json:"processGuard"`
+	Cad          string `json:"cad"`
+	Companion    string `json:"companion"`
 }
 
 type vStep struct {
@@ -220,6 +223,10 @@ type vStep struct {
 	Stop    bool   `json:"stop,omitempty"`
 	Restart bool   `json:"restart,omitempty"`
 	Boot    string `json:"boot,omitempty"`
+	// Explorer sessiyada yo'q (logon grace); process guard Start yiqiladi; Keyboard Filter Block yiqiladi.
+	NoShell    bool `json:"noShell,omitempty"`
+	StartFails bool `json:"startFails,omitempty"`
+	BlockFails bool `json:"blockFails,omitempty"`
 
 	// Natija.
 	Locked    bool     `json:"locked"`
@@ -228,6 +235,9 @@ type vStep struct {
 	Restores  int      `json:"restores,omitempty"`
 	Sent      *vStatus `json:"sent,omitempty"`
 	Attempted bool     `json:"attempted,omitempty"`
+	// Process guard Start chaqirilgan sessiyalar soni va explorer qayta tiklangan marta.
+	Starts  int `json:"starts,omitempty"`
+	Ensured int `json:"ensured,omitempty"`
 }
 
 type vScenario struct {
@@ -288,6 +298,17 @@ func statusVectors() []vScenario {
 			one(vStep{Restart: true, Boot: "reg:8", AdvanceMs: 1_000, RestoreFails: true}),
 			repeat(2, with(step(nil), func(s *vStep) { s.User = ""; s.RestoreFails = true })),
 			repeat(8, step(nil)))},
+		{Name: "logon grace waits for explorer", Steps: join(one(with(step(on("1")), func(s *vStep) { s.NoShell = true })),
+			repeat(4, with(step(on("1")), func(s *vStep) { s.NoShell = true })), repeat(2, step(on("1"))),
+			one(with(step(on("1")), func(s *vStep) { s.User = sidB; s.NoShell = true })),
+			repeat(13, with(step(on("1")), func(s *vStep) { s.User = sidB; s.NoShell = true })), one(step(off)))},
+		{Name: "failed process guard start is retried", Steps: join(one(with(step(on("1")), func(s *vStep) { s.StartFails = true })),
+			repeat(7, with(step(on("1")), func(s *vStep) { s.StartFails = true })), repeat(8, step(on("1"))), one(step(off)))},
+		{Name: "failed keyboard filter block is retried", Steps: join(one(with(step(on("1")), func(s *vStep) { s.BlockFails = true })),
+			repeat(7, with(step(on("1")), func(s *vStep) { s.BlockFails = true })), repeat(8, step(on("1"))), one(step(off)))},
+		{Name: "session switch and logoff move the process guard", Steps: join(one(step(on("1"))),
+			one(with(step(on("1")), func(s *vStep) { s.User = sidB })), one(with(step(on("1")), func(s *vStep) { s.User = "" })),
+			one(step(on("1"))), one(step(off)), one(step(on("2")), vStep{Stop: true, User: sidA}))},
 	}
 	for i := range scenarios {
 		runScenario(&scenarios[i])
@@ -303,13 +324,15 @@ func runScenario(sc *vScenario) {
 	guard := &vGuard{}
 	child := &vChild{}
 	sessions := &fakeSessions{}
+	procs, filter, shell := &fakeProcGuard{}, &fakeCAD{state: hub.CADOff}, &fakeShell{}
 	var svc *Service
 	start := func() {
 		guard = &vGuard{}
+		procs, filter = &fakeProcGuard{startErr: procs.startErr}, &fakeCAD{state: hub.CADOff, blockFail: filter.blockFail}
 		svc = New(Deps{
-			Hub: h, Lock: lock.New(clock, store), Policy: pol, Guard: guard, ProcGuard: &fakeProcGuard{},
-			CAD: &fakeCAD{state: hub.CADOff}, Companion: child, GuardProc: &vChild{}, Mesh: &fakeMesh{state: hub.MeshAgentRunning},
-			Sessions: sessions, Shell: &fakeShell{}, Clock: clock, Version: "test",
+			Hub: h, Lock: lock.New(clock, store), Policy: pol, Guard: guard, ProcGuard: procs,
+			CAD: filter, Companion: child, GuardProc: &vChild{}, Mesh: &fakeMesh{state: hub.MeshAgentRunning},
+			Sessions: sessions, Shell: shell, Clock: clock, Version: "test",
 		})
 		svc.Start(context.Background())
 	}
@@ -344,7 +367,14 @@ func runScenario(sc *vScenario) {
 			sessions.s = Session{}
 		}
 		child.running = s.Companion
+		shell.noExplorer = s.NoShell
+		var startErr error
+		if s.StartFails {
+			startErr = errors.New("snapshot")
+		}
+		procs.startErr, filter.blockFail = startErr, s.BlockFails
 		applied, restores, reports := len(pol.applied), pol.restores, len(h.reports)
+		starts, ensured := len(procs.starts), len(shell.ensured)
 		if svc == nil || s.Restart {
 			start()
 		}
@@ -360,8 +390,12 @@ func runScenario(sc *vScenario) {
 		s.Restores = pol.restores - restores
 		if len(h.reports) > reports {
 			r := h.reports[len(h.reports)-1]
-			s.Sent = &vStatus{Hook: r.Hook, Policy: r.Policy, Companion: r.Companion}
+			s.Sent = &vStatus{Hook: r.Hook, Policy: r.Policy, ProcessGuard: r.ProcessGuard, Cad: r.CAD, Companion: r.Companion}
 		}
+		if s.Restart {
+			starts = 0
+		}
+		s.Starts, s.Ensured = len(procs.starts)-starts, len(shell.ensured)-ensured
 	}
 }
 
@@ -415,11 +449,14 @@ func sampleFiles(t *testing.T) map[string][]byte {
 	for _, name := range []string{"lock.json", "lock-no-sequence.json", "policy-journal.json"} {
 		out[name] = read(name)
 	}
+	out["cad-journal.json"] = cadJournal(t, dir)
 	return out
 }
 
 func TestVectors(t *testing.T) {
-	vectors := map[string]any{"keys": keyVectors(), "lease": leaseVectors(t), "status": statusVectors()}
+	vectors := map[string]any{"keys": keyVectors(), "lease": leaseVectors(t), "status": statusVectors(),
+		"decisions": append(namedDecisions(), randomDecisions()...), "baseline": baselineVectors(), "allow": allowVectors(),
+		"normalize": normalizeVectors(), "cad": cadVectors(t)}
 	encoded, err := json.Marshal(vectors)
 	if err != nil {
 		t.Fatal(err)

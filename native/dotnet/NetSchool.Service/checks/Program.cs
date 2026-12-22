@@ -16,9 +16,11 @@ switch (args)
         await UiWatchdogChecks.RunAsync();
         await LegacyGateChecks.RunAsync();
         await GuardChecks.RunAsync();
+        await LockdownChecks.RunAsync();
         return 0;
     case ["--guard"]:
         await GuardChecks.RunAsync();
+        await LockdownChecks.RunAsync();
         return 0;
     case ["--windows"] when OperatingSystem.IsWindows():
         await PipeChecks.RunWindowsAsync();
@@ -26,6 +28,9 @@ switch (args)
         LegacyGateChecks.RunWindows();
         await GuardChecks.RunAsync();
         await GuardChecks.RunWindowsAsync();
+        await LockdownChecks.RunAsync();
+        // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
+        await LockdownChecks.RunWindowsAsync();
         return 0;
     case ["--publish-dir", var dir]:
         PublishChecks.Run(dir);

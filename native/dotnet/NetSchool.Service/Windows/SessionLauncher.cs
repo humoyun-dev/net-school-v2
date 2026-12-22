@@ -28,24 +28,47 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
     public unsafe IChildProcess Start(Session session, string arguments = "", Action<int>? beforeResume = null, Action? onDispose = null)
     {
         if (!Path.IsPathFullyQualified(exe)) throw new ArgumentException($"exe mutlaq yo'l bo'lishi kerak: {exe}");
-        // Token yoki SID mos kelmasa sessiya keshi eskirgan: keyingi `Active` uni qayta so'raydi.
-        if (!ConsoleSessions.TryUserToken(session.Id, out var token, out var error))
-        {
-            ConsoleSessions.MarkChanged();
-            throw new Win32Exception(error, $"sessiya {session.Id} tokeni olinmadi");
-        }
+        var token = UserToken(session);
         using (token)
         {
-            using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
-                if (identity.User?.Value != session.UserSid)
-                {
-                    ConsoleSessions.MarkChanged();
-                    throw new InvalidOperationException($"sessiya {session.Id} foydalanuvchisi o'zgargan");
-                }
-
+            RequireUser(token, session);
             var env = EnvironmentFilter.Serialize(EnvironmentFilter.ForStudentUi(Block(token.DangerousGetHandle()), Block(0), KnownFolders()));
             return Create(token, exe, arguments, env, session.UserSid, 0, beforeResume, onDispose);
         }
+    }
+
+    // Token yoki SID mos kelmasa sessiya keshi eskirgan: keyingi `Active` uni qayta so'raydi.
+    private static KernelHandle UserToken(Session session)
+    {
+        if (ConsoleSessions.TryUserToken(session.Id, out var token, out var error)) return token;
+        ConsoleSessions.MarkChanged();
+        throw new Win32Exception(error, $"sessiya {session.Id} tokeni olinmadi");
+    }
+
+    private static void RequireUser(KernelHandle token, Session session)
+    {
+        using var identity = new WindowsIdentity(token.DangerousGetHandle());
+        if (identity.User?.Value == session.UserSid) return;
+        ConsoleSessions.MarkChanged();
+        throw new InvalidOperationException($"sessiya {session.Id} foydalanuvchisi o'zgargan");
+    }
+
+    // Ish stoli qobig'ini (explorer.exe) o'quvchi nomidan qayta ochadi (Go `ShellLaunch`): standart SD, to'liq muhit va Job'siz —
+    // xizmat to'xtasa ham ish stoli qoladi.
+    public unsafe void StartShell(Session session, string program)
+    {
+        using var token = UserToken(session);
+        RequireUser(token, session);
+        var env = EnvironmentFilter.Serialize(Block(token.DangerousGetHandle()));
+        ProcessInformation pi;
+        fixed (char* app = program, line = $"\"{program}\"\0".ToCharArray(), block = env, dir = Path.GetDirectoryName(program)!, desktop = Desktop)
+        {
+            var si = new StartupInfo { Size = sizeof(StartupInfo), Desktop = desktop };
+            if (!CreateProcessAsUserW(token, app, line, null, null, false, CreateUnicodeEnvironment, block, dir, &si, &pi))
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{program} ishga tushmadi");
+        }
+        new KernelHandle(pi.Thread).Dispose();
+        new KernelHandle(pi.Process).Dispose();
     }
 
     // Klaviatura guard'i (Go `StartAsSystemInSession`): xizmatning SYSTEM tokeni nusxasiga sessiya raqami yoziladi (SeTcbPrivilege).
@@ -144,7 +167,7 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
         };
     }
 
-    private static unsafe KernelHandle NewJob()
+    internal static unsafe KernelHandle NewJob()
     {
         var job = new KernelHandle(CreateJobObjectW(0, null));
         if (job.IsInvalid) throw new Win32Exception(Marshal.GetLastPInvokeError(), "Job yaratilmadi");
@@ -266,9 +289,12 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool SetInformationJobObject(KernelHandle job, int infoClass, void* info, uint length);
 
+    // `Process.SafeHandle` uchun (`FixedProcess`).
+    internal static bool Assign(KernelHandle job, SafeHandle process) => AssignProcessToJobObject(job, process);
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool AssignProcessToJobObject(KernelHandle job, KernelHandle process);
+    private static partial bool AssignProcessToJobObject(KernelHandle job, SafeHandle process);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial uint ResumeThread(KernelHandle thread);

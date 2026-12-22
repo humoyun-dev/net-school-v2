@@ -86,6 +86,19 @@ internal static partial class Scm
         catch (Win32Exception e) when (e.NativeErrorCode == ServiceDoesNotExist) { return false; }
     }
 
+    // Qayd bormi va ishlayaptimi (SERVICE_RUNNING). Boshqa xato istisno beradi.
+    public static unsafe (bool Installed, bool Running) State(string name)
+    {
+        try
+        {
+            using var service = OpenService(name, 0x0004 /* SERVICE_QUERY_STATUS */);
+            var status = stackalloc uint[9];
+            if (!QueryServiceStatusEx(service, 0 /* SC_STATUS_PROCESS_INFO */, status, 36, out _)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            return (true, status[1] == 4);
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == ServiceDoesNotExist) { return (false, false); }
+    }
+
     // Ishlab turgan xizmat jarayonining PID'i (to'xtagan bo'lsa 0).
     public static unsafe int ProcessId(string name)
     {

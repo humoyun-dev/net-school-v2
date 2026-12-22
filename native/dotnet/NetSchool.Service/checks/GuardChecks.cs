@@ -324,12 +324,18 @@ internal static class GuardChecks
         public readonly string Pipe = Name();
         public readonly PolicyJournal Policy;
         public readonly HelperHost Host;
+        public readonly FakeProcessTable Processes = new();
+        public readonly FakeFilter Filter = new();
+        public string CadJournal => Path.Combine(Dir, "cad-journal.json");
 
         public Rig()
         {
             Policy = new PolicyJournal(Registry, Path.Combine(Dir, "policy-journal.json"));
-            Host = new HelperHost(Policy,
-                guard => new HelperLoop(Hub, new LockLease(Clock, () => "reg:1", new LockFile(Path.Combine(Dir, "lock.json"))), Policy, guard, Clock, "1", () => true),
+            CadGuard Cad() => new(Filter, CadJournal);
+            var allow = ProcDecision.DefaultAllow(@"C:\Program Files", @"C:\Windows", "", 400);
+            Host = new HelperHost(Policy, Cad,
+                guard => new HelperLoop(Hub, new LockLease(Clock, () => "reg:1", new LockFile(Path.Combine(Dir, "lock.json"))), Policy, guard,
+                    new ProcScanner(Processes, allow, 400, TimeSpan.FromMilliseconds(20)), new FakeShell(), Cad(), Clock, "1", () => true),
                 () => true, new Peers("S-1-5-18"), Server(Pipe),
                 session =>
                 {
@@ -392,6 +398,18 @@ internal static class GuardChecks
         Check.True(rig.Journal, "Go qaydi turganda qoldiq ham qaytarilmaydi");
         rig.Host.Suspend(handOver: false);
         Check.True(!rig.Journal && rig.Registry.Values.Count == 0 && rig.LockJson, "Go yo'q eski stekda qoldiq siyosat qaytariladi, lock.json qoladi");
+
+        // Qulagan xizmatdan qolgan Keyboard Filter: Go qaydi yo'q bo'lsagina qaytariladi.
+        File.WriteAllText(rig.CadJournal, "{\"state\":\"blocked\"}");
+        rig.Filter.Calls.Clear();
+        rig.Host.Suspend(handOver: true);
+        Check.True(File.Exists(rig.CadJournal) && rig.Filter.Calls.Count == 0, "Go qaydi turganda Keyboard Filter'ga tegilmaydi");
+        rig.Filter.UnblockFails = true;
+        rig.Host.Suspend(handOver: false);
+        Check.True(File.Exists(rig.CadJournal), "qaytarish yiqilsa jurnal qoladi");
+        rig.Filter.UnblockFails = false;
+        rig.Host.Suspend(handOver: false);
+        Check.True(!File.Exists(rig.CadJournal) && rig.Filter.Calls[^1] == "unblock", "keyingi eski stek tekshiruvi filtrni qaytaradi");
 
         // Qayta ishga tushish: shu boot'dagi lock hub javobisiz tiklanadi.
         rig.Hub.Offline = true;
@@ -575,6 +593,26 @@ internal static class GuardChecks
         public bool Offline;
         public Task<HelperLockState> LockStateAsync() => Offline ? Task.FromException<HelperLockState>(new IOException("hub yo'q")) : Task.FromResult(State);
         public Task ReportAsync(HelperStatus status) => Task.CompletedTask;
+    }
+
+    private sealed class FakeShell : IShell
+    {
+        public bool Running(uint session) => true;
+        public void Ensure(uint session, string userSid) { }
+    }
+
+    private sealed class FakeFilter : IKeyboardFilter
+    {
+        public bool UnblockFails;
+        public readonly List<string> Calls = [];
+        public Task<(bool Available, string Reason)> AvailableAsync(CancellationToken token) => Task.FromResult((true, ""));
+        public Task BlockAsync(CancellationToken token) => Record("block", false);
+        public Task UnblockAsync(CancellationToken token) => Record("unblock", UnblockFails);
+        private Task Record(string call, bool fail)
+        {
+            Calls.Add(call);
+            return fail ? Task.FromException(new IOException("boom")) : Task.CompletedTask;
+        }
     }
 
     private sealed class MemoryRegistry : IRegistry

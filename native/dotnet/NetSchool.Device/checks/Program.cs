@@ -19,9 +19,11 @@ if (args is ["--files"])
     await FileChecks.RunAsync();
     return 0;
 }
-// `--helper`: kuchli bloklash (lock ijarasi, tugma siyosati, reyestr jurnali, holat).
+// `--helper`: kuchli bloklash (lock ijarasi, tugma siyosati, reyestr jurnali, process guard, CAD, holat).
 if (args is ["--helper"])
 {
+    ProcChecks.Run();
+    await CadChecks.RunAsync();
     await HelperChecks.RunAsync();
     return 0;
 }
@@ -54,6 +56,8 @@ await ReconnectChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
 await RecordingChecks.RunAsync();
 await FileChecks.RunAsync();
+ProcChecks.Run();
+await CadChecks.RunAsync();
 await HelperChecks.RunAsync();
 return 0;
 

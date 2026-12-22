@@ -96,7 +96,8 @@ internal static class StudentHost
         });
         builder.Services.AddWindowsService(options => options.ServiceName = ServiceName);
         builder.Services.AddSingleton<IHostLifetime, SessionAwareLifetime>();
-        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(5));
+        // To'xtashda Ctrl+Alt+Del qaytariladi (PowerShell ko'pi bilan 30 s); SCM'ga kutish vaqti `SessionAwareLifetime` dan aytiladi.
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(40));
         // Faqat holat o'tishlari va xatolar (sir, kadr yoki matn yozilmaydi). Log chegarasi Task 16 da.
         builder.Logging.ClearProviders();
         builder.Logging.AddEventLog(new EventLogSettings { SourceName = ServiceName, LogName = "Application" });
@@ -106,6 +107,8 @@ internal static class StudentHost
         var companion = Path.Combine(programData, "NetSchool", "companion");
         var state = Path.Combine(programData, "NetSchool", "service");
         var uiExe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "NetSchool.Student.exe"));
+        // MSI katalogi (UI, tomosha va media shu yerda, xizmat `Service` ichida): process guard uni ham "NetSchool" deb biladi.
+        var installDir = Path.GetDirectoryName(uiExe)!;
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
@@ -131,7 +134,7 @@ internal static class StudentHost
                 });
             }
             var launcher = new SessionLauncher(uiExe);
-            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), launcher, log);
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, log);
             return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
                 startMaintenance: StartMaintenance, helper: helper);
         });
@@ -149,7 +152,7 @@ internal static class StudentHost
     }
 
     // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
-    private static HelperHost CreateHelper(string directory, SessionLauncher launcher, ILogger log)
+    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, ILogger log)
     {
         var clock = new DeviceClock();
         Action<string> warn = message => log.LogWarning("{Message}", message);
@@ -173,8 +176,16 @@ internal static class StudentHost
         var policy = new PolicyJournal(new RegistryPolicy(), Path.Combine(directory, "policy-journal.json"));
         var hub = new HelperHub(directory, DirReady, clock);
         var lockFile = new LockFile(Path.Combine(directory, "lock.json"));
-        return new HelperHost(policy,
-            guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard, clock, version, DirReady, warn),
+        var filter = KeyboardFilter.Windows();
+        CadGuard Cad() => new(filter, Path.Combine(directory, "cad-journal.json"));
+        var self = (uint)Environment.ProcessId;
+        var allow = ProcDecision.DefaultAllow(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows), installDir, self);
+        var processes = new ToolhelpProcesses();
+        var shell = new ExplorerShell(launcher);
+        return new HelperHost(policy, Cad,
+            guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard,
+                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, DirReady, warn),
             DirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn);
     }
