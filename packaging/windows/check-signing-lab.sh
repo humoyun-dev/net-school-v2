@@ -144,6 +144,10 @@ for role in $roles; do
     expect 2 "$role: --release --scan-allow ni rad etadi" env -u NETSCHOOL_SIGN_LAB_DIR node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" "$@" --scan-allow x
     why "scan-allow"
     if [ -z "$tree" ]; then
+        expect 1 "$role: --release auditsiz (--no-audit) prepare'ni rad etadi" env -u NETSCHOOL_SIGN_LAB_DIR node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" "$@"
+        why "NuGet auditsiz"
+        # Audit darvozasi tekshirildi; qolgan darvozalar tarmoqsiz sinalishi uchun lab nusxasi auditli deb belgilanadi.
+        audited "$dir"
         expect 1 "$role: --release lab imzosini rad etadi (haqiqiy zanjir)" env -u NETSCHOOL_SIGN_LAB_DIR node "$root/scripts/release-dotnet.mjs" verify --role "$role" --dir "$dir" "$@"
         why "tashkilot imzosi"
     else
@@ -230,7 +234,6 @@ PY
         if [ -z "$tree" ]; then
             # Qo'lda yozilgan manifest va MSI o'rnida matn fayli: --release to'liq tekshiruvni o'zi qiladi.
             printf 'just text' > "$work/student-changed/staged/NetSchool-Student.msi"
-            audited "$work/student-changed"
             node -e 'const fs=require("fs"),c=require("crypto");const [d]=process.argv.slice(1);const h=(f)=>c.createHash("sha256").update(fs.readFileSync(d+"/"+f)).digest("hex");const p=d+"/release-manifest.json";const m=JSON.parse(fs.readFileSync(p));fs.writeFileSync(p,JSON.stringify({...m,msiSha256:h("staged/NetSchool-Student.msi"),signer:"org",release:true}))' "$work/student-changed"
             expect 1 "student: soxta manifestli matn fayli --release da imzolanmaydi" nsb node "$root/scripts/release-dotnet.mjs" bundle --role student --dir "$work/student-changed" --release "$@"
             why "imzo yo'q"
@@ -307,9 +310,7 @@ if [ -d "$work/org-release" ] && [ -z "$tree" ]; then
     expect 0 "teacher: MSI bir martalik noshir imzosi" signed "$work/org" "$org/signed/NetSchool-Teacher.msi"
     rel stage --role teacher --dir "$org" --publisher-sha256 "$pin" > "$work/org-stage.log" 2>&1 || { tail -5 "$work/org-stage.log" >&2; fail "org stage"; }
     expect 0 "teacher: Setup ayni noshir imzosi" signed "$work/org" "$org/setup/NetSchool-Teacher-Setup.exe"
-    expect 1 "teacher: --release auditsiz prepare'ni rad etadi" release "$org" --release --publisher-sha256 "$pin" "$@"
-    why "NuGet auditsiz"
-    # Audit darvozasi yuqorida tekshirildi; qolgan darvozalarni tarmoqsiz sinash uchun lab nusxasi auditli deb belgilanadi.
+    # Bu nusxa prepare'dan olingan (--no-audit); darvoza yuqorida sinalgan.
     audited "$org"
     expect 0 "teacher: verify --release 0" release "$org" --release --publisher-sha256 "$pin" "$@"
     m="$org/release-manifest.json"
