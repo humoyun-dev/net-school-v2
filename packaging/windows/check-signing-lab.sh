@@ -69,7 +69,7 @@ expect 0 "package-scan toza katalogda 0" sh "$root/scripts/migration/package-sca
 touch "$work/scan/electron.dll"
 expect 1 "package-scan electron.dll da 1" sh "$root/scripts/migration/package-scan.sh" "$work/scan"
 rm "$work/scan/electron.dll"
-for name in msedgewebview2loader.dll WebView2Loader.dll Microsoft.Web.WebView2.Core.dll app.asar chrome_100_percent.pak; do
+for name in msedgewebview2loader.dll WebView2Loader.dll Microsoft.Web.WebView2.Core.dll app.asar chrome_100_percent.pak NetSchool.Watch.exe; do
     touch "$work/scan/$name"
     expect 1 "package-scan $name da 1" sh "$root/scripts/migration/package-scan.sh" "$work/scan"
     rm "$work/scan/$name"
@@ -93,7 +93,6 @@ for role in $roles; do
     Role=$(printf %s "$role" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
     dir="$work/$role"
     allow=""
-    [ "$role" = student ] && allow="--scan-allow NetSchool.Watch.exe"
     echo "== $role"
     rel prepare --role "$role" --version "$version" --dir "$dir" > "$work/$role-prepare.log" 2>&1 || { tail -5 "$work/$role-prepare.log" >&2; fail "$role prepare"; }
     ok "$role prepare: MSI va manifest (verify.py bilan)"
@@ -193,17 +192,9 @@ PY
         expect 0 "teacher: MSI va Setup turgan kataloglar toza" scan "$dir/staged" "$dir/setup"
         rm "$work/injected.exe"
     else
-        # D18 (Watch'siz MSI) bu daraxtda yo'q: yagona kutilgan qoldiq NetSchool.Watch.exe.
-        expect 1 "student: package-scan hozircha faqat NetSchool.Watch.exe ni topadi" sh "$root/scripts/migration/package-scan.sh" "$dir/staged/NetSchool-Student.msi"
-        [ "$(grep -c '^  ' "$work/last.log")" -eq 1 ] && grep -q '^  NetSchool.Watch.exe$' "$work/last.log" || fail "student: kutilgan yagona qoldiq NetSchool.Watch.exe"
-        mkdir "$work/msidir"
-        cp "$dir/staged/NetSchool-Student.msi" "$work/msidir/"
-        expect 1 "student: MSI turgan katalog ham ochiladi" scan "$work/msidir"
-        why NetSchool.Watch.exe
-        cp -R "$dir" "$work/student-noallow"
-        expect nz "student: --scan-allow siz verify Watch.exe da yiqiladi" env NETSCHOOL_SIGN_LAB_DIR="$lab" node "$root/scripts/release-dotnet.mjs" verify --role student --dir "$work/student-noallow"
-        why NetSchool.Watch.exe
-        rm -rf "$work/student-noallow" "$work/msidir"
+        expect 0 "student: package-scan toza paketda 0" sh "$root/scripts/migration/package-scan.sh" "$dir/setup/NetSchool-Student-Setup.exe" "$dir/staged/NetSchool-Student.msi"
+        quiet < "$work/last.log" | grep fayl
+        expect 0 "student: MSI va Setup turgan kataloglar toza" scan "$dir/staged" "$dir/setup"
     fi
 
     if [ "$role" = student ]; then
