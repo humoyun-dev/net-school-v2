@@ -9,7 +9,9 @@ dotnet publish native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj \
 
 `publish` katalogini butunligicha ishlating. `NetSchool.Teacher.exe` WPF oynasini ochadi. Yonidagi `NetSchool.Media.exe` faqat sinfga ulashish tasdiqlanganda ishga tushadi. Paket .NET va WPF muhitini o‘zi bilan olib keladi. Video uchun Windows Graphics Capture, Direct3D va Media Foundation H.264 enkoderi kerak. Hubda media yoqilgan va `/rtc` Go klientining Bearer sarlavhasini uzatadigan talqin (`8fe1df7` yoki undan keyingi mos reliz) bo‘lishi kerak. Imzolangan o‘rnatuvchi E02 bosqichiga tegishli.
 
-O‘qituvchi ilovasi nashr so‘rovida `keyframeFeedback: true` yuboradi. Uni shu publish bilan yig‘ilgan `NetSchool.Media.exe` bilan birga tarqating. Yon jarayon `published` tasdig‘idan keyin `keyframe` bloklarini yuborishi mumkin. Bir nechta so‘rov kelganda enkoder keyingi ruxsatli kadr oldidan tayanch kadrni bir marta so‘raydi. Enkoder bu imkoniyatni qo‘llamasa, odatdagi kodlash davom etadi. Kanal uzilishi yoki yaroqsiz blok uzatishni to‘xtatadi.
+O‘qituvchi ilovasi nashr so‘rovida `keyframeFeedback: true` yuboradi. Uni shu publish bilan yig‘ilgan `NetSchool.Media.exe` bilan birga tarqating. Yon jarayon `published` tasdig‘idan keyin `keyframe` bloklarini yuborishi mumkin. Bir nechta so‘rov kelganda enkoder keyingi ruxsatli kadr oldidan tayanch kadrni bir marta so‘raydi. Enkoder bu imkoniyatni qo‘llamasa, odatdagi kodlash davom etadi. Kanal uzilishi yoki yaroqsiz blok shu media jarayonini to‘xtatadi.
+
+Qisqa uzilishda media jarayonining o‘zi qayta ulanadi. Jarayon tugab qolsa (media server qayta ishga tushdi), ilova tanlangan manba va rozilikni saqlaydi: joriy `showId` ni yangilab ko‘radi va hub uni hali faol desa yangi ko‘rsatuv boshlab, yangi jarayon va enkoder bilan qayta nashr qiladi (5 s oralig‘ida, ko‘pi bilan 30 marta). Hubning `4xx` javobi ulashishni tugatadi. O‘tmay qolgan yangilash (tarmoq, `5xx`) ulashishni uzmaydi. Qayta ulanish paytida holat yozuvi «ulashilmoqda» bo‘lib qoladi. Cheklov: ko‘rik ruxsati tekshiruvi (`/me` va faol dars) o‘zgarmagan, shuning uchun hub API ga yetib bo‘lmasa ulashish 5 s dagi keyingi tekshiruvda to‘xtaydi.
 
 ## Darsda ishlatish
 
