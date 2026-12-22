@@ -423,38 +423,38 @@ export LIVEKIT_API_KEY=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_KEY=' $HUB_REPO/infr
 export LIVEKIT_API_SECRET=$(ssh "$HUB_SSH" "grep '^LIVEKIT_API_SECRET=' $HUB_REPO/infra/compose/.env | cut -d= -f2-")
 ```
 
-Avval bitta mashinada qisqa sinov yurishi; quyidagi hukm (`LOG=f04-trial.log` bilan) `yuk yaroqli` bo‘lmasa davom etmang:
+Yurish hukmi. Shu funksiyani bir marta kiriting: quyidagi ikkala yurish uni o‘z logi bilan chaqiradi.
+
+```sh
+hukm() {
+  if grep -q "JAMI: kadr olgan" "$1" && ! grep -qE "olmagan tomoshabinlar|oqimida kadr yoki tartib|umumiy AU olishi|ushlay olmadi|kadr uzatilmadi|nashr kanali yopildi|muddati tugadi|ortiqcha ma'lumot|xatosiz chiqqan" "$1"; then
+    echo "yuk yaroqli"
+  else
+    echo "YUK YAROQSIZ"
+  fi
+}
+```
+
+Avval bitta mashinada qisqa sinov yurishi; oxirida `yuk yaroqli` chiqmasa davom etmang:
 
 ```sh
 ./native/media/test-interop.sh --classroom --rooms 1 --seconds 30 --url "wss://$HUB" --ca hub-ca.pem \
-  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-trial.log; echo "kod=${PIPESTATUS[0]}"
+  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-trial.log; echo "kod=${PIPESTATUS[0]}"; hukm f04-trial.log
 ```
 
 Yuk (20 daqiqa):
 
 ```sh
 ./native/media/test-interop.sh --classroom --rooms "$ROOMS" --seconds 1200 --url "wss://$HUB" --ca hub-ca.pem \
-  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-load.log; echo "kod=${PIPESTATUS[0]}"
+  --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-load.log; echo "kod=${PIPESTATUS[0]}"; hukm f04-load.log
 ```
 
 - Har mashinada `barcha N xona yuklandi` qatori chiqqach 4- va 5-qadamlarni boshlang. NetProbe hamma PC’da shu paytdan 8 daqiqa ichida boshlanishi shart: 10 daqiqalik o‘lchov yuk va namoyish tugashidan oldin yakunlansin.
-- `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=2`: argument yoki muhit xatosi. `kod=1`: log’da sababi bor (xona va tomoshabin ID si); yurish hisobga o‘tish-o‘tmasligini quyidagi hukm aytadi.
-- Tugagach tunnelni yoping: `ssh -S ~/.ssh/f04 -O exit "$HUB_SSH"`.
-
-Hukm (har yuk mashinasida, yurish tugagach):
-
-```sh
-LOG=f04-load.log   # qisqa sinovdan keyin: LOG=f04-trial.log
-if grep -q "JAMI: kadr olgan" "$LOG" && ! grep -qE "olmagan tomoshabinlar|oqimida kadr yoki tartib|umumiy AU olishi|ushlay olmadi|kadr uzatilmadi|nashr kanali yopildi|muddati tugadi|ortiqcha ma'lumot|xatosiz chiqqan" "$LOG"; then
-  echo "yuk yaroqli"
-else
-  echo "YUK YAROQSIZ"
-fi
-```
-
+- `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=2`: argument yoki muhit xatosi. `kod=1`: log’da sababi bor (xona va tomoshabin ID si); yurish hisobga o‘tish-o‘tmasligini `hukm` aytadi (yurish oxirida chiqadi).
 - `yuk yaroqli`: `kod=1` faqat boshlanishdan keyingi yo‘qotishdan (yoki sinov xonasi o‘chirilmaganidan) bo‘lsa ham yurish hisobga o‘tadi, o‘lchovlar davom etadi. `JAMI` qatorini (birinchi kadr p95, kanal p95, yo‘qotish — eng yomon xona) va `boshlanishdan keyin … AU yo'qoldi` qatorlarini bayonnomaga yozing, log’ni saqlang. Yuk mashinasining CPU si 80 % dan oshgan bo‘lsa, bu yo‘qotishni ham SFU natijasi deb yozmang.
 - `YUK YAROQSIZ`: yuk to‘liq bo‘lmagan — `JAMI` qatori yo‘q (xona ulanmadi, muddat tugadi, sinov uzildi), tomoshabin birorta kadr olmadi, kadr yoki tartib xatosi bor, nashr 15 kadr/s ni ushlamadi yoki media jarayoni yiqildi. Shu yurish paytidagi NetProbe, K04 va xost o‘lchovlari hisobga o‘tmaydi: sababni tuzatib, hammasini qaytadan yurgizing.
 - Yuk hukmi 20 daqiqa tugagach chiqadi: 4- va 5-qadamlarni kutmasdan o‘tkazing, ular hisobga o‘tishi shu hukmga bog‘liq.
+- Tugagach tunnelni yoping: `ssh -S ~/.ssh/f04 -O exit "$HUB_SSH"`.
 
 ### 4. NetProbe: 30 PC va o‘qituvchi PC (video davomida 10 daqiqa)
 

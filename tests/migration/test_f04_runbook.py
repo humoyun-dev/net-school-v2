@@ -81,7 +81,10 @@ exec bash -c "$2"
         self.assertIn("127.0.0.1:7880:172.20.0.5:7880", (self.dir / "tunnel.log").read_text())
         calls = (self.dir / "docker.log").read_text()
         self.assertIn("run --cpus=0 --memory=0 --memory-swap=0 --pids-limit=-1 -d --network host", calls)
-        self.assertNotIn(SECRET, calls + done.stdout + done.stderr + (self.dir / "f04-load.log").read_text())
+        self.assertEqual(done.stdout.count("YUK YAROQSIZ"), 2, done.stdout + done.stderr)  # ikkala yurish o'z logini hukmlaydi
+        self.assertNotIn("No such file", done.stderr)
+        logs = "".join((self.dir / name).read_text() for name in ("f04-trial.log", "f04-load.log"))
+        self.assertNotIn(SECRET, calls + done.stdout + done.stderr + logs)
 
     def test_external_mode_refuses_before_touching_docker(self):
         ca = self.dir / "hub-ca.pem"
@@ -155,7 +158,7 @@ exec bash -c "$2"
 
         def judge(log):
             (self.dir / "f04-load.log").write_text(log, encoding="utf-8")
-            out = self.bash(verdict).stdout
+            out = self.bash(f"{verdict}\nhukm f04-load.log").stdout
             self.assertNotEqual("yuk yaroqli" in out, "YUK YAROQSIZ" in out, out)
             return "yuk yaroqli" in out
 
