@@ -189,22 +189,44 @@ class ReportTest(unittest.TestCase):
             f"{COMMAND},{device(n)},{(T0 + timedelta(seconds=at)).timestamp() * 1000:.0f}\n" for n, at in rows), encoding="utf-8")
         return path
 
+    @staticmethod
+    def gate(expected, *frames):
+        return (*(part for path in frames for part in ("--frames", str(path))), "--expect-targets", str(expected))
+
     def test_frames_give_the_delivery_split(self):
-        rows = [target(1, ack=60.03), target(2, ack=60.05), target(3, ack=None, status="sent")]
-        # Ikki yuk mashinasi: qayta ulanishdan keyingi takroriy kadrdan eng ertasi olinadi; 3-qurilmaga kadr kelmagan.
+        rows = [target(1, ack=60.03), target(2, ack=60.05)]
+        # Ikki yuk mashinasi: qayta ulanishdan keyingi takroriy kadrdan eng ertasi olinadi.
         first = self.frames([(1, 58.010), (1, 58.500)])
         second = self.frames([(2, 58.020)], name="frames-2.csv")
-        steps = self.run_report(self.report(rows), self.beats([1, 2, 3]), sends=self.sends(),
-                                extra=("--frames", str(first), "--frames", str(second)))
+        steps = self.run_report(self.report(rows), self.beats([1, 2]), sends=self.sends(), extra=self.gate(2, first, second))
         self.assertEqual(steps["K02"]["details"]["split"], {
-            "http202P95Ms": 12.5, "frameP95Ms": 20.0, "ackP95Ms": 2050.0, "frames": 2, "framesMissing": 1})
+            "http202P95Ms": 12.5, "frameP95Ms": 20.0, "ackP95Ms": 2050.0, "frames": 2, "framesMissing": 0,
+            # CPU oynasi shundan olinadi: birinchi yuborishdan oxirgi ACK gacha.
+            "window": {"from": (T0 + timedelta(seconds=58)).isoformat(), "to": (T0 + timedelta(seconds=60.05)).isoformat()}})
 
     def test_frames_need_the_send_log_and_a_sane_clock(self):
         report, beats = self.report([target(1)]), self.beats([1])
-        self.run_report(report, beats, extra=("--frames", str(self.frames([(1, 58.01)]))), expect=2)
-        self.run_report(report, beats, sends=self.sends(), expect=2,
-                        extra=("--frames", str(self.frames([(1, 57.0)], name="early.csv"))))
+        self.run_report(report, beats, extra=self.gate(1, self.frames([(1, 58.01)])), expect=2)
+        self.run_report(report, beats, sends=self.sends(), expect=2, extra=self.gate(1, self.frames([(1, 57.0)], name="early.csv")))
         self.assertIn("soat", self.stderr)
+
+    def test_an_incomplete_run_writes_no_evidence(self):
+        sends, full = self.sends(), self.frames([(1, 58.01), (2, 58.02)])
+        report, both = self.report([target(1), target(2)]), self.beats([1, 2])
+
+        def refused(reason, *, beats=both, report=report, extra=self.gate(2, full)):
+            self.run_report(report, beats, sends=sends, extra=extra, expect=2)
+            self.assertIn(reason, self.stderr)
+
+        # Qurilma yo'qolgan: oflayn nishon maxrajdan chiqib ketadi, shuning uchun alohida tekshiriladi.
+        refused("offlineAtIssue 1", beats=self.beats([1], name="one.csv"))
+        refused("offlineAtIssue 1", report=self.report([target(1), target(2), target(3, ack=None, status="pending")],
+                                                       name="three.csv"), beats=self.beats([1, 2], name="two.csv"))
+        # fanout yarim yo'lda yiqilgan yoki xona kam: nishon soni yetmaydi.
+        refused("expected 2", extra=self.gate(4, full))
+        refused("framesMissing 1", extra=self.gate(2, self.frames([(1, 58.01)], name="lost.csv")))
+        refused("--expect-targets", extra=("--frames", str(full)))
+        refused("--expect-targets", extra=("--expect-targets", "2"))
 
     def test_no_sends_no_k02(self):
         steps = self.run_report(self.report([target(1), target(2)]), self.beats([1, 2]))

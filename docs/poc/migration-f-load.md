@@ -213,7 +213,7 @@ Maqsad: bir xil yukda 1, 2 va 4 Go shlyuzini solishtirish. Har topologiyada K02 
 | `scripts/migration/gateways/run.sh N` | N ta Go shlyuzi va HAProxy (`haproxy.cfg.tmpl`): TLS ochib tekshirilgan TLS bilan qayta shifrlaydi, miniatura yo‘llari doim 1-shlyuzga (2-shlyuz sovuq zaxira), qolgani `leastconn`. `HUB_WORKERS_OWNER=go` (fon ishini qulf olgan bitta shlyuz bajaradi). Bitta jarayon o‘lsa hammasi to‘xtaydi |
 | `scripts/migration/load-agents.mjs claim` / `run` | Yuk generatori: tokenlarni claim qiladi; har agent heartbeat, WSS xabar soketi va kvitansiyalar. Kadr vaqtini `--frames` ga yozadi |
 | `tests/migration/classroom_probe.go fanout` | O‘qituvchilar: darsni ochadi, hamma xonada bir vaqtda xabar yuboradi, `sends.csv` |
-| `scripts/migration/campus_report.py --frames` | K02/K03, K10–K12 va `details.split`: HTTP 202, qurilmadagi kadr va bazadagi ACK p95 |
+| `scripts/migration/campus_report.py --frames --expect-targets` | K02/K03, K10–K12 va `details.split`: HTTP 202, qurilmadagi kadr va bazadagi ACK p95; nishon soni mos kelmasa, oflayn yoki kadrsiz nishon bo‘lsa dalil yozilmaydi |
 | `scripts/migration/profile-capture.sh` | Har shlyuzdan CPU profili (Go pprof) va shu oynadagi `pg_stat_statements` o‘sishi |
 
 Generator haqiqiy .NET mijozi emas: long-poll, miniatura, ekran uzatish va yozuv yuki yo‘q. Bayonnomada shuni yozing.
@@ -256,24 +256,29 @@ Asbob C bosqichidan quyidagilarni kutadi: bir nechta shlyuzda WSS egaligi (`ns_m
 
 ### Har topologiya: 1, so‘ng 2, so‘ng 4
 
+Har terminalda (server, drayver, yuk mashinasi) avval `export N=1` (keyingi topologiyalarda `2`, `4`): fayl nomlari shundan.
+
 1. Ingressni qayta ishga tushiring (`Ctrl+C`, `run.sh N`). Baza va `fleet` o‘sha.
 2. Soat: F01 dagidek `clock_collect.py` (hub, drayver, har yuk mashinasi), boshida va oxirida.
-3. Namunalar (serverda va PostgreSQL xostida):
+3. Namunalar (har biri o‘z terminalida; yuk mashinasi ham o‘lchanadi — u tiqilsa raqamlar hubniki emas):
    ```sh
-   python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f03-Ngw-host.csv
-   python3 scripts/migration/sample_host.py record --source pg --interval 1 --host pg-1 --out f03-Ngw-pg.csv
-   python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f03-Ngw-heartbeats.csv
+   python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f03-${N}gw-host.csv    # server
+   python3 scripts/migration/sample_host.py record --source pg --interval 1 --host pg-1 --out f03-${N}gw-pg.csv        # PostgreSQL xosti
+   python3 scripts/migration/sample_host.py record --source proc --interval 1 --host load-1 --out f03-${N}gw-load.csv  # yuk mashinasi
+   python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f03-${N}gw-heartbeats.csv
    ```
 4. Agentlar (yuk mashinasida, butun topologiya davomida ishlaydi):
    ```sh
    ulimit -n 20000
    node scripts/migration/load-agents.mjs run --lab-hub --allow-nonlocal --origin https://hub.lab:8443 --ca hub-ca.pem \
-     --fleet ~/fleet-3000.jsonl --frames f03-Ngw-frames.csv
+     --fleet ~/fleet-3000.jsonl --frames f03-${N}gw-frames.csv; echo $? > f03-${N}gw-agents.exit
    ```
+   Chiqish kodi faqat hamma agent to‘xtatish paytida onlayn bo‘lsa `0` (aks holda 8-qadam dalil yozmaydi). `echo` shu qatorda qolsin.
    `ready {"devices":3000}` qatorini kuting. Har 10 s stderr’da: onlayn soni, kadrlar, kvitansiya va heartbeat xatolari, qayta ulanishlar va xatolarning turi (`errors`, masalan `receipt:409 cancelled`). Bu sonlarni bayonnomaga yozing: yuk ostida soket mijoz tomonida xato chiqmasdan yopilishi mumkin (mijoz qayta ulanadi); sababi (hub yoki HAProxy) hali aniqlanmagan, yopilish kodlari `closes` da. Taqsimotni tekshiring (N qator, jami 3 000):
    ```sh
-   psql -Atc "select gateway_id, count(*) from ns_message_sessions group by 1 order by 1"
+   psql -XAtc "select json_agg(n order by gateway_id) from (select gateway_id, count(*) as n from ns_message_sessions group by 1) s" | tee f03-${N}gw-sessions.json
    ```
+   Shu fayl dalildagi `sessionsPerGateway` bo‘ladi (agentlar to‘xtagach jadval bo‘shaydi).
 5. `fanout` kirishlari (bir marta, drayverda; `seed-3000.json` va `NETSCHOOL_TEACHER_PASSWORD` dan; fayllarda parol bor, sinovdan keyin o‘chiring):
    ```sh
    python3 - <<'PY'
@@ -289,33 +294,59 @@ Asbob C bosqichidan quyidagilarni kutadi: bir nechta shlyuzda WSS egaligi (`ns_m
    PY
    ```
    Har bosqich oldidan outbox bo‘sh bo‘lsin (bir bazada oldingi navbat natijani buzadi): `psql -Atc "select count(*) from outbox where processed_at is null and attempts < 10"` `0` qaytargunicha kuting; bosqichdan keyin necha soniyada bo‘shaganini bayonnomaga yozing.
-6. **K02.** `FROM=$(date -u +%FT%TZ)`, `./fanout fanout < ~/fanout-k02.json > sends-k02.csv` (bitta xona, 30 oluvchi), tugagach `TO`. Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
-7. **K03.** Yangi `FROM`, `./fanout fanout < ~/fanout-k03.json > sends-k03.csv` (100 xona), `TO`. Shu yurish paytida serverda:
+6. **K02** (drayverda; bitta xona, 30 oluvchi):
    ```sh
-   PROFILE_SECONDS=30 scripts/migration/profile-capture.sh ~/f03-Ngw-profile http://127.0.0.1:6061   # N shlyuzga N ta URL (6061, 6062, …)
+   K02_FROM=$(date -u +%FT%TZ)
+   ./fanout fanout < ~/fanout-k02.json > sends-k02.csv || { echo "fanout yiqildi: sends-k02.csv yaroqsiz"; rm -f sends-k02.csv; }
+   K02_TO=$(date -u +%FT%TZ)
    ```
-   100 o‘qituvchi kirishi bitta IP dan daqiqasiga 30 tadan (har shlyuzda): `fanout` 429 da o‘zi kutadi.
-8. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hisobot chiqaring (har bosqich uchun o‘z `FROM`/`TO`):
+   Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
+7. **K03** (drayverda; 100 xona). Profil `fanout` «yuborish boshlandi» deb yozgandagina boshlanadi: undan oldin 100 o‘qituvchi kirishi bor (bitta IP dan daqiqasiga 30 tadan, har shlyuzda — `fanout` 429 da o‘zi kutadi), 1, 2 va 4 shlyuzda bu kutish har xil. `HUB_REPO` — serverdagi repo katalogi.
    ```sh
-   psql -X -q --csv -v from="$FROM" -v to="$TO" -f scripts/migration/campus-report.sql > f03-Ngw-k03.csv
-   python3 scripts/migration/campus_report.py f03-Ngw-k03.csv --heartbeats f03-Ngw-heartbeats.csv --sends sends-k03.csv \
-     --frames f03-Ngw-frames.csv --scope campus --clock chrony.json --environment staging \
-     --protocol results/<sana>-f03-manual.md --conditions '{"gateways":N,"sessionsPerGateway":[…]}' \
-     --hub <v> --student <v> --teacher <v> --out <katalog>/<sana>-f03-Ngw-k03.json
-   python3 scripts/migration/sample_host.py summarize f03-Ngw-host.csv f03-Ngw-pg.csv --server hub-1 --central \
-     --from "$FROM" --to "$TO" --stage F03-Ngw --environment staging --protocol results/<sana>-f03-manual.md \
-     --conditions '{"gateways":N}' --clock chrony.json --hub <v> --student <v> --teacher <v> \
-     --out <katalog>/<sana>-f03-Ngw-host.json
+   K03_FROM=$(date -u +%FT%TZ)
+   ./fanout fanout < ~/fanout-k03.json > sends-k03.csv 2> fanout-k03.log &
+   FANOUT=$!
+   until grep -qs 'yuborish boshlandi' fanout-k03.log || ! kill -0 $FANOUT 2>/dev/null; do sleep 0.2; done
+   URLS=$(seq -f 'http://127.0.0.1:%g' 6061 $((6060 + N)) | paste -sd' ' -)
+   grep -qs 'yuborish boshlandi' fanout-k03.log && ssh hub-1 "cd ${HUB_REPO:-net-school} && PROFILE_SECONDS=20 scripts/migration/profile-capture.sh ~/f03-${N}gw-profile $URLS"
+   wait $FANOUT || { echo "fanout yiqildi: sends-k03.csv yaroqsiz"; rm -f sends-k03.csv; }
+   cat fanout-k03.log
+   K03_TO=$(date -u +%FT%TZ)
    ```
-   K02 uchun `--scope room` va `sends-k02.csv`. Ikki yuk mashinasi bo‘lsa `--frames` ikki marta beriladi. `sample_host.py summarize` oynasi K02 boshidan (`--from`) K03 oxirigacha (`--to`).
+   `PROFILE_SECONDS=20` yuborish davrini (20 xabar, orasi 1 s) oladi; undan keyingi kvitansiya va outbox bo‘shashi profilga kirmaydi. Serverga SSH bo‘lmasa, qator chiqishi bilan shu buyruqni serverda qo‘lda bering.
+8. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hamma faylni (`f03-${N}gw-*`, `sends-*.csv`, `chrony.json`) shu shell turgan katalogga yig‘ing va hisobot chiqaring. Blok birinchi xatoda to‘xtaydi: generator `0` bilan tugamagan, nishon soni 600 (K02) yoki 60 000 (K03) emas, oflayn qurilma yoki kelmagan kadr bo‘lsa dalil yozilmaydi va bu yurish solishtirilmaydi (topologiya qaytadan o‘tkaziladi).
+   ```sh
+   (
+   set -eu
+   [ "$(cat f03-${N}gw-agents.exit)" = 0 ] || { echo "generator 0 bilan tugamagan (qurilma yo‘qolgan yoki xato): yurish yaroqsiz"; exit 1; }
+   REL=(--hub <v> --student <v> --teacher <v>)
+   COND="{\"gateways\":$N,\"sessionsPerGateway\":$(cat f03-${N}gw-sessions.json),\"hosts\":[\"hub-1\",\"load-1\"]}"
+   report() {  # $1 bosqich, $2 --scope, $3 FROM, $4 TO, $5 nishon soni
+     psql -X -q --csv -v from="$3" -v to="$4" -f scripts/migration/campus-report.sql > f03-${N}gw-$1.csv
+     python3 scripts/migration/campus_report.py f03-${N}gw-$1.csv --heartbeats f03-${N}gw-heartbeats.csv --sends sends-$1.csv \
+       --frames f03-${N}gw-frames.csv --expect-targets $5 --scope $2 --clock chrony.json --environment staging \
+       --protocol results/<sana>-f03-manual.md --conditions "$COND" "${REL[@]}" --out <katalog>/<sana>-f03-${N}gw-$1.json
+   }
+   report k02 room "$K02_FROM" "$K02_TO" 600
+   report k03 campus "$K03_FROM" "$K03_TO" 60000
+   # CPU oynasi 1, 2 va 4 shlyuzda bir xil ta'riflanadi: K03 ning birinchi yuborishidan oxirgi ACK gacha.
+   window() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["steps"][0]["details"]["split"]["window"][sys.argv[2]])' <katalog>/<sana>-f03-${N}gw-k03.json "$1"; }
+   python3 scripts/migration/sample_host.py summarize f03-${N}gw-host.csv f03-${N}gw-load.csv f03-${N}gw-pg.csv --server hub-1 --central \
+     --from "$(window from)" --to "$(window to)" --stage F03-${N}gw --environment staging --protocol results/<sana>-f03-manual.md \
+     --conditions "$COND" --clock chrony.json "${REL[@]}" --out <katalog>/<sana>-f03-${N}gw-host.json
+   )
+   ```
+   Ikki yuk mashinasi bo‘lsa `--frames` ikki marta beriladi, `load-2` namunasi va `hosts` ham qo‘shiladi.
 
 ### Solishtirish jadvali (bayonnomaga)
 
-| Shlyuz | K02 p95 | K03 p95 | HTTP 202 p95 | Kadr p95 | ACK p95 | CPU p95 | RAM maks | Outbox maks | Sessiyalar | Xatolar |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | | | | | | | | | | |
-| 2 | | | | | | | | | | |
-| 4 | | | | | | | | | | |
+Faqat 8-qadam to‘liq o‘tgan yurishlar yoziladi. Nishon, `offlineAtIssue` (kampus dalili izohida) va `framesMissing` (`details.split`) shartlarini kod tekshiradi; K10–K12 — natija, qiymati dalildan ko‘chiriladi.
+
+| Shlyuz | K02 nishon / kuzatilgan | K03 nishon / kuzatilgan | offlineAtIssue | framesMissing | K10 | K11 | K12 | K02 p95 | K03 p95 | HTTP 202 p95 | Kadr p95 | ACK p95 | CPU p95 (hub-1 / load-1) | RAM maks | Outbox maks | Sessiyalar | Xatolar |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | | | | | | | | | | | | | | | | | |
+| 2 | | | | | | | | | | | | | | | | | |
+| 4 | | | | | | | | | | | | | | | | | |
 
 ### K03 tarmog‘i (qaror egasida)
 
@@ -329,7 +360,7 @@ Tanlangan o‘zgarishdan keyin F03 qayta o‘lchanadi. Qayta o‘lchov o‘tmagu
 
 ### Mashq (Mac, lab)
 
-`f03-gateways.e2e.ts` bitta mashinada uchala topologiyani o‘zi yuritadi: `run.sh`, `load-seed.mjs`, 30 ta haqiqiy claim (qolgan qurilmalar bazaga yoziladi), `load-agents.mjs run`, `fanout` (K02 va K03), yig‘uvchilar va `profile-capture.sh`. Standart holatda har topologiyada 30 agent (smoke).
+`f03-gateways.e2e.ts` bitta mashinada uchala topologiyani o‘zi yuritadi: `run.sh`, `load-seed.mjs`, 30 ta haqiqiy claim (qolgan qurilmalar bazaga yoziladi), `load-agents.mjs run`, `fanout` (K02 va K03), yig‘uvchilar (generator ham `load-1` sifatida o‘lchanadi) va `profile-capture.sh` («yuborish boshlandi» qatoridan). Standart holatda har topologiyada 30 agent (smoke).
 
 ```sh
 source ~/.netschool/migration-lab/env.sh            # TEST_DATABASE_URL, MIGRATION_HAPROXY

@@ -287,6 +287,8 @@ func fanout() error {
 		rows []fanoutRow
 		errs []error
 	)
+	// Profil va CPU o'lchovi shu qatordan boshlanadi (runbook F03, 7-qadam): undan oldin kirishlar, 429 kutishlari ham.
+	log.Printf("yuborish boshlandi: %d xona, %d xabar", len(in.Rooms), in.Messages)
 	for round := 0; round < in.Messages; round++ {
 		var ready, done sync.WaitGroup
 		gate := make(chan struct{})
@@ -337,17 +339,14 @@ func fanout() error {
 			}
 		}
 	}
+	if len(errs) > 0 { // yarim jurnal yozilmaydi: undan to'liqdek ko'rinadigan dalil chiqmasin
+		return errs[0]
+	}
 	out := csv.NewWriter(os.Stdout)
 	_ = out.Write([]string{"command_id", "room_id", "sent_at_ms", "http202_ms"})
 	for _, r := range rows {
 		_ = out.Write([]string{r.command, r.room, strconv.FormatFloat(r.sentAtMs, 'f', 3, 64), strconv.FormatFloat(r.http202Ms, 'f', 3, 64)})
 	}
 	out.Flush()
-	if err := out.Error(); err != nil {
-		return err
-	}
-	if len(errs) > 0 {
-		return errs[0]
-	}
-	return nil
+	return out.Error()
 }

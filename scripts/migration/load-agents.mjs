@@ -139,11 +139,11 @@ function startDevice(device, { origin, ca, heartbeatMs, stats, frames, signal })
   let beaten = false;
   let opened = false;
   let counted = false;
+  // `online` hozirgi holat: soket yoki heartbeat yo'qolsa qurilma sanoqdan chiqadi.
   const mark = () => {
-    if (!counted && beaten && opened) {
-      counted = true;
-      stats.online++;
-    }
+    if (counted === (beaten && opened)) return;
+    counted = !counted;
+    stats.online += counted ? 1 : -1;
   };
   const beat = async () => {
     const res = await post('/api/v1/device/heartbeat', {}).catch(() => undefined);
@@ -151,6 +151,8 @@ function startDevice(device, { origin, ca, heartbeatMs, stats, frames, signal })
       beaten = true;
       mark();
     } else if (!signal.aborted) {
+      beaten = false;
+      mark();
       stats.heartbeatFailures++;
       note('heartbeat', res?.status);
     }
@@ -214,6 +216,8 @@ function startDevice(device, { origin, ca, heartbeatMs, stats, frames, signal })
             if (signal.aborted) return;
             stats.reconnects++;
             stats.closes[code] = (stats.closes[code] ?? 0) + 1;
+            opened = false;
+            mark();
             retry = setTimeout(connect, backoff * (0.5 + Math.random()));
             backoff = Math.min(backoff * 2, 10_000);
           });
@@ -326,7 +330,8 @@ async function main() {
     signal: stop.signal,
   });
   console.log(JSON.stringify(stats));
-  process.exitCode = stats.ready ? 0 : 1;
+  // To'xtatish paytida bitta qurilma ham yo'q bo'lsa yurish yaroqsiz (runbook F03, 8-qadam shu kodni tekshiradi).
+  process.exitCode = stats.ready && stats.online === stats.devices ? 0 : 1;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

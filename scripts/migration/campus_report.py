@@ -158,10 +158,14 @@ def delivery_split(sends_path, frame_paths, targets, sends):
               if (key := (t["command_id"], t["device_id"])) in first]
     if any(ms < -0.5 for ms in frames):  # sent_at_ms va kadr 1 ms aniqligida
         raise ReportError("kadr yuborishdan oldin kelgan: drayver va yuk mashinasi soatlari mos emas?")
+    acked = [t for t in live if t["ack"] is not None]
     return {"http202P95Ms": p95([float(r["http202_ms"]) for r in read_csv(sends_path, ("http202_ms",))]),
             "frameP95Ms": p95(frames),
-            "ackP95Ms": p95([milliseconds(t["ack"] - sends[t["command_id"]]) for t in live if t["ack"] is not None]),
-            "frames": len(frames), "framesMissing": len(live) - len(frames)}
+            "ackP95Ms": p95([milliseconds(t["ack"] - sends[t["command_id"]]) for t in acked]),
+            "frames": len(frames), "framesMissing": len(live) - len(frames),
+            # sample_host summarize --from/--to uchun: birinchi yuborishdan oxirgi ACK gacha.
+            "window": {"from": min(sends.values()).isoformat(),
+                       "to": max(t["ack"] for t in acked).isoformat() if acked else None}}
 
 
 def online(beats, device, issued):
@@ -273,6 +277,16 @@ def analyse(report, heartbeats, sends, scope, split_inputs=None):
     return steps, table
 
 
+def require_complete(step, expected):
+    """Yuk sinovi: qisman yurish (kam nishon, oflayn qurilma, kelmagan kadr) to'liq yurish bilan solishtirilmasin."""
+    got = {"expected": step["expected"], "offlineAtIssue": step["details"]["offlineAtIssue"],
+           "framesMissing": step["details"]["split"]["framesMissing"]}
+    want = {"expected": expected, "offlineAtIssue": 0, "framesMissing": 0}
+    if got != want:
+        raise ReportError("yurish to'liq emas, dalil yozilmadi: " +
+                          ", ".join(f"{key} {got[key]} (kerak {want[key]})" for key in want if got[key] != want[key]))
+
+
 def write_rooms(path, table):
     with open(path, "x", encoding="utf-8", newline="") as out:
         writer = csv.DictWriter(out, fieldnames=ROOM_COLUMNS, extrasaction="ignore")
@@ -344,6 +358,8 @@ def parser():
     cmd.add_argument("--sends", help="classroom_probe fanout CSV (K02/K03 uchun)")
     cmd.add_argument("--frames", action="append", metavar="CSV",
                      help="load-agents.mjs kadr jurnali (--sends bilan; takrorlanadi): details.split ga HTTP 202 / kadr / ACK p95")
+    cmd.add_argument("--expect-targets", type=whole_arg, metavar="N",
+                     help="--frames bilan majburiy: K02/K03 onlayn nishon soni; mos kelmasa, oflayn yoki kadrsiz nishon bo'lsa dalil yo'q")
     cmd.add_argument("--scope", choices=("room", "campus"), required=True)
     cmd.add_argument("--clock", required=True, help='{"maxOffsetMs": ..., "hosts": [...]} (chrony)')
     cmd.add_argument("--environment", required=True)
@@ -372,6 +388,8 @@ def run(argv=None):
             raise ReportError("lab dan tashqarida --sends (fanout jurnali) majburiy: yuborilgan buyruqlar to'liqligi shundan tekshiriladi")
         if args.frames and not args.sends:
             raise ReportError("--frames faqat --sends bilan")
+        if bool(args.frames) != (args.expect_targets is not None):
+            raise ReportError("--frames va --expect-targets faqat birga beriladi")
         rooms_out = Path(args.rooms_out or Path(args.out).with_name(Path(args.out).stem + "-rooms.csv"))
         for target_path in (Path(args.out), rooms_out):
             if target_path.exists():
@@ -381,6 +399,8 @@ def run(argv=None):
         sends = read_sends(args.sends) if args.sends else None
         steps, table = analyse(report, args.heartbeats, sends, args.scope,
                                (args.sends, args.frames) if args.frames else None)
+        if args.frames:
+            require_complete(steps[0], args.expect_targets)
         full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS and not unmeasured
         reasons = stop_reasons(steps, args.files_lost) if rooms else []
         if args.interim:

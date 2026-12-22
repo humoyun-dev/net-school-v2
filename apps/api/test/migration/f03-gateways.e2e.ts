@@ -234,11 +234,8 @@ test.skipIf(absent.length > 0)(
       for (const gateways of topologies) {
         const ingress = await startIngress(gateways);
         const frames = join(dir, `frames-${gateways}.csv`);
-        const fleet = await startUntil(
-          agentsScript(['run', '--fleet', fleetFile, '--frames', frames]),
-          'ready',
-          60_000 + 100 * agentCount,
-        );
+        const generatorProcess = agentsScript(['run', '--fleet', fleetFile, '--frames', frames]);
+        const fleet = await startUntil(generatorProcess, 'ready', 60_000 + 100 * agentCount);
         stops.push(fleet.stop);
 
         // Har agent onlayn, har shlyuzda sessiya bor va jami agentlar soniga teng.
@@ -255,21 +252,25 @@ test.skipIf(absent.length > 0)(
         const heartbeats = join(dir, `heartbeats-${gateways}.csv`);
         const hostCsv = ingress.pids.map((p) => ({ ...p, file: join(dir, `host-${gateways}-${p.name}.csv`) }));
         const pgCsv = join(dir, `pg-${gateways}.csv`);
+        // Yuk generatori ham o'lchanadi (server emas): o'zi tiqilib qolsa, raqamlar hubniki emas.
+        const loadCsv = join(dir, `host-${gateways}-load-1.csv`);
+        const sample = (source: string, host: string, out: string) => [
+          'sample_host.py',
+          'record',
+          '--source',
+          source,
+          '--interval',
+          '0.25',
+          '--host',
+          host,
+          '--out',
+          out,
+        ];
         const recorders = [
           ['reconnect_watch.py', 'record', '--all', '--interval', '1', '--out', heartbeats],
-          ...hostCsv.map((p) => [
-            'sample_host.py',
-            'record',
-            '--source',
-            `ps:${p.pid}`,
-            '--interval',
-            '1',
-            '--host',
-            p.name,
-            '--out',
-            p.file,
-          ]),
-          ['sample_host.py', 'record', '--source', 'pg', '--interval', '1', '--host', 'pg-lab', '--out', pgCsv],
+          ...hostCsv.map((p) => sample(`ps:${p.pid}`, p.name, p.file)),
+          sample(`ps:${generatorProcess.pid}`, 'load-1', loadCsv),
+          sample('pg', 'pg-lab', pgCsv),
         ].map(([file, ...args]) => {
           const child = spawn('python3', [script(file as string), ...args], {
             env,
@@ -289,23 +290,20 @@ test.skipIf(absent.length > 0)(
         ] as const) {
           const from = new Date().toISOString();
           const profile = join(dir, `profile-${gateways}`);
-          const capture =
-            step === 'K03'
-              ? run(
-                  script('profile-capture.sh'),
-                  [profile, ...Array.from({ length: gateways }, (_, i) => `http://127.0.0.1:${pprofBase + i}`)],
-                  { env: { ...env, PROFILE_SECONDS: '3' } },
-                ).then(
-                  () => ({ code: 0, stderr: '' }),
-                  (error: { code: number; stderr: string }) => ({ code: error.code, stderr: error.stderr }),
-                )
-              : undefined;
           const fanout = execFile(probe as string, ['fanout'], { timeout: 600_000, maxBuffer: 1 << 24 });
           let stdout = '';
           fanout.stdout?.on('data', (chunk) => {
             stdout += chunk;
           });
-          fanout.stderr?.pipe(process.stderr);
+          let log = '';
+          const sending = new Promise<void>((done, fail) => {
+            fanout.stderr?.on('data', (chunk) => {
+              process.stderr.write(chunk);
+              log += chunk;
+              if (log.includes('yuborish boshlandi')) done();
+            });
+            fanout.once('close', () => fail(new Error(`fanout «yuborish boshlandi» yozmadi: ${log}`)));
+          });
           const exited = new Promise<number | null>((done) => fanout.once('close', done));
           fanout.stdin?.end(
             JSON.stringify({
@@ -322,6 +320,18 @@ test.skipIf(absent.length > 0)(
               })),
             }),
           );
+          await sending;
+          const capture =
+            step === 'K03'
+              ? run(
+                  script('profile-capture.sh'),
+                  [profile, ...Array.from({ length: gateways }, (_, i) => `http://127.0.0.1:${pprofBase + i}`)],
+                  { env: { ...env, PROFILE_SECONDS: '3' } },
+                ).then(
+                  () => ({ code: 0, stderr: '' }),
+                  (error: { code: number; stderr: string }) => ({ code: error.code, stderr: error.stderr }),
+                )
+              : undefined;
           expect(await exited).toBe(0);
           const sends = join(dir, `sends-${gateways}-${step}.csv`);
           await writeFile(sends, stdout);
@@ -351,6 +361,31 @@ test.skipIf(absent.length > 0)(
             })
             .toBe('0');
           const drainS = Math.round((Date.now() - drainStart) / 1000);
+          if (step === 'K02' && gateways === topologies[0]) {
+            // Yiqilgan fanout CSV yozmaydi: yarim jurnal bilan dalil chiqmasin. Tugagan darsga yuborish rad etiladi.
+            const room = manifest.rooms[0] as { id: string; teacher: { username: string } };
+            const lessonId = await psql(
+              `select id from lessons where room_id = '${room.id}' and status = 'ended' limit 1`,
+            );
+            const rejected = execFile(probe as string, ['fanout'], { timeout: 60_000 });
+            let output = '';
+            rejected.stdout?.on('data', (chunk) => {
+              output += chunk;
+            });
+            const code = new Promise<number | null>((done) => rejected.once('close', done));
+            rejected.stdin?.end(
+              JSON.stringify({
+                origin,
+                ca: tls.cert,
+                messages: 1,
+                intervalMs: 0,
+                text: 'F03 rad',
+                endLessons: false,
+                rooms: [{ roomId: room.id, lessonId, username: room.teacher.username, password: TEACHER_PASSWORD }],
+              }),
+            );
+            expect([await code, output]).toEqual([1, '']);
+          }
           if (capture) {
             // pg_stat_statements yuklanmagan klasterda skript 2 bilan tugaydi va hech narsa qoldirmaydi.
             if (profiling) {
@@ -396,6 +431,7 @@ test.skipIf(absent.length > 0)(
           rehearsal: `${agentCount} agent, ${rooms} xona`,
         });
         const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+        let sendWindow: { from: string; to: string } | undefined;
         const line = [
           `${gateways} shlyuz (${split.join('/')})`,
           `qayta ulanish ${generator.reconnects} ${JSON.stringify(generator.closes)}`,
@@ -430,6 +466,8 @@ test.skipIf(absent.length > 0)(
               phase.sends,
               '--frames',
               frames,
+              '--expect-targets',
+              String(phase.targets),
               '--scope',
               phase.scope,
               '--conditions',
@@ -440,7 +478,8 @@ test.skipIf(absent.length > 0)(
             ],
             { env: pyEnv },
           );
-          type Step = { id: string; status: string; value: number; details: { split?: Record<string, number> } };
+          type Split = Record<string, number> & { window: { from: string; to: string } };
+          type Step = { id: string; status: string; value: number; details: { split?: Split } };
           const evidence = JSON.parse(await readFile(out, 'utf8')) as { environment: string; steps: Step[] };
           expect(evidence.environment).toBe('lab');
           expect(evidence.steps.map((s) => s.status)).toEqual(Array(4).fill('partial'));
@@ -453,11 +492,14 @@ test.skipIf(absent.length > 0)(
           }
           const measured = evidence.steps.find((s) => s.id === phase.step) as Step;
           expect(measured.details.split).toMatchObject({ frames: phase.targets, framesMissing: 0 });
-          const { http202P95Ms, frameP95Ms, ackP95Ms } = measured.details.split as Record<string, number>;
+          const { http202P95Ms, frameP95Ms, ackP95Ms, window } = measured.details.split as Split;
+          if (phase.step === 'K03') sendWindow = window;
           line.push(
             `${phase.step}: p95 202=${http202P95Ms} kadr=${frameP95Ms} ACK=${ackP95Ms} ms, outbox ${phase.drainS} s da bo'shadi`,
           );
         }
+        // CPU oynasi: K03 ning birinchi yuborishidan oxirgi ACK gacha (login kutishlari va K02 kirmaydi).
+        const { from, to } = sendWindow as { from: string; to: string };
         const hostOut = join(evidenceDir, `f03-${agentCount}-${gateways}gw-${stamp}-host.json`);
         await run(
           'python3',
@@ -466,7 +508,12 @@ test.skipIf(absent.length > 0)(
             'summarize',
             ...hostCsv.map((p) => p.file),
             pgCsv,
+            loadCsv,
             ...hostCsv.flatMap((p) => ['--server', p.name]),
+            '--from',
+            from,
+            '--to',
+            to,
             '--stage',
             `F03-${gateways}gw`,
             '--conditions',
@@ -477,7 +524,7 @@ test.skipIf(absent.length > 0)(
           ],
           { env: pyEnv },
         );
-        type Server = { name: string; cpuP95: number; memMax: number };
+        type Server = { name: string; central: boolean; cpuP95: number; memMax: number; window: { from: string } };
         type Host = {
           steps: {
             id: string;
@@ -487,6 +534,9 @@ test.skipIf(absent.length > 0)(
         };
         const k08 = (JSON.parse(await readFile(hostOut, 'utf8')) as Host).steps.find((s) => s.id === 'K08');
         expect(k08?.status).toBe('partial');
+        const generatorHost = k08?.details.servers.find((s) => s.name === 'load-1');
+        expect(generatorHost?.central).toBe(false);
+        expect(Date.parse(generatorHost?.window.from as string)).toBe(Date.parse(from));
         expect(k08?.details.pg.maskedSessionsMax).toBe(0);
         line.push(
           `CPU p95 ${k08?.details.servers.map((s) => `${s.name}=${s.cpuP95}%`).join(' ')}, outbox maks ${k08?.details.pg.outboxDepthMax}`,

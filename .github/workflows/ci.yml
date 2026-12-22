@@ -41,6 +41,7 @@ jobs:
       - run: python3 tests/migration/test_room_survey.py
       - run: python3 tests/migration/test_reconnect_watch.py
       - run: python3 tests/migration/test_campus_report.py
+      - run: python3 tests/migration/test_f03_runbook.py
       - run: python3 tests/migration/test_clock_collect.py
       - run: python3 tests/migration/test_sample_host.py
       - uses: actions/setup-go@v5
