@@ -61,7 +61,7 @@ function Read-Package([string]$label) {
             $rel -match '(^|/)(\.{1,2}|(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.[^/]*)?)(/|$)|[. ](/|$)' -or
             $m.files[$rel] -notmatch '^[0-9a-f]{64}$') { throw "$label manifestida yoʻl yoki xesh xato." }
     }
-    foreach ($rel in 'NetSchool.Student.exe','NetSchool.Watch.exe','NetSchool.Media.exe','Service/NetSchool.Service.exe') {
+    foreach ($rel in 'NetSchool.Student.exe','NetSchool.Media.exe','Service/NetSchool.Service.exe') {
         if (!$m.files.Contains($rel)) { throw "$label tarkibida $rel yoʻq." }
     }
     # Manifestdagi GUID bilan faqat shu oilaning mashina paketini ishga tushirish mumkin.

@@ -107,6 +107,8 @@ internal static class EnvFilterChecks
             ["complus_gcServer"] = "1",
             ["DOTNET_ADDITIONAL_DEPS"] = @"C:\deps",
             ["CORE_LIBRARIES"] = @"C:\lib",
+            ["COREHOST_TRACEFILE"] = @"C:\t.log",
+            ["WebView2_Additional_Browser_Arguments"] = "--remote-debugging-port=1",
             ["ProgramData"] = @"C:\evil",
             ["PATHEXT"] = ".EVIL",
             ["ComSpec"] = @"C:\evil\cmd.exe",
@@ -119,7 +121,8 @@ internal static class EnvFilterChecks
         };
         var got = EnvironmentFilter.ForStudentUi(user, system, Folders);
         foreach (var name in new[] { "DOTNET_STARTUP_HOOKS", "CORECLR_ENABLE_PROFILING", "CORECLR_PROFILER_PATH", "CORECLR_PROFILER",
-                     "COMPlus_EnableDiagnostics", "COMPLUS_GCSERVER", "DOTNET_ADDITIONAL_DEPS", "CORE_LIBRARIES" })
+                     "COMPlus_EnableDiagnostics", "COMPLUS_GCSERVER", "DOTNET_ADDITIONAL_DEPS", "CORE_LIBRARIES", "COREHOST_TRACEFILE",
+                     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" })
             Check.True(!got.ContainsKey(name), $"{name} olib tashlanadi (harf kattaligidan qat'i nazar)");
         Check.Eq(got["ProgramData"], @"C:\ProgramData", "ProgramData=C:\\evil Known Folder qiymati bilan almashtiriladi");
         Check.Eq(got["Path"], @"C:\Windows\system32", "Path tizim blokidan");

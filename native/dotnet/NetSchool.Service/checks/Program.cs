@@ -22,6 +22,10 @@ switch (args)
         await WebServiceChecks.RunPortableAsync();
         await DutyServiceChecks.RunPortableAsync();
         SetupServiceChecks.RunPortable();
+        await CutoverChecks.RunAsync();
+        return 0;
+    case ["--cutover"]:
+        await CutoverChecks.RunAsync();
         return 0;
     case ["--setup"]:
         SetupServiceChecks.RunPortable();

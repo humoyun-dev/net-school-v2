@@ -73,7 +73,7 @@ internal static partial class ProcessSecurity
 
     // Qulaganda qayta ishga tushirish sozlanganmi (faqat o'qiladi). Xizmatning o'zi uni yoza olmaydi: ADR DACL'ida SYSTEM'da
     // SERVICE_CHANGE_CONFIG yo'q. Go'dagidek o'rnatuvchi (administrator) yozadi.
-    // TODO(Task 18): MSI `MsiServiceConfigFailureActions` (1/1/5 s, 86400, non-crash) va `MsiLockPermissionsEx` (ServiceSddl).
+    // MSI ham shuni yozadi: `MsiServiceConfigFailureActions` va `MsiLockPermissionsEx` (packaging/windows/teacher/build.py).
     [SupportedOSPlatform("windows")]
     public static unsafe bool RecoveryConfigured(string name)
     {

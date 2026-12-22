@@ -67,15 +67,20 @@ printf 'b04-key-fixture\n' > "$profile/device.key"
 *) echo 'B04_ENROLLED_FIXTURE qiymati 0 yoki 1 bo‘lishi kerak.' >&2; exit 2 ;;
 esac
 
+# Eski B04 paketi (N−1): Watch.exe bor, xizmat LocalService va qo‘lda, NETSCHOOLROLLBACK va o‘chirish amali yo‘q.
 msi() {
     mode=$1
     phase=$2
     log=$3
-    path=$("$wine" winepath -w "$packages/$phase/NetSchool-Student.msi")
+    shift 3
+    source="$packages/$phase/NetSchool-Student.msi"
+    # check-build.sh yasagan Wine nusxasi (xizmatni ishga tushirmaydi) bo‘lsa, shu ishlatiladi.
+    if [ -f "$packages/wine/$phase/NetSchool-Student.msi" ]; then source="$packages/wine/$phase/NetSchool-Student.msi"; fi
+    path=$("$wine" winepath -w "$source")
     # O‘chirishda MSI `NetSchool.Service.exe uninstall` ni chaqiradi: .NET uchun Wine’ning mscoree’si kerak (o‘chiq bo‘lsa
     # "Module not found"). winedbg o‘chiq: yiqilgan amal tekshiruvni osib qo‘ymasin.
     # Wine RemoveExistingProducts da UPGRADINGPRODUCTCODE ni qo‘ymaydi, shuning uchun bu yerda amal yangilashda ham yuradi.
-    WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' "$wine" msiexec "$mode" "$path" /qn /norestart '/L*v' "C:\\$log.log"
+    WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' "$wine" msiexec "$mode" "$path" "$@" /qn /norestart '/L*v' "C:\\$log.log"
 }
 # Ikki argumentli eski sinovda N−1 tarkibi check-build.sh dagi ikki o‘zgarishdan hosil bo‘ladi.
 if [ "$#" -eq 3 ]; then
@@ -87,6 +92,15 @@ else
     printf 'B04\n' > "$previous/b04-old-only.txt"
 fi
 
+b04=0
+previous_account='LocalSystem' previous_start=0x2
+if [ -e "$previous/NetSchool.Watch.exe" ]; then
+    b04=1
+    previous_account='NT AUTHORITY\\LocalService' previous_start=0x3
+fi
+# O‘tish qilingan PC: Go helper qoldirgan shaxs fayllari. Faqat B04 dan yangilashda (o‘chirish amali yo‘q paket):
+# Wine yaratgan `helper` katalogi ishonchsiz, amal esa yangilashda ham yurib, uni rad etardi.
+helper="$drive/ProgramData/NetSchool/helper"
 neighbor=b04-foreign.txt
 services='HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services'
 svc="$services\NetSchoolStudent"
@@ -120,7 +134,15 @@ query_service() {
     grep -Fxq "B04-SCM=$1" "$work/sc.list" || return 1
     if [ "$1" = 0 ]; then grep -Fxiq 'SERVICE_NAME: NetSchoolStudent' "$work/sc.list"; fi
 }
+check_helper() {
+    test "$b04" = 1 || return 0
+    (cd "$helper" && sha256sum -c --quiet "$work/helper.sha256")
+}
 check_installed() {
+    case "$1" in
+        previous) account=$previous_account; start=$previous_start ;;
+        *) account='LocalSystem'; start=0x2 ;;
+    esac
     layout "$app" > "$work/installed.layout"
     cmp "$work/$1.layout" "$work/installed.layout"
     (cd "$app" && sha256sum -c --quiet "$work/$1.sha256")
@@ -131,8 +153,13 @@ check_installed() {
     fi
     list_services
     grep -Fxiq "$svc" "$work/services.list"
-    "$wine" reg query "$svc" /v ObjectName | tr -d '\r' | grep -Eiq 'REG_SZ[[:blank:]]+NT AUTHORITY\\LocalService$'
-    "$wine" reg query "$svc" /v Start | tr -d '\r' | grep -Eq 'REG_DWORD[[:blank:]]+0x3$'
+    "$wine" reg query "$svc" /v ObjectName | tr -d '\r' | grep -Eiq "REG_SZ[[:blank:]]+$account\$"
+    "$wine" reg query "$svc" /v Start | tr -d '\r' | grep -Eq "REG_DWORD[[:blank:]]+$start\$"
+    # NetSchool xizmatlaridan faqat talaba xizmati.
+    test "$(grep -ci '\\NetSchool' "$work/services.list")" = 1
+    if [ "$1" = current ]; then
+        test -z "$(find "$app" \( -iname 'NetSchool.Watch.exe' -o -iname 'electron*' -o -iname 'msedgewebview2*' -o -iname 'WebView2*' \) -print)"
+    fi
     image=$("$wine" reg query "$svc" /v ImagePath | tr -d '\r' |
         sed -nE 's/^[[:blank:]]*ImagePath[[:blank:]]+REG_(EXPAND_)?SZ[[:blank:]]+//p')
     exe='C:\Program Files\NetSchool Student\Service\NetSchool.Service.exe'
@@ -167,13 +194,36 @@ msi /i previous previous
 test ! -e "$app/$neighbor" && test ! -L "$app/$neighbor" || exit 1
 cp "$work/neighbor" "$app/$neighbor"
 check_installed previous 'N−1 o‘rnatildi'
+if [ "$b04" = 1 ]; then
+    mkdir -p "$helper"
+    for name in helper.key device.json hub-ca.pem; do printf 'sinov %s\n' "$name" > "$helper/$name"; done
+    (cd "$helper" && sha256sum helper.key device.json hub-ca.pem) > "$work/helper.sha256"
+fi
 msi /i current upgrade
 check_installed current 'N ga yangilandi'
+check_helper
+if [ "$b04" = 1 ]; then
+    echo 'N−1 (B04) dan yangilashda profil va helper shaxs fayllari baytma-bayt saqlandi.'
+    # Keyingi qadamlardagi o‘chirish amali Wine’ning ishonchsiz katalogini rad etadi.
+    rm -rf "$helper"
+    b04=0
+    b04_previous=1
+else
+    b04_previous=0
+fi
 if msi /i previous downgrade; then
     echo 'Quyi versiya qabul qilindi.' >&2; exit 1
 fi
 grep -Eq '^Property\([CS]\): NEWERSTUDENT = \{[[:xdigit:]-]+\}' "$drive/downgrade.log"
 check_installed current 'Bevosita quyi versiya rad etildi'
+# Yangilanishdan qaytish (drayver buyrug‘i): yangiroq paket o‘rnatilgan holda N−1 bitta tranzaksiyada. B04 paketi buni
+# bilmaydi, shuning uchun faqat shu build’ning N−1 ida.
+if [ "$b04_previous" = 0 ]; then
+    msi /i previous rollback NETSCHOOLROLLBACK=1
+    check_installed previous 'NETSCHOOLROLLBACK bilan N−1 ga qaytildi'
+    msi /i current again
+    check_installed current 'N qayta o‘rnatildi (qaytishdan keyin)'
+fi
 msi /x current remove-current
 grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'

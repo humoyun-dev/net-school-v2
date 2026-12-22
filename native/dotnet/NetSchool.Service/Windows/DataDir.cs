@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.Security.Principal;
 
 namespace NetSchool.Service;
@@ -12,6 +13,7 @@ internal static partial class DataDir
 {
     // Faqat SYSTEM va Administrators (o'qish ham), meros olinmaydi, egasi BA.
     public const string PrivateDir = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    private const string PrivateFile = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
     // `%ProgramData%\NetSchool`: foydalanuvchilar faqat o'qiydi va ishga tushiradi (0x1200a9).
     public const string ReadableDir = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 
@@ -42,10 +44,7 @@ internal static partial class DataDir
                 Create(path, sddl);
                 return null;
             case true:
-                using (var dir = Open(path, ReadControl | WriteDac | WriteOwner) ?? throw new IOException($"{path} yo'qoldi"))
-                using (var sd = ProcessSecurity.Descriptor(sddl))
-                    if (!SetKernelObjectSecurity(dir, 0x1 | 0x4 /* OWNER | DACL */, sd))
-                        throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+                Apply(path, sddl);
                 return null;
         }
         var aside = $"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}-{Environment.ProcessId}";
@@ -56,8 +55,14 @@ internal static partial class DataDir
         return aside;
     }
 
+    // `%ProgramData%\NetSchool` ni o'rnatishdan oldin oddiy foydalanuvchi yaratib qo'yishi mumkin (ProgramData bunga ruxsat
+    // beradi): ishonchsiz bo'lsa chetga olinib yangisi yaratiladi (Go `HardenHelperData`). Yo'q yoki ishonchli bo'lsa
+    // tegilmaydi. Faqat eski stek yo'q bo'lganda chaqiriladi.
+    public static string? RepairRoot(string root) => Trust(root) == false ? EnsureProtected(root, ReadableDir) : null;
+
     // Hajm ildizi (`D:\`) ostidagi to'liq yo'l: yo'q daraja Private bilan yaratiladi (ota yuqoridagi tekshirilgan yoki o'zimiz yaratgan daraja),
-    // mavjud daraja ishonchli bo'lishi shart. Ishonchsiz mavjud daraja (masalan, eski Companion o'quvchi sifatida yaratgan `D:\NetSchool\yozuvlar`)
+    // mavjud daraja ishonchli bo'lishi shart va uning DACL'i Private'ga qayta qo'yiladi (ega va himoya to'g'ri bo'lsa ham
+    // tarkibi begona bo'lishi mumkin). Ishonchsiz mavjud daraja (masalan, eski Companion o'quvchi sifatida yaratgan `D:\NetSchool\yozuvlar`)
     // UnauthorizedAccessException beradi: bu daraja o'zgartirilmaydi, chetga olinmaydi va qayta egallanmaydi (ichida eski yozuvlar bor).
     // Chaqiruvchi ProgramData'ga o'tadi.
     public static void EnsureTree(string path)
@@ -71,7 +76,103 @@ internal static partial class DataDir
             {
                 case null: Create(level, PrivateDir); break;
                 case false: throw new UnauthorizedAccessException($"{level} ishonchsiz: egasi Administrators/SYSTEM emas yoki DACL meros oladi");
+                case true: Apply(level, PrivateDir); break;
             }
+    }
+
+    // Katalogning o'ziga (havola kuzatilmaydi, bolalarga yoyilmaydi) ega va DACL qo'yiladi. false: yo'q, reparse point yoki
+    // katalog emas.
+    public static bool Reown(string path)
+    {
+        using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
+        if (dir == null || !GetFileInformationByHandle(dir, out var info) ||
+            (info.Attributes & (AttributeDirectory | AttributeReparsePoint)) != AttributeDirectory) return false;
+        Set(dir, PrivateDir, path);
+        return true;
+    }
+
+    // Companion profili (Go `fsacl` Readable: ega Administrators/SYSTEM, boshqalar faqat o'qiydi) o'chirilmasdan va baytlari
+    // o'zgarmasdan Private'ga o'tkaziladi. Boshqa holat (yozish huquqi, begona ega, reparse point, ko'p nomli fayl) da hech
+    // narsa o'zgartirilmaydi va false (ADR 0014 §7: ishonchsiz, qayta ro'yxatdan o'tiladi).
+    public static bool TightenInPlace(string path)
+    {
+        path = Path.GetFullPath(path);
+        // Avval hammasi ochilib tekshiriladi, keyin o'sha dastaklarga yoziladi: tekshirilgan obyektning o'zi o'zgaradi.
+        var held = new List<(KernelHandle Handle, bool Directory, string Path)>();
+        try
+        {
+            var pending = new Stack<string>([path]);
+            while (pending.TryPop(out var item))
+            {
+                if (Open(item, ReadControl | WriteDac | WriteOwner) is not { } handle) return false;
+                held.Add((handle, false, item));
+                if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastPInvokeError(), item);
+                var directory = (info.Attributes & AttributeDirectory) != 0;
+                held[^1] = (handle, directory, item);
+                if ((info.Attributes & AttributeReparsePoint) != 0 || (!directory && info.Links > 1) || (held.Count == 1 && !directory) ||
+                    !ReadOnlyForUsers(handle)) return false;
+                if (directory)
+                    foreach (var child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
+            }
+            // Birinchi bo'lib katalogning o'zi yopiladi.
+            foreach (var (handle, directory, item) in held) Set(handle, directory ? PrivateDir : PrivateFile, item);
+            return true;
+        }
+        finally
+        {
+            foreach (var (handle, _, _) in held) handle.Dispose();
+        }
+    }
+
+    // Ega Administrators/SYSTEM va ulardan boshqaga faqat o'qish/ishga tushirish ruxsati bor.
+    private static bool ReadOnlyForUsers(KernelHandle handle)
+    {
+        // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, GENERIC_READ, GENERIC_EXECUTE.
+        const uint read = 0x0012_00a9 | 0x8000_0000 | 0x2000_0000;
+        if (Security(handle) is not { Owner: { } owner, DiscretionaryAcl: { } dacl } || !Administrative(owner)) return false;
+        foreach (var ace in dacl)
+        {
+            if (ace is not CommonAce common) return false;
+            if (common.AceQualifier == AceQualifier.AccessAllowed && !Administrative(common.SecurityIdentifier) &&
+                (unchecked((uint)common.AccessMask) & ~read) != 0) return false;
+        }
+        return true;
+    }
+
+    private static bool Administrative(SecurityIdentifier sid) =>
+        sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid);
+
+    private static RawSecurityDescriptor? Security(KernelHandle handle)
+    {
+        if (GetSecurityInfo(handle, 1 /* SE_FILE_OBJECT */, 0x1 | 0x4, out _, out _, out _, out _, out var sd) != 0) return null;
+        try
+        {
+            var bytes = new byte[GetSecurityDescriptorLength(sd)];
+            Marshal.Copy(sd, bytes, 0, bytes.Length);
+            return new RawSecurityDescriptor(bytes, 0);
+        }
+        finally { LocalFree(sd); }
+    }
+
+    // Hajm ildizining egasi administrator, SYSTEM yoki TrustedInstaller (aks holda egasi DACL'ni istagancha o'zgartiradi).
+    public static bool RootOwnerTrusted(string root)
+    {
+        using var handle = Open(root, ReadControl);
+        return handle != null && Security(handle)?.Owner is { } owner &&
+            (Administrative(owner) || owner.Value == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+    }
+
+    private static void Apply(string path, string sddl)
+    {
+        using var dir = Open(path, ReadControl | WriteDac | WriteOwner) ?? throw new IOException($"{path} yo'qoldi");
+        Set(dir, sddl, path);
+    }
+
+    private static void Set(KernelHandle handle, string sddl, string path)
+    {
+        using var sd = ProcessSecurity.Descriptor(sddl);
+        if (!SetKernelObjectSecurity(handle, 0x1 | 0x4 /* OWNER | DACL */, sd))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
     }
 
     // Chetga olingan oddiy katalogni o'quvchidan yopadi (faqat katalogning o'zi; bolalar ACL'i o'zgarmaydi). Havola bo'lsa tegilmaydi.
@@ -79,8 +180,7 @@ internal static partial class DataDir
     {
         using var dir = Open(path, ReadControl | WriteDac | WriteOwner);
         if (dir == null || !GetFileInformationByHandle(dir, out var info) || (info.Attributes & AttributeReparsePoint) != 0) return;
-        using var sd = ProcessSecurity.Descriptor(PrivateDir);
-        if (!SetKernelObjectSecurity(dir, 0x1 | 0x4, sd)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
+        Set(dir, PrivateDir, path);
     }
 
     // Hajm ildizi DACL'idagi ruxsat yozuvlari (`RecordingDirs.RootAllowsStudents` uchun): faqat Allow, ildizning o'ziga ta'sir qiladiganlari belgilanadi.
@@ -90,11 +190,15 @@ internal static partial class DataDir
         var security = new DirectoryInfo(root).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access);
         var list = new List<RootAce>();
         foreach (System.Security.AccessControl.FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            // GENERIC_ALL alohida bit: fayl huquqlariga yoyilmagan yozuvda ham hammasi demak.
+            var all = ((uint)rule.FileSystemRights & 0x1000_0000) != 0;
             list.Add(new RootAce(rule.IdentityReference.Value, rule.AccessControlType == System.Security.AccessControl.AccessControlType.Allow,
                 (rule.PropagationFlags & System.Security.AccessControl.PropagationFlags.InheritOnly) == 0,
-                (rule.FileSystemRights & deleteChild) != 0,
-                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.ChangePermissions) != 0,
-                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.TakeOwnership) != 0));
+                all || (rule.FileSystemRights & deleteChild) != 0,
+                all || (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.ChangePermissions) != 0,
+                all || (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.TakeOwnership) != 0));
+        }
         return list;
     }
 
@@ -186,6 +290,9 @@ internal static partial class DataDir
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DeleteFileW(string path);
+
+    [LibraryImport("advapi32.dll")]
+    private static partial int GetSecurityDescriptorLength(nint sd);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint LocalFree(nint memory);

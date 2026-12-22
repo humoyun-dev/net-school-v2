@@ -126,6 +126,7 @@ internal static class StudentHost
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
+            var update = CreateUpdate(programData, log);
             // Yozuv papkalari va saqlash muddati agent (profil) holatiga bog'liq emas va faqat eski stek yo'q bo'lganda (`StudentService`) ishga
             // tushadi. Papkalar tayyorlanmasa (masalan, ProgramData ishonchsiz) istisno `StudentService` da jurnalga yoziladi va agent yozuvsiz
             // ishlaydi: xizmat yiqilmaydi.
@@ -148,14 +149,17 @@ internal static class StudentHost
                 });
             }
             var launcher = new SessionLauncher(uiExe);
-            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, log);
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, log);
+            var cutover = new Cutover(new CutoverHost("NetSchoolHelper", Path.Combine(programData, "NetSchool"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), HelperDir(Path.Combine(programData, "NetSchool", "helper"), log),
+                new DeviceClock(), message => log.LogWarning("{Message}", message)), new DeviceClock(), message => log.LogWarning("{Message}", message));
             var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
             // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
             var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
             var device = new DeviceHub(wallpaper);
             var images = new WallpaperImages(device.DownloadAsync, wallpaper, new DeviceClock(), message => log.LogWarning("{Message}", message));
             return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, device, web, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
-                startMaintenance: StartMaintenance, helper: helper, images: images, web: web);
+                startMaintenance: StartMaintenance, helper: helper, images: images, web: web, cutover: cutover);
         });
         using var host = builder.Build();
         // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
@@ -166,6 +170,13 @@ internal static class StudentHost
                 startupLog.LogWarning("NetSchoolStudent qulaganda qayta ishga tushmaydi: 1/1/5 s recovery o'rnatilmagan");
         }
         catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
+        // SCM'ga "ishga tushdi" deyilishidan OLDIN: msiexec xizmatni kutib turgan paytda o'rnatish manbasi o'chmagan bo'ladi.
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NetSchool\StudentInstaller");
+            CreateUpdate(programData, startupLog).Keep(key?.GetValue("Package") as string);
+        }
+        catch (Exception e) { startupLog.LogWarning("O'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Error}", e.Message); }
         await host.RunAsync();
         return 0;
     }
@@ -174,26 +185,45 @@ internal static class StudentHost
     private static Action<string> Limited(ILogger log) =>
         new LogLimiter(() => Environment.TickCount64).Wrap(message => log.LogWarning("{Message}", message));
 
-    // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
-    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, ILogger log)
+    // Yangilanish holati `%ProgramData%\NetSchool\service\update` da (faqat SYSTEM/Administrators; drayver ham shu yerdan).
+    private static SelfUpdate CreateUpdate(string programData, ILogger log)
+    {
+        var service = Path.Combine(programData, "NetSchool", "service");
+        var directory = Path.Combine(service, "update");
+        return UpdateHost.Create(typeof(StudentHost).Assembly, directory, new DeviceClock(), () =>
+        {
+            foreach (var dir in new[] { service, directory, Path.Combine(directory, "msi") })
+                if (DataDir.EnsureProtected(dir) is { } aside) log.LogWarning("Ishonchsiz yangilanish katalogi chetga olindi: {Dir}", aside);
+        }, message => log.LogWarning("{Message}", message));
+    }
+
+    // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
+    private static Func<bool> HelperDir(string directory, ILogger log)
     {
         var clock = new DeviceClock();
-        Action<string> warn = message => log.LogWarning("{Message}", message);
         var trusted = false;
         var nextCheck = 0L;
-        // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
-        bool DirReady()
+        return () =>
         {
             if (trusted || clock.UptimeMs < nextCheck) return trusted;
             nextCheck = clock.UptimeMs + 60_000;
             try
             {
-                if (DataDir.EnsureProtected(directory) is { } aside) warn($"Ishonchsiz helper katalogi chetga olindi: {aside}");
+                if (DataDir.RepairRoot(Path.GetDirectoryName(directory)!) is { } moved) log.LogWarning("Ishonchsiz NetSchool katalogi chetga olindi: {Dir}", moved);
+                if (DataDir.EnsureProtected(directory) is { } aside) log.LogWarning("Ishonchsiz helper katalogi chetga olindi: {Dir}", aside);
                 trusted = DataDir.IsTrusted(directory);
             }
-            catch (Exception e) { warn($"Helper katalogi tayyorlanmadi: {e.Message}"); }
+            catch (Exception e) { log.LogWarning("Helper katalogi tayyorlanmadi: {Error}", e.Message); }
             return trusted;
-        }
+        };
+    }
+
+    // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
+    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, SelfUpdate update, ILogger log)
+    {
+        var clock = new DeviceClock();
+        Action<string> warn = message => log.LogWarning("{Message}", message);
+        var dirReady = HelperDir(directory, log);
         var bootId = RegistryPolicy.BootId(clock.UptimeMs, clock.WallMs);
         var version = typeof(StudentHost).Assembly.GetName().Version?.ToString() ?? "0";
         var registry = new RegistryPolicy();
@@ -204,7 +234,7 @@ internal static class StudentHost
         {
             if (DataDir.EnsureProtected(Path.GetDirectoryName(manifest)!, DataDir.ReadableDir) is { } aside) warn($"Ishonchsiz manifest katalogi chetga olindi: {aside}");
         }
-        var hub = new HelperHub(directory, DirReady, clock);
+        var hub = new HelperHub(directory, dirReady, clock);
         var lockFile = new LockFile(Path.Combine(directory, "lock.json"));
         var filter = KeyboardFilter.Windows();
         CadGuard Cad() => new(filter, Path.Combine(directory, "cad-journal.json"));
@@ -236,11 +266,11 @@ internal static class StudentHost
         }
         return new HelperHost(policy, Cad,
             guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard,
-                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, DirReady, warn, Os(),
-                new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog),
+                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, dirReady, warn, Os(),
+                new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog, update),
                 new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
                 new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi")),
-            DirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
+            dirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
     }
 
@@ -270,6 +300,8 @@ internal static class StudentHost
                 report(EnrollmentIssue.NotEnrolled);
                 return null;
             }
+            // Eski Go/Electron profili o'quvchiga o'qiladigan bo'lishi mumkin: kalit ishlatilishidan oldin yopiladi.
+            DataDir.TightenInPlace(companion);
             if (!DataDir.IsTrusted(companion))
             {
                 log.LogWarning("Profil katalogi ishonchsiz: {Dir}", companion);
@@ -423,7 +455,8 @@ internal static class MachineCommands
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static EnrollmentStore Store() => new(Path.Combine(Root, "companion"), Path.Combine(Root, "helper"), path =>
     {
-        if (DataDir.EnsureProtected(path) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+        foreach (var aside in new[] { DataDir.RepairRoot(Root), DataDir.EnsureProtected(path) })
+            if (aside != null) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
     });
 
     private static string? MachineGuid()

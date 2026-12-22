@@ -30,14 +30,13 @@
     <!-- Oboi porti (user32): xizmat tekshiruvlari ham shu faylni yig'adi. -->
     <Compile Include="../NetSchool.Service/Windows/WallpaperPort.cs" Link="Service/WallpaperPort.cs" />
   </ItemGroup>
-  <Target Name="PublishWatchHelpers" AfterTargets="Publish">
-    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64'" Text="Talaba oynasi paketi win-x64 uchun yig‘iladi." />
+  <!-- NetSchool.Media.exe (Go, LiveKit transporti): o'qituvchi ekranini ko'rish va o'quvchi taqdimoti. D04 dan beri NetSchool.Watch.exe (Go brokeri) yo'q:
+       ruxsatni xizmat quvur orqali beradi. -->
+  <Target Name="PublishMediaTransport" AfterTargets="Publish">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64'" Text="Talaba oynasi paketi win-x64 uchun yig'iladi." />
     <PropertyGroup>
       <HelperOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</HelperOutput>
     </PropertyGroup>
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../../helper"
-          EnvironmentVariables="GOOS=windows;GOARCH=amd64;CGO_ENABLED=0"
-          Command="go build -mod=readonly -trimpath -o &quot;$(HelperOutput)NetSchool.Watch.exe&quot; ./cmd/netschool-watch" />
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../../media"
           EnvironmentVariables="GOOS=windows;GOARCH=amd64;CGO_ENABLED=0"
           Command="go build -mod=readonly -trimpath -o &quot;$(HelperOutput)NetSchool.Media.exe&quot; ." />

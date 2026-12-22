@@ -7,6 +7,7 @@ using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using NetSchool.Device;
 using NetSchool.Device.Helper;
+using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
 // Guard protokoli, xizmat tomoni (`GuardLink`), guard tomoni (`GuardClient`), `HelperHost` va `StudentService` ulanishi.
@@ -312,9 +313,9 @@ internal static class GuardChecks
         await serving;
     }
 
-    private static readonly Session Student = new(1, "S-1-5-21-1-2-3-1001"), Other = new(2, "S-1-5-21-1-2-3-1002");
+    internal static readonly Session Student = new(1, "S-1-5-21-1-2-3-1001"), Other = new(2, "S-1-5-21-1-2-3-1002");
 
-    private sealed class Rig : IDisposable
+    internal sealed class Rig : IDisposable
     {
         public readonly FakeClock Clock = new();
         public readonly FakeHelperHub Hub = new();
@@ -532,22 +533,42 @@ internal static class GuardChecks
         await For(service, 130);
         Check.True(StillLocked(service), "faqat qayd so'rovi xato bersa ham qulf qoladi");
 
-        // Birinchi so'rovning o'zi xato (oxirgi javob yo'q): saqlangan lock tiklanadi va muddatida ochiladi.
+        // Birinchi so'rovning o'zi xato (oxirgi javob yo'q): Go helper turgan bo'lishi mumkin, shuning uchun hech narsa
+        // boshlanmaydi va jurnal/lock.json'ga tegilmaydi (saqlangan lock erta ham ochilmaydi). Javob kelgach tiklanadi.
         rig.Host.Suspend(handOver: true); // qulash: jurnal va lock.json qoladi
         (legacy.Value, legacy.FailRegistered, legacy.Fail) = (false, false, true);
         rig.Hub.Offline = true;
-        service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+        var blind = new FakeHost();
+        var agents = 0;
+        Func<IStudentUi, (Agent, IDisposable)?> counted = _ =>
+        {
+            agents++;
+            return null;
+        };
+        service = new StudentService(legacy, blind, counted, rig.Clock, helper: rig.Host);
+        var values = rig.Registry.Values.Count;
         await For(service, 4);
-        Check.True(StillLocked(service), "birinchi so'rov xato: saqlangan lock tiklanadi, erta ochilmaydi");
+        Check.True(!rig.Host.Active && agents == 0 && blind.Opens == 0 && blind.Launches == 0 && rig.Journal && rig.LockJson && rig.Registry.Values.Count == values,
+            "birinchi so'rov xato: agent, UI va bloklash boshlanmaydi, jurnal va lock.json o'z joyida");
+        legacy.Fail = false;
+        await For(service, 1);
+        Check.True(rig.Host.Active && agents == 1, "birinchi muvaffaqiyatli javob keyingi qadamdayoq qo'llanadi (60 s kutmasdan)");
+        await For(service, 2);
+        Check.True(StillLocked(service), "javob kelgach saqlangan lock tiklanadi");
         rig.Clock.Advance(3_600_000);
         await For(service, 2);
-        Check.True(!rig.Journal && rig.Registry.Values.Count == 0, "birinchi so'rov xato davom etsa ham muddat tugab siyosat qaytariladi");
+        Check.True(!rig.Journal && rig.Registry.Values.Count == 0, "muddat tugab siyosat qaytariladi");
+        await service.ShutdownAsync();
 
-        // Birinchi javob kelishi bilan (60 s kutmasdan) amal qiladi.
+        legacy.Fail = true;
+        (agents, blind) = (0, new FakeHost());
+        service = new StudentService(legacy, blind, counted, rig.Clock, helper: rig.Host);
+        await For(service, 2);
         (legacy.Fail, legacy.Value, legacy.Registered) = (false, true, true);
         await For(service, 1);
-        Check.True(!rig.Host.Active && service.Supervisor.Session == null, "birinchi muvaffaqiyatli javob keyingi qadamdayoq qo'llanadi");
+        Check.True(!rig.Host.Active && agents == 0 && blind.Opens == 0, "birinchi javob \"eski stek bor\": hech narsa boshlanmaydi");
         await service.ShutdownAsync();
+        legacy.Registered = false;
 
         // Go helper holati noma'lum (birinchi so'rov yoki faqat qayd so'rovi xato): OS siyosati boshlanmaydi; "yo'q" javobi kelishi bilan yuradi.
         foreach (var (present, fail, failRegistered) in new[] { (false, true, false), (true, false, true) })
@@ -557,7 +578,7 @@ internal static class GuardChecks
             service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host, web: pipe);
             var fetched = rig.PolicyHub.Fetches;
             await For(service, 4);
-            Check.True(rig.Host.Active && rig.PolicyHub.Fetches == fetched, "Go helper holati noma'lum: OS siyosati boshlanmaydi");
+            Check.True(!rig.Host.Active && rig.PolicyHub.Fetches == fetched, "Go helper holati noma'lum: bloklash va OS siyosati boshlanmaydi");
             Check.True(pipe.Last == null, "Go helper holati noma'lum: web quvuri ochilmaydi");
             (legacy.Value, legacy.Fail, legacy.FailRegistered) = (false, false, false);
             await For(service, 2);
@@ -614,7 +635,7 @@ internal static class GuardChecks
         public void Uninstall() => Installed = false;
     }
 
-    private sealed class FakePolicyHub : IPolicyHub
+    internal sealed class FakePolicyHub : IPolicyHub
     {
         public int Fetches;
         public Task<byte[]> PolicyAsync()
@@ -625,7 +646,7 @@ internal static class GuardChecks
         public Task ReceiptAsync(byte[] body) => Task.CompletedTask;
     }
 
-    private sealed class FakeHelperHub : IHelperHub
+    internal sealed class FakeHelperHub : IHelperHub
     {
         public HelperLockState State = new() { Locked = false, Sequence = null, LeaseSeconds = 120 };
         public bool Offline;
@@ -639,7 +660,7 @@ internal static class GuardChecks
         public void Ensure(uint session, string userSid) { }
     }
 
-    private sealed class FakeFilter : IKeyboardFilter
+    internal sealed class FakeFilter : IKeyboardFilter
     {
         public bool UnblockFails;
         public readonly List<string> Calls = [];
@@ -653,7 +674,7 @@ internal static class GuardChecks
         }
     }
 
-    private sealed class MemoryRegistry : IRegistry
+    internal sealed class MemoryRegistry : IRegistry
     {
         public readonly Dictionary<(string, string, string), uint> Values = [];
         public uint? Read(string root, string key, string name) => Values.TryGetValue((root, key, name), out var value) ? value : null;

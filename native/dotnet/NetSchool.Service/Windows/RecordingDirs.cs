@@ -16,7 +16,8 @@ internal sealed record RootAce(string Sid, bool Allow, bool AppliesToRoot, bool 
 // o'chirish (DELETE_CHILD), WRITE_DAC yoki WRITE_OWNER bersa (o'quvchi `D:\NetSchool` ni qayta nomlab, o'rniga junction qo'ya oladi va SYSTEM yo'l
 // orqali boshqa joyga yozadi); yoki zanjirdagi biror daraja ishonchsiz (eski Companion `D:\NetSchool\yozuvlar` ni o'quvchi sifatida yaratgan:
 // ichida eski yozuvlar bor, shuning uchun qayta egallanmaydi); yoki yaratib bo'lmasa. Eski Companion papkalariga SYSTEM hech qachon tegmaydi.
-// TODO(Task 18): o'rnatuvchi `D:\NetSchool` daraxtini qayta egallaydi va eski yozuvlarni (D: dagi `<nom>-<12 hex>`) tozalaydi.
+// Go helper'dan o'tishda `D:\NetSchool` va `yozuvlar` ning o'zi qayta egallanadi (`ReownLegacy`). Eski o'quvchi papkalari
+// (`<nom>-<12 hex>`) o'z ACL'ida qoladi va o'chirilmaydi: o'quvchi yozishi mumkin bo'lgan daraxtga SYSTEM rekursiv tegmaydi.
 internal static class RecordingDirs
 {
     public const string DRoot = @"D:\NetSchool\yozuvlar";
@@ -76,19 +77,40 @@ internal static class RecordingDirs
         return new(root, Path.Combine(root, "spool"), Path.Combine(root, "archive"), Path.Combine(root, "upload-tmp"), onD, Verify);
     }
 
+    // Eski Companion bu ikki darajani o'quvchi sifatida yaratgan: ular qayta egallanmaguncha .NET D: ga yozmaydi. Faqat
+    // shu ikkalasining o'zi (bolalar o'z ACL'ida qoladi), yuqoridan pastga: egallangan ota ostida o'quvchi nomni almashtira
+    // olmaydi.
+    [SupportedOSPlatform("windows")]
+    public static void ReownLegacy(Action<string> log)
+    {
+        if (!FixedNtfs(DRoot) || !Directory.Exists(DRoot)) return;
+        RequireSafeRoot(Path.GetPathRoot(DRoot)!);
+        foreach (var level in new[] { Path.GetDirectoryName(DRoot)!, DRoot })
+            if (!DataDir.Reown(level)) throw new UnauthorizedAccessException($"{level} qayta egallanmadi (havola yoki katalog emas)");
+        log("D: eski yozuv papkasi qayta egallandi; o'quvchi papkalari o'z joyida qoldi");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RequireSafeRoot(string root)
+    {
+        if (RootAllowsStudents(DataDir.RootAces(root)) || !DataDir.RootOwnerTrusted(root))
+            throw new UnauthorizedAccessException("hajm ildizining egasi begona yoki u o'quvchiga o'chirish, DACL yoki egani o'zgartirish huquqini beradi");
+    }
+
+    private static bool FixedNtfs(string path)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(path)!) is { IsReady: true, DriveType: DriveType.Fixed, DriveFormat: "NTFS" }; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return false; }
+    }
+
     // Ishlab chiqarish: D: doimiy NTFS bo'lsa (tarmoq/USB/CD emas), himoya `DataDir` bilan.
     [SupportedOSPlatform("windows")]
     public static RecordingPaths ResolveForService(Action<string> log) => Resolve(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), DRoot,
-        root =>
-        {
-            try { return new DriveInfo(Path.GetPathRoot(root)!) is { IsReady: true, DriveType: DriveType.Fixed, DriveFormat: "NTFS" }; }
-            catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return false; }
-        },
+        FixedNtfs,
         dir =>
         {
-            if (RootAllowsStudents(DataDir.RootAces(Path.GetPathRoot(dir)!)))
-                throw new UnauthorizedAccessException("hajm ildizi o'quvchiga o'chirish, DACL yoki egani o'zgartirish huquqini beradi");
+            RequireSafeRoot(Path.GetPathRoot(dir)!);
             DataDir.EnsureTree(dir);
         },
         dir =>

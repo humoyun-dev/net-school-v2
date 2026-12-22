@@ -49,15 +49,20 @@ def verify(payload, release, msi=None, role=TEACHER):
     conditions = {r["Condition"] for r in rows("LaunchCondition")}
     older, newer_prop = "OLDER" + role.name.upper(), "NEWER" + role.name.upper()
     scope = 'VersionNT64 AND ALLUSERS = "1"' if student else "NOT ALLUSERS"
-    require({scope, "Installed OR NOT " + newer_prop} <= conditions, "O‘rnatish shartlari yo‘q.")
+    newest = "Installed OR NOT " + newer_prop + (" OR (NETSCHOOLROLLBACK AND REMOVENEWERSTUDENT)" if student else "")
+    require({scope, newest} <= conditions, "O‘rnatish shartlari yo‘q.")
     upgrades = rows("Upgrade")
-    require(len(upgrades) == 2 and all(r["UpgradeCode"] == props["UpgradeCode"] for r in upgrades),
+    require(len(upgrades) == (3 if student else 2) and all(r["UpgradeCode"] == props["UpgradeCode"] for r in upgrades),
             "Begona mahsulot yangilanishi mumkin.")
     by_property = {r["ActionProperty"]: r for r in upgrades}
     old, newer = by_property[older], by_property[newer_prop]
     require(old["VersionMax"] == newer["VersionMin"] == manifest["version"] and not old["VersionMin"]
             and not newer["VersionMax"] and not int(old["Attributes"]) & (512 | 2)
             and int(newer["Attributes"]) == 258, "Yangilash chegaralari xato.")
+    if student:
+        removing = by_property["REMOVENEWERSTUDENT"]
+        require(removing["VersionMin"] == manifest["version"] and not removing["VersionMax"]
+                and int(removing["Attributes"]) == 0, "Qaytishda olib tashlash chegarasi xato.")
     seq = {r["Action"]: int(r["Sequence"]) for r in rows("InstallExecuteSequence")}
     require(seq["FindRelatedProducts"] < seq["LaunchConditions"] and
             seq["InstallInitialize"] < seq["RemoveExistingProducts"] < seq["ProcessComponents"],
@@ -67,8 +72,9 @@ def verify(payload, release, msi=None, role=TEACHER):
         require(not rows(table), f"{table} jadvali bo‘sh bo‘lishi kerak.")
     components = rows("Component")
     markers = {r["Registry"]: r for r in rows("Registry")}
+    # Xizmat komponentida to'rtta buyruq belgisi (KeyPath emas) va o'rnatish manbasi.
     require(len(components) == len(expected) + 1 and
-            len(markers) == len(components) + (len(SERVICE_COMMANDS) - 1 if student else 0), "Komponentlar soni xato.")
+            len(markers) == len(components) + (len(SERVICE_COMMANDS) if student else 0), "Komponentlar soni xato.")
     if student:
         verify_student(msi, rows, payload, expected)
     else:
