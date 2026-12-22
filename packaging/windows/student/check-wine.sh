@@ -215,6 +215,9 @@ if [ "$b04" = 0 ]; then
     no_action
     msi /i previous rollback NETSCHOOLROLLBACK=1
     check_installed previous 'NETSCHOOLROLLBACK bilan N−1 ga qaytildi'
+    # Drayver har qanday yiqilgan o'rnatishdan keyin shu buyruqni beradi: N−1 hali o'rnatilgan bo'lsa hech narsa o'zgarmaydi.
+    msi /i previous noop NETSCHOOLROLLBACK=1
+    check_installed previous 'N−1 ustida qaytish buyrug‘i: o‘zgarmadi'
     no_action
     msi /i current again
     check_installed current 'N qayta o‘rnatildi (qaytishdan keyin)'
@@ -223,7 +226,16 @@ no_action
 msi /x current remove-current
 grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'
-msi /i previous recover
+if [ "$b04" = 0 ]; then
+    # Elektr yangilash o‘rtasida uzilgan holat: xizmat kaliti va buyruq belgisi yozilgan, mahsulot esa qayd etilmagan.
+    command='"C:\Program Files\NetSchool Student\Service\NetSchool.Service.exe" --student-service'
+    "$wine" reg add "$svc" /v Type /t REG_DWORD /d 16 /f > /dev/null
+    "$wine" reg add "$svc" /v ImagePath /t REG_EXPAND_SZ /d "$command" /f > /dev/null
+    "$wine" reg add 'HKLM\Software\NetSchool\StudentInstaller' /v ServiceCommand /t REG_EXPAND_SZ /d "$command" /f > /dev/null
+    msi /i previous recover NETSCHOOLROLLBACK=1
+else
+    msi /i previous recover
+fi
 check_installed previous 'N−1 qayta o‘rnatildi'
 if [ "$enrolled" = 1 ]; then
     empty_restored

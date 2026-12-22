@@ -60,9 +60,10 @@ SERVICE_COMMANDS = (
     ("OwnUE", "ExpandedBareCommand", "expandable", False),
     ("OwnUS", "BareCommand", "string", False),
 )
-# Qaytishda (NETSCHOOLROLLBACK) o'rnatilgani yangiroq: u ham o'zimizniki.
-SERVICE_GUARD = ("(NOT SvcType AND NOT SvcImage) OR ((Installed OR OLDERSTUDENT OR (NETSCHOOLROLLBACK AND REMOVENEWERSTUDENT)) "
-                 "AND SvcImage AND ((SvcImage ~= OwnQE) OR (SvcImage ~= OwnQS) OR (SvcImage ~= OwnUE) OR (SvcImage ~= OwnUS)))")
+# Qaytishda (NETSCHOOLROLLBACK) o'rnatilgani yangiroq bo'lishi, elektr uzilgan yangilashdan keyin esa mahsulot umuman qayd
+# etilmagan bo'lishi mumkin: buyrug'i o'zimizniki bo'lgan xizmat baribir qabul qilinadi.
+SERVICE_GUARD = ("(NOT SvcType AND NOT SvcImage) OR ((Installed OR OLDERSTUDENT OR NETSCHOOLROLLBACK) AND SvcImage AND "
+                 "((SvcImage ~= OwnQE) OR (SvcImage ~= OwnQS) OR (SvcImage ~= OwnUE) OR (SvcImage ~= OwnUS)))")
 
 
 @dataclass(frozen=True)
