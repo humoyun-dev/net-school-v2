@@ -20,7 +20,7 @@ Hujjatlarda faqat rollar yoziladi: **egasi**, **IT mas'uli**, **hub mas'uli**, *
 1. S9 sessiyasi `node scripts/poc/criteria.mjs gate G05` kod 0 bilan boshlanadi. Topshirish shu sessiya ichida, H01 (`gate H01` kod 0; u K01–K12, M13 va M14 ni ham talab qiladi) va H05 (18 mezon) dan keyin bo'ladi. M15–M18 hech bir darvozaga kirmaydi, ular [indeksda](../poc/migration-criteria.md) alohida ko'riladi.
 2. Egasi quyidagi ro'yxatni yopadi va `paketlar.md`, `tarmoq.md` dagi bo'sh kataklarni to'ldiradi.
 3. IT mas'uliga paketlar oflayn tashuvchida beriladi.
-4. IT mas'uli staging'da [`tiklash.md`](tiklash.md) bo'yicha tiklash va qaytishni **o'zi** bajaradi.
+4. IT mas'uli staging'da [`tiklash.md`](tiklash.md) bo'yicha tiklash va qaytishni **o'zi** bajaradi: ajratilgan tarmoqda, jonli IP'siz va kampus ulanishisiz.
 5. [Qabul bayonnomasi](qabul-bayonnomasi.md) imzolanadi.
 
 ## Hali belgilanmagan
@@ -34,7 +34,8 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 | .NET talaba xizmatining `legacy:none` yoki `legacy:found` belgisi | Yuborilmaydi, shuning uchun M13 va `H01` yopilmaydi ([G runbook, 9-bo'lim](../poc/migration-g-rollout.md)) | D oqimi |
 | D bosqichining fizik runbook'i | D Task 20 yozilmoqda | D oqimi |
 | Hubni N−1 ga qaytarishning avtomatik sinovi va E05 runbook bo'limi | [E release runbook'ida](../poc/migration-e-release.md) E05 bo'limi yo'q | E oqimi |
-| Volume'lar va `meshcentral` bazasi uchun zaxira va tiklash buyruqlari | Repoda skript yo'q | egasi, hub mas'uli |
+| Volume'lar uchun zaxira va tiklash buyruqlari | Repoda skript yo'q, ularsiz yangi serverga tiklash tugamaydi. `meshcentral` bazasining `pg_dump` va `psql` qatorlari [tiklash](tiklash.md) da bor, lekin yurgizilmagan | egasi, hub mas'uli |
+| Rejali zaxira: davriylik va mas'ul | Repoda jadvalli zaxira vazifasi yo'q | egasi, hub mas'uli |
 | TLS sertifikatini qayta chiqarish buyrug'i | `init.sh` faqat yangi hubda ishlaydi | hub mas'uli |
 | Internetsiz hubni qayta yig'ish | Yig'ish Docker imijlari va paketlarni tarmoqdan oladi | egasi |
 | Tashkilot code signing sertifikati va imzolangan N, N−1 | Egasining xaridi va qarori | egasi |

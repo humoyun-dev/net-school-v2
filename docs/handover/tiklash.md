@@ -17,14 +17,21 @@ IT mas'uli va hub mas'uli uchun. **Bu hujjatdagi tiklash va qaytish buyruqlari h
 | `infra/compose/secrets/` va `.env` | Fayl nusxasi, shifrlangan tashuvchida |
 | Kalitlar | 6-bo'lim |
 
-Darsdan tashqari vaqtda:
+Darsdan tashqari vaqtda. `<media>` shifrlangan tashuvchidagi katalog:
 
 ```sh
-docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-$(date +%Y%m%d%H%M%S).sql
-docker compose exec -T postgres pg_dump -U postgres -d meshcentral > secrets/backup-meshcentral-$(date +%Y%m%d%H%M%S).sql
+stamp=$(date +%Y%m%d%H%M%S)
+git rev-parse HEAD > secrets/backup-commit-$stamp.txt &&
+docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-$stamp.sql &&
+docker compose exec -T postgres pg_dump -U postgres -d meshcentral > secrets/backup-meshcentral-$stamp.sql &&
+cp -Rp secrets .env <media>/ || echo "TO'XTANG"
 ```
 
-Har fayl oxirida `PostgreSQL database dump complete` bo'lsin. Avtomatik yangilash oladigan `secrets/backup-netschool-auto-*.sql` faqat `netschool` bazasini qamraydi (oxirgi 10 tasi).
+Har `.sql` fayli oxirida `PostgreSQL database dump complete` bo'lsin. `backup-commit-<vaqt>.txt` shu ma'lumotni yaratgan commit: tiklash aynan shu commit'dan boshlanadi.
+
+**Rejali zaxira yo'q:** repoda uni jadval bo'yicha yurgizadigan vazifa yo'q. Davriylik va mas'ul rol: belgilanmagan.
+
+**Avtomatik zaxira** (`secrets/backup-netschool-auto-<vaqt>-<commit>.sql`, faqat `netschool` bazasi, oxirgi 10 tasi). Nomidagi commit o'sha paytda joylanayotgan **yangi** commit, ma'lumotni yaratgani emas. Ma'lumot commit'i `~/.netschool/auto-update/auto-update.log` dagi `deploy <eski> -> <yangi> (zaxira <fayl>)` qatorining chap tomonida. Yiqilgan yangilanishdan qaytishda shu yangilanish qatoridagi fayl olinadi (bir nechta bo'lsa, migratsiyadan oldingi birinchisi). Bunday faylni tashuvchiga olsangiz, log qatorini ham yozing.
 
 ## 2. Zaxirani tekshirish
 
@@ -61,18 +68,49 @@ Fayl ildizlarida `packages/`, `files/` (`lesson-files`) va `recordings/` bo'ladi
 
 ## 3. Yangi serverga tiklash
 
-1. Zaxira olingan commit'dagi repo. `secrets/` va `.env` zaxiradan qaytariladi (`init.sh` yurgizilmaydi).
-2. Volume'lar. **Buyrug'i hali belgilanmagan** (1-bo'lim). Ularsiz tiklash to'liq emas, ayniqsa `meshcentral-data` siz (6-bo'lim).
-3. Faqat bazani ko'taring va bo'sh bazalarga tiklang:
+**Staging mashqi: tiklangan hub jonli hubning shaxsi bilan yonadi** (sertifikati jonli IP'ga yozilgan, kampus kaliti bilan markazga ulanib, haqiqiy markaziy amallarni bajaradi). Shuning uchun staging'da:
+
+- 2-qadamdan keyin server **ajratilgan tarmoqda** bo'ladi: jonli hubga, maktab PC'lariga, markazga va internetga yo'l yo'q.
+- `compose.campus.yaml` ishlatilmaydi (`.env` dagi `COMPOSE_FILE` da ham, `-f` bilan ham) va `secrets/campus/` staging'ga ko'chirilmaydi.
+- Staging'ga **jonli IP hech qachon berilmaydi**.
+
+Jonli IP va kampus ulanishi faqat haqiqiy almashtirishda, eski hub butunlay o'chirilgan bo'lsa beriladi.
+
+1. Internet bor paytda, repo nusxasida (ildizdan) zaxiradagi commit (`<media>/secrets/backup-commit-<vaqt>.txt`), MeshCentral submodule'i va agent keshi:
 
 ```sh
-docker compose up -d --wait postgres
-docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-<vaqt>.sql
-docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U meshcentral -d meshcentral < secrets/backup-meshcentral-<vaqt>.sql
+git checkout <commit> &&
+git submodule update --init &&
+node infra/meshcentral/upstream/agents/check-releases.js --output infra/meshcentral/agent-cache || echo "TO'XTANG"
 ```
 
-4. Hubni ishga tushirishdan oldin tiklangan bazani va fayllarni manbaga solishtiring: [F07, 1-bo'lim, 3–5-bandlar](../poc/migration-f-load.md) (`RESTORE_CHECK_VERIFY_ONLY=1`, `data-check.sh`).
-5. `docker compose up -d --build`, so'ng boshqa LAN kompyuteridan `curl --cacert hub-ca.pem https://<IP>/api/v1/healthz` (`"db":"ok","mesh":"ok"`). Bitta PC'ga xabar yuborib tasdiq kelganini ko'ring.
+2. `secrets/` va `.env` zaxiradan `infra/compose` ga qaytariladi (`init.sh` yurgizilmaydi, staging'da yuqoridagi qoidalar bilan). Hali internet bor paytda imijlar olinadi va yig'iladi:
+
+```sh
+docker compose pull --ignore-buildable && docker compose build || echo "TO'XTANG"
+```
+
+Shundan keyin staging ajratilgan tarmoqqa o'tkaziladi.
+
+3. Volume'lar. **Buyrug'i hali belgilanmagan** (1-bo'lim). **Volume'lar tiklanmaguncha davom etmang:** bo'sh `meshcentral-data` yangi sertifikat yaratadi va hamma agent hubdan uziladi.
+4. Faqat bazani ko'taring va bo'sh bazalarga tiklang:
+
+```sh
+docker compose up -d --wait postgres &&
+docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-<vaqt>.sql &&
+docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U meshcentral -d meshcentral < secrets/backup-meshcentral-<vaqt>.sql || echo "TO'XTANG"
+```
+
+Har tiklash bitta tranzaksiya: xatoda o'sha baza bo'sh qoladi, yarim holat yo'q. Sababni tuzatib faqat yiqilgan (va undan keyingi) qatorni qayta yuriting.
+
+5. Hubni ishga tushirishdan oldin tiklangan bazani va fayllarni manbaga solishtiring: [F07, 1-bo'lim, 3–5-bandlar](../poc/migration-f-load.md) (`RESTORE_CHECK_VERIFY_ONLY=1`, `data-check.sh`).
+6. `docker compose up -d`, so'ng `"db":"ok","mesh":"ok"` ni tekshiring. Staging'da jonli nom bilan, lekin staging manziliga ulaning (TLS tekshiruvi yoqiq qoladi):
+
+```sh
+curl --cacert secrets/hub-ca.pem --connect-to <jonli IP>:443:<staging IP>:443 https://<jonli IP>/api/v1/healthz
+```
+
+Haqiqiy almashtirishda boshqa LAN kompyuteridan `curl --cacert hub-ca.pem https://<IP>/api/v1/healthz`, so'ng bitta PC'ga xabar yuborib tasdiq kelganini ko'ring.
 
 ## 4. Hubni N−1 ga qaytarish
 
@@ -98,10 +136,17 @@ pgrep -fl auto-update.mjs
 Migratsiyalar yurgan bo'lsa va eski hub ishlamasa, bazani migratsiyadan **oldingi** zaxiradan tiklang. Zaxiradan keyingi yozuvlar yo'qoladi.
 
 ```sh
-docker compose stop api
-docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public'
-docker compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-<vaqt>.sql
-git reset --keep <eski commit>
+docker compose stop api &&
+docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'alter database netschool rename to netschool_failed' -c 'create database netschool owner netschool' -c 'revoke connect on database netschool from public' &&
+docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U netschool -d netschool < secrets/backup-netschool-<vaqt>.sql &&
+git reset --keep <eski commit> || echo "TO'XTANG"
+```
+
+Birinchi xatoda to'xtang va `up` qilmang. Tiklash bitta tranzaksiya: u yiqilsa yangi `netschool` bo'sh qoladi. Sababni tuzatib tiklash qatoridan davom eting. `alter database ... rename` ni qayta yurgizmang: `netschool_failed` asl ma'lumot.
+
+Blok xatosiz tugagach `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlang (NestJS'ga qaytiladi), so'ng:
+
+```sh
 docker compose up -d --build
 ```
 
