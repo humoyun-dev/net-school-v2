@@ -22,7 +22,7 @@ Quyidagilar hammasi bajarilmaguncha G01 boshlanmaydi. Bu ro'yxatdagi hech bir ba
   **Ochiq tekshiruv:** reja Task 15 `pcReleaseEnabled(env)` va `NETSCHOOL_AUTO_UPDATE_PC` (standart `false`) nomlarini beradi, lekin ular faqat lokal `prep/f07-rollout` shoxida bo'lishi kerak. Bu shoxda (`scripts/auto-update/`) ular yo'q. Nomlar va yoqadigan qiymat birinchi to'lqin oldidan prep shoxining `lib.mjs` matnidan o'qib tasdiqlanadi, bu hujjatga taxmin bilan yozilmaydi. Tasdiq bayonnomaga yoziladi: sana, kim, 1–4 natijalari.
 - [ ] Ikkita imzolangan .NET relizi panelda: «Dasturlar» → «Katalog» da N−1 va N (student). Imzo tashkilot sertifikati bilan, vaqt tamg'asi bilan (`--release`, egasi token bilan). Lab imzosi yoki TSA'siz reliz katalogga qo'yilmaydi.
 - [ ] Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan): [E05](migration-e-release.md) 3-yo'li. Joriy eng yuqori versiyadan katta versiya bilan, N−1 manbasidan yig'iladi va imzolanadi:
-  `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev>`, so'ng `sign`, `stage`, `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
+  `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --update-pubkey <hub .env dagi UPDATE_PUBLIC_KEY>`, so'ng `sign`, `stage`, `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
 - [ ] O'rnatish darsdan tashqari vaqtga belgilangan (kechqurun yoki dars bo'lmagan kun).
 - [ ] IT bilan aloqa belgilangan: bayonnomada faqat **rol** (IT navbatchisi, hub mas'uli, ega) yoziladi. Ism va telefon repoga yozilmaydi, ular repodan tashqarida saqlanadi. To'lqin kuni IT xonalar kalitlari va kommutatorga kirish bilan yetib kelishi mumkin.
 - [ ] O'qituvchilar to'lqin oldidan xabardor qilingan: shu kuni sinov xabarlari («Tarmoq sinovi»), qisqa uzilish (kabel sinovi) va tarmoq o'lchovlari bo'ladi. `fanout` xabarlari va «Tarmoq sinovi» o'quvchilar ekranida ko'rinadi, NetProbe esa tarmoqni yuklaydi (video faol paytida), shuning uchun ular dars bloklari orasida yoki o'qituvchi ruxsati bilan yuboriladi.
@@ -178,7 +178,7 @@ Qadamlar:
 5. Voqea bayonnomasi yoziladi (`templates/g-wave-day.md` dagi «Voqea» bo'limi): nima bo'ldi, qaysi xona va qurilma ID si, qaysi mezon, sabab, qaror (egasi). O'quvchi ismi va kadr yozilmaydi.
 6. **Qayta o'tkazish.** Tuzatish tayyor bo'lgach QA va egasi bayonnomada rol bilan imzolaydi. Shundan keyingina o'sha to'lqin kuni qayta o'tkaziladi. Shu paytda qaror egasi vakolatli to'xtatish yozuvini (`rollout-stop/<G0n>-<sana>-stop.json`) va dalil yonidagi nusxasini qo'lda o'chiradi; qayta o'tkazish kuni boshqa sana bo'lsa yozuv uni to'smaydi, lekin eski kun dalili qayta ishlatilmaydi. Qayta o'tkazish relizi qaytaruvchi relizdan **yuqori** versiya: qaytarish uchun N+1 ishlatilgan bo'lsa, qayta o'tkazish N+2 yoki undan yuqori bilan. Eski kun dalili qayta ishlatilmaydi.
 7. **Tizimli xato.** K12 (xato manzil), K11 yoki yo'qolgan xabar G0n da topilsa, xato oldingi to'lqin xonalariga ham tegishli deb olinadi. Oldingi xonalar o'sha kuni `rooms-file` (kumulyativ) bilan qayta hisobotga olinadi. Sabab dastur yoki hubda bo'lsa (bitta xonaning o'ziga xos holati emas), oldingi `G0m` (m < n) dalillari yaroqsiz deb olinadi: fayllar tarix sifatida o'chirilmaydi, lekin egasi ularning indeks katagini `not_tested` ga (yoki yiqilgan dalil faylini ko'rsatib `failed (…)` ga) qaytaradi va keyingi darvozalar ham ochiq bo'ladi. Qaytarilgan xonaning to'lqin dalili ham xuddi shunday tiklanadi: xona qayta o'tkazilmaguncha o'sha to'lqin `passed` hisoblanmaydi.
-8. **Hub tomoni.** Sabab hubda bo'lsa (migratsiya, API, baza), hubni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Egasi Hub mas'uliga topshiradi; ish darsdan tashqari vaqtda bajariladi, hub ishlamayotgan bo'lsa dars tugashini kutmasdan darhol. Bajarilgan vaqt va tiklash natijasi bayonnomaga yoziladi.
+8. **Hub tomoni.** Sabab hubda bo'lsa (migratsiya, API, baza), hub [E05](migration-e-release.md) «Hubni N−1 ga qaytarish» tartibida qaytariladi: shu juftlikda `hub-rollback.e2e.ts` o'tgan bo'lsa baza N sxemasida qoladi, yiqilgan bo'lsa baza zaxiradan tiklanadi (migratsiyalar faqat oldinga). Egasi Hub mas'uliga topshiradi; ish darsdan tashqari vaqtda bajariladi, hub ishlamayotgan bo'lsa dars tugashini kutmasdan darhol. Bajarilgan vaqt va natija (tiklash bo'lsa, u ham) bayonnomaga yoziladi.
 
 ## 7. Qaytish
 
@@ -190,7 +190,7 @@ Qadamlar:
 
 Istisno (D18): PC birinchi o'tishda .NET egallashidan oldin yiqilsa, eski stek o'chirilmagan bo'ladi. Bu Electron'ni qayta o'rnatish hisoblanmaydi, lekin PC eski stekda qoladi: Go helper belgi yubormaydi, shuning uchun hisobotda `unreported` (.NET xizmati yubora olsa `legacy_found`) bo'lib ko'rinadi va **to'lqin o'sha xona uchun muvaffaqiyatsiz sanaladi**. Xona bayonnomada ko'rsatiladi, tuzatiladi va to'lqin kuni qayta o'tkaziladi.
 
-Hub'ni N−1 ga qaytarish bazani tiklashni talab qiladi (migratsiyalar faqat oldinga). Egasi va Hub mas'uli qiladigan ish (§6, 8-band), odatiy qadam emas.
+Hub'ni N−1 ga qaytarish: §6, 8-band. Egasi va Hub mas'uli qiladigan ish, odatiy qadam emas.
 
 ## 8. G05 va 12 mezon
 

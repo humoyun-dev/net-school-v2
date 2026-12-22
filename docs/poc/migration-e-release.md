@@ -247,33 +247,37 @@ sh scripts/migration/package-scan.sh \
   "$n/setup/NetSchool-Student-Setup.exe" "$n/staged/NetSchool-Student.msi"
 ```
 
-Kutilgani 0. **Bu daraxtda 1 chiqadi**: talaba paketida `NetSchool.Watch.exe` bor va D18 gacha qoladi. Lab relizi `verify --scan-allow NetSchool.Watch.exe` bilan o'tadi, `verify --release` esa rad etadi. Demak tashkilot relizi (S1) uchun D18 paketi kerak. 2-qadamdagi `check-wine.sh` skan natijasini tekshirmaydi, shuning uchun bu buyruqni alohida yurgizing.
+Kutilgani 0 (D18 paketida `NetSchool.Watch.exe` yo'q). 2-qadamdagi `check-wine.sh` skan natijasini tekshirmaydi, shuning uchun bu buyruqni alohida yurgizing.
 
-**2. Talaba: o'rnatish, yangilash, olib tashlash** (tarmoqsiz x64 Wine):
+**2. Talaba: o'rnatish, yangilash, olib tashlash** (tarmoqsiz x64 Wine). Avval `$w` ga Wine nusxalari yasaladi: ulardan xizmatni ishga tushirish biti olib tashlanadi, chunki Wine .NET xizmatini ishga tushira olmaydi va o'rnatish bekor bo'ladi.
 
 ```sh
+w=$(mktemp -d)
+docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/packaging/windows:/recipes:ro" -v "$n1:/n1:ro" -v "$n:/n:ro" -v "$w:/wine" netschool-teacher-pack:b04 \
+  sh /recipes/student/check-build.sh wine /n1/staged/NetSchool-Student.msi /n/staged/NetSchool-Student.msi /wine
 docker run --rm --init --pull never --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
-  -v "$n1:/n1:ro" -v "$n:/n:ro" -v "$PWD/packaging/windows/student/check-wine.sh:/check.sh:ro" \
-  netschool-student-b04-wine timeout 600s xvfb-run -a sh /check.sh release /n1 /n
+  -v "$n1:/n1:ro" -v "$n:/n:ro" -v "$w:/wine:ro" -v "$PWD/packaging/windows/student/check-wine.sh:/check.sh:ro" \
+  netschool-student-b04-wine timeout 1500s xvfb-run -a sh /check.sh release /n1 /n /wine
 ```
 
 Kod 0 bo'lishi kerak. Skript tekshiradi:
 
 - reliz katalogi: `release-manifest.json` bor, MSI va Setup `verify` dan keyin o'zgarmagan, `payload/` manifestga mos, N−1 < N;
 - ikkala Setup `--verify-only` da ochiladi va ichidagi MSI xeshi relizniki;
-- N−1 o'rnatiladi, N ga yangilanadi, N−1 ni ustidan o'rnatish rad etiladi, N olib tashlanadi;
+- N−1 o'rnatiladi, N ga yangilanadi, N−1 ni ustidan o'rnatish rad etiladi, `NETSCHOOLROLLBACK=1` bilan N−1 ga qaytiladi, N qayta o'rnatiladi va olib tashlanadi;
 - har o'rnatishdan keyin fayllar soni va SHA-256 mos;
-- SCM da o'rnatishdan oldingi ro'yxatga nisbatan faqat `NetSchoolStudent` qo'shiladi (LocalService); olib tashlangach `sc query` 1060 va boshqa farq yo'q;
+- SCM da o'rnatishdan oldingi ro'yxatga nisbatan faqat `NetSchoolStudent` qo'shiladi (LocalSystem, avtomatik); olib tashlangach `sc query` 1060 va boshqa farq yo'q;
 - MSI mahsulot qaydida faqat kutilgan versiya (yangilangach N−1 yo'q, olib tashlangach ikkalasi ham yo'q);
-- `ProgramData\NetSchool` (Companion profili va `helper\helper.key`, sinov baytlari) har bosqichda bayt va fayl ro'yxati bo'yicha o'zgarmaydi.
+- `ProgramData\NetSchool` (Companion profili va `helper\` shaxs fayllari, sinov baytlari) har bosqichda bayt va fayl ro'yxati bo'yicha o'zgarmaydi.
 
 **Wine'da sinalmaydi** (S1 da):
 
 - Setup.exe orqali o'rnatish: tasdiq oynasi va imzo zanjiri;
 - xizmatni ishga tushirish va to'xtatish, haqiqiy SCM xatti-harakati;
 - x64 self-contained ilova va xizmatning ishga tushishi (D qarori 7: fayllar faqat xesh bilan tekshiriladi);
-- D18 o'tishi: `NetSchoolHelper`, `Mesh Agent` va Electron'ning olib tashlanishi. Sinov ularni o'rnatmaydi, bu daraxt MSI si ham o'chirmaydi;
-- SYSTEM hisobi: bu daraxt MSI si `LocalService` qayd etadi. D18 paketida hisob SYSTEM bo'ladi; o'shanda `check-wine.sh`, `verify.py` va Setup dagi kutilgan qiymat o'zgaradi.
+- D18 o'tishi: `NetSchoolHelper` va Electron'ning olib tashlanishi (xizmat ishga tushganda bajariladi, sinov ularni o'rnatmaydi);
+- SYSTEM hisobida yuradigan xizmat va uning DACL'i (Wine saqlamaydi).
 
 **3. O'qituvchi** (`check-build.sh` payload'dan sinov juftligini qayta yig'adi):
 
@@ -295,7 +299,7 @@ Skan 0 bo'lishi kerak. O'qituvchining o'rnatish sikli Mac'da sinalmaydi.
 
 Toza Windows 10/11 **Pro** va **Home** x64. Har bir PC uchun `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e04-<PC nomi>-manual.md` ga to'ldiriladi (reliz versiyalari, sana, Windows nashri, qurilma ID si). Faqat yozma bayonnoma so'raladi: E04 ning dalil qadami (step ID) yo'q. [Darvozalar](migration-gates.md) jadvalida E04 uchun alohida qator yo'q: bayonnomani `E07.imzo` bayonnomasiga havola qilish TAKLIF, egasi tasdiqlamagan. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
 
-Talaba (administrator). Qadamlar **D18 paketini** talab qiladi (bu daraxtning talaba paketi emas). Xizmati qo'lda ishga tushadigan (demand start) paket bilan qadam o'tmasa, eski Companion'ni o'rnatib aylanib o'tmang: sinovni to'xtating va bayonnomaga yozing.
+Talaba (administrator). Qadamlar **D18 paketini** talab qiladi. Xizmati qo'lda ishga tushadigan (demand start) paket bilan qadam o'tmasa, eski Companion'ni o'rnatib aylanib o'tmang: sinovni to'xtating va bayonnomaga yozing.
 
 Hamma buyruqlar bitta administrator PowerShell oynasida. `$old` va `$new` N−1 va N reliz kataloglari (`setup\` va `staged\manifest.json` bilan):
 
@@ -379,7 +383,100 @@ O'qituvchi (joriy foydalanuvchi, administratorsiz):
 1. N−1 Setup, so'ng N Setup. Fayllar soni va `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` dagi qaydni (versiya) yozing. Ilova ochilishini belgilang.
 2. Olib tashlang: qayd va ilova fayllari qolmaydi.
 
-Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U `LocalService` va `NetSchool.Watch.exe` ni kutadi, D18 paketiga moslanishi kerak. Release kataloglari bilan hali yurgizilmagan.
+Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U D18 paketiga moslangan (`LocalSystem`, avtomatik), lekin Windows'da hali yurgizilmagan, release kataloglari bilan ham.
+
+## E05 · N−1 ga qaytish
+
+Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
+
+| Yo'l | Nima bo'ladi | Mac'da nima sinaladi | Mac'da nima sinalmaydi |
+| --- | --- | --- | --- |
+| 1. Avtomatik (D18) | N 3 daqiqada hubga yetmasa, drayver N−1 ni qaytaradi. Panelda «Yangi versiya ishlamadi, eskisi qaytarildi» | drayverning `msiexec /i N−1 NETSCHOOLROLLBACK=1` tranzaksiyasi (`check-wine.sh`) | drayverning o'zi, 3 daqiqalik kutish, `rolled_back` |
+| 2. Bitta PC, operator | N olib tashlanadi va imzolangan N−1 Setup o'rnatiladi | o'chirish va N−1 MSI ni o'rnatish (`check-wine.sh rollback`) | Setup.exe oynasi, imzo zanjiri, xizmatning ishga tushishi |
+| 3. Butun park | N−1 manbasidan versiyasi N dan katta reliz yig'ilib tarqatiladi | `prepare` tartib raqami (`release-gates.test.ts`), MSI yangilash (`check-wine.sh release`) | paneldan tarqatish, PC dagi o'z-o'zini yangilash |
+
+### Park bo'yicha qaytarish (3-yo'l)
+
+N−1 manbasi o'zini yangilaydigan (D18 va keyingi) bo'lishi shart. Versiya N nikidan katta bo'ladi (masalan, N `0.9.1` bo'lsa `0.9.2`).
+
+1. `node scripts/release-dotnet.mjs prepare --role student --version <N+1> --source-rev <N−1 commit> --update-pubkey <hubdagi UPDATE_PUBLIC_KEY>`. Tartib raqami `prepare` da tanlanadi va `prepare.json` ga yoziladi.
+2. Odatdagidek `sign`, `stage`, `sign`, `verify --release`, `bundle --release` ([o'qituvchi README](../../packaging/windows/teacher/README.md#skript-bilan-e02)).
+3. Panelda bosh administrator: «Dasturlar» sahifasida `.nsu` ni tanlab «Katalogga yuklash». So'ng «Dastur» da shu relizni tanlang, xonani belgilang, «Bir partiyada nechta kompyuter» ni kiriting va «Davom etish», «Tasdiqlash» ni bosing.
+
+### Hubni N−1 ga qaytarish (Go)
+
+Migratsiyalar faqat oldinga ketadi: baza N sxemasida qoladi. `api-migrate` dagi `netschool-admin migrate` jurnaldagi yangiroq qatorlarni ko'radi va hech narsa qo'llamaydi. N−1 hubi shu sxemada ishlashi har reliz oldidan lab sinovi bilan tekshiriladi:
+
+```sh
+source ~/.netschool/migration-lab/env.sh
+REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh <nom>              # N hub
+REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh previous <N−1 rev> # N−1 hub va uning migratsiyalari
+export MIGRATION_GO_HUB=~/.netschool/migration-lab/bin/hub-<nom>
+export MIGRATION_GO_HUB_PREVIOUS=~/.netschool/migration-lab/bin/hub-previous-<12 belgili sha>
+pnpm exec vitest run --project migration apps/api/test/migration/hub-rollback.e2e.ts
+MIGRATION_GO_HUB=$MIGRATION_GO_HUB_PREVIOUS pnpm exec vitest run --project migration apps/api/test/migration/go-pipeline.e2e.ts
+```
+
+`hub-rollback.e2e.ts` N−1 jurnali N jurnalining boshi ekanini tekshiradi va N−1 ni o'zi bilmaydigan yangiroq qator bor bazada ishga tushiradi. Reliz migratsiya qo'shmagan bo'lsa, shu qatorni sinovning o'zi yozadi (bunda sxema farqi yo'q). **Sinov yiqilsa, reliz eslatmasiga «N−1 ga qaytish bazani tiklashni talab qiladi» deb yoziladi.** Istisno: jurnal boshi mos kelmagani uchun yiqilsa, `<N−1 rev>` noto'g'ri tanlangan. `go-pipeline.e2e.ts` N−1 javoblarini N dagi NestJS bilan solishtiradi: u N da o'zgargan xatti-harakat tufayli ham yiqiladi, shuning uchun uning farqlari alohida o'qiladi.
+
+Hub kompyuterida, darsdan tashqari vaqtda (hub ishlamayotgan bo'lsa darhol), egasi bilan. Ikki shart:
+
+- shu juftlik uchun `hub-rollback.e2e.ts` o'tgan. O'tmagan bo'lsa, 3 va 4-bandlar orasida bazani N o'rnatilishidan **oldingi** zaxiradan (`secrets/backup-netschool-auto-*` yoki F07 zaxirasi) tiklang: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 5-banddagi tiklash blokining faqat baza qismi (`git reset` va oxirgi `up` siz). Zaxiradan keyingi yozuvlar yo'qoladi;
+- N−1 commit'ida Go image va `netschool-admin` bor: `git cat-file -e <N−1>:infra/compose/hub-go.Dockerfile && git cat-file -e <N−1>:apps/hub-go/cmd/netschool-admin/main.go && echo bor`. `bor` chiqmasa bu yo'l yo'q: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1), 1-band (NestJS'ga qaytish).
+
+Buyruqlar `infra/compose` ichida. Avtomatik yangilash xizmati muhitida `COMPOSE_FILE` berilgan bo'lsa, avval ayni qiymatni `export COMPOSE_FILE=...` qiling.
+
+1. Avtomatik yangilash vazifasini to'xtating va o'chirib qo'ying: [F07 §2](migration-f-load.md#2-n1-ga-qaytish-f07n-1) boshidagi tartib. Aks holda u 5 daqiqada yana N ga o'tkazadi.
+2. Faol dars yo'q: `docker compose exec -T postgres psql -U postgres -d netschool -At -c "select count(*) from lessons where status = 'active'"` natijasi `0`. Hub allaqachon ishlamayotgan bo'lsa ([G runbook](migration-g-rollout.md) §6, 8-band), darslar `active` bo'lib qoladi: kutilmaydi, sonni bayonnomaga yozib davom eting.
+3. N commit'ini yozib oling (`git rev-parse HEAD`) va baza zaxirasini oling: `docker compose exec -T postgres pg_dump -U postgres -d netschool > secrets/backup-netschool-n1-$(date +%Y%m%d%H%M%S).sql`. Fayl oxirida `PostgreSQL database dump complete` bo'lsin.
+4. `git switch --detach <N−1>`, so'ng `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build`. `-f` bermang: u `COMPOSE_FILE` ni bekor qiladi va overlay'lar (`compose.go.yaml`, media) tushib qoladi.
+5. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xonaga xabar tasdig'i.
+
+**N ga qaytish.** `git switch main`, `git rev-parse HEAD` 3-banddagi commit'ga teng bo'lsin (teng bo'lmasa `git switch --detach <N>`). Ayni `up -d --build`, `healthz` va xabar tasdig'i. So'ng vazifani qayta yoqing: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 6 va 7-bandlar.
+
+### Mijoz (Mac, Wine)
+
+`$lab` ichida `n-1/` va `n/` talaba reliz kataloglari (`verify` dan o'tgan, E04 dagi kabi). Lab kalitlari repodan tashqarida.
+
+```sh
+# Wine nusxalari: xizmatni ishga tushirish biti olib tashlanadi (Wine .NET xizmatini ishga tushira olmaydi).
+docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/packaging/windows:/recipes:ro" -v "$lab:/lab" netschool-teacher-pack:b04 \
+  sh /recipes/student/check-build.sh wine /lab/n-1/staged/NetSchool-Student.msi /lab/n/staged/NetSchool-Student.msi /lab/wine
+# Qaytish: N−1 → N → olib tashlash → N−1.
+docker run --rm --init --pull never --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
+  -v "$lab:/lab:ro" -v "$PWD/packaging/windows/student/check-wine.sh:/check.sh:ro" \
+  netschool-student-b04-wine timeout 1500s xvfb-run -a sh /check.sh rollback /lab/n-1 /lab/n /lab/wine
+# Shu yurish, qurilma profili bilan: NestJS va Go hubida keyingi xabar ayni qurilma ID si bilan tasdiqlanadi.
+MIGRATION_ROLLBACK_LAB="$lab" pnpm exec vitest run --project migration apps/api/test/migration/device-recovery.e2e.ts
+```
+
+`device-recovery.e2e.ts` uchun `MIGRATION_DEVICE_HOST` ham kerak (Go varianti uchun `MIGRATION_GO_HUB`). Ikkala sinov M17 ro'yxatida: o'zgaruvchisiz o'tkazib yuboriladi va M17 da o'tmagan sanaladi.
+
+`check-wine.sh rollback` tekshiradi: E04 dagi hamma narsa, so'ng N−1 qayta o'rnatiladi; Companion profili va `helper\helper.key` baytlari o'zgarmagan; SCM da NetSchool xizmatlaridan faqat `NetSchoolStudent`; `NetSchool Companion` uninstall qaydi, `electron*.exe` va `app.asar` yo'q. Wine'ga o'rnatiladigan paket ishga tushirish biti olib tashlangan **nusxa**, imzolangan MSI ning o'zi emas. N−1 D18 dan oldingi reliz (`NetSchool.Watch.exe` li) bo'lsa, `rollback` rejimi uni o'rnatishdan oldin rad etadi.
+
+### Fizik qadamlar (S1)
+
+.NET N−1 o'rnatilgan va ro'yxatdan o'tgan Windows x64 PC. Qurilma ID sini paneldan yozib oling («Kompyuterlar»).
+
+1. **1-yo'l.** Ataylab buzilgan reliz yasalmaydi. Yaxshi N (versiyasi o'rnatilgandan katta) ni panelda **faqat bitta** sinov PC'siga tarqating va yangi xizmat hubga yetolmasligi uchun tasdiq oynasida shu PC'ning tarmog'ini uzing. Tarqatishdan oldin PC konsolida (masofadan emas) administrator PowerShell'da yurgizib qo'ying (Windows'da hali sinalmagan):
+
+   ```powershell
+   $plan = "$env:ProgramData\NetSchool\service\update\plan.json"
+   while (-not (Test-Path $plan)) { Start-Sleep -Milliseconds 200 }  # paket yuklandi, o'rnatish boshlanyapti
+   $nic = Get-NetAdapter -Physical | Where-Object Status -eq 'Up'
+   $nic | Disable-NetAdapter -Confirm:$false
+   $t = Get-Date
+   while ((Test-Path $plan) -and -not (Select-String -Quiet -SimpleMatch 'rolled_back' -Path $plan) -and ((Get-Date) - $t).TotalMinutes -lt 10) { Start-Sleep 1 }
+   "rolled_back gacha: $([int]((Get-Date) - $t).TotalSeconds) s"
+   $nic | Enable-NetAdapter -Confirm:$false
+   ```
+
+   Chiqqan vaqtni yozing. Tarmoq ulangach panelda «Yangi versiya ishlamadi, eskisi qaytarildi» va PC'da N−1 bo'lishi kerak. «Bajarildi» chiqsa, tarmoq kech uzilgan: yangiroq versiya bilan takrorlang.
+2. **2-yo'l.** N ni o'rnating, so'ng `msiexec /x {N productCode} /qn` va imzolangan N−1 Setup.
+3. **3-yo'l.** Qaytaruvchi relizni yuqoridagi tartibda tarqating.
+4. Har yo'ldan keyin: qurilma ID si o'sha; paneldan xabar yuboring va tasdiqlanganini yozing; `Get-Process` da va uninstall kalitlarida Electron yo'qligini [`legacy-scan.ps1`](../../scripts/migration/legacy-scan.ps1) `-Role Student -Out <json>` bilan tekshiring (chiqish kodi 0).
+5. Natija: `docs/poc/templates/migration-protocol.md` dan bayonnoma, `migration-evidence.json` dan `E07.qaytish` qadamli dalil (`value` = bajarilmagan qadamlar soni, `limit` 0, muhit `windows-pc`). So'ng [darvozalar](migration-gates.md) qatoriga bog'lang.
 
 ## E06 · Ruxsat va maxfiylik
 

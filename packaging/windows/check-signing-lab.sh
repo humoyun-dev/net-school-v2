@@ -91,13 +91,20 @@ mkdir "$work/empty"
 expect 2 "package-scan bo'sh katalogni toza deb hisoblamaydi" sh "$root/scripts/migration/package-scan.sh" "$work/empty"
 
 version=0.9.0
+# Vaqtinchalik yangilanish kaliti: talaba prepare ochiq qismini oladi (tartib raqami shunda tanlanadi), bundle yopig'i bilan imzolaydi.
+openssl genpkey -algorithm ed25519 -out "$work/update.key" 2> /dev/null
+chmod 600 "$work/update.key"
+pubkey=$(openssl pkey -in "$work/update.key" -pubout -outform DER | tail -c 32 | base64)
 for role in $roles; do
     Role=$(printf %s "$role" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
     dir="$work/$role"
     allow=""
     echo "== $role"
     # Lab tarmoqsiz: NuGet audit faqat shu yerda o'chiriladi (haqiqiy relizda `--no-audit` berilmaydi).
-    rel prepare --role "$role" --version "$version" --dir "$dir" --no-audit > "$work/$role-prepare.log" 2>&1 || { tail -5 "$work/$role-prepare.log" >&2; fail "$role prepare"; }
+    key_args=""
+    [ "$role" != student ] || key_args="--update-pubkey $pubkey"
+    # shellcheck disable=SC2086
+    rel prepare --role "$role" --version "$version" --dir "$dir" --no-audit $key_args > "$work/$role-prepare.log" 2>&1 || { tail -5 "$work/$role-prepare.log" >&2; fail "$role prepare"; }
     ok "$role prepare: MSI va manifest (verify.py bilan)"
     if [ -z "$tree" ]; then
         [ "$(json "$dir/prepare.json" commit)" = "$(git -C "$root" rev-parse HEAD)" ] || fail "$role prepare.json commit HEAD emas"
@@ -216,13 +223,12 @@ PY
         ln -s "$fake/.netschool/update-signing.key" "$work/alias.key"
         expect 2 "bundle: flot kalitiga symlink 2" nsb env NETSCHOOL_UPDATE_LAB_KEY="$work/alias.key" node "$root/scripts/release-dotnet.mjs" bundle --role student --dir "$dir"
         why "flot kaliti"
-        openssl genpkey -algorithm ed25519 -out "$work/update.key" 2> /dev/null
-        chmod 600 "$work/update.key"
         expect 0 "student: .nsu lab kaliti bilan" nsb env NETSCHOOL_UPDATE_LAB_KEY="$work/update.key" node "$root/scripts/release-dotnet.mjs" bundle --role student --dir "$dir"
         nsu="$dir/netschool-$version.nsu"
         [ "$(head -c 9 "$nsu")" = NSUPDATE1 ] || fail ".nsu sarlavhasi"
         [ "$(json "$dir/release-manifest.json" nsuSha256)" = "$(shasum -a 256 "$nsu" | cut -d ' ' -f 1)" ] || fail "manifest nsuSha256"
-        ok "student .nsu: NSUPDATE1, nsuSha256 manifestda"
+        [ "$(sed -n 2p "$nsu" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).sequence)')" = "$(json "$dir/prepare.json" sequence)" ] || fail ".nsu tartib raqami prepare nikidan boshqa"
+        ok "student .nsu: NSUPDATE1, nsuSha256 manifestda, tartib raqami prepare dagi"
         expect 2 "bundle: repo ichidagi kalit 2" nsb env NETSCHOOL_UPDATE_LAB_KEY="$root/update.key" node "$root/scripts/release-dotnet.mjs" bundle --role student --dir "$dir"
         why "repo ichida"
         # verify dan keyin MSI o'zgarsa imzolanmaydi.

@@ -444,6 +444,9 @@ function prepare(values) {
   const resolved = resolveCommit(rev ?? 'HEAD');
   const dirty = !rev && dirtyTree();
   const commit = dirty ? `${resolved}+dirty` : resolved;
+  // O'zini yangilash (ADR 0021): tartib raqami publish DAN OLDIN tanlanadi (binar va MSI ga yoziladi), bundle aynan shuni
+  // ishlatadi. Vaqt bo'yicha o'sadi: keyinroq tayyorlangan qaytaruvchi reliz ham kattaroq raqam oladi.
+  const sequence = pubkey ? Math.floor(Date.now() / 1000) : null;
   mkdirSync(c.dir, { recursive: true });
   withSource(dirty ? null : resolved, (source) => {
     const script = `packaging/windows/${c.role}/publish-${c.role}.sh`;
@@ -459,7 +462,10 @@ function prepare(values) {
         cache: true,
         workdir: '/repo',
         // Tarmoqsiz yig'ishda audit ma'lumoti yo'q: audit yuqorida tarmoqli restore bilan o'tgan (yoki --no-audit berilgan).
-        env: { NuGetAudit: 'false', ...(pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey } : {}) },
+        env: {
+          NuGetAudit: 'false',
+          ...(pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey, NETSCHOOL_UPDATE_SEQUENCE: sequence } : {}),
+        },
       },
       ['sh', script, '/out/payload'],
     );
@@ -478,7 +484,7 @@ function prepare(values) {
   });
   writeFileSync(
     join(c.dir, 'prepare.json'),
-    `${JSON.stringify({ role: c.role, version: values.version, commit, updatePubkey: pubkey ?? null, audit: !values['no-audit'] }, null, 2)}\n`,
+    `${JSON.stringify({ role: c.role, version: values.version, commit, updatePubkey: pubkey ?? null, sequence, audit: !values['no-audit'] }, null, 2)}\n`,
   );
   console.log(
     `tayyor: ${join(c.dir, 'unsigned', c.msi)} (imzosiz). Keyingi qadam: nusxasini ${join(c.dir, 'signed')} ga qo'yib sign ni bajaring.`,
@@ -739,6 +745,11 @@ function bundle(values) {
   if (!manifest) throw new ConfigError("release-manifest.json yo'q: avval verify");
   if (t && manifest.release !== true)
     throw new ConfigError('release-manifest.json --release siz yozilgan: avval verify --release');
+  // PC .nsu dagi raqamni MSI ichidagi NETSCHOOLSEQUENCE bilan solishtiradi: boshqasi bad_package bo'ladi.
+  const prep = c.read('prepare.json');
+  const sequence = prep?.sequence;
+  if (!Number.isSafeInteger(sequence) || sequence < 1)
+    throw new ConfigError("prepare.json da sequence yo'q: .nsu uchun prepare ni --update-pubkey bilan qayta bajaring");
   withSnapshot(c, (snap) => {
     const bytes = readFileSync(snap.msi);
     const msiSha256 = createHash('sha256').update(bytes).digest('hex');
@@ -754,6 +765,12 @@ function bundle(values) {
     // Kalit hamma darvozadan keyingina o'qiladi.
     if (!existsSync(keyPath)) throw new ConfigError(`kalit yo'q: ${keyPath}`);
     const key = createPrivateKey(readFileSync(keyPath));
+    // Xato ko'chirilgan --update-pubkey: PC bu .nsu ni eski kaliti bilan qabul qiladi, yangi xizmat esa noto'g'ri kalitga
+    // ishonib har bir keyingi yangilanishni rad etadi (faqat qo'lda qayta o'rnatish).
+    if (rawPublicKey(key) !== prep.updatePubkey)
+      throw new ConfigError(
+        `prepare.json dagi updatePubkey imzolash kalitiniki emas (${rawPublicKey(key)}): .nsu yasalmadi va bu relizni o'rnatmang, prepare ni to'g'ri --update-pubkey bilan qayta bajaring`,
+      );
     const zipPath = join(snap.dir, 'update.zip');
     // Zip ichida imzolangan talaba MSI (D18 qabul qiluvchisi bu repoda yo'q: a'zo nomi NetSchool-Student.msi).
     // Baytlar stdin dan: zip qilinadigani aynan yuqorida xeshlangani.
@@ -772,7 +789,7 @@ function bundle(values) {
       zip: readFileSync(zipPath),
       privateKey: key,
       version: checked.version,
-      sequence: Math.floor(Date.now() / 1000),
+      sequence,
       arch: 'amd64',
     });
     const out = join(c.dir, `netschool-${checked.version}.nsu`);

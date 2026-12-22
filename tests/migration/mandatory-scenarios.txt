@@ -8,8 +8,10 @@
 apps/api/test/migration/campus-report-scale.e2e.ts
 apps/api/test/migration/classroom.e2e.ts
 apps/api/test/migration/device-agent.e2e.ts
+apps/api/test/migration/device-enroll.e2e.ts
 apps/api/test/migration/device-files.e2e.ts
 apps/api/test/migration/device-recording.e2e.ts
+apps/api/test/migration/device-recovery.e2e.ts
 apps/api/test/migration/device-show.e2e.ts
 apps/api/test/migration/device-signing.e2e.ts
 apps/api/test/migration/device-thumbnails.e2e.ts
@@ -44,6 +46,7 @@ apps/api/test/migration/go-two-gateways.e2e.ts
 apps/api/test/migration/go-web.e2e.ts
 apps/api/test/migration/go-workers.e2e.ts
 apps/api/test/migration/help-requests.e2e.ts
+apps/api/test/migration/hub-rollback.e2e.ts
 apps/api/test/migration/lesson-lifecycle.e2e.ts
 apps/api/test/migration/message.e2e.ts
 apps/api/test/migration/restore-check.e2e.ts
