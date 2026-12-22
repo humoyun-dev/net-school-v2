@@ -54,6 +54,8 @@ export function checkMatrix(markdown, baseDir) {
       .split('|')
       .slice(1, -1)
       .map((c) => c.trim());
+    // Yopuvchi `|` siz qatorda oxirgi katak tushib qoladi va tekshirilmay qoladi.
+    if (cells.length !== header.length) errors.push(`${cells[0]}: row needs ${header.length} cells between pipes`);
     for (let i = 1; i < cells.length; i++) {
       const error = checkCell(cells[i], `${cells[0]} / ${header[i]}`, baseDir);
       if (error) errors.push(error);

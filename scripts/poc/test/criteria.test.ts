@@ -1,9 +1,9 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { CRITERIA, checkCriteria, checkGates, GATE_ROWS, gateStatus } from '../criteria.mjs';
+import { CRITERIA, checkCriteria, checkGates, checkParity, GATE_ROWS, gateStatus, PARITY_ROWS } from '../criteria.mjs';
 
 const TEMPLATE = fileURLToPath(new URL('../../../docs/poc/templates/migration-protocol.md', import.meta.url));
 const PROTOCOL =
@@ -314,5 +314,39 @@ describe('gates', () => {
     delete (criteria as Record<string, string>).M14;
     const r = gateStatus({ gates, criteria: criteriaMd(criteria) }, base, 'H01');
     expect(r).toEqual({ closed: false, open: ['M14'] });
+  });
+});
+
+describe('parity table', () => {
+  const parityMd = () => table('Vazifa', Object.fromEntries(PARITY_ROWS.map((id) => [id, 'not_tested'])));
+  const [first, second] = PARITY_ROWS;
+  const line = `| \`${first}\` | not_tested |`;
+  const setFirst = (to: string) => (md: string) => md.replace(line, to);
+  const status = (cell: string) => setFirst(line.replace('not_tested', cell));
+
+  const cases: [string, (md: string) => string, RegExp[]][] = [
+    ['passed without evidence', status('passed'), [/passed needs evidence/]],
+    ['evidence outside results/', status('passed (lab.json#x)'), [/must be a file in results/]],
+    ['an empty status', status(''), [/unknown status/]],
+    ['a row without its closing pipe', setFirst(line.slice(0, -1)), [/row needs 2 cells/]],
+    ['an extra passed row without its leading pipe', (md) => `${md}x | passed |\n`, [/without a leading pipe/]],
+    ['a passed row in place of the separator', (md) => md.replace('|---|---|', '| x | passed |'), [/separator/]],
+    ['a deleted row', (md) => md.replace(`${line}\n`, ''), [/row missing/]],
+    ['a row copied over another', (md) => md.replace(second, first), [/appears twice/, /row missing/]],
+    ['an unknown row', (md) => `${md}| x | not_tested |\n`, [/unknown row/]],
+  ];
+  test.each(cases)('rejects %s', (_name, mutate, errors) => {
+    expect(checkParity(mutate(parityMd()), base)).toEqual(errors.map((e) => expect.stringMatching(e)));
+  });
+
+  test('accepts an open table and requires the Vazifa/Holat header', () => {
+    expect(checkParity(parityMd(), base)).toEqual([]);
+    expect(checkParity(table('Mezon', { A: 'not_tested' }), base)).toEqual([expect.stringMatching(/Vazifa/)]);
+  });
+
+  test('the committed table is valid: 22 Companion, 18 Go helper and 6 A02 rows', () => {
+    expect(new Set(PARITY_ROWS).size).toBe(46);
+    const poc = fileURLToPath(new URL('../../../docs/poc/', import.meta.url));
+    expect(checkParity(readFileSync(join(poc, 'migration-parity.md'), 'utf8'), poc)).toEqual([]);
   });
 });
