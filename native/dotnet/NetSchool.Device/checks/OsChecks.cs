@@ -18,6 +18,7 @@ internal static partial class OsChecks
         PolicyParsing(vectors.RootElement);
         PolicyAgent();
         Guard();
+        Unreadable();
         await Images();
     }
 

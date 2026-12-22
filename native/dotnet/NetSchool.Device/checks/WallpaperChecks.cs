@@ -11,14 +11,14 @@ internal static partial class OsChecks
         public readonly List<string> Calls = [], Errors = [];
         public string Current = initial;
         public string? Saved, Applied;
-        public bool FailSet;
+        public bool FailSet, FailKeep;
         public string Get() => Current;
         public void Set(string path)
         {
             Calls.Add("set " + path);
             if (!FailSet) Current = normalize?.Invoke(path) ?? path;
         }
-        public string Keep(string path) => @"C:\copy\" + path.Split('\\')[^1];
+        public string Keep(string path) => FailKeep ? throw new UnauthorizedAccessException("nusxa") : @"C:\copy\" + path.Split('\\')[^1];
         public void RefreshPolicy() => Calls.Add("refresh");
         public string? Load() => Saved;
         public void Save(string? path) => Saved = path;
@@ -156,6 +156,48 @@ internal static partial class OsChecks
             Check.Eq(world.Current, Path.Combine(images, image.FileName), "tekshirilgan rasm qo'yiladi");
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    // O'quvchi o'z katalogidagi holat fayllarini o'qib yoki yozib bo'lmaydigan qila oladi (masalan, fayl o'rniga katalog):
+    // qo'riqchi yiqilmaydi (u UI jarayonida yasaladi) va qulf xotiradagi holat bilan ishlayveradi.
+    private static void Unreadable()
+    {
+        var dir = Directory.CreateTempSubdirectory("netschool-state-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "wallpaper-lock.json"));
+            Directory.CreateDirectory(Path.Combine(dir, "wallpaper-image.json"));
+            var w = new WallWorld(@"C:\cat.jpg");
+            var g = new WallpaperGuard(w, new FileWallpaperStore(dir), w.Errors.Add);
+            g.Tick(true);
+            w.Current = @"C:\dog.png";
+            g.Tick(true);
+            Check.Eq(w.Current, @"C:\copy\cat.jpg", "holat fayllari o'rnida katalog: qulf baribir ishlaydi");
+            g.Tick(false);
+            w.Current = @"C:\fox.png";
+            g.Tick(true);
+            w.Current = @"C:\dog.png";
+            g.Tick(true);
+            Check.Eq(w.Current, @"C:\copy\fox.png", "yozib bo'lmasa ham o'chgan qulf unutiladi");
+            g.Tick(false, Img('a'));
+            w.Current = @"C:\dog.png";
+            g.Tick(false, Img('a'));
+            Check.Eq(w.Current, @"C:\dog.png", "yozib bo'lmasa ham maktab rasmi bir marta qo'yiladi");
+        }
+        finally { Directory.Delete(dir, true); }
+
+        // `wallpaper` katalogining o'rnida fayl: hech narsa yozilmaydi, nusxa ham olinmaydi.
+        var file = Path.GetTempFileName();
+        try
+        {
+            var w = new WallWorld(@"C:\cat.jpg") { FailKeep = true };
+            var g = new WallpaperGuard(w, new FileWallpaperStore(file), w.Errors.Add);
+            g.Tick(true);
+            w.Current = @"C:\dog.png";
+            g.Tick(true);
+            Check.Eq(w.Current, @"C:\cat.jpg", "nusxa olib bo'lmasa asl yo'l qulflanadi");
+        }
+        finally { File.Delete(file); }
     }
 
     private static async Task Images()

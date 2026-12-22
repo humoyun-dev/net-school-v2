@@ -13,7 +13,7 @@ public interface IWallpaperPort
     // Joriy oboi fayli ("" — rasm yo'q, rang).
     string Get();
     void Set(string path);
-    // Qulflangan oboi nusxasi (fayl yo'qolsa ham qaytarish mumkin bo'lsin); nusxalab bo'lmasa asl yo'l.
+    // Qulflangan oboi nusxasi (fayl yo'qolsa ham qaytarish mumkin bo'lsin). Xato bersa qo'riqchi asl yo'lni qulflaydi.
     string Keep(string path);
     // Explorer va Sozlamalar siyosatni qayta o'qisin (chiqib-kirishsiz).
     void RefreshPolicy();
@@ -46,7 +46,7 @@ public sealed class FileWallpaperStore(string directory) : IWallpaperStore
 
     public void SaveApplied(string sha256) => Write(Applied, "sha256", sha256);
 
-    // Buzuq yoki yo'q fayl — holat yo'q.
+    // Bu fayllarni o'quvchi o'zgartira oladi (o'rniga katalog, ruxsat olib tashlash, ulkan fayl): har qanday o'qish xatosi — holat yo'q.
     private static string? Read(string file, string name)
     {
         try
@@ -55,7 +55,7 @@ public sealed class FileWallpaperStore(string directory) : IWallpaperStore
             using var json = JsonDocument.Parse(raw);
             return json.RootElement.GetProperty(name).GetString();
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or IOException) { return null; }
+        catch (Exception) { return null; }
     }
 
     private void Write(string file, string name, string value)
@@ -95,11 +95,18 @@ public sealed class WallpaperGuard
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
+    // Diskka yozib bo'lmasa (o'quvchi fayl o'rniga katalog qo'ygan) qulf xotiradagi holat bilan ishlayveradi.
+    private void Persist(Action write)
+    {
+        try { write(); }
+        catch (Exception e) { _log?.Invoke($"oboi qo'riqchisi: holat saqlanmadi: {e.Message}"); }
+    }
+
     private void MarkApplied(string sha256)
     {
         if (_applied == sha256) return;
-        _store.SaveApplied(sha256);
         _applied = sha256;
+        Persist(() => _store.SaveApplied(sha256));
     }
 
     private void Check(bool on, WallpaperTarget? image)
@@ -107,7 +114,7 @@ public sealed class WallpaperGuard
         var target = image?.Path;
         if (!on)
         {
-            if (_locked != null) _store.Save(null);
+            if (_locked != null) Persist(() => _store.Save(null));
             (_locked, _ours, _on) = (null, [], false);
             if (image != null && target != null && _applied != image.Sha256)
             {
@@ -127,13 +134,17 @@ public sealed class WallpaperGuard
         if (target != null && _locked != target)
         {
             (_locked, _ours) = (target, [target]);
-            _store.Save(target);
+            Persist(() => _store.Save(target));
         }
         else if (_locked == null)
         {
-            _locked = current.Length == 0 ? "" : _port.Keep(current);
-            _ours = [_locked, current];
-            _store.Save(_locked);
+            var kept = current;
+            if (current.Length > 0)
+                try { kept = _port.Keep(current); }
+                catch (Exception e) { _log?.Invoke($"oboi qo'riqchisi: nusxa olinmadi: {e.Message}"); }
+            _locked = kept;
+            _ours = [kept, current];
+            Persist(() => _store.Save(kept));
             return;
         }
         if (!_ours.Any(p => Same(p, current)))

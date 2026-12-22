@@ -22,14 +22,14 @@ internal sealed class HelperHost(IPolicy policy, Func<CadGuard> createCad, Func<
     // Faqat xizmat siklidan; siyosat olinmaguncha null.
     public WallpaperState? Wallpaper => _loop?.Wallpaper;
 
-    public void Step(Session? session, bool companionRunning)
+    public void Step(Session? session, bool companionRunning, bool osAllowed = true)
     {
         var loop = _loop ?? Activate();
         _guard!.Move(session);
         var before = _guard.LastError;
         _guard.Step();
         if (_guard.LastError is { } error && error != before) log?.Invoke($"guard: {error.Message}");
-        loop.Step(session is null ? null : (session.Id, session.UserSid), companionRunning);
+        loop.Step(session is null ? null : (session.Id, session.UserSid), companionRunning, osAllowed);
     }
 
     // Eski stek topildi yoki xizmat to'xtayapti. `handOver`: Go helper qaydi bor, uning jurnallari va lock.json'iga tegilmaydi.

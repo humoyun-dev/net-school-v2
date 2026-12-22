@@ -318,6 +318,7 @@ internal static class GuardChecks
     {
         public readonly FakeClock Clock = new();
         public readonly FakeHelperHub Hub = new();
+        public readonly FakePolicyHub PolicyHub = new();
         public readonly MemoryRegistry Registry = new();
         public readonly List<(uint Session, FakeChild Child)> Guards = [];
         public readonly string Dir = Directory.CreateTempSubdirectory("ns-guard-").FullName;
@@ -335,7 +336,9 @@ internal static class GuardChecks
             var allow = ProcDecision.DefaultAllow(@"C:\Program Files", @"C:\Windows", "", 400);
             Host = new HelperHost(Policy, Cad,
                 guard => new HelperLoop(Hub, new LockLease(Clock, () => "reg:1", new LockFile(Path.Combine(Dir, "lock.json"))), Policy, guard,
-                    new ProcScanner(Processes, allow, 400, TimeSpan.FromMilliseconds(20)), new FakeShell(), Cad(), Clock, "1", () => true),
+                    new ProcScanner(Processes, allow, 400, TimeSpan.FromMilliseconds(20)), new FakeShell(), Cad(), Clock, "1", () => true,
+                    os: new OsPolicyAgent(PolicyHub, new OsEngine(null, null, Path.Combine(Dir, "os-state.json")),
+                        _ => new ConsoleUser(Student.UserSid, "s", false), Path.Combine(Dir, "baseline.json"), Clock)),
                 () => true, new Peers("S-1-5-18"), Server(Pipe),
                 session =>
                 {
@@ -538,6 +541,20 @@ internal static class GuardChecks
         await For(service, 1);
         Check.True(!rig.Host.Active && service.Supervisor.Session == null, "birinchi muvaffaqiyatli javob keyingi qadamdayoq qo'llanadi");
         await service.ShutdownAsync();
+
+        // Go helper holati noma'lum (birinchi so'rov yoki faqat qayd so'rovi xato): OS siyosati boshlanmaydi; "yo'q" javobi kelishi bilan yuradi.
+        foreach (var (present, fail, failRegistered) in new[] { (false, true, false), (true, false, true) })
+        {
+            (legacy.Value, legacy.Fail, legacy.FailRegistered) = (present, fail, failRegistered);
+            service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+            var fetched = rig.PolicyHub.Fetches;
+            await For(service, 4);
+            Check.True(rig.Host.Active && rig.PolicyHub.Fetches == fetched, "Go helper holati noma'lum: OS siyosati boshlanmaydi");
+            (legacy.Value, legacy.Fail, legacy.FailRegistered) = (false, false, false);
+            await For(service, 2);
+            Check.True(rig.PolicyHub.Fetches > fetched, "eski stek yo'qligi ma'lum: OS siyosati olinadi");
+            await service.ShutdownAsync();
+        }
     }
 
     internal static string Name() => "ns-guard-" + Guid.NewGuid().ToString("N")[..12];
@@ -585,6 +602,17 @@ internal static class GuardChecks
             Installs++;
         }
         public void Uninstall() => Installed = false;
+    }
+
+    private sealed class FakePolicyHub : IPolicyHub
+    {
+        public int Fetches;
+        public Task<byte[]> PolicyAsync()
+        {
+            Fetches++;
+            return Task.FromException<byte[]>(new IOException("offline"));
+        }
+        public Task ReceiptAsync(byte[] body) => Task.CompletedTask;
     }
 
     private sealed class FakeHelperHub : IHelperHub

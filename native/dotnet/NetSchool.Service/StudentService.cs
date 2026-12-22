@@ -158,7 +158,8 @@ internal sealed class StudentService : BackgroundService
         }
         finally
         {
-            _helper?.Step(session, session != null && session == Supervisor.Session && Supervisor.State == SupervisorState.Running && !UiDown);
+            // OS siyosati faqat "eski stek yo'q" javobidan keyin: Go helper holati noma'lum bo'lsa u ham o'sha qoidalarni yozayotgan bo'lishi mumkin.
+            _helper?.Step(session, session != null && session == Supervisor.Session && Supervisor.State == SupervisorState.Running && !UiDown, _legacyPresent == false);
             // Oboi: rasm fonda yuklanadi, qo'riqchi esa UI jarayonida (oboi foydalanuvchi sessiyasiga tegishli).
             if (_helper?.Wallpaper is { } wallpaper)
             {

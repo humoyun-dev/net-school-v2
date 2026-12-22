@@ -78,7 +78,8 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         if (!lease.Locked && _ready && policy.Pending) RestorePolicy();
     }
 
-    public void Step((uint Id, string UserSid)? session, bool companionRunning)
+    // `osAllowed`: false — OS cheklovlari agenti yurmaydi (Go helper holati hali noma'lum); qulf yo'li bunga bog'liq emas.
+    public void Step((uint Id, string UserSid)? session, bool companionRunning, bool osAllowed = true)
     {
         var now = clock.UptimeMs;
         Volatile.Write(ref _beat, now);
@@ -112,7 +113,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             else if (!locked && _ready && policy.Pending) RestorePolicy();
         }
         DriveCad();
-        StepOs();
+        if (osAllowed) StepOs();
         Note("process guard", processes.LastError);
         Report(now, companionRunning);
 
