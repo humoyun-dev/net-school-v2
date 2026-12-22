@@ -149,10 +149,15 @@ check_installed() {
     cmp "$work/$1.layout" "$work/installed.layout"
     (cd "$app" && sha256sum -c --quiet "$work/$1.sha256")
     check_sentinels
-    if ! query_service 0; then
-        echo 'SCM so‘rovi o‘rnatilgan NetSchoolStudent xizmatini tasdiqlamadi.' >&2
-        exit 1
-    fi
+    # msiexec qaytgach Wine SCM so‘rovi bir lahza xato berishi mumkin (check_removed dagi kabi qisqa kutiladi).
+    for attempt in 1 2 3 4 5 6 7 8; do
+        if query_service 0; then break; fi
+        if [ "$attempt" = 8 ]; then
+            echo 'SCM so‘rovi o‘rnatilgan NetSchoolStudent xizmatini tasdiqlamadi.' >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
     list_services
     grep -Fxiq "$svc" "$work/services.list"
     "$wine" reg query "$svc" /v ObjectName | tr -d '\r' | grep -Eiq "REG_SZ[[:blank:]]+$account\$"
