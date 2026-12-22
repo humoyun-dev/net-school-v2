@@ -174,6 +174,14 @@ public sealed class AppBlock(IAppLockerSystem system, string journalPath, string
         else RemoveOurs();
     }
 
+    // O'chirish (Go `RestoreVia`; bu yerda chaqiruvchi allaqachon SYSTEM): jurnal bo'lsa Restore; jurnalsiz MDM fayli bor
+    // bo'lsa bizning yozuvlar olib tashlanadi; hech biri bo'lmasa bridge chaqirilmaydi.
+    public void RestoreForUninstall()
+    {
+        if (Load() != null) Restore();
+        else if (system.PolicyFiles() > 0) RemoveOurs();
+    }
+
     private void Remove(Journal journal)
     {
         _last = null;

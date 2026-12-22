@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -22,6 +23,24 @@ internal static partial class ProcessSecurity
     public const string ServiceSddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
     public static IReadOnlyList<int> RecoveryDelaysMs { get; } = [1_000, 1_000, 5_000];
     public const int RecoveryResetSeconds = 86_400;
+
+    // O'rnatuvchi (administrator) `sc.exe` ga beradigan qat'iy argumentlar: SYSTEM va avtomatik start, o'quvchi to'xtata
+    // olmaydigan DACL, qulaganda (nol bo'lmagan kod ham) 1/1/5 s da qayta ishga tushish.
+    public static string[][] ServiceCommands(string name) =>
+    [
+        ["config", name, "obj=", "LocalSystem", "start=", "auto"],
+        ["sdset", name, ServiceSddl],
+        ["failure", name, "reset=", $"{RecoveryResetSeconds}", "actions=", string.Join('/', RecoveryDelaysMs.Select(ms => $"restart/{ms}"))],
+        ["failureflag", name, "1"],
+    ];
+
+    // `IsInRole` tokenni nusxalaydi (DuplicateTokenEx): faqat Query huquqi bilan ochilgan dastak "Access denied" beradi.
+    [SupportedOSPlatform("windows")]
+    public static bool IsAdministrator()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
 
     public const int AllAccess = 0x1f_ffff;
     // SYNCHRONIZE | READ_CONTROL | PROCESS_QUERY_LIMITED_INFORMATION.

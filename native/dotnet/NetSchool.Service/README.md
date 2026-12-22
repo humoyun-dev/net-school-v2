@@ -1,6 +1,6 @@
 # NetSchool.Service · talaba xizmati (D01) va B03 o‘lchagichi
 
-`NetSchool.Service.exe` ikki rejimda ishlaydi. `--student-service` — `NetSchoolStudent` SYSTEM xizmati. Argumentsiz va `--self-check` rejimi B03 o‘lchagichi sifatida o‘zgarmay qoldi. Loyiha `net10.0-windows10.0.19041.0`, `win-x64`, self-contained.
+`NetSchool.Service.exe` ning asosiy rejimi `--student-service` — `NetSchoolStudent` SYSTEM xizmati. Argumentsiz va `--self-check` rejimi B03 o‘lchagichi sifatida o‘zgarmay qoldi. `enroll`, `setup` va `uninstall` [quyida](#royxatdan-otish-ornatish-va-ochirish-task-17). Loyiha `net10.0-windows10.0.19041.0`, `win-x64`, self-contained.
 
 ## `NetSchoolStudent` (`--student-service`)
 
@@ -48,6 +48,38 @@ Prefiks `mscoree` o‘chirilgan holda yaratiladi (`wineboot -i`), shunda mono o�
 `--portable` qamrovi: muhit filtri va Go vektorlari, supervisor vektorlari, kadr chegaralari va qat’iy sxema, SDDL satrlari, quvur sessiyasi, eski stek darvozasi. Darvoza sinovi soxta soat bilan 3 daqiqa hubga so‘rov ketmasligini tekshiradi. Stek yo‘qolgach, birinchi heartbeat ≤ 60 s da yuborilishi kerak. `--windows` (Wine) qamrovi: SDDL’lar `ConvertStringSecurityDescriptorToSecurityDescriptorW` dan o‘tishi, begona PID uzilishi, ikkinchi va oldindan egallangan server nusxasi rad etilishi, UI tomonidagi server PID tekshiruvi. Shuningdek, `SessionLauncher` bilan bola jarayon ishga tushiriladi: `setx` orqali qo‘yilgan `DOTNET_STARTUP_HOOKS` va `COMPlus_*` unga o‘tmaydi, `Kill` va Job yopilishi jarayonni to‘xtatadi. `Open`/`Launch` bilan ochilgan UI tasodifiy nomli quvurga ulanadi va PID tekshiruvidan o‘tadi. SCM so‘rovi va eski stek darvozasi toza prefiksda ochiq ekani ham tekshiriladi. Downloads’dagi `NetSchool Companion.exe` darvozani yopmaydi, Program Files’dagisi esa yopadi. Program Files’dagi haqiqiy `NetSchool\companion` allaqachon bor bo‘lsa (eski Companion o‘rnatilgan laboratoriya kompyuteri), ijobiy nazorat `SKIP` beradi va unga tegilmaydi. Aks holda sinov faqat o‘zi yaratgan fayl va kataloglarni olib tashlaydi (`StagedTree`, rekursivsiz). Wine `FILE_FLAG_FIRST_PIPE_INSTANCE` ni qo‘llamaydi, `QueryServiceConfig2W` ning recovery darajasini bajarmaydi (124) va katalog yaratishda berilgan egani hamda DACL’ni saqlamaydi. Bu uch holatda sinov `SKIP` beradi, Windows’da esa ularni tekshiradi. Rosetta x64 Wine ba’zan quvur sinovida `invalid gdt selector` bilan yiqiladi. Qayta yurgizish yoki ARM64 Wine bunga yechim. `--publish-dir <katalog>` Student publish natijasidagi runtimeconfig’ni tekshiradi. Process guard va Keyboard Filter: `--portable` da soxta jarayonlar jadvali va Go skriptlari bilan solishtirish, `--windows` da haqiqiy Toolhelp, `TerminateProcess` va Job.
 
 Fizik Windows’da quyidagilar tekshiriladi: SCM orqali SYSTEM bilan start/stop, UI kirgan foydalanuvchi sessiyasida ishlashi, standart o‘quvchi `taskkill /f` qilganda «Access denied» chiqishi, administrator o‘ldirgan UI ≤ 3 s da qaytishi, foydalanuvchi almashganda UI yangi sessiyaga o‘tishi, DACL va `DataDir` qoidalari. Recovery yo‘qligi haqidagi ogohlantirish va o‘rnatuvchi yozgan recovery ham (Task 18) shu yerda tekshiriladi. Miniatura (Task 6): SYSTEM xizmati sessiyadagi UI dan kadr olib, haqiqiy hubga imzolangan WSS bilan yuborishi, UAC so‘rovi va Win+L vaqtida kadr to‘xtashi, 30 ta kompyuter har soniyada yuborganda hub yuki, xizmat qayta ishga tushganda oqim tiklanishi fizik Windows’da tekshiriladi. Ekran yozuvi (Task 7): D: da `service\\{spool,archive,upload-tmp}` ACL (faqat SYSTEM va BA, o‘quvchi ko‘ra va o‘chira olmaydi), eski Companion yaratgan `D:\\NetSchool\\yozuvlar` bor PC da ProgramData'ga o‘tish va jurnaldagi sabab, NTFS bo‘lmagan D:, 60 s yozuv MP4 sifatida panelda ijro etilishi va hajmi (1080p/30 profili, 2 kadr/s), Win+L dan keyin `degraded` va 30 s da tiklanish, logoff spool'ni yo‘qotmasligi, xizmat qayta ishga tushganda spool qayta yuklanishi fizik Windows’da tekshiriladi. Wine ACL, WTS izolyatsiyasi va SCM’ni tasdiqlamaydi. Process guard va Ctrl+Alt+Del (Task 13): bloklashda baseline dasturlar yashashi va yangi begona exe o‘lishi, UI, `NetSchool.Media.exe` va Mesh masofaviy ish stoli omon qolishi, bloklash davomida va ochilgach Windows ish stoli sog‘ligi (explorer qaytishi, ko‘k ekran yo‘qligi), logon grace, Education nashrida Ctrl+Alt+Del va Win+L to‘silishi va ochilgach (shu jumladan xizmat o‘ldirilib qayta ishga tushgach) qaytishi, Pro nashrida `sas_block` = `unsupported/edition` fizik Windows’da tekshiriladi. Wine WEKF, PowerShell, kritik jarayon belgisi va SYSTEM tokenini tasdiqlamaydi.
+
+## Ro‘yxatdan o‘tish, o‘rnatish va o‘chirish (Task 17)
+
+Uchala buyruq ham `NetSchoolHelper` (Go helper) turgan kompyuterda hech narsani o‘zgartirmaydi: mashina kataloglari va jurnallar uniki (o‘tish Task 18 da). `enroll` va `setup` Electron Companion turganda ham rad etadi.
+
+| Buyruq | Kim chaqiradi | Vazifasi |
+| --- | --- | --- |
+| `enroll --hub <origin> [--ca <pem>] [--force] [--token-stdin]` | administrator | Qurilma va helper kalitlarini yaratadi, `NSCLAIM1` proof bilan claim qiladi. `companion\` (5 maydonli `device.json`, `device.key`, `hub-ca.pem`) va `helper\` (Go formatidagi `device.json`, `helper.key`, `hub-ca.pem`) ni yozadi. Chiqish: 0, 2, 3, 4 |
+| `setup --hub <origin> [--ca <mutlaq yo‘l>] [--force] [--no-meshagent] [--quiet] [--token-stdin]` | Setup.exe yoki administrator | ADR 0031 qadamlari: administrator, `certutil -addstore -f Root`, ro‘yxatdan o‘tish (bo‘lsa imzolangan heartbeat, `401` → 4), xizmat, MeshAgent, avto-bog‘lash (12 × 10 s). Chiqish: 0–6 |
+| `uninstall` | talaba MSI si (SYSTEM) | Cheklovlarni qaytaradi (quyida). Chiqish: 0 yoki 1 |
+
+Token argumentda berilmaydi: faqat `NETSCHOOL_ENROLL_TOKEN` yoki stdin. Muhitdagi token o‘qilgach darhol olib tashlanadi, shuning uchun `certutil`, `sc.exe` va MeshAgent jarayonlariga o‘tmaydi.
+
+`companion` katalogi `companion.new` dan bitta rename bilan paydo bo‘ladi, `device.json` esa ro‘yxatdan o‘tganlik belgisidir. Yozuv yarmida uzilsa, yarim profil qolmaydi va Setup preflight uni `Blocked` demaydi. `setup` ikkinchi marta yurgizilsa, bajarilgan qadamlar o‘tkaziladi va ishlayotgan xizmat qayta ishga tushirilmaydi. Bitta holat o‘zi tuzalmaydi: hub claim’ni qabul qilgan, lekin javob yetib kelmagan yoki fayllar yozilmagan bo‘lsa, qurilmani panelda chiqarib, yangi token bilan qayta ishga tushirish kerak (claim idempotent emas).
+
+Xizmatni `setup` sozlaydi: `sc.exe` bilan `LocalSystem`, avtomatik start, `ProcessSecurity.ServiceSddl`, 1/1/5 s recovery. MSI hali `LocalService` qayd etadi, shuning uchun MSI yangilanishi bu sozlamani qaytaradi. Task 18 gacha yangilashdan keyin `setup` qayta yurgiziladi.
+
+### `uninstall` nima qaytaradi
+
+MSI uni faqat to‘liq o‘chirishda (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`) chaqiradi: xizmat to‘xtagach, o‘chirilishi va fayllardan oldin. Yangilashda cheklovlar qoladi. Qadamlar bir-biridan mustaqil, biri yiqilsa qolganlari baribir bajariladi:
+
+1. Bloklash siyosati (`policy-journal.json`), kerak bo‘lsa chiqib ketgan foydalanuvchining hive’i yuklanadi.
+2. Oboi qulfi (`wallpaper-<SID>.json`), kirmagan foydalanuvchilar ham (Go `UnlockForUninstall`). O‘chirilgan profilning jurnali tashlanadi.
+3. Ctrl+Alt+Del (`cad-journal.json`).
+4. Brauzer siyosati (`browser-journal.json`): faqat o‘zimiz yozgan qiymatlar.
+5. AppLocker: jurnal bo‘yicha, jurnalsiz esa faqat bizning ParentID ostidagi yozuvlar.
+
+Boshqa mahsulot sozlamalariga tegilmaydi. Natija Application jurnaliga (`NetSchoolStudent` manbasi) va, himoyalangan `helper` katalogi bor bo‘lsa, `%ProgramData%\NetSchool\helper\uninstall-result.txt` ga yoziladi. Katalog yo‘q bo‘lsa, bu kompyuterda hech narsa qo‘llanmagan: faqat jurnalsiz qolgan AppLocker yozuvlari tekshiriladi.
+
+**Qaytarib bo‘lmasa:** amal 1 qaytaradi, Windows Installer o‘chirishni bekor qiladi (1603), mahsulot o‘rnatilgan holda qoladi va xizmat qayta ishga tushiriladi. Kompyuter jimgina qulflanib qolmaydi: sabab natija faylida, administrator uni bartaraf etib qayta o‘chiradi. Masalan, `.bak` profilli foydalanuvchi uchun «o‘sha foydalanuvchi bo‘lib kiring» deb yoziladi.
+
+Go helper’dan farqli, `companion` va `helper` kataloglari (kalitlar) o‘chirilmaydi: qayta o‘rnatish token talab qilmaydi. Kompyuter hisobdan chiqarilsa, qurilmani panelda chiqaring. MeshAgent, `Root` omboridagi hub CA va standartga o‘tkazilgan hisoblar ham qaytarilmaydi.
 
 ## B03 · bo‘sh holat o‘lchagichi
 

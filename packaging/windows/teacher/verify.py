@@ -62,7 +62,8 @@ def verify(payload, release, msi=None, role=TEACHER):
     require(seq["FindRelatedProducts"] < seq["LaunchConditions"] and
             seq["InstallInitialize"] < seq["RemoveExistingProducts"] < seq["ProcessComponents"],
             "Yangilash ketma-ketligi xato.")
-    for table in ("CustomAction", "RemoveIniFile", "Environment"):
+    # Talaba MSI sining yagona CustomAction'i verify_student ichida tekshiriladi.
+    for table in ("RemoveIniFile", "Environment") + (() if student else ("CustomAction",)):
         require(not rows(table), f"{table} jadvali bo‘sh bo‘lishi kerak.")
     components = rows("Component")
     markers = {r["Registry"]: r for r in rows("Registry")}

@@ -23,6 +23,20 @@ Tarmoqsiz Wine 10 x64 sinovida `0.1.4 → 0.1.5 → 0.1.4` o‘tishi bajarildi. 
 
 Ikkala fayl ham `0.1.1` laboratoriya yig‘ilmasiga tegishli. Tashkilot imzosi qo‘yilgach, imzolangan fayllar uchun yangi xeshlar olinadi.
 
+## Bir qadamli o‘rnatish
+
+Administrator terminalida yoki GPO startup skriptida (SYSTEM):
+
+```powershell
+NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hub-ca.pem
+```
+
+`--hub` berilsa oyna ochilmaydi: Setup MSI ni o‘rnatadi (shu reliz o‘rnatilgan bo‘lsa o‘tkazadi), so‘ng o‘rnatilgan `NetSchool.Service.exe setup` ni chaqiradi. Token unga faqat stdin orqali beriladi, `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Qo‘shimcha bayroqlar: `--force`, `--no-meshagent`, `--quiet`. Nisbiy `--ca` avval Setup.exe turgan papkadan qidiriladi. Chiqish kodlari: 0 tayyor, 1 bog‘lash qo‘lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, 5 MeshAgent, 6 NetSchool o‘rnatilmadi, 3010 qayta yuklash kerak. Go helper turgan kompyuterda hech narsa o‘rnatilmaydi (6). Faqat Electron Companion bo‘lsa, MSI o‘rnatiladi, lekin ro‘yxatdan o‘tilmaydi va xizmat sozlanmaydi (6).
+
+`--token` Setup.exe buyruq satrida ko‘rinadi (jarayon auditi yoqilgan bo‘lsa jurnalga ham tushadi). Qisqa muddatli, `maxDevices` chegarali xona tokenidan foydalaning.
+
+O‘chirish (Sozlamalar > Ilovalar yoki `msiexec /x`) NetSchool qo‘ygan cheklovlarni qaytaradi. Qaytarib bo‘lmasa, o‘chirish bekor bo‘ladi. [Tafsilot](../../../native/dotnet/NetSchool.Service/README.md#royxatdan-otish-ornatish-va-ochirish-task-17)
+
 ## Mahalliy yig‘ish
 
 Repo ildizidan bajaring. `out/payload` uchun yangi yoki bo‘sh katalog kerak. Birinchi yig‘ishda Docker obrazlari, Go modullari va NuGet paketlari yuklanadi. MSI yig‘ish va uni tekshirish tarmoqsiz bajariladi.

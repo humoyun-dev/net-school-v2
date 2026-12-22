@@ -20,6 +20,9 @@ SERVICE_FILE = "Service/NetSchool.Service.exe"
 SERVICE_NAME = "NetSchoolStudent"
 SERVICE_ACCOUNT = r"NT AUTHORITY\LocalService"
 SERVICE_ARGS = "--student-service"
+# Yagona MSI amali: o'chirishda xizmat exe'si cheklovlarni SYSTEM nomidan qaytaradi (PackageMsi.CheckRestoreAction bilan bir xil).
+RESTORE_ACTION = "RestoreRestrictions"
+RESTORE_CONDITION = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
 SERVICE_KEY = rf"SYSTEM\CurrentControlSet\Services\{SERVICE_NAME}"
 OWNER_KEY = r"Software\NetSchool\StudentInstaller"
 # RegLocator xom matnda REG_EXPAND_SZ turini alohida belgilaydi. SCM yozgan buyruq satri
@@ -179,6 +182,11 @@ def author(version, files, role=TEACHER):
         sub(product, "Condition", Message="O'rnatish faqat joriy foydalanuvchi uchun.").text = "NOT ALLUSERS"
     seq = sub(product, "InstallExecuteSequence")
     sub(seq, "RemoveExistingProducts", Sequence="1501").text = older
+    if student:
+        # Yangilashda ishlamaydi (cheklovlar qoladi). Xatosi o'chirishni bekor qiladi (Return="check").
+        sub(product, "CustomAction", Id=RESTORE_ACTION, FileKey=ident("F", SERVICE_FILE), ExeCommand="uninstall",
+            Execute="deferred", Impersonate="no", Return="check")
+        sub(seq, "Custom", Action=RESTORE_ACTION, After="StopServices").text = RESTORE_CONDITION
 
     root = sub(product, "Directory", Id="TARGETDIR", Name="SourceDir")
     if student:

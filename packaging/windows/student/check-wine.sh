@@ -72,7 +72,10 @@ msi() {
     phase=$2
     log=$3
     path=$("$wine" winepath -w "$packages/$phase/NetSchool-Student.msi")
-    "$wine" msiexec "$mode" "$path" /qn /norestart '/L*v' "C:\\$log.log"
+    # O‘chirishda MSI `NetSchool.Service.exe uninstall` ni chaqiradi: .NET uchun Wine’ning mscoree’si kerak (o‘chiq bo‘lsa
+    # "Module not found"). winedbg o‘chiq: yiqilgan amal tekshiruvni osib qo‘ymasin.
+    # Wine RemoveExistingProducts da UPGRADINGPRODUCTCODE ni qo‘ymaydi, shuning uchun bu yerda amal yangilashda ham yuradi.
+    WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' "$wine" msiexec "$mode" "$path" /qn /norestart '/L*v' "C:\\$log.log"
 }
 # Ikki argumentli eski sinovda N−1 tarkibi check-build.sh dagi ikki o‘zgarishdan hosil bo‘ladi.
 if [ "$#" -eq 3 ]; then
@@ -171,7 +174,15 @@ if msi /i previous downgrade; then
 fi
 grep -Eq '^Property\([CS]\): NEWERSTUDENT = \{[[:xdigit:]-]+\}' "$drive/downgrade.log"
 check_installed current 'Bevosita quyi versiya rad etildi'
+# Cheklovni qaytarib bo‘lmasa (bu yerda: Wine yaratgan `helper` katalogi ishonchsiz) o‘chirish bekor bo‘ladi.
+mkdir -p "$drive/ProgramData/NetSchool/helper"
+if msi /x current blocked-current; then
+    echo 'Cheklov qaytmagan bo‘lsa ham o‘chirish muvaffaqiyatli bo‘ldi.' >&2; exit 1
+fi
+check_installed current 'Cheklov qaytmadi: o‘chirish bekor qilindi'
+rmdir "$drive/ProgramData/NetSchool/helper"
 msi /x current remove-current
+grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'
 msi /i previous recover
 check_installed previous 'N−1 qayta o‘rnatildi'

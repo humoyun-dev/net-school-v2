@@ -1,0 +1,339 @@
+using System.Text;
+using NetSchool.Device;
+using NetSchool.Setup;
+
+// Task 17: bir qadamli o'rnatish (Companion `setup.test.ts`, ADR 0031) va Setup.exe'ning sof qismi.
+internal static class SetupChecks
+{
+    private const string Nse = EnrollChecks.Nse;
+
+    public static async Task RunAsync()
+    {
+        await Flow();
+        await Failures();
+        await Binding();
+        await Downloads();
+        ServiceArguments();
+        Options();
+    }
+
+    private sealed class FakeSystem : ISetupSystem
+    {
+        public required string StagingRoot { get; init; }
+        public required List<string> Calls { get; init; }
+        public bool Admin = true, Legacy, MeshInstalled;
+        public Exception? Trust, Service, Install;
+        public List<TimeSpan> Sleeps = [];
+        public string? Trusted, Installed;
+
+        public bool IsAdmin() => Admin;
+        public bool LegacyStackPresent() => Legacy;
+        public Task TrustCaAsync(string pem)
+        {
+            Calls.Add("trustCa");
+            Trusted = pem;
+            return Trust is { } error ? Task.FromException(error) : Task.CompletedTask;
+        }
+        public Task EnsureServiceAsync(bool restart)
+        {
+            Calls.Add(restart ? "service restart" : "service");
+            return Service is { } error ? Task.FromException(error) : Task.CompletedTask;
+        }
+        public bool MeshAgentInstalled() => MeshInstalled;
+        public Task InstallMeshAgentAsync(string path)
+        {
+            Calls.Add("install");
+            Installed = File.ReadAllText(path);
+            if (Install is { } error) return Task.FromException(error);
+            MeshInstalled = true;
+            return Task.CompletedTask;
+        }
+        public Task DelayAsync(TimeSpan delay)
+        {
+            Sleeps.Add(delay);
+            return Task.CompletedTask;
+        }
+    }
+
+    // Stub hub + vaqtinchalik mashina katalogi + soxta Windows.
+    private sealed class Rig : IAsyncDisposable
+    {
+        public readonly EnrollChecks.Root Root = new();
+        public readonly EnrollChecks.Hub Hub = new();
+        public readonly List<string> Calls = [];
+        public readonly List<string> Out = [], Err = [];
+        public readonly FakeSystem System;
+        public readonly string CaFile;
+        // Yo'l -> javoblar navbati (oxirgisi takrorlanadi).
+        public Func<TestReply> Bind = () => TestReply.Json(200, """{"meshNodeId":"node"}""");
+        public Func<TestReply> Agent = () => new TestReply(200, Encoding.ASCII.GetBytes("MZ-agent"));
+        public Func<TestReply>? Heartbeat;
+
+        public Rig()
+        {
+            var staging = Directory.CreateDirectory(Path.Combine(Root.Dir, "staging")).FullName;
+            System = new FakeSystem { StagingRoot = staging, Calls = Calls };
+            CaFile = Path.Combine(staging, "hub-ca.pem");
+            File.WriteAllText(CaFile, Hub.Ca.Pem);
+            Hub.Reply = request =>
+            {
+                var path = request.Path.Split('?')[0];
+                if (path == "/api/v1/enrollments/claim") { Calls.Add("claim"); return null; }
+                if (path == "/api/v1/device/heartbeat") { Calls.Add("heartbeat"); return Heartbeat?.Invoke(); }
+                if (path == "/api/v1/device/mesh-agent") { Calls.Add($"download {request.Path.Split('?')[1]}"); return Agent(); }
+                if (path == "/api/v1/device/mesh-binding/auto") { Calls.Add("bind"); return Bind(); }
+                return null;
+            };
+        }
+
+        public Task<int> Run(string? token = Nse, bool ca = true, bool force = false, bool noMesh = false, bool quiet = false, string? hub = null)
+        {
+            var args = new SetupArgs(hub ?? Hub.Origin, ca ? CaFile : null, noMesh, quiet, force);
+            return Setup.RunAsync(args, token, System, Root.Store, EnrollChecks.Guid1, Out.Add, Err.Add);
+        }
+
+        public string Errors => string.Join('\n', Err);
+        public int Count(string call) => Calls.Count(c => c == call);
+        public string[] Leftovers => Directory.GetDirectories(System.StagingRoot);
+
+        public async ValueTask DisposeAsync()
+        {
+            Check.True(!Out.Concat(Err).Any(line => line.Contains("nse_") || line.Contains("nsk_")), "token hech qaysi chiqishda yo'q");
+            await Hub.DisposeAsync();
+            Root.Dispose();
+        }
+    }
+
+    private static async Task Flow()
+    {
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(), 0, "to'liq yo'l: 0");
+            Check.Eq(string.Join(", ", rig.Calls), $"trustCa, claim, service restart, download arch={Enrollment.Arch}, install, bind", "qadamlar tartibi");
+            Check.True(rig.Err.Count == 0 && rig.System.Trusted == rig.Hub.Ca.Pem && rig.System.Installed == "MZ-agent", "CA aynan o'qilgan matn; agent o'rnatiladi");
+            Check.Eq(rig.Leftovers.Length, 0, "yuklangan MeshAgent o'chiriladi");
+
+            // Ikkinchi ishga tushirish: claim yo'q, MeshAgent qayta yuklanmaydi, xizmat qayta ishga tushirilmaydi.
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(token: null, ca: false), 0, "ikkinchi marta: token kerak emas, 0");
+            Check.Eq(string.Join(", ", rig.Calls), "heartbeat, service, bind", "ikkinchi marta: saqlangan kalit tekshiriladi, o'tkazib yuboriladi");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(ca: false, noMesh: true, quiet: true), 3, "--ca'siz sinov CA'siga ishonilmaydi (3)");
+            Check.True(rig.System.Trusted == null, "--ca'siz sertifikat qo'shilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(noMesh: true, quiet: true), 0, "--no-meshagent: 0");
+            Check.Eq(string.Join(", ", rig.Calls), "trustCa, claim, service restart", "--no-meshagent: xizmat o'rnatiladi, agent va bog'lash yo'q");
+            Check.Eq(rig.Out.Count, 0, "--quiet: oddiy chiqish yo'q");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.System.Admin = false;
+            Check.Eq(await rig.Run(), 2, "administrator emas: 2");
+            Check.Eq(rig.Calls.Count, 0, "hech narsa bajarilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.System.Legacy = true;
+            Check.Eq(await rig.Run(), 6, "Go helper / Electron bor: 6");
+            Check.True(rig.Calls.Count == 0 && !Directory.Exists(rig.Root.Companion) && !Directory.Exists(rig.Root.Helper), "mashina kataloglariga tegilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(token: null), 2, "ro'yxatdan o'tmagan va token yo'q: 2");
+            Check.True(rig.Calls.Count == 0, "claim yo'q");
+            await rig.Run(noMesh: true);
+            rig.Calls.Clear();
+            rig.Err.Clear();
+            Check.Eq(await rig.Run(token: null, force: true), 2, "--force token'siz: 2");
+            Check.True(rig.Errors.Contains("--force") && rig.Calls.Count == 0, "--force xabari");
+            rig.Hub.Device = Guid.NewGuid();
+            Check.Eq(await rig.Run(force: true, noMesh: true), 0, "--force: qayta ro'yxatdan o'tadi");
+            Check.Eq(string.Join(", ", rig.Calls), "trustCa, claim, service restart", "--force: claim va xizmat qayta ishga tushadi");
+            Check.Eq(rig.Root.Store.Load()!.DeviceId, rig.Hub.Device, "--force: yangi identitet");
+        }
+        await using (var rig = new Rig())
+        {
+            await rig.Run(noMesh: true);
+            rig.Err.Clear();
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, hub: rig.Hub.Origin + "/"), 0, "saqlangan hub bilan bir xil");
+            Check.Eq(rig.Err.Count, 0, "oxiridagi / farq emas");
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, hub: "https://other.school.lan"), 0, "boshqa --hub: saqlangani ishlatiladi");
+            Check.True(rig.Errors.Contains(rig.Hub.Origin) && rig.Errors.Contains("--force"), "ogohlantirish");
+        }
+    }
+
+    private static async Task Failures()
+    {
+        await using (var rig = new Rig())
+        {
+            await rig.Run(noMesh: true);
+            rig.Calls.Clear();
+            rig.Heartbeat = () => EnrollChecks.Envelope(401, "unauthenticated");
+            Check.Eq(await rig.Run(token: null), 4, "hub qurilmani tanimaydi: 4");
+            Check.True(rig.Errors.Contains("--force") && rig.Calls.All(c => c is "trustCa" or "heartbeat"), "xizmat va MeshAgent'ga o'tilmaydi");
+            rig.Heartbeat = () => EnrollChecks.Envelope(503, "upstream_unavailable");
+            rig.Err.Clear();
+            Check.Eq(await rig.Run(token: null, noMesh: true), 0, "tekshirib bo'lmadi: ogohlantirish va davom");
+            Check.True(rig.Errors.Contains("tekshirib bo"), "ogohlantirish matni");
+            // helper.key yo'q: qayta yozib bo'lmaydi (Go helper uninstall'idan keyingi holat).
+            File.Delete(Path.Combine(rig.Root.Helper, "helper.key"));
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(token: null), 6, "helper.key yo'q: 6");
+            Check.True(rig.Errors.Contains("--force") && !rig.Calls.Any(c => c.StartsWith("download", StringComparison.Ordinal) || c == "bind"), "6 dan keyin MeshAgent yo'q");
+        }
+        await using (var rig = new Rig())
+        {
+            // Yarmida uzilgan: ro'yxatdan o'tdi, xizmat o'rnatilmadi; qayta ishga tushirish token'siz tugatadi.
+            rig.System.Service = new InvalidOperationException("sc.exe 5");
+            Check.Eq(await rig.Run(), 6, "xizmat o'rnatilmadi: 6");
+            Check.True(rig.Errors.Contains("sc.exe 5") && rig.Calls[^1] == "service restart", "sabab aytiladi, keyingi qadam yo'q");
+            rig.System.Service = null;
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(token: null), 0, "qayta ishga tushirish: 0");
+            Check.True(rig.Count("claim") == 0 && rig.Count("service") == 1 && rig.Count("bind") == 1, "claim takrorlanmaydi, qolgan qadamlar bajariladi");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.System.Trust = new IOException("certutil 1");
+            Check.Eq(await rig.Run(), 3, "--ca qo'shilmadi: 3");
+            Check.True(rig.Count("claim") == 0 && rig.Errors.Contains(rig.CaFile), "claim'dan oldin to'xtaydi");
+            rig.System.Trust = null;
+            rig.Calls.Clear();
+            File.WriteAllText(rig.CaFile, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+            Check.Eq(await rig.Run(), 3, "sertifikat bo'lmagan --ca: 3");
+            Check.True(!rig.Calls.Contains("trustCa") && rig.Count("claim") == 0, "ishonchli ildizga qo'shilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.Hub.Reply = _ => EnrollChecks.Envelope(401, "unauthenticated");
+            Check.Eq(await rig.Run(), 4, "rad etilgan token: 4");
+            Check.True(rig.Errors.Contains("--force") && !rig.Calls.Any(c => c.StartsWith("service", StringComparison.Ordinal)), "xizmatga o'tilmaydi");
+        }
+    }
+
+    private static async Task Binding()
+    {
+        static Func<TestReply> Sequence(params TestReply[] replies)
+        {
+            var i = 0;
+            return () => replies[Math.Min(i++, replies.Length - 1)];
+        }
+        var bound = TestReply.Json(200, """{"meshNodeId":"node"}""");
+        async Task<(int Code, Rig Rig)> Run(Func<TestReply> bind)
+        {
+            var rig = new Rig { Bind = bind };
+            rig.System.MeshInstalled = true;
+            return (await rig.Run(), rig);
+        }
+
+        var (code, rig) = await Run(Sequence(EnrollChecks.Envelope(503, "upstream_unavailable"), EnrollChecks.Envelope(429, "rate_limited"), bound));
+        Check.True(code == 0 && rig.System.Sleeps.Count == 2 && !rig.Calls.Any(c => c.StartsWith("download", StringComparison.Ordinal)), "vaqtinchalik xato qayta uriniladi; o'rnatilgan agent yuklanmaydi");
+        await rig.DisposeAsync();
+        (code, rig) = await Run(() => EnrollChecks.Envelope(503, "upstream_unavailable"));
+        Check.True(code == 3 && rig.Count("bind") == Setup.BindAttempts, "oxirigacha yetib bo'lmadi: 3");
+        await rig.DisposeAsync();
+        (code, rig) = await Run(() => EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found"));
+        Check.True(code == 1 && rig.Count("bind") == 12 && rig.System.Sleeps.Count == 11 && rig.System.Sleeps.All(s => s == TimeSpan.FromSeconds(10)) &&
+            rig.Errors.Contains("panelda qo'lda bog'lang"), "12 x not_found: 1, 11 marta 10 s");
+        await rig.DisposeAsync();
+        (code, rig) = await Run(Sequence(EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found"), bound));
+        Check.True(code == 0 && rig.System.Sleeps.Count == 1, "not_found, keyin bog'landi");
+        await rig.DisposeAsync();
+        foreach (var reason in new[] { "mesh_node_ambiguous", "device_bound_elsewhere", "something_else" })
+        {
+            (code, rig) = await Run(() => EnrollChecks.Envelope(409, "conflict", reason));
+            Check.True(code == 1 && rig.Count("bind") == 1 && rig.System.Sleeps.Count == 0, $"{reason}: darhol 1");
+            await rig.DisposeAsync();
+        }
+    }
+
+    private static async Task Downloads()
+    {
+        foreach (var (reply, expected, text) in new (TestReply, int, string)[]
+        {
+            (EnrollChecks.Envelope(503, "upstream_unavailable"), 3, "ulanib"),
+            (EnrollChecks.Envelope(429, "rate_limited"), 3, "hub band"),
+            (EnrollChecks.Envelope(409, "conflict", "mesh_domain_required"), 5, "MeshAgent bera olmaydi"),
+            (EnrollChecks.Envelope(409, "conflict", "mesh_domain_unsupported"), 5, "qo'lda o'rnating"),
+            (EnrollChecks.Envelope(409, "capability_unavailable"), 5, "MeshCentral sozlanmagan"),
+            (EnrollChecks.Envelope(404, "not_found"), 5, "404"),
+        })
+        {
+            await using var rig = new Rig { Agent = () => reply };
+            var code = await rig.Run();
+            Check.True(code == expected && rig.Errors.Contains(text) && rig.Count("bind") == 0 && rig.Leftovers.Length == 0, $"yuklash {reply.Status} {text}: {expected} ({code})");
+        }
+        await using (var rig = new Rig())
+        {
+            // Oldingi uzilgan urinishdan qolgan papka tozalanadi.
+            Directory.CreateDirectory(Path.Combine(rig.System.StagingRoot, "meshagent-stale"));
+            rig.System.Install = new IOException("boom");
+            Check.Eq(await rig.Run(), 5, "o'rnatilmadi: 5");
+            Check.True(rig.Count("bind") == 0 && rig.Leftovers.Length == 0, "vaqtinchalik fayl baribir o'chiriladi");
+        }
+    }
+
+    private static void ServiceArguments()
+    {
+        var ca = Path.GetFullPath("hub-ca.pem");
+        var parsed = SetupArgs.Parse(["--hub", "https://hub", "--ca", ca, "--force", "--no-meshagent", "--quiet", "--token-stdin"], out var stdin);
+        Check.True(parsed == new SetupArgs("https://hub", ca, true, true, true) && stdin, "xizmat setup argumentlari");
+        Check.True(SetupArgs.Parse(["--hub", "https://hub"], out stdin) != null && !stdin, "faqat --hub");
+        foreach (var args in new string[][] { [], ["--hub"], ["--hub", "http://hub"], ["--hub", "https://hub", "--ca", "hub-ca.pem"],
+            ["--hub", "https://hub", "--token", Nse], ["--hub", "https://hub", Nse] })
+            Check.True(SetupArgs.Parse(args, out _) == null, $"xizmat setup rad: {args.Length} argument");
+    }
+
+    private static void Options()
+    {
+        static SetupOptions? Parse(string[] args, string? env = null, bool student = true) => SetupOptions.Parse(args, env, student);
+        Check.True(Parse([]) is { Unattended: false, VerifyOnly: false }, "argumentsiz: oynali o'rnatish");
+        Check.True(Parse(["--verify-only"]) is { VerifyOnly: true }, "--verify-only");
+        var full = Parse(["--hub", "https://hub", "--token", Nse, "--ca", "hub-ca.pem", "--force", "--no-meshagent", "--quiet"])!;
+        Check.True(full is { Unattended: true, Token: Nse, Ca: "hub-ca.pem", Force: true, NoMeshAgent: true, Quiet: true }, "hamma bayroq");
+        Check.Eq(Parse(["--hub", "https://hub"], " nsk_env ")!.Token, "nsk_env", "token muhitdan, bo'sh joylarsiz");
+        Check.Eq(Parse(["--hub", "https://hub", "--token", Nse], "nsk_env")!.Token, Nse, "--token ustun");
+        Check.True(Parse(["--hub", "https://hub"], " ")!.Token == null, "bo'sh token yo'q hisoblanadi");
+        foreach (var args in new string[][]
+        {
+            ["--quiet"], ["--token", Nse], ["--force"], ["--verify-only", "--quiet"], ["--hub"], ["--hub", "http://hub"],
+            ["--hub", "https://hub", "--token"], ["--hub", "https://hub", $"--token={Nse}"], ["--hub", "https://hub", Nse], ["--bogus"],
+        })
+            Check.True(Parse(args) == null, $"rad: {string.Join(' ', args.Select(a => a.Replace(Nse, "<token>")))}");
+        Check.True(Parse(["--hub", "https://hub"], student: false) == null && Parse(["--verify-only"], student: false) != null, "o'qituvchi: faqat --verify-only");
+        Check.True(!SetupOptions.Usage.Contains(Nse), "usage");
+
+        var (arguments, stdin) = full.ServiceCommand(@"C:\pkg\hub-ca.pem");
+        Check.Eq(string.Join(' ', arguments), @"setup --hub https://hub --token-stdin --ca C:\pkg\hub-ca.pem --force --no-meshagent --quiet", "xizmat argumentlari");
+        Check.True(stdin == Nse && !arguments.Any(a => a.Contains(Nse)), "token faqat stdin orqali");
+        (arguments, stdin) = Parse(["--hub", "https://hub"])!.ServiceCommand(null);
+        Check.True(string.Join(' ', arguments) == "setup --hub https://hub" && stdin == null, "token'siz");
+
+        var exe = Path.Combine("pkg", "hub-ca.pem");
+        Check.Eq(SetupOptions.ResolveCa("hub-ca.pem", "pkg", _ => true), Path.GetFullPath(exe), "nisbiy --ca: avval Setup papkasi");
+        Check.Eq(SetupOptions.ResolveCa("hub-ca.pem", "pkg", p => p == Path.GetFullPath("hub-ca.pem")), Path.GetFullPath("hub-ca.pem"), "keyin joriy papka");
+        var absolute = Path.GetFullPath("/etc/hub-ca.pem");
+        Check.Eq(SetupOptions.ResolveCa(absolute, "pkg", _ => false), null, "topilmasa null");
+        Check.Eq(SetupOptions.ResolveCa(absolute, "pkg", _ => true), absolute, "mutlaq yo'l o'zgarmaydi");
+
+        Check.Eq(SetupOptions.ExitCode(0, 0), 0, "0");
+        Check.Eq(SetupOptions.ExitCode(3010, 0), 3010, "qayta yuklash kerak");
+        Check.Eq(SetupOptions.ExitCode(3010, 4), 4, "setup xatosi ustun");
+        Check.Eq(SetupOptions.ExitCode(0, 1), 1, "bog'lash qo'lda");
+
+        const string image = @"C:\Program Files\NetSchool Student\Service\NetSchool.Service.exe";
+        var command = $"\"{image}\" --student-service";
+        Check.True(SetupOptions.ServiceRegistrationValid(0x10, 3, @"NT AUTHORITY\LocalService", command, image) &&
+            SetupOptions.ServiceRegistrationValid(0x10, 2, "LocalSystem", command, image), "MSI qaydi va setup'dan keyingi qayd");
+        Check.True(!SetupOptions.ServiceRegistrationValid(0x10, 2, @"NT AUTHORITY\LocalService", command, image) &&
+            !SetupOptions.ServiceRegistrationValid(0x10, 3, "LocalSystem", command, image) &&
+            !SetupOptions.ServiceRegistrationValid(0x20, 2, "LocalSystem", command, image) &&
+            !SetupOptions.ServiceRegistrationValid(0x10, 2, @".\student", command, image) &&
+            !SetupOptions.ServiceRegistrationValid(0x10, 2, "LocalSystem", command + " x", image) &&
+            !SetupOptions.ServiceRegistrationValid(0x10, 2, "LocalSystem", $"\"C:\\x.exe\" --student-service", image), "begona qayd rad etiladi");
+    }
+}

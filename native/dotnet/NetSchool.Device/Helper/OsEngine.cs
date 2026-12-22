@@ -32,16 +32,70 @@ public sealed class WallpaperLock(IRegistry registry, string directory) : IWallp
         return !before;
     }
 
+    private string[] Journals()
+    {
+        try { return Directory.GetFiles(directory, "wallpaper-*.json"); }
+        catch (DirectoryNotFoundException) when (!File.Exists(directory)) { return []; }
+    }
+
     // Hamma jurnal qaytariladi; qaytmagani (masalan, hive yuklanmagan) qoladi va xato beriladi.
     public void UnlockAll()
     {
-        string[] journals;
-        try { journals = Directory.GetFiles(directory, "wallpaper-*.json"); }
-        catch (DirectoryNotFoundException) when (!File.Exists(directory)) { return; }
         var errors = new List<string>();
-        foreach (var path in journals)
+        foreach (var path in Journals())
             try { PolicyJournal.Wallpaper(registry, path).Restore(); }
             catch (Exception e) { errors.Add(e.Message); }
+        if (errors.Count > 0) throw new PolicyException(string.Join("; ", errors));
+    }
+
+    // Go `UnlockForUninstall`: xizmatdan farqli, kirmagan foydalanuvchining hive'i ham yuklanadi (keyin ochadigan yo'q).
+    // O'chirilgan profilning jurnali tashlanadi va aytiladi.
+    public void UnlockForUninstall(IUserHives hives, Action<string> say)
+    {
+        var errors = new List<string>();
+        var pending = new List<string>();
+        foreach (var path in Journals())
+        {
+            var sid = Path.GetFileNameWithoutExtension(path)["wallpaper-".Length..];
+            if (!PolicyJournal.IsValidSid(sid))
+            {
+                errors.Add($"{Path.GetFileName(path)}: fayl nomidagi SID yaroqsiz");
+                continue;
+            }
+            var journal = PolicyJournal.Wallpaper(registry, path);
+            IDisposable? loaded = null;
+            var readable = false;
+            try
+            {
+                // Buzuq jurnal uchun hive yuklanmaydi va u profil yo'q deb o'chirilmaydi.
+                journal.Load();
+                readable = true;
+                if (!hives.Loaded(sid))
+                {
+                    if (hives.Profile(sid) is not { } file)
+                    {
+                        File.Delete(path);
+                        say($"SID {sid} profili topilmadi: oboi qulfi jurnali o'chirildi");
+                        continue;
+                    }
+                    loaded = hives.Load(sid, file);
+                }
+                journal.Restore();
+            }
+            catch (Exception e)
+            {
+                errors.Add($"SID {sid}: {e.Message}");
+                if (readable) pending.Add(sid);
+            }
+            finally
+            {
+                try { loaded?.Dispose(); }
+                catch (Exception e) { errors.Add($"SID {sid} hive'i yuklanganicha qoldi, kompyuterni qayta ishga tushiring: {e.Message}"); }
+            }
+        }
+        if (pending.Count > 0)
+            errors.Add($"oboi qulfi qaytmagan SID'lar: {string.Join(", ", pending)}. O'sha foydalanuvchi sifatida tizimga kiring va " +
+                "uning sessiyasi ochiq turganda o'chirishni administrator huquqi bilan qayta ishga tushiring");
         if (errors.Count > 0) throw new PolicyException(string.Join("; ", errors));
     }
 }

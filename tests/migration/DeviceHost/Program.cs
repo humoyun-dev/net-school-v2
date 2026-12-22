@@ -23,8 +23,17 @@ using NetSchool.Device;
 //       har poll uchun `{"type":"poll","event":"begin"|"ok"|"fail"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va muvaffaqiyatli poll'ni o'lchaydi).
 //       Tarmoq hodisalari ulanmagan.
 //       stdin: faqat `quit`. Miniatura va yozuv bu rejimda yo'q.
+// `enroll --profile <dir> --helper <dir> [--machine-guid <guid>] <enroll argumentlari>`: xizmatning `enroll` buyrug'i (bir xil
+// `EnrollCli`), Windows ACL'isiz; token `NETSCHOOL_ENROLL_TOKEN` yoki `--token-stdin`.
 // `helper-policy <json>` va `lock-state <json>`: helper kalitidagi hub javobini xizmat parseridan o'tkazadi (maydon nomi mos
 // kelmasa e2e shu yerda ko'radi).
+if (args is ["enroll", "--profile", var enrollProfile, "--helper", var enrollHelper, .. var enrollArgs])
+{
+    string? guid = null;
+    if (enrollArgs is ["--machine-guid", var value, .. var rest]) (guid, enrollArgs) = (value, rest);
+    return await EnrollCli.RunAsync(enrollArgs, Environment.GetEnvironmentVariable("NETSCHOOL_ENROLL_TOKEN"), Console.In.ReadLine, () => guid,
+        new EnrollmentStore(enrollProfile, enrollHelper, dir => Directory.CreateDirectory(dir)), Console.WriteLine, Console.Error.WriteLine);
+}
 if (args is ["helper-policy", var policyBody]) return HelperPolicyFields(policyBody);
 if (args is ["lock-state", var lockBody]) return LockStateFields(lockBody);
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);

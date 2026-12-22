@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging.EventLog;
+using Microsoft.Win32;
 using NetSchool.Device;
 using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
@@ -14,9 +16,13 @@ bool appLockerRestore = args is ["applocker-restore"];
 bool browserRestore = args is ["browser-restore"];
 // Native messaging host: Chrome/Edge shu exe'ni o'quvchi huquqi bilan ochadi; bu rejim faqat web quvuriga uzatadi.
 if (NativeHost.IsInvocation(args)) return await NativeHost.HostAsync(args[0]);
+// Ro'yxatdan o'tish, bir qadamli o'rnatish (Setup.exe chaqiradi) va o'chirishda cheklovlarni qaytarish (MSI chaqiradi).
+if (args is ["enroll", .. var enrollArguments]) return await MachineCommands.EnrollAsync(enrollArguments);
+if (args is ["setup", .. var setupArguments]) return await MachineCommands.SetupAsync(setupArguments);
+if (args is ["uninstall"]) return await MachineCommands.UninstallAsync();
 if (args.Length != 0 && !selfCheck && !studentService && !guard && !appLockerRestore && !browserRestore)
 {
-    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service | --guard | applocker-restore | browser-restore]");
+    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service | --guard | applocker-restore | browser-restore | enroll ... | setup ... | uninstall]");
     return 2;
 }
 // Klaviatura guard'i: xizmat SYSTEM tokeni bilan o'quvchi sessiyasida ochadi (LocalSystem'ni `GuardHost` tekshiradi).
@@ -339,12 +345,11 @@ internal static class BrowserRestore
     public static int Run()
     {
         if (!OperatingSystem.IsWindows()) return 1;
-        using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
-            if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-            {
-                Console.Error.WriteLine("browser-restore administrator huquqini talab qiladi.");
-                return 1;
-            }
+        if (!ProcessSecurity.IsAdministrator())
+        {
+            Console.Error.WriteLine("browser-restore administrator huquqini talab qiladi.");
+            return 1;
+        }
         if (new LegacyStack().HelperRegistered() != false)
         {
             Console.Error.WriteLine("browser-restore: NetSchoolHelper qayd etilgan (yoki tekshirilmadi): brauzer siyosati uniki.");
@@ -397,6 +402,88 @@ internal static class AppLockerRestore
         }
         Console.WriteLine("applocker-restore: AppLocker qoidalari qaytarildi. Ishlayotgan xizmat ularni 5 daqiqada qayta qo'llaydi: avval `sc stop NetSchoolStudent`.");
         return 0;
+    }
+}
+
+// `enroll`, `setup`, `uninstall`. Ro'yxatdan o'tish tokeni faqat muhit o'zgaruvchisi yoki stdin orqali keladi.
+internal static class MachineCommands
+{
+    private const string Legacy = "bu kompyuterda eski NetSchool (Go helper yoki Electron Companion) bor yoki buni aniqlab bo'lmadi: uning kataloglariga tegilmaydi";
+
+    private static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool");
+
+    // Muhitdagi token o'qilib darhol olib tashlanadi: certutil, sc va MeshAgent jarayonlariga o'tmaydi.
+    private static string? TakeToken()
+    {
+        var token = Environment.GetEnvironmentVariable("NETSCHOOL_ENROLL_TOKEN");
+        Environment.SetEnvironmentVariable("NETSCHOOL_ENROLL_TOKEN", null);
+        return token;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static EnrollmentStore Store() => new(Path.Combine(Root, "companion"), Path.Combine(Root, "helper"), path =>
+    {
+        if (DataDir.EnsureProtected(path) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+    });
+
+    private static string? MachineGuid()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+            return key?.GetValue("MachineGuid") as string;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+    }
+
+    public static async Task<int> EnrollAsync(string[] args)
+    {
+        if (!OperatingSystem.IsWindows()) return 2;
+        var token = TakeToken();
+        Console.OutputEncoding = Encoding.UTF8;
+        if (new LegacyStack().Present() != false)
+        {
+            Console.Error.WriteLine(Legacy);
+            return 2;
+        }
+        return await EnrollCli.RunAsync(args, token, Console.In.ReadLine, MachineGuid, Store(), Console.WriteLine, Console.Error.WriteLine);
+    }
+
+    public static async Task<int> SetupAsync(string[] args)
+    {
+        if (!OperatingSystem.IsWindows()) return 2;
+        var token = TakeToken();
+        Console.OutputEncoding = Encoding.UTF8;
+        if (SetupArgs.Parse(args, out var stdin) is not { } parsed)
+        {
+            Console.Error.WriteLine(SetupArgs.Usage);
+            return 2;
+        }
+        if (stdin) token = Console.In.ReadLine();
+        try
+        {
+            return await Setup.RunAsync(parsed, token?.Trim(), new SetupSystem(StudentHost.ServiceName), Store(), MachineGuid(),
+                Console.WriteLine, Console.Error.WriteLine);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"setup: {e.Message}");
+            return 6;
+        }
+    }
+
+    public static async Task<int> UninstallAsync()
+    {
+        if (!OperatingSystem.IsWindows()) return 1;
+        if (!ProcessSecurity.IsAdministrator())
+        {
+            Console.Error.WriteLine("uninstall'ni Windows Installer chaqiradi: paketni Sozlamalar > Ilovalar yoki `msiexec /x` bilan o'chiring.");
+            return 1;
+        }
+        Console.OutputEncoding = Encoding.UTF8;
+        return await Uninstall.RunAsync(new UninstallHost(StudentHost.ServiceName, Path.Combine(Root, "helper")));
     }
 }
 

@@ -72,6 +72,26 @@ export async function hostParse(kind: 'helper-policy' | 'lock-state', body: unkn
   return JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
 }
 
+// `enroll` rejimi (xizmatning `enroll` buyrug'i). Token muhit o'zgaruvchisida: argv'ga tushmaydi.
+export async function hostEnroll(
+  dirs: { profile: string; helper: string },
+  token: string,
+  args: string[],
+  machineGuid?: string,
+): Promise<{ code: number; text: string }> {
+  if (!deviceHost) throw new Error('MIGRATION_DEVICE_HOST sinov agentiga ishora qilishi kerak');
+  const argv = ['enroll', '--profile', dirs.profile, '--helper', dirs.helper];
+  if (machineGuid) argv.push('--machine-guid', machineGuid);
+  return new Promise((resolve) => {
+    execFile(
+      deviceHost,
+      [...argv, ...args],
+      { timeout: 30_000, env: { ...process.env, NETSCHOOL_ENROLL_TOKEN: token } },
+      (error, stdout, stderr) => resolve({ code: error ? Number(error.code ?? -1) : 0, text: `${stdout}\n${stderr}` }),
+    );
+  });
+}
+
 // `run` rejimi: stdout'dagi JSON qatorlar (`status`, `message`, `notice`) yig'iladi, stdin'ga qator yoziladi.
 // biome-ignore lint/suspicious/noExplicitAny: xost qatorlari sinov ichida erkin o'qiladi
 export type HostLine = any;

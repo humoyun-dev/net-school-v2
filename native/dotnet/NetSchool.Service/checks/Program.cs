@@ -21,6 +21,11 @@ switch (args)
         await LockdownChecks.RunAsync();
         await WebServiceChecks.RunPortableAsync();
         await DutyServiceChecks.RunPortableAsync();
+        SetupServiceChecks.RunPortable();
+        return 0;
+    case ["--setup"]:
+        SetupServiceChecks.RunPortable();
+        if (OperatingSystem.IsWindows()) SetupServiceChecks.RunWindows();
         return 0;
     case ["--duties"]:
         await DutyServiceChecks.RunPortableAsync();
@@ -48,6 +53,8 @@ switch (args)
         await WebServiceChecks.RunWindowsAsync();
         await DutyServiceChecks.RunPortableAsync();
         await DutyServiceChecks.RunWindowsAsync();
+        SetupServiceChecks.RunPortable();
+        SetupServiceChecks.RunWindows();
         // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
         await LockdownChecks.RunWindowsAsync();
         return 0;

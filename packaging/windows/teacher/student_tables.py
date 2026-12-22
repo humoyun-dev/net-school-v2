@@ -2,7 +2,8 @@
 from pathlib import Path
 import subprocess
 
-from build import OWNER_KEY, SERVICE_ARGS, SERVICE_COMMANDS, SERVICE_FILE, SERVICE_GUARD, SERVICE_KEY, STUDENT
+from build import (OWNER_KEY, RESTORE_ACTION, RESTORE_CONDITION, SERVICE_ARGS, SERVICE_COMMANDS, SERVICE_FILE, SERVICE_GUARD,
+                   SERVICE_KEY, STUDENT)
 
 
 def require(ok, message):
@@ -15,9 +16,9 @@ def verify_student(msi, rows, payload, files):
         _SummaryInformation _ForceCodepage Media AdminUISequence AdminExecuteSequence AdvtExecuteSequence
         InstallUISequence InstallExecuteSequence Property Upgrade Shortcut Registry FeatureComponents
         File Directory RemoveFile LaunchCondition Component ServiceControl ServiceInstall Feature
-        MsiFileHash RegLocator AppSearch
+        MsiFileHash RegLocator AppSearch CustomAction
     """.split())
-    empty = set("ActionText Binary Condition CreateFolder CustomAction Environment Error Icon IniFile RemoveIniFile Signature".split())
+    empty = set("ActionText Binary Condition CreateFolder Environment Error Icon IniFile RemoveIniFile Signature".split())
     tables = set(subprocess.check_output(["msiinfo", "tables", msi], text=True).splitlines())
     require(not tables - allowed - empty and not any(rows(t) for t in empty & tables),
             "Kutilmagan MSI jadvali yoki qo‘shimcha amal.")
@@ -100,9 +101,14 @@ def verify_student(msi, rows, payload, files):
         WriteRegistryValues InstallServices StartServices RegisterUser RegisterProduct PublishFeatures PublishProduct
         InstallFinalize ExecuteAction InstallAdminPackage
     """.split())
+    action, = rows("CustomAction")
+    # 3090 = o'rnatilgan exe (18) + deferred (1024) + impersonate'siz (2048); davom etish biti (64) yo'q.
+    require((action["Action"], action["Type"], action["Source"], action["Target"]) ==
+            (RESTORE_ACTION, "3090", STUDENT.ident("F", SERVICE_FILE), "uninstall"), "Cheklovlarni qaytarish amali xato.")
     for table in sorted(t for t in tables if t.endswith("Sequence")):
         seq = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(table)}
-        require(not set(seq) - allowed_actions, "Ruxsat berilmagan MSI amali.")
+        custom = {RESTORE_ACTION} if table == "InstallExecuteSequence" else set()
+        require(not set(seq) - allowed_actions - custom and custom <= set(seq), "Ruxsat berilmagan yoki yetishmayotgan MSI amali.")
         if table in ("InstallUISequence", "InstallExecuteSequence"):
             require(not any(seq[a][1] for a in ("FindRelatedProducts", "AppSearch", "LaunchConditions")) and
                     max(seq["FindRelatedProducts"][0], seq["AppSearch"][0]) < seq["LaunchConditions"][0],
@@ -112,3 +118,6 @@ def verify_student(msi, rows, payload, files):
                      "RemoveFiles", "InstallFiles", "InstallServices", "InstallFinalize"]
             require(all(seq[a][0] < seq[b][0] for a, b in zip(order, order[1:])) and
                     seq["RemoveExistingProducts"][1] == "OLDERSTUDENT", "Xizmat tranzaksiyasi tartibi xato.")
+            # Xizmat to'xtagach, o'chirilishidan va fayllardan oldin; yangilashda emas.
+            require(seq["StopServices"][0] < seq[RESTORE_ACTION][0] < seq["DeleteServices"][0] < seq["RemoveFiles"][0]
+                    and seq[RESTORE_ACTION][1] == RESTORE_CONDITION, "Cheklovlarni qaytarish amalining tartibi yoki sharti xato.")

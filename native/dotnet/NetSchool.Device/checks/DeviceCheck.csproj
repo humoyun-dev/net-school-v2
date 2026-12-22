@@ -10,6 +10,9 @@
   <ItemGroup>
     <!-- Talaba oynasi matnlari (WinForms'siz): Companion i18n.ts bilan solishtiriladi. -->
     <Compile Include="../../NetSchool.Student.Windows/Strings.cs" Link="Student/Strings.cs" />
+    <!-- Setup.exe'ning sof qismi va preflight (net10.0-windows loyihasi Linux'da yurmaydi): havola orqali. -->
+    <Compile Include="../../NetSchool.Setup/SetupOptions.cs" Link="Setup/SetupOptions.cs" />
+    <Compile Include="../../NetSchool.Setup.Preflight/CompanionProfile.cs" Link="Setup/CompanionProfile.cs" />
     <ProjectReference Include="../NetSchool.Device.csproj" />
   </ItemGroup>
 </Project>

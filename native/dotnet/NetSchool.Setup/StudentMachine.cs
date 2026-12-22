@@ -55,14 +55,8 @@ internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPres
         if (!QueryServiceConfigW(service, buffer, 8192, out _))
             throw new Win32Exception(Marshal.GetLastWin32Error());
         var config = (ServiceConfig*)buffer;
-        string? command = Marshal.PtrToStringUni(config->BinaryPath);
-        string? account = Marshal.PtrToStringUni(config->Account);
-        string prefix = "\"" + Path.Combine(PackageRole.InstallRoot, "Service", "NetSchool.Service.exe") + "\" ";
-        if (config->Type != 0x10 || config->Start != 3 ||
-            !(string.Equals(account, @"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase) ||
-              string.Equals(account, @"NT AUTHORITY\LOCAL SERVICE", StringComparison.OrdinalIgnoreCase)) ||
-            command == null || !command.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-            command[prefix.Length..] != "--student-service")
+        if (!SetupOptions.ServiceRegistrationValid(config->Type, config->Start, Marshal.PtrToStringUni(config->Account),
+                Marshal.PtrToStringUni(config->BinaryPath), Path.Combine(PackageRole.InstallRoot, "Service", "NetSchool.Service.exe")))
             throw new InvalidDataException("NetSchoolStudent xizmatining hisobi, turi, ishga tushish rejimi yoki yo‘li mos kelmadi.");
     }
 
