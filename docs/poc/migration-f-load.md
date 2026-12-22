@@ -657,6 +657,7 @@ Maqsad: F03 da tanlangan quvvatda hub 8 soat ishlaydi. Mezonlar har soatda saqla
 - F03 da tanlangan topologiya, yuk mashinasida `load-agents.mjs run` (`ready` chiqsin), 30 ta haqiqiy PC (F01 xonasi).
 - F02 dagi `ns_report` roli (`outbox` va `pg_read_all_stats` bilan). Hamma hostda `chrony`: boshida va oxirida `clock_collect.py` (F01).
 - Namuna yozuvchi o‘lchanadigan jarayonning o‘z hostida yuradi. SSH uzilsa o‘lmasligi uchun `tmux` ichida ishga tushiring.
+- 8 soat davomida PC’lar uxlamaydi (uyqu o‘chirilgan), kutilayotgan yangilanish yoki qayta yuklash yo‘q. Xonalarda ishlamaydigan yoki endi ishlatilmaydigan enroll qilingan PC bo‘lmasin (panelda qurilma qatoridagi **…ni chiqarish** tugmasi). Aks holda o‘sha qurilma `offlineAtIssue` ga tushadi va F06 o‘tmaydi.
 
 ### Yozuvchilar (yukdan oldin boshlanadi, `TO` dan keyin to‘xtatiladi)
 
@@ -708,7 +709,7 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
        --conditions '{"hosts":["hub-1","load-1"]}' --hub <v> --student <v> --teacher <v> --out <katalog>/<sana>-f06-$h-campus.json
    done < f06-oynalar.txt
    ```
-2. Butun yurish uchun K08, K09 (`ps` fayllari bu buyruqqa berilmaydi):
+2. Butun yurish uchun K08, K09 (`ps` fayllari bu buyruqqa berilmaydi). Yangi qobiqda avval `FROM` va `TO` ni sikl chiqargan qiymatlarga o‘rnating: bo‘sh bo‘lsa `summarize` xato bermaydi va har faylning o‘z oynasini oladi.
    ```sh
    python3 scripts/migration/sample_host.py summarize f06-host-hub-1.csv f06-pg.csv --server hub-1 --central \
      --from "$FROM" --to "$TO" --stage F06 --environment staging --protocol results/<sana>-f06-manual.md \
@@ -736,11 +737,11 @@ Tugagach yozuvchilarni `Ctrl+C` bilan to‘xtating.
 
 ### F06 o‘tdi, agar
 
-Hamma band bitta urinishdan. Bittasi bajarilmasa yoki o‘lchanmagan bo‘lsa, F06 o‘tmagan.
+Hamma band bitta urinishdan. Bittasi bajarilmasa yoki o‘lchanmagan bo‘lsa, F06 o‘tmagan. Har qayta urinish (sababi qanday bo‘lsa ham) yangi bo‘sh `<katalog>` va yangi yozuvchi fayllari bilan: `campus_report.py` eski hisobot ustidan yozmaydi, eski JSON yangi urinishniki bo‘lib qoladi.
 
 - `f06-oynalar.txt` da 8 qator (8 ta muvaffaqiyatli `fanout`);
-- 8 ta `<sana>-f06-<h>-campus.json` (h = 1…8) bor, hech birida `failed` qadam yo‘q va har birida K10 `details.offlineAtIssue` = 0 (oflayn — buyruqdan oldingi 30 s da heartbeat yo‘q; bunda o‘sha soatda yuk to‘liq qo‘llanmagan);
-- `<sana>-f06-host.json` bor, unda K08 ham, K09 ham `failed` emas (`--stage` bilan `partial` kutiladi) va `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
+- 8 ta `<sana>-f06-<h>-campus.json` (h = 1…8) bor, hech birida `failed` qadam yo‘q va har birida K10 `details.offlineAtIssue` = 0 (oflayn — buyruqdan oldingi 30 s da heartbeat yo‘q; bunda o‘sha soatda yuk to‘liq qo‘llanmagan). Bu K10 ta’rifidan qat’iyroq: K10 oflayn qurilmani maxrajga kiritmaydi;
+- `<sana>-f06-host.json` bor, unda har `details.servers[].window` va `details.pg.window` siklning `FROM`/`TO` si bilan bir xil (JSON da `…T09:00:00.000000Z` ko‘rinishida; boshqa oyna butun yurishni o‘lchamagan), K08 ham, K09 ham `failed` emas (`--stage` bilan `partial` kutiladi) va `details.pg.outboxParkedMax` = 0: 10 urinishdan o‘tgan qatorlar `outbox_depth` ga kirmaydi;
 - har server jarayonining RSS trendi va outbox trendida: `result` `passed` (kod 0), `bucket` `1h`, `hours` kamida 8, `from`/`to` — siklning `FROM`/`TO` si;
 - RSS chiqishlari soni server jarayonlari soniga teng (yozilmagan jarayonni buyruq o‘zi sezmaydi); har birida `command` kutilgan jarayon (shlyuz binari, `haproxy`, `livekit-server`; `sh` yoki `tini` kabi o‘rama emas) va bitta mashinadagi ikki faylda bir xil `pid` uchramaydi;
 - hech bir jarayon (yuk generatori ham) to‘xtamagan yoki qayta ishga tushmagan.
