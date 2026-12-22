@@ -43,7 +43,6 @@ func TestScope(t *testing.T) {
 // Kompyuter soati hubdan orqada: hub bergan 600 s token `clockOffsetMs` bilan o‘tadi, muddat chegarasi esa o‘zgarmaydi.
 func TestClockSkew(t *testing.T) {
 	room := uuid.NewString()
-	hub := time.Now()
 	token := func(ttl time.Duration) string {
 		v := auth.VideoGrant{Room: room, RoomJoin: true}
 		v.SetCanPublish(false)
@@ -67,7 +66,9 @@ func TestClockSkew(t *testing.T) {
 		}
 		return h
 	}
-	full := token(10 * time.Minute)
+	// Tokenlar `hub` vaqtidan oldin yaratiladi: sekin mashinada ham `hub` berilgan vaqtdan orqada qolmaydi.
+	full, long := token(10*time.Minute), token(11*time.Minute)
+	hub := time.Now()
 	for _, behind := range []time.Duration{0, time.Second, 5 * time.Second, 5 * time.Minute} {
 		local := hub.Add(-behind)
 		// C# xizmati kabi: soniyaga kesilgan `Date` minus mahalliy soat, ustiga 1 s.
@@ -76,7 +77,7 @@ func TestClockSkew(t *testing.T) {
 		if !h.valid(local) {
 			t.Fatal("orqada qolgan soat bilan token rad etildi", behind)
 		}
-		late := read(token(11*time.Minute), offset)
+		late := read(long, offset)
 		if late.valid(local) {
 			t.Fatal("10 daqiqadan uzun token qabul qilindi", behind)
 		}
