@@ -13,6 +13,8 @@ go run ./cmd/hub
 
 Standart manzil `127.0.0.1:9443`. Boshqa manzil va port uchun `HUB_ADDR` ishlatiladi. Boshqa terminalda server sertifikatini imzolagan CA bilan tekshiring.
 
+Yuk sinovi profili: `HUB_PPROF_ADDR=127.0.0.1:6061` alohida tinglovchida `GET /debug/pprof/profile?seconds=30` (faqat CPU profili) beradi. Faqat loopback IP qabul qilinadi (aks holda hub ishga tushmaydi), standart o‘chiq; ochiq HTTPS portida bu yo‘l yo‘q. Bir nechta shlyuz: `scripts/migration/gateways/run.sh`.
+
 ```sh
 curl --cacert /path/to/test-ca.crt -i https://127.0.0.1:9443/api/v1/healthz
 ```

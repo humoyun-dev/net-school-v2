@@ -182,6 +182,30 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("K02", steps)
         self.assertEqual(steps["K03"]["limit"], 250)
 
+    def frames(self, rows, name="frames.csv"):
+        """(qurilma, T0 dan soniya) → yuk generatorining kadr jurnali."""
+        path = self.dir / name
+        path.write_text("command_id,device_id,received_at_ms\n" + "".join(
+            f"{COMMAND},{device(n)},{(T0 + timedelta(seconds=at)).timestamp() * 1000:.0f}\n" for n, at in rows), encoding="utf-8")
+        return path
+
+    def test_frames_give_the_delivery_split(self):
+        rows = [target(1, ack=60.03), target(2, ack=60.05), target(3, ack=None, status="sent")]
+        # Ikki yuk mashinasi: qayta ulanishdan keyingi takroriy kadrdan eng ertasi olinadi; 3-qurilmaga kadr kelmagan.
+        first = self.frames([(1, 58.010), (1, 58.500)])
+        second = self.frames([(2, 58.020)], name="frames-2.csv")
+        steps = self.run_report(self.report(rows), self.beats([1, 2, 3]), sends=self.sends(),
+                                extra=("--frames", str(first), "--frames", str(second)))
+        self.assertEqual(steps["K02"]["details"]["split"], {
+            "http202P95Ms": 12.5, "frameP95Ms": 20.0, "ackP95Ms": 2050.0, "frames": 2, "framesMissing": 1})
+
+    def test_frames_need_the_send_log_and_a_sane_clock(self):
+        report, beats = self.report([target(1)]), self.beats([1])
+        self.run_report(report, beats, extra=("--frames", str(self.frames([(1, 58.01)]))), expect=2)
+        self.run_report(report, beats, sends=self.sends(), expect=2,
+                        extra=("--frames", str(self.frames([(1, 57.0)], name="early.csv"))))
+        self.assertIn("soat", self.stderr)
+
     def test_no_sends_no_k02(self):
         steps = self.run_report(self.report([target(1), target(2)]), self.beats([1, 2]))
         self.assertEqual(sorted(steps), ["K10", "K11", "K12"])

@@ -142,6 +142,28 @@ def read_sends(path):
     return sends
 
 
+def p95(values):
+    return round(evidence.percentile(values, 0.95), 3) if values else None
+
+
+def delivery_split(sends_path, frame_paths, targets, sends):
+    """Yuborishdan HTTP 202, qurilmadagi WSS kadri va bazadagi ACK gacha p95 (B01 bo'linishi; faqat onlayn nishonlar)."""
+    first = {}  # (buyruq, qurilma) -> eng erta kadr: qayta ulanishdan keyingi takroriy yetkazish hisoblanmaydi
+    for path in frame_paths:
+        for row in read_csv(path, ("command_id", "device_id", "received_at_ms")):
+            key, at = (row["command_id"], row["device_id"]), float(row["received_at_ms"])
+            first[key] = min(at, first.get(key, at))
+    live = [t for t in targets if t["online"] and t["command_id"] in sends]
+    frames = [first[key] - sends[key[0]].timestamp() * 1000 for t in live
+              if (key := (t["command_id"], t["device_id"])) in first]
+    if any(ms < -0.5 for ms in frames):  # sent_at_ms va kadr 1 ms aniqligida
+        raise ReportError("kadr yuborishdan oldin kelgan: drayver va yuk mashinasi soatlari mos emas?")
+    return {"http202P95Ms": p95([float(r["http202_ms"]) for r in read_csv(sends_path, ("http202_ms",))]),
+            "frameP95Ms": p95(frames),
+            "ackP95Ms": p95([milliseconds(t["ack"] - sends[t["command_id"]]) for t in live if t["ack"] is not None]),
+            "frames": len(frames), "framesMissing": len(live) - len(frames)}
+
+
 def online(beats, device, issued):
     times = beats.get(device, [])
     index = bisect.bisect_left(times, issued - ONLINE_WINDOW)
@@ -191,7 +213,7 @@ def stop_reasons(steps, files_lost):
     return [dict(code=code, step=step, value=count) for code, step, count in found if count > 0]
 
 
-def analyse(report, heartbeats, sends, scope):
+def analyse(report, heartbeats, sends, scope, split_inputs=None):
     targets, begin, finish = report
     if sends is not None:
         # `missing` faqat fanout buyrug'i uchun ma'noli: tanlangan qurilmalarga yuborilgan buyruq boshqa a'zolarni «yo'qotilgan» qilmasin.
@@ -233,6 +255,8 @@ def analyse(report, heartbeats, sends, scope):
         steps.append(dict(id=step, stat="p95", value=value, limit=LIMITS[step], unit="ms", expected=expected,
                           observed=len(samples), details={"basis": "driver_send", "rooms": detail(table),
                                                           "issuedAtBased": {"rooms": detail(issued)}, **notes}))
+        if split_inputs:
+            steps[-1]["details"]["split"] = delivery_split(*split_inputs, targets, sends)
     lost = [t for t in live if t["status"] not in TERMINAL]
     duplicates = [t for t in targets if t["counts"]["r_succeeded"] + t["counts"]["r_failed"] > 1
                   or t["counts"]["r_ack_after_final"] > 0]
@@ -318,6 +342,8 @@ def parser():
     cmd.add_argument("report_csv", help="psql --csv -f campus-report.sql natijasi")
     cmd.add_argument("--heartbeats", required=True, help="reconnect_watch.py record jurnali")
     cmd.add_argument("--sends", help="classroom_probe fanout CSV (K02/K03 uchun)")
+    cmd.add_argument("--frames", action="append", metavar="CSV",
+                     help="load-agents.mjs kadr jurnali (--sends bilan; takrorlanadi): details.split ga HTTP 202 / kadr / ACK p95")
     cmd.add_argument("--scope", choices=("room", "campus"), required=True)
     cmd.add_argument("--clock", required=True, help='{"maxOffsetMs": ..., "hosts": [...]} (chrony)')
     cmd.add_argument("--environment", required=True)
@@ -344,6 +370,8 @@ def run(argv=None):
     try:
         if args.environment != "lab" and not args.sends:
             raise ReportError("lab dan tashqarida --sends (fanout jurnali) majburiy: yuborilgan buyruqlar to'liqligi shundan tekshiriladi")
+        if args.frames and not args.sends:
+            raise ReportError("--frames faqat --sends bilan")
         rooms_out = Path(args.rooms_out or Path(args.out).with_name(Path(args.out).stem + "-rooms.csv"))
         for target_path in (Path(args.out), rooms_out):
             if target_path.exists():
@@ -351,7 +379,8 @@ def run(argv=None):
         report = read_report(args.report_csv)
         rooms, unmeasured = wave_rooms(args, report)
         sends = read_sends(args.sends) if args.sends else None
-        steps, table = analyse(report, args.heartbeats, sends, args.scope)
+        steps, table = analyse(report, args.heartbeats, sends, args.scope,
+                               (args.sends, args.frames) if args.frames else None)
         full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS and not unmeasured
         reasons = stop_reasons(steps, args.files_lost) if rooms else []
         if args.interim:

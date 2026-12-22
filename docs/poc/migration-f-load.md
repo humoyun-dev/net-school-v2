@@ -118,7 +118,7 @@ Maqsad: hubning outbox navbati, band yadrolari, RAM va tarmoq baytlari mijozlar 
 ### Kerak
 
 - Maqsadli server (16 yadro / 32 GB, Linux) va alohida Linux x64 yuk mashinasi (agentlar). Agentlar serverda yurmaydi: yuk mashinasining o‘z CPU si o‘lchovga aralashmasin.
-- 30 ta haqiqiy PC ham ulanadi (F01 xonasi). Qolgan qurilmalar DeviceHost agentlari.
+- 30 ta haqiqiy PC ham ulanadi (F01 xonasi). Qolgan qurilmalar yuk generatori agentlari (`scripts/migration/load-agents.mjs`, F03 bo‘limi).
 - Hisobot DB roli (F01 dagi `ns_report`) endi `outbox` ni ham o‘qiydi va baza holatini ko‘rishi kerak. Hub egasi bir marta beradi:
   ```sql
   GRANT SELECT ON outbox TO ns_report;
@@ -142,7 +142,7 @@ node scripts/migration/load-seed.mjs --lab-hub --origin https://<lab hub> --ca h
 - `seed.json` da enrollment tokenlari bor (hubda faqat hash). Fayl `0600` va repodan tashqarida yoziladi (repo ichidagi yo‘l rad etiladi). Tokenlar 24 soatda tugaydi. Fayl yo‘qolsa, hubda kutilayotgan tokenlar qoladi va skript ularni «seed.json da yo‘q» deb to‘xtatadi: ularni panelda bekor qiling.
 - O‘qituvchi paroli faylga yozilmaydi. Yangi o‘qituvchining boshlang‘ich paroli tasodifiy, skript uni darhol `NETSCHOOL_TEACHER_PASSWORD` ga almashtiradi (hub aks holda `mustChangePassword` bilan to‘sadi).
 - **Hub bitta IP dan daqiqasiga 30 login va 30 claim qabul qiladi.** 34 o‘qituvchini yaratish va `fanout` ning 34 kirishi shu chegaradan oshadi: skript va `fanout` 429 da 61 s kutib qayta urinadi. Kirish xabarlardan oldin bo‘lgani uchun o‘lchovga tegmaydi, lekin tayyorlov bir necha daqiqa oladi.
-- Claim ham daqiqasiga 30 ta: 1 000 token claim qilish bir IP dan 34 daqiqadan kam emas. DeviceHost agentlari tokenlarni daqiqasiga 28 tadan oshirmay claim qiladi, yoki yuk mashinasi bir nechta IP dan ishlaydi. Agentlar tayyor bo‘lmaguncha bosqich boshlanmaydi.
+- Claim ham daqiqasiga 30 ta: 1 000 token claim qilish bir IP dan 34 daqiqadan kam emas. `load-agents.mjs claim` daqiqasiga 28 tadan oshirmaydi; tezroq kerak bo‘lsa bir nechta yuk mashinasi (`--part k/n`) ishlatiladi. Agentlar tayyor bo‘lmaguncha bosqich boshlanmaydi.
 
 **Yig‘ishtirish.** Sinovdan keyin:
 
@@ -152,7 +152,7 @@ node scripts/migration/load-seed.mjs --lab-hub --origin https://<lab hub> --ca h
 
 Bu API orqali faqat shu seed yaratganlarni olib tashlaydi: xonalardagi qurilmalar o‘chiriladi, kutilayotgan tokenlar bekor qilinadi, o‘qituvchilar xonadan olinadi va o‘chiriladi (`disabled`). Seed boshqa hub uchun bo‘lsa yoki nomlar prefiksga mos kelmasa to‘xtaydi. API da bino va xonani o‘chirish yo‘q: `f02` binosi va `f02-rNNN` xonalari bo‘sh qobiq bo‘lib qoladi (zararsiz, keyingi seed ularni qayta ishlatadi). To‘liq o‘chirish faqat **lab bazasida**: lab hubning bazasini tashlab qayta yarating (`DROP DATABASE <lab baza>; CREATE DATABASE <lab baza>;`, so‘ng hubni migratsiya bilan ishga tushiring). Jonli bazada hech qachon. `seed.json` ni ham o‘chiring (tokenlar).
 
-`seed.json` shakli (`netschool-load-seed/1`) DeviceHost `agents --manifest` buyrug‘ining kirishi: `origin`, `site{id,name}`, `rooms[]{id, name, teacher{id,username}, claimed, enrollments[]{id, token, expiresAt}}`. Har agent bitta tokenni claim qiladi va holat hamda xabar vaqtlarini stdout ga JSON qator qilib yozadi. DeviceHost (`tests/migration/DeviceHost/`, `build-device-host.sh --rid linux-x64`) D shoxida: bu shoxda yo‘q, `agents` rejimi D shoxi birlashgandan keyin qo‘shiladi. Shu paytgacha agentlar sinov mijozlari (`f-agents.ts`).
+`seed.json` shakli (`netschool-load-seed/1`) `load-agents.mjs claim` kirishi: `origin`, `site{id,name}`, `rooms[]{id, name, teacher{id,username}, claimed, enrollments[]{id, token, expiresAt}}`. Haqiqiy .NET mijozi (`DeviceHost`, D shoxi) bu shoxda yo‘q. D shoxida uning ko‘p agentli rejimi `run --agents N --profile <katalog> --state <katalog>`: oldindan enroll qilingan profillarni talab qiladi, `seed.json` dan claim qilmaydi va buyruqlarni long-poll bilan oladi (WSS emas). F02/F03 shuning uchun `load-agents.mjs` bilan o‘tkaziladi.
 
 ### Bosqich (har biri: 300, keyin 1 000)
 
@@ -200,4 +200,127 @@ pnpm vitest run --project unit scripts/migration/test/load-seed.test.ts
 
 Natija `lab`: hamma qadam `partial`, fayllar standart `~/.netschool/migration-lab/evidence/f02/f02-<n>-<vaqt>-{campus,host}.json` (`F02_EVIDENCE_DIR` bilan almashtiriladi), `docs/poc/results/` ga tushmaydi. Mashq hub, baza, agentlar va drayver bitta mashinada ishlaydi, hubda fon ishchilari yoqilmagan (shuning uchun outbox ishlanmaydi va chuqurligi o‘sadi), shuning uchun raqamlar maqsadli serverga ko‘chmaydi. Mashq faqat yig‘uvchilarning ishlashini va 2 kodi qoidalarini tekshiradi.
 
-**1 000 mijoz Mac’da: tugamagan (ochiq).** 1 020 agent (`F02_ROOMS=34`) ikki marta yurgizildi, ikkalasida ham hamma kvitansiya kelmadi va dalil yozilmadi: 240 s da 18 915 / 20 400 (~79 kvitansiya/s), 375 s da (vaqt chegarasi 120 s + 0,25 s x agent) 16 303 / 20 400 (~43/s). Sabab isbotlanmagan: bitta Node jarayoni ~40 000 imzolangan so‘rovni yuboradi, shuning uchun bu agent mashinasining (harness) chegarasi bo‘lishi mumkin, hubning yo‘qotishi emas, lekin hub ham yetib bormagan bo‘lishi mumkin. Natijani muvaffaqiyat deb o‘qimang. 1 000 bosqichi alohida Linux x64 yuk mashinasida va DeviceHost agentlari bilan o‘tkaziladi (S2). Mac’da 300 bosqichi tugaydi (10 xona, 6 000 nishon, K10 = K11 = K12 = 0).
+**1 000 mijoz Mac’da: tugamagan (ochiq).** 1 020 agent (`F02_ROOMS=34`) ikki marta yurgizildi, ikkalasida ham hamma kvitansiya kelmadi va dalil yozilmadi: 240 s da 18 915 / 20 400 (~79 kvitansiya/s), 375 s da (vaqt chegarasi 120 s + 0,25 s x agent) 16 303 / 20 400 (~43/s). Sabab isbotlanmagan: bitta Node jarayoni ~40 000 imzolangan so‘rovni yuboradi, shuning uchun bu agent mashinasining (harness) chegarasi bo‘lishi mumkin, hubning yo‘qotishi emas, lekin hub ham yetib bormagan bo‘lishi mumkin. Natijani muvaffaqiyat deb o‘qimang. 1 000 bosqichi alohida Linux x64 yuk mashinasida va `load-agents.mjs` agentlari bilan o‘tkaziladi (S2). Mac’da 300 bosqichi tugaydi (10 xona, 6 000 nishon, K10 = K11 = K12 = 0).
+
+## F03 · 3 000 virtual mijoz, 1, 2 va 4 shlyuz
+
+Maqsad: bir xil yukda 1, 2 va 4 Go shlyuzini solishtirish. Har topologiyada K02 (3 000 ulangan, 30 oluvchi), K03 (100 xona), server CPU va RAM, PostgreSQL navbati yoziladi va K03 tarmog‘i bo‘yicha qarorga dalil yig‘iladi. Muhit `staging`: F03 hech bir mezon qatorini yopmaydi (K02, K03, K08, K09 ni G05 yopadi).
+
+### Asboblar
+
+| Fayl | Vazifasi |
+| --- | --- |
+| `scripts/migration/gateways/run.sh N` | N ta Go shlyuzi va HAProxy (`haproxy.cfg.tmpl`): TLS ochib tekshirilgan TLS bilan qayta shifrlaydi, miniatura yo‘llari doim 1-shlyuzga (2-shlyuz sovuq zaxira), qolgani `leastconn`. `HUB_WORKERS_OWNER=go` (fon ishini qulf olgan bitta shlyuz bajaradi). Bitta jarayon o‘lsa hammasi to‘xtaydi |
+| `scripts/migration/load-agents.mjs claim` / `run` | Yuk generatori: tokenlarni claim qiladi; har agent heartbeat, WSS xabar soketi va kvitansiyalar. Kadr vaqtini `--frames` ga yozadi |
+| `tests/migration/classroom_probe.go fanout` | O‘qituvchilar: darsni ochadi, hamma xonada bir vaqtda xabar yuboradi, `sends.csv` |
+| `scripts/migration/campus_report.py --frames` | K02/K03, K10–K12 va `details.split`: HTTP 202, qurilmadagi kadr va bazadagi ACK p95 |
+| `scripts/migration/profile-capture.sh` | Har shlyuzdan CPU profili (Go pprof) va shu oynadagi `pg_stat_statements` o‘sishi |
+
+Generator haqiqiy .NET mijozi emas: long-poll, miniatura, ekran uzatish va yozuv yuki yo‘q. Bayonnomada shuni yozing.
+
+### Shu shoxdagi hub haqida (birlashgan shoxda qayta tekshiring)
+
+Asbob C bosqichidan quyidagilarni kutadi: bir nechta shlyuzda WSS egaligi (`ns_message_sessions`), `HUB_WORKERS_OWNER`, ingress manziliga teng `PUBLIC_ORIGIN`, miniatura mahkamlash qoidasi, login, dars, buyruq va enrollment yo‘llari Go’da. Bu shoxda yetishmaydi: birinchi adminni yaratish faqat NestJS CLI’da; Go’da hali hamma fon ishi yo‘q (`apps/hub-go/README.md`); `HUB_PPROF_ADDR` shu shoxda qo‘shilgan, boshqa shoxdagi hub binarida birlashtirilguncha bo‘lmaydi.
+
+### Kerak
+
+- Server (16 yadro / 32 GB, Linux): hub binari (birlashgan shoxdan, linux/amd64), HAProxy (sinalgan versiya 3.5.0), `curl`, `psql`, `python3`, `chrony`.
+- PostgreSQL 17 (faqat lab yoki staging bazasi):
+  - `shared_preload_libraries=pg_stat_statements` (yoqish uchun PostgreSQL qayta ishga tushadi), bazada `CREATE EXTENSION pg_stat_statements;`, profil roliga `GRANT pg_read_all_stats`;
+  - `max_connections` kamida 150: har shlyuz 16 tagacha pool va bitta `LISTEN` ulanishi ochadi (4 shlyuz ≈ 70), ustiga yig‘uvchilar.
+- Yuk mashinasi (alohida, Linux x64, kerak bo‘lsa ikkita): repo, Node 24, `pnpm install`, `fanout` binari, `chrony`, `ulimit -n` kamida 20000 (agentga 2 ulanish).
+- Sertifikat `PUBLIC_ORIGIN` dagi DNS nomiga. TLS tekshiruvi o‘chirilmaydi: hamma joyda CA fayl beriladi.
+
+### Tayyorlov (bir marta)
+
+1. Bazani migratsiya qiling (birinchi ishga tushirishda `HUB_MIGRATE=1 HUB_MIGRATIONS_DIR=apps/api/drizzle`) va adminni yarating: `node apps/api/dist/cli.mjs bootstrap --org <nom> --site <nom> --admin <login>`, so‘ng parolni almashtiring.
+2. Serverda ingressni bitta shlyuz bilan ishga tushiring:
+   ```sh
+   export HUB_BINARY=/opt/netschool/hub DATABASE_URL='postgres://…?sslmode=verify-full' PGSSLROOTCERT=pg-ca.pem
+   export TLS_CERT_FILE=hub.pem TLS_KEY_FILE=hub.key TLS_CA_FILE=hub-ca.pem
+   export PUBLIC_ORIGIN=https://hub.lab:8443 GATEWAY_BIND=0.0.0.0:8443 GATEWAY_PPROF_BASE_PORT=6061
+   scripts/migration/gateways/run.sh 1     # `tayyor: …` qatorini kuting
+   ```
+   Shlyuzlar `127.0.0.1:9443+` da, profil `127.0.0.1:6061+` da turadi; tashqariga faqat HAProxy porti.
+3. 100 xona, 3 000 token (`load-seed.mjs` himoyalari F02 bo‘limida; DNS nomli manzilga `--allow-nonlocal` kerak):
+   ```sh
+   node scripts/migration/load-seed.mjs --lab-hub --allow-nonlocal --origin https://hub.lab:8443 --ca hub-ca.pem \
+     --user <admin> --out ~/seed-3000.json --rooms 100 --pcs-per-room 30 --prefix f03
+   ```
+4. Claim (bir marta; shu `fleet` uchala topologiyada ishlatiladi):
+   ```sh
+   node scripts/migration/load-agents.mjs claim --lab-hub --allow-nonlocal --origin https://hub.lab:8443 --ca hub-ca.pem \
+     --seed ~/seed-3000.json --fleet ~/fleet-3000.jsonl
+   ```
+   Bitta IP dan ≈ 107 daqiqa (28 ta/daqiqa). Ikki mashinada: ikkalasiga `seed-3000.json` ni xavfsiz nusxalang va `--part 1/2`, `--part 2/2` bilan yuriting (≈ 54 daqiqa). Tokenlar 24 soatda tugaydi. `fleet` faylida qurilma kalitlari bor: `0600`, repodan tashqarida, sinovdan keyin o‘chiriladi. Uzilsa qayta yurgizing: claim qilinganlari o‘tkazib yuboriladi.
+
+### Har topologiya: 1, so‘ng 2, so‘ng 4
+
+1. Ingressni qayta ishga tushiring (`Ctrl+C`, `run.sh N`). Baza va `fleet` o‘sha.
+2. Soat: F01 dagidek `clock_collect.py` (hub, drayver, har yuk mashinasi), boshida va oxirida.
+3. Namunalar (serverda va PostgreSQL xostida):
+   ```sh
+   python3 scripts/migration/sample_host.py record --source proc --interval 1 --host hub-1 --out f03-Ngw-host.csv
+   python3 scripts/migration/sample_host.py record --source pg --interval 1 --host pg-1 --out f03-Ngw-pg.csv
+   python3 scripts/migration/reconnect_watch.py record --all --interval 5 --out f03-Ngw-heartbeats.csv
+   ```
+4. Agentlar (yuk mashinasida, butun topologiya davomida ishlaydi):
+   ```sh
+   ulimit -n 20000
+   node scripts/migration/load-agents.mjs run --lab-hub --allow-nonlocal --origin https://hub.lab:8443 --ca hub-ca.pem \
+     --fleet ~/fleet-3000.jsonl --frames f03-Ngw-frames.csv
+   ```
+   `ready {"devices":3000}` qatorini kuting. Har 10 s stderr’da: onlayn soni, kadrlar, kvitansiya va heartbeat xatolari, qayta ulanishlar va xatolarning turi (`errors`, masalan `receipt:409 cancelled`). Bu sonlarni bayonnomaga yozing: yuk ostida soket mijoz tomonida xato chiqmasdan yopilishi mumkin (mijoz qayta ulanadi); sababi (hub yoki HAProxy) hali aniqlanmagan, yopilish kodlari `closes` da. Taqsimotni tekshiring (N qator, jami 3 000):
+   ```sh
+   psql -Atc "select gateway_id, count(*) from ns_message_sessions group by 1 order by 1"
+   ```
+5. **K02.** `FROM=$(date -u +%FT%TZ)`, `fanout` bitta xona bilan (30 oluvchi, 20 xabar, `endLessons: true`), `fanout` tugagach `TO`. Natija `sends-k02.csv`. Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
+6. **K03.** Yangi `FROM`, `fanout` 100 xona bilan (20 xabar, `endLessons: true`), `TO`. Natija `sends-k03.csv`. Shu yurish paytida serverda:
+   ```sh
+   PROFILE_SECONDS=30 scripts/migration/profile-capture.sh ~/f03-Ngw-profile http://127.0.0.1:6061   # N shlyuzga N ta URL (6061, 6062, …)
+   ```
+   100 o‘qituvchi kirishi bitta IP dan daqiqasiga 30 tadan (har shlyuzda): `fanout` 429 da o‘zi kutadi.
+7. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hisobot chiqaring (har bosqich uchun o‘z `FROM`/`TO`):
+   ```sh
+   psql -X -q --csv -v from="$FROM" -v to="$TO" -f scripts/migration/campus-report.sql > f03-Ngw-k03.csv
+   python3 scripts/migration/campus_report.py f03-Ngw-k03.csv --heartbeats f03-Ngw-heartbeats.csv --sends sends-k03.csv \
+     --frames f03-Ngw-frames.csv --scope campus --clock chrony.json --environment staging \
+     --protocol results/<sana>-f03-manual.md --conditions '{"gateways":N,"sessionsPerGateway":[…]}' \
+     --hub <v> --student <v> --teacher <v> --out <katalog>/<sana>-f03-Ngw-k03.json
+   python3 scripts/migration/sample_host.py summarize f03-Ngw-host.csv f03-Ngw-pg.csv --server hub-1 --central \
+     --from "$FROM" --to "$TO" --stage F03-Ngw --environment staging --protocol results/<sana>-f03-manual.md \
+     --conditions '{"gateways":N}' --clock chrony.json --hub <v> --student <v> --teacher <v> \
+     --out <katalog>/<sana>-f03-Ngw-host.json
+   ```
+   K02 uchun `--scope room` va `sends-k02.csv`. Ikki yuk mashinasi bo‘lsa `--frames` ikki marta beriladi. `sample_host.py summarize` oynasi K02 boshidan (`--from`) K03 oxirigacha (`--to`).
+
+### Solishtirish jadvali (bayonnomaga)
+
+| Shlyuz | K02 p95 | K03 p95 | HTTP 202 p95 | Kadr p95 | ACK p95 | CPU p95 | RAM maks | Outbox maks | Sessiyalar | Xatolar |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | | | | | | | | | | |
+| 2 | | | | | | | | | | |
+| 4 | | | | | | | | | | |
+
+### K03 tarmog‘i (qaror egasida)
+
+K03 chegarasi: p95 ≤ 250 ms. B01 mashqida (Mac, 100 xona) p95 2,8–3,3 s edi (E–H rejasi). C08 dan keyin Nest’siz Go bilan maqsadli serverda qayta o‘lchanadi. p95 > 250 ms bo‘lsa, `profile-capture.sh` natijasi (CPU profili va `pg-statements.csv`) bilan egasiga variantlar beriladi:
+
+- (a) barcha buyruq turlarini WSS orqali yuborish (D qarori 4);
+- (b) nishonlarni partiya bilan yozish;
+- (c) o‘qituvchi API’sini alohida jarayonga ajratish.
+
+Tanlangan o‘zgarishdan keyin F03 qayta o‘lchanadi. Qayta o‘lchov o‘tmaguncha `gate F07` yopilmaydi.
+
+### Mashq (Mac, lab)
+
+`f03-gateways.e2e.ts` bitta mashinada uchala topologiyani o‘zi yuritadi: `run.sh`, `load-seed.mjs`, 30 ta haqiqiy claim (qolgan qurilmalar bazaga yoziladi), `load-agents.mjs run`, `fanout` (K02 va K03), yig‘uvchilar va `profile-capture.sh`. Standart holatda har topologiyada 30 agent (smoke).
+
+```sh
+source ~/.netschool/migration-lab/env.sh            # TEST_DATABASE_URL, MIGRATION_HAPROXY
+MIGRATION_GO_HUB=<hub binari> MIGRATION_CLASSROOM_PROBE=<fanout binari> \
+  pnpm vitest run --project migration apps/api/test/migration/f03-gateways.e2e.ts
+# 600 agent: F03_ROOMS=20 F03_MESSAGES=10
+```
+
+`pg_stat_statements` yuklanmagan PostgreSQL’da mashq faqat `profile-capture.sh` ning 2 kodi bilan rad etishini tekshiradi. Natijalar `lab` va `partial`, standart `~/.netschool/migration-lab/evidence/f03/`. Mashq faqat asbob ishlashini ko‘rsatadi: hub, baza, HAProxy, generator va drayver bitta Mac’da, shuning uchun uning kechikish, CPU va RAM raqamlari topologiyalarni solishtirmaydi va mezon dalili emas. **3 000 agentlik F03 hali yurgizilmagan.**

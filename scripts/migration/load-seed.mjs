@@ -1,5 +1,5 @@
 // F02/F03: tashqi LAB hubni yuk sinovi uchun to'ldiradi: bino, xonalar, o'qituvchilar (xona boshiga bitta) va partiyali enrollment tokenlari.
-// Natija `seed.json` (netschool-load-seed/1) DeviceHost `agents --manifest` ga kirish: har xona uchun enrollment tokenlari va o'qituvchi login.
+// Natija `seed.json` (netschool-load-seed/1) `load-agents.mjs claim` kirishi: har xona uchun enrollment tokenlari va o'qituvchi login.
 // Qayta yurish xavfsiz: bino, xona va foydalanuvchi nomi bo'yicha topiladi, enrollment faqat yetishmaganiga yaratiladi.
 // Jonli hubga tushib qolmaslik uchun: --origin faqat buyruq qatorida (NETSCHOOL_HUB_* muhit o'zgaruvchilari o'qilmaydi), --lab-hub
 // majburiy, origin loopback yoki RFC1918 bo'lmasa qo'shimcha --allow-nonlocal kerak (baland ogohlantirish bilan). Admin paroli
@@ -112,14 +112,20 @@ export async function seed(hub, options, previous = null) {
   return { schema: SCHEMA, origin: hub.origin, prefix, site: { id: site.id, name: site.name }, rooms: out };
 }
 
-// Tokenlar maxfiy: repo ichiga yozilmaydi, fayl 0600.
-export async function writeSeed(path, manifest) {
+// Maxfiy fayllar (token, qurilma kaliti) repo ichiga yozilmaydi: haqiqiy katalog bo'yicha tekshiriladi, mutlaq yo'l qaytadi.
+export async function outsideRepo(path) {
   await mkdir(dirname(resolve(path)), { recursive: true });
   const dir = await realpath(dirname(resolve(path)));
   const target = join(dir, basename(path));
   const inside = relative(await realpath(repoRoot), target);
   if (!inside.startsWith('..') && !inside.startsWith('/'))
-    throw new Error('seed.json repo ichiga yozilmaydi (tokenlar maxfiy)');
+    throw new Error(`${basename(path)} repo ichiga yozilmaydi (maxfiy)`);
+  return target;
+}
+
+// seed.json enrollment tokenlarini saqlaydi: fayl 0600.
+export async function writeSeed(path, manifest) {
+  const target = await outsideRepo(path);
   await writeFile(target, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   await chmod(target, 0o600);
   return target;

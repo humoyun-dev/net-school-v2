@@ -209,6 +209,27 @@ func post(client *http.Client, origin, path, cookie string, body any) (*http.Res
 	return res, data, err
 }
 
+// settled: buyruqning hamma nishoni yakuniy holatda.
+func settled(client *http.Client, origin, commandID, cookie string) bool {
+	req, err := http.NewRequest(http.MethodGet, origin+"/api/v1/commands/"+commandID, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Cookie", cookie)
+	res, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var command struct {
+		Summary *struct{ Pending, Sent, Acknowledged int }
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&command) != nil || command.Summary == nil {
+		return false
+	}
+	return command.Summary.Pending+command.Summary.Sent+command.Summary.Acknowledged == 0
+}
+
 func fanout() error {
 	var in fanoutInput
 	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
@@ -225,6 +246,7 @@ func fanout() error {
 	cookies := make([]string, len(in.Rooms))
 	lessons := make([]string, len(in.Rooms))
 	started := make([]bool, len(in.Rooms))
+	last := make([]string, len(in.Rooms))
 	for i, room := range in.Rooms {
 		clients[i] = &http.Client{
 			Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}},
@@ -286,6 +308,7 @@ func fanout() error {
 					errs = append(errs, fmt.Errorf("xona %d, xabar %d yuborilmadi", i+1, round+1))
 					return
 				}
+				last[i] = command.ID
 				rows = append(rows, fanoutRow{command.ID, in.Rooms[i].RoomID, float64(sent.UnixMicro()) / 1000, float64(elapsed.Microseconds()) / 1000})
 			}(i)
 		}
@@ -298,6 +321,14 @@ func fanout() error {
 		time.Sleep(time.Duration(in.IntervalMs) * time.Millisecond)
 	}
 	if in.EndLessons {
+		// Dars tugashi yakunlanmagan nishonlarni bekor qiladi: avval har xonaning oxirgi buyrug'i yakunlanishi kutiladi.
+		// Nishonlar qurilmaga navbat bilan boradi, TTL (60 s) o'tganlari `expired` bo'ladi.
+		deadline := time.Now().Add(90 * time.Second)
+		for i := range in.Rooms {
+			for started[i] && last[i] != "" && time.Now().Before(deadline) && !settled(clients[i], in.Origin, last[i], cookies[i]) {
+				time.Sleep(time.Second)
+			}
+		}
 		for i := range in.Rooms {
 			if started[i] {
 				if res, _, err := post(clients[i], in.Origin, "/api/v1/lessons/"+lessons[i]+"/end", cookies[i], map[string]any{}); err != nil || res.StatusCode != http.StatusOK {

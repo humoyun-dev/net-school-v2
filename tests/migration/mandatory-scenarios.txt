@@ -8,6 +8,7 @@ apps/api/test/migration/campus-report-scale.e2e.ts
 apps/api/test/migration/classroom.e2e.ts
 apps/api/test/migration/f01-rehearsal.e2e.ts
 apps/api/test/migration/f02-rehearsal.e2e.ts
+apps/api/test/migration/f03-gateways.e2e.ts
 apps/api/test/migration/go-commands.e2e.ts
 apps/api/test/migration/go-devices.e2e.ts
 apps/api/test/migration/go-events.e2e.ts

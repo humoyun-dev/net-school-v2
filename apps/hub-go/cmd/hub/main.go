@@ -137,6 +137,11 @@ func run(ctx context.Context) error {
 	if os.Getenv("MESHCENTRAL_URL") != "" || os.Getenv("CENTRAL_URL") != "" {
 		return errors.New("bu prototip faqat mustaqil hub rejimida ishlaydi")
 	}
+	_, stopPprof, err := startPprof(os.Getenv("HUB_PPROF_ADDR"))
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return errors.New("DATABASE_URL yaroqsiz")
