@@ -460,6 +460,13 @@ const recordingSteps = async (r: Rec, w: World, nest: TestApp, recordingsDir: st
   await declare('declare outside', seg(WEBM, 0), w.pcs.outside);
   const first = await declare('declare webm', seg(WEBM, 0));
   await declare('declare again', seg(WEBM, 0));
+  // dbb4a09 Companion tanasi (`captureMode`siz): ikkala hub 409 beradi, o‘sha klient bo‘lakni diskda saqlaydi.
+  for (const [label, over] of [
+    ['declare old companion', { captureMode: undefined }],
+    ['declare old companion lessonless', { captureMode: undefined, lessonId: undefined }],
+  ] as const)
+    expect((await declare(label, seg(WEBM, 9, over))).status).toBe(409);
+  await declare('declare empty body', {});
   const second = await declare(
     'declare mp4',
     seg(MP4, 1, { startedAt: new Date(Date.now() - 20 * 60_000).toISOString() }),

@@ -36,6 +36,13 @@ func Routes(d Deps) []httpx.Route {
 			var b httpx.Body
 			var in DeclareInput
 			if ok = httpx.DecodeBody(c.R, httpx.BodyLimit, &b) == nil; ok {
+				// dbb4a09 Companion `captureMode` yubormaydi. Bo‘lak qabul qilinmaydi, lekin javob 409: o‘sha klient 400 da faylni
+				// diskdan o‘chiradi, 409 da saqlab, 30 s gacha oraliqda qayta uradi (recordings.controller.ts bilan bir xil).
+				_, hasSum := b["sha256"]
+				if _, hasMode := b["captureMode"]; hasSum && !hasMode {
+					httpx.Respond(c, &httpx.APIError{Code: "capability_unavailable", Message: "Recording requires a newer Companion"})
+					return
+				}
 				in, ok = ParseDeclare(b)
 			}
 			if !ok {
