@@ -19,6 +19,8 @@ COPY . .
 RUN pnpm install --frozen-lockfile --filter @netschool/web... && pnpm --filter @netschool/web build
 
 FROM alpine:3
+# Vaqt bazasi: usiz binar ichiga qo'shilgan, Go versiyasidagi eskiroq tzdata ishlatiladi va quvvat jadvallari NestJS'dan farq qiladi.
+RUN apk add --no-cache tzdata
 COPY --from=build /out/hub /out/netschool-admin /usr/local/bin/
 COPY apps/api/drizzle /app/drizzle
 # Panel shu hub orqali beriladi (ADR 0011).
