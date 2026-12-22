@@ -95,7 +95,11 @@ $env:LOCALAPPDATA = Join-Path $pc 'Users/system/AppData/Local'
 $env:APPDATA = Join-Path $pc 'Users/system/AppData/Roaming'
 $RecordingRoot = Join-Path $pc 'D/NetSchool/yozuvlar'
 function Test-Elevated { $env:FAKE_ELEVATED -eq '1' }
-function Get-CimInstance { [pscustomobject]@{ Name = 'NetSchool Companion.exe'; ExecutablePath = 'C:\Program Files\NetSchool\companion\NetSchool Companion.exe' } }
+function Get-CimInstance {
+    [pscustomobject]@{ Name = 'NetSchool Companion.exe'; ExecutablePath = 'C:\Program Files\NetSchool\companion\NetSchool Companion.exe' }
+    # FAKE_ELEVATED=0 yurishida hech kim kirmagan PC ham taqlid qilinadi.
+    if (Test-Elevated) { [pscustomobject]@{ Name = 'explorer.exe'; ExecutablePath = 'C:\Windows\explorer.exe' } }
+}
 function Get-Service { [pscustomobject]@{ Name = 'NetSchoolHelper' }; [pscustomobject]@{ Name = 'Spooler' } }
 function Get-ScheduledTask { }
 function Get-ChildItem {
@@ -199,9 +203,9 @@ class ScanScriptTest(unittest.TestCase):
         # Natijada foydalanuvchi nomi va yo'l yo'q.
         self.assertNotRegex(json.dumps(scan), r"ali-abc|u1|webm|[\\/]Users")
 
-    def test_not_elevated_is_incomplete(self):
+    def test_not_elevated_or_nobody_signed_in_is_incomplete(self):
         scan = self.read("live-0.json")
-        self.assertEqual((scan["complete"], scan["probeErrors"]), (False, ["not-elevated"]))
+        self.assertEqual((scan["complete"], scan["probeErrors"]), (False, ["not-elevated", "no-user-session"]))
 
     def test_only_read_commands(self):
         allowed = {"Set-StrictMode", "Test-Path", "Join-Path", "Get-ChildItem", "Get-ItemProperty", "Get-CimInstance",
@@ -297,6 +301,13 @@ class CollectTest(unittest.TestCase):
                 step = self.steps()["H01"]
                 self.assertEqual((step["value"], step["observed"], step["expected"]), (value, observed, 4))
                 self.assertFalse(step["details"]["withinLimit"])
+
+    def test_a_name_used_in_two_rooms_covers_neither(self):
+        run = self.run_cli([scan("Student", "PC-01"), scan("Teacher", "T-1")],
+                           [("r1", 0, 1, 0, ["PC-01"]), ("r2", 0, 1, 0, ["pc-01"])])
+        self.assertEqual(run.returncode, 1, run.stderr)
+        details = self.steps()["H01"]["details"]
+        self.assertEqual((details["roomsWithoutScan"], details["ambiguousHostnames"]), (["r1", "r2"], ["pc-01"]))
 
     def test_traces_count(self):
         run = self.run_cli([scan("Student", "S-1", legacy=True, processes=2), scan("Teacher", "T-1")],

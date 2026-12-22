@@ -6,7 +6,8 @@
 #
 # IT uni o'z vositasi (GPO yoki qo'lda) bilan ishga tushiradi; NetSchool API bu skriptni bajarmaydi. Skript tarqatish
 # oqimida to'siq emas: faqat hisobot beradi, o'quvchining ishiga aralashmaydi (past ustuvorlik, chuqurligi cheklangan qidiruv).
-# Administrator (yoki GPO kompyuter skripti, SYSTEM) kerak: aks holda boshqa profillar o'qilmaydi va natija to'liq emas.
+# Foydalanuvchi kirgan paytda, administrator yoki SYSTEM sifatida yurgiziladi: aks holda natija to'liq emas. GPO startup
+# (hali hech kim kirmagan) va GPO logon (administrator emas) skripti mos kelmaydi.
 # Chiqish kodi: 0 toza, 1 eski iz topildi, 2 tekshiruv to'liq emas yoki skript yiqildi (toza deb o'qilmaydi).
 # Parametr xatosida skript boshlanmaydi: -Out fayl yozilmagan bo'lsa, chiqish kodidan qat'i nazar natija yo'q.
 # shortcut: kirmagan foydalanuvchining HKCU Run/Uninstall kalitlari (yuklanmagan hive) o'qilmaydi; eski autostart HKLM'da
@@ -121,7 +122,10 @@ function Get-LiveFacts {
     try { [Diagnostics.Process]::GetCurrentProcess().PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
 
     try {
-        $facts.processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
+        $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+        # Hech kim kirmagan PC'da Companion yurmaydi: "0 jarayon" o'lchov emas.
+        if (@($all | Where-Object { $_.Name -eq 'explorer.exe' }).Count -eq 0) { Add-ProbeError $facts 'no-user-session' }
+        $facts.processes = @($all |
             Where-Object { $_.Name -match $ElectronName -or $_.Name -match $WebView2Name } |
             ForEach-Object { @{ name = [string]$_.Name; path = [string]$_.ExecutablePath } })
     } catch { Add-ProbeError $facts 'processes' }

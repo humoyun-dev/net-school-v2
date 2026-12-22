@@ -10,6 +10,7 @@ import csv
 import hashlib
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import evidence
@@ -21,7 +22,7 @@ CAMPUS_ROOMS = CAMPUS_TEACHERS = 100
 
 
 def read_report(path):
-    """(xona -> nomlar to'plami, found, unreported, jami qurilma)."""
+    """(xona -> nomlar to'plami, bir nechta xonadagi nomlar, found, unreported, jami qurilma)."""
     with open(path, encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         if not COLUMNS <= set(reader.fieldnames or []):
@@ -29,13 +30,18 @@ def read_report(path):
         rows = list(reader)
     if not rows:
         raise ValueError(f"{path}: no data rows")
-    rooms, found, unreported, total = {}, 0, 0, 0
+    rooms, seen, found, unreported, total = {}, {}, 0, 0, 0
     for row in rows:
         counts = [int(row[k]) for k in ("legacy_found", "legacy_none", "unreported")]
         found, unreported, total = found + counts[0], unreported + counts[2], total + sum(counts)
+        names = {name.casefold() for name in json.loads(row["hostnames"])}
+        for name in names:
+            seen.setdefault(name, set()).add(row["room_id"])
         if row["room_id"]:
-            rooms[row["room_id"]] = {name.casefold() for name in json.loads(row["hostnames"])}
-    return rooms, found, unreported, total
+            rooms[row["room_id"]] = names
+    # Nom hubda noyob emas: ikki xonadagi bir xil nom qaysi PC skan qilinganini aytmaydi, shuning uchun hisoblanmaydi.
+    ambiguous = {name for name, where in seen.items() if len(where) > 1}
+    return {room: names - ambiguous for room, names in rooms.items()}, sorted(ambiguous), found, unreported, total
 
 
 def read_scan(path, lab):
@@ -55,7 +61,7 @@ def read_scan(path, lab):
 
 def collect(report, scans_dir, teachers_file, environment):
     lab = environment == "lab"
-    rooms, hub_found, hub_unreported, hub_total = read_report(report)
+    rooms, ambiguous, hub_found, hub_unreported, hub_total = read_report(report)
     teachers = {line.strip().casefold(): line.strip()
                 for line in Path(teachers_file).read_text(encoding="utf-8-sig").splitlines()
                 if line.strip() and not line.startswith("#")}
@@ -90,7 +96,7 @@ def collect(report, scans_dir, teachers_file, environment):
     recordings = [s["legacyRecordings"] for s in scans.values() if s["legacyRecordings"]["dirs"]]
     breakdown = {
         "hubDevices": hub_total, "hubFound": hub_found, "hubUnreported": hub_unreported, "rooms": len(rooms),
-        "roomsWithoutScan": rooms_missing, "teachers": len(teachers), "teachersWithoutScan": teachers_missing,
+        "roomsWithoutScan": rooms_missing, "ambiguousHostnames": ambiguous, "teachers": len(teachers), "teachersWithoutScan": teachers_missing,
         "legacyPcs": legacy_pcs, "incompleteScans": incomplete, "electronProcesses": processes,
         "legacyRecordings": {"pcs": len(recordings), "bytes": sum(r["bytes"] for r in recordings)},
     }
@@ -99,6 +105,8 @@ def collect(report, scans_dir, teachers_file, environment):
         "scannedFrom": min(s["scannedAt"] for s in scans.values()),
         "scannedTo": max(s["scannedAt"] for s in scans.values()),
         "reportSha256": hashlib.sha256(Path(report).read_bytes()).hexdigest(),
+        # Eski CSV bayonnomada ko'rinsin: undagi 90 soniyalik yangilik faqat so'rov yurgan paytga nisbatan.
+        "reportModified": datetime.fromtimestamp(Path(report).stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
     }
     common = {"stat": "count", "limit": 0, "unit": "ta", "expected": expected, "observed": observed}
     steps = [

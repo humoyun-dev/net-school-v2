@@ -217,16 +217,16 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 
    Ulanish `sslmode=verify-full`, CA fayl bilan. Har xona uchun `legacy_found`, `legacy_none`, `unreported` va qurilma nomlari chiqadi.
 
-2. IT har xonadagi kamida bitta talaba PC'sida va barcha 100 o'qituvchi PC'sida skanni ishga tushiradi, administrator sifatida yoki GPO kompyuter skripti (SYSTEM) bilan:
+2. IT har xonadagi kamida bitta talaba PC'sida va barcha 100 o'qituvchi PC'sida skanni ishga tushiradi. Foydalanuvchi kirgan paytda, administrator sifatida (dars paytida qo'lda) yoki IT'ning SYSTEM vazifasi bilan. GPO startup skripti (hali hech kim kirmagan) va logon skripti (administrator emas) mos kelmaydi: natija «to'liq emas» chiqadi.
 
    ```
    powershell.exe -NoProfile -File legacy-scan.ps1 -Role Student -Out <katalog>\<PC nomi>.json
    powershell.exe -NoProfile -File legacy-scan.ps1 -Role Teacher -Out <katalog>\<PC nomi>.json
    ```
 
-   Skript faqat o'qiydi: hech narsani o'chirmaydi yoki to'xtatmaydi. Kod 0 toza, 1 eski iz topildi, 2 tekshiruv to'liq emas (masalan, administrator emas) yoki skript yiqildi. Mavjud faylni ustidan yozmaydi: qayta skanda eski faylni olib tashlang, har PC uchun bitta natija qoladi. `-Out` fayli yo'q bo'lsa natija yo'q. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi.
+   Skript faqat o'qiydi: hech narsani o'chirmaydi yoki to'xtatmaydi. Kod 0 toza, 1 eski iz topildi, 2 tekshiruv to'liq emas (masalan, administrator emas yoki hech kim kirmagan) yoki skript yiqildi. Mavjud faylni ustidan yozmaydi: qayta skanda eski faylni olib tashlang, har PC uchun bitta natija qoladi. `-Out` fayli yo'q bo'lsa natija yo'q. O'qituvchi PC'larida SYSTEM xizmati yo'q, ular hubga o'zi hisobot bermaydi.
 
-3. O'qituvchi PC'lari ro'yxati `teachers.txt` ga yoziladi: har qatorda bitta PC nomi. Skan natijalari bitta katalogga yig'iladi. Keyin:
+3. O'qituvchi PC'lari ro'yxati `teachers.txt` ga yoziladi: har qatorda bitta PC nomi. Skan natijalari bitta katalogga yig'iladi. `legacy.csv` shu yurishdan oldin qayta olinadi (dalilda uning vaqti `reportModified` yoziladi). Ikki xonada bir xil nomli PC xonani qoplamaydi (`ambiguousHostnames`): o'sha xonada boshqa nomli PC'ni skan qiling. Keyin:
 
    ```
    python3 scripts/migration/legacy_collect.py --report legacy.csv --scans <katalog> --teacher-hosts teachers.txt \
