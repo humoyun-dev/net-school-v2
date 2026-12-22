@@ -15,13 +15,18 @@ bilan xulosa qatorini chiqarishi kerak:
     log.Printf("route_usage hub=%s since=%s at=%s records=%d", ...)  // to'xtashda oxiriga " final=true"
 
 - `hub`: bo'shliqsiz, qayta ishga tushganda o'zgarmaydigan nom (konteyner ID si emas).
-- `since`: jarayon sanashni boshlagan payt; `at`: yozish payti (ikkalasi UTC, soniya aniqligida).
+- `since`: jarayon sanashni boshlagan payt; `at`: flush payti (ikkalasi UTC, soniya aniqligida). Bir flush'ning hamma
+  yozuv qatorlari va xulosasi bitta `at` ni oladi: vaqt flush boshida bir marta olinadi, har qatorga qayta emas.
 - Ishga tushganda, so'rov qabul qilishdan oldin, bo'sh xulosa yoziladi (`records=0`, `at` = `since`).
 - To'xtashda server so'rovlarni tugatgach qoldiq yozuvlar va `final=true` li xulosa chiqariladi.
-- `count`: oldingi flush'dan beri chaqiruvlar (har flush'dan keyin nolga tushadi).
+- `count`: oldingi flush'dan beri chaqiruvlar (har flush'dan keyin nolga tushadi). Shu oraliqda chaqirilmagan kalit
+  yozilmaydi (`count=0` qatori kod 2 beradi).
 - `client`: User-Agent ning birinchi tokeni (≤ 32 belgi, sarlavha yo'q bo'lsa bo'sh).
-- `pattern`: ServeMux naqshi. Mos yo'l topilmagan (fallback) so'rovlar chegaralangan naqsh guruhlariga yig'iladi;
-  ID yoki hash li xom yo'l va so'rov satri hech qachon yozilmaydi.
+- `pattern`: faqat yo'l, usulsiz (`/` bilan boshlanadi; usul `method=` da). ServeMux'ning `r.Pattern` qiymati usulni
+  ham o'z ichiga oladi ("GET /..."), shuning uchun `httpx.Route.Pattern` yoziladi. Mos yo'l topilmagan (fallback)
+  so'rovlar chegaralangan naqsh guruhlariga yig'iladi; ID yoki hash li xom yo'l va so'rov satri hech qachon yozilmaydi.
+- So'rov kelgan zahoti, NestJS'ga uzatishdan oldin sanaladi: handler qaytgach sanalsa, oyna davomida ochiq turgan
+  uzatilgan long-poll yoki WebSocket 0 bo'lib ko'rinadi.
 - Sanash tashqi handlerda: Go mux'ga kelgan HAMMA so'rov sanaladi, faqat /api emas. NestJS upstream sozlanmagan
   bo'lsa ham mos kelmagan so'rov `fallback=true`.
 Qatorning oldidagi qo'shimchalar (Go log sanasi, `hub-1 | `) e'tiborsiz. `nestproxy:` qatori so'rov NestJS'ga
@@ -56,8 +61,9 @@ MIN_CAMPUS_WINDOW = timedelta(hours=6)  # wave-day.sh dagi kabi: bir necha daqiq
 HEALTHZ = "/api/v1/healthz"
 STAMP = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
 QUOTED = r'"((?:[^"\\]|\\.)*)"'  # Go %q; qiymat ochilmaydi, faqat kalit sifatida solishtiriladi
+PATH = r'"(/(?:[^"\\]|\\.)*)"'  # "GET /..." rad etiladi: aks holda HEALTHZ bilan mos kelmay, chetlab o'tardi
 LINE = re.compile(r"route_usage hub=(\S+) since=" + STAMP + r" at=" + STAMP
-                  + r"(?: method=(\S+) pattern=" + QUOTED + r" fallback=(true|false) client=" + QUOTED
+                  + r"(?: method=(\S+) pattern=" + PATH + r" fallback=(true|false) client=" + QUOTED
                   + r" count=([1-9]\d*)| records=(\d+)( final=true)?)$")
 
 

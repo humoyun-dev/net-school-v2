@@ -185,6 +185,8 @@ class RouteUsageTest(unittest.TestCase):
             "bad record total": summary.replace("records=0", "records=x"),
             "bad final": summary + " final=false",
             "emitter error": "2026/12/21 08:00:00 route_usage flush failed",
+            "method in the pattern": ok.replace('pattern="/', 'pattern="GET /'),
+            "empty pattern": ok.replace('pattern="/api/v1/old"', 'pattern=""'),
         }
         for name, broken in cases.items():
             with self.subTest(name):
@@ -250,6 +252,11 @@ class RouteUsageTest(unittest.TestCase):
                 logs = [self.log(content, f"{i}.log") for i, content in enumerate(contents)]
                 self.refused(*logs, why="except healthz")
 
+    def test_healthz_only_window_written_with_the_method_does_not_pass(self):
+        """ServeMux naqshida usul ham bor ("GET /..."): bunday emitter healthz qoidasini chetlab o'tmasin."""
+        probe = call("GET /api/v1/healthz", client="curl/8.5")
+        self.refused(self.log(day(calls=(probe,))), why="does not match the contract")
+
     def test_window_arguments(self):
         log = self.log(day())
         self.refused(log, start="2026-12-21T08:00:00", why="time zone")
@@ -272,7 +279,7 @@ class RouteUsageTest(unittest.TestCase):
         self.assertEqual((len(records), len(summaries)), (1, 1))
         contract = " ".join(route_usage.__doc__.split())
         for rule in ("chegaralangan naqsh", "xom yo'l", "tashqi handlerda", "upstream sozlanmagan", "faqat /api emas",
-                     "8444"):
+                     "8444", "usulsiz", "bitta `at`", "count=0", "uzatishdan oldin"):
             self.assertIn(rule, contract)
 
     def test_ci_runs_this_file(self):
