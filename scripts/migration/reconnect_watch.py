@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F01/F05: `record` — qurilmalar heartbeat jurnali; `watch` — uzilishdan keyin qayta ulanish o'lchovi (K05, K06).
+"""F01/F05: `record` — qurilmalar heartbeat jurnali; `watch` — uzilishdan keyin qayta ulanish o'lchovi (K05, K06, F05-<scope>).
 
 `watch` tartibi: (1) kamida 25 s sog'lom holat: har dars a'zosida shu oynada 2 ta heartbeat bo'lmasa 2 kodi; (2) `TAYYOR`
 chiqadi, operator shundan keyingina uzadi; (3) belgi (`t_restore`, baza soati): `enter` — operator tiklashdan OLDIN Enter
@@ -42,10 +42,12 @@ import evidence  # noqa: E402
 GAP_SECONDS = 15
 POLL_SECONDS = 0.25
 BASELINE_SECONDS = 25  # har qurilmada shu oynada kamida 2 heartbeat (10 s oraliqda 2-3 ta)
-SILENT_SECONDS = 15  # `enter`: 10 s lik heartbeat shundan uzoq jim tursa, qurilma uzilganini ko'rdik
+SILENT_SECONDS = 15  # 10 s lik heartbeat shundan uzoq jim tursa uzilish ko'rindi (`enter`: qurilmada, `healthz`: hubda)
 OUTAGE_WAIT_SECONDS = 600  # TAYYOR dan keyin uzilish shu vaqtda ko'rinmasa
 RESTORE_WAIT_SECONDS = 1800
-LIMITS = {"room": ("K05", 2), "campus": ("K06", 5)}
+LIMITS = {"room": 2, "campus": 5}
+# Mezon qadami faqat o'z ta'rifidagi yurishdan: (--scope, --mark, conditions.outage). Qolgani F05-<scope>, indeksga kirmaydi.
+CRITERIA = {("room", "enter", "switch-port"): "K05", ("campus", "healthz", "hub-restart"): "K06"}
 MAX_TIMEOUT = 60  # sinov xabarining yashash muddati (hub standarti)
 PROBE_TEXT = "Tarmoq sinovi"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -304,6 +306,10 @@ def healthz_mark(world, lessons, since):
         if outage_began is not None and world.monotonic() - outage_began > RESTORE_WAIT_SECONDS:
             raise WatchError(f"hub {RESTORE_WAIT_SECONDS} s da tiklanmadi")
         world.sleep(POLL_SECONDS)
+    seen = last_failed - outage_began
+    if seen < SILENT_SECONDS:
+        raise WatchError(f"uzilish qisqa: healthz {seen:.1f} s yiqiq ko'rindi, kamida {SILENT_SECONDS} s kerak "
+                         "(xizmatni kamida 30 s to'xtatib turing)")
     for attempt in range(20):
         try:
             snapshot = world.poll(lessons, since)
@@ -314,7 +320,7 @@ def healthz_mark(world, lessons, since):
             world.sleep(POLL_SECONDS)
     # Baza soati, oxirgi muvaffaqiyatsiz so'rov boshlangan paytga qaytarilgan: hub shundan keyin tiklangan.
     restored = snapshot.now - timedelta(seconds=world.monotonic() - last_failed)
-    return restored, {"outageSeconds": round(last_failed - outage_began, 3),
+    return restored, {"outageSeconds": round(seen, 3),
                       "markUncertaintySeconds": round(began - last_failed, 3)}
 
 
@@ -361,15 +367,14 @@ def collect(world, devices, lessons, since, restored, timeout):
     return beats, acks, probed
 
 
-def reconnect_step(rooms_of, restored, beats, acks, scope, timeout):
-    """K05 (eng yomon xona p95) yoki K06 (hamma qurilma p95). Qaytmagan qurilma `timeout` bilan kiradi, `observed` dan tushadi."""
+def reconnect_step(step_id, rooms_of, restored, beats, acks, scope, timeout):
+    """`room`: eng yomon xona p95; `campus`: hamma qurilma p95. Qaytmagan qurilma `timeout` bilan kiradi, `observed` dan tushadi."""
     recovery = {}
     for device in rooms_of:
         if device in beats and device in acks:
             seconds = (max(beats[device], acks[device]) - restored).total_seconds()
             if seconds <= timeout:
                 recovery[device] = round(seconds, 3)
-    step, limit = LIMITS[scope]
     by_room = {}
     for device, room in rooms_of.items():
         by_room.setdefault(room, []).append(recovery.get(device, timeout))
@@ -382,7 +387,7 @@ def reconnect_step(rooms_of, restored, beats, acks, scope, timeout):
                "notReturnedDevices": lost[:20], "returnedBy5s": sum(seconds <= 5 for seconds in recovery.values()),
                "noHeartbeat": sum(device not in beats for device in rooms_of),
                "noProbeAck": sum(device not in acks for device in rooms_of), "rooms": table}
-    return dict(id=step, stat="p95", value=value, limit=limit, unit="s", expected=len(rooms_of), observed=len(recovery),
+    return dict(id=step_id, stat="p95", value=value, limit=LIMITS[scope], unit="s", expected=len(rooms_of), observed=len(recovery),
                 details=details)
 
 
@@ -390,7 +395,7 @@ def watch(args, world):
     out = Path(args.out)
     if out.exists():
         raise WatchError(f"{out} mavjud: ustidan yozilmaydi")
-    step_id, limit = LIMITS[args.scope]
+    limit = LIMITS[args.scope]
     if not limit < args.timeout <= MAX_TIMEOUT:
         raise WatchError(f"--timeout {limit} dan katta va {MAX_TIMEOUT} s dan oshmasligi kerak (sinov xabari muddati)")
     if args.mark != "enter" and not args.mark.startswith("healthz:https://"):
@@ -410,6 +415,7 @@ def watch(args, world):
     conditions = json.loads(args.conditions)
     if not isinstance(conditions, dict):
         raise WatchError("--conditions JSON obyekt bo'lsin")
+    step_id = CRITERIA.get((args.scope, args.mark.partition(":")[0], conditions.get("outage")), f"F05-{args.scope}")
 
     def write(step, *, dry_run=False):
         return evidence.write(
@@ -426,7 +432,7 @@ def watch(args, world):
     try:
         world.probe_prepare(lessons, args.timeout)
         since = baseline(world, devices, list(lessons.values()))
-        say(f"TAYYOR: {len(devices)} qurilma, {len(rooms)} xona. Endi uzilishni boshlang.")
+        say(f"TAYYOR: {len(devices)} qurilma, {len(rooms)} xona, dalil qadami {step_id}. Endi uzilishni boshlang.")
         if args.mark == "enter":
             restored, mark = enter_mark(world, devices, list(lessons.values()), since)
         else:
@@ -442,7 +448,7 @@ def watch(args, world):
                       if lesson not in probed and any(rooms_of[device] == room for device in beats))
     if unprobed:  # qurilmalar qaytgan, lekin xabar hubga kirmagan: bu o'lchov emas, «qaytmadi» deb yozilmaydi
         raise WatchError(f"sinov xabari hubga qabul qilinmadi (qurilmalari qaytgan xonalar: {', '.join(unprobed[:10])})")
-    step = reconnect_step(rooms_of, restored, beats, acks, args.scope, args.timeout)
+    step = reconnect_step(step_id, rooms_of, restored, beats, acks, args.scope, args.timeout)
     step["details"].update(mark, mark=args.mark.partition(":")[0])
     path = write(step)
     say(str(path))
@@ -460,7 +466,7 @@ def main(argv=None, world=None):
     which.add_argument("--all", action="store_true")
     cmd.add_argument("--interval", type=float, default=5)
     cmd.add_argument("--out", required=True)
-    cmd = sub.add_parser("watch", help="uzilishdan keyin qayta ulanish: K05 (--scope room) yoki K06 (--scope campus)")
+    cmd = sub.add_parser("watch", help="uzilishdan keyin qayta ulanish: K05, K06 yoki F05-<scope> (runbook F05)")
     cmd.add_argument("--rooms", required=True, help="xona UUID lari (har qatorda bittadan); har birida faol dars")
     cmd.add_argument("--mark", required=True, help="enter yoki healthz:https://<origin>")
     cmd.add_argument("--ca", required=True, help="hub CA (PEM)")

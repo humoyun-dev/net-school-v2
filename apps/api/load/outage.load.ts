@@ -33,8 +33,8 @@ const ROOM_SIZE = 30;
 if (mode !== undefined) {
   if (!['gateway', 'db', 'media'].includes(mode)) throw new Error('OUTAGE=gateway|db|media');
   if (!Number.isInteger(agentCount) || agentCount < 1) throw new Error('OUTAGE_AGENTS musbat butun son');
-  // `enter` belgisi va K05/K06 ga tegishli emas: 10 s lik heartbeat uzilishni ko'rishi uchun uzilish qisqa bo'lmasin.
-  if (!(outageSeconds >= 5)) throw new Error('OUTAGE_SECONDS kamida 5');
+  // reconnect_watch.py `healthz` belgisi kamida 15 s ko'rilgan uzilishni talab qiladi: zaxira bilan 20 s.
+  if (!(outageSeconds >= 20)) throw new Error('OUTAGE_SECONDS kamida 20');
   requireLocalGoLoad();
 }
 
@@ -413,8 +413,10 @@ setInterval(async () => {
   for (const viewer of viewers) {
     if (!viewer.track) continue;
     const report = await viewer.track.getRTCStatsReport();
-    let decoded = 0;
-    report?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') decoded = s.framesDecoded ?? 0; });
+    let decoded;
+    report?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') decoded = s.framesDecoded; });
+    // Hisobotda yozuv yo'q: asos o'zgarmaydi, aks holda keyingi safar eski son yangi kadr bo'lib o'qiladi.
+    if (decoded === undefined) continue;
     const before = viewer.decoded.get(viewer.track.sid) ?? 0;
     viewer.decoded.set(viewer.track.sid, decoded);
     if (decoded > before && !viewer.first && Date.now() >= mark) viewer.first = Date.now();

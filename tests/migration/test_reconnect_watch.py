@@ -189,7 +189,7 @@ def steady(*after, until=30):
 
 
 class WatchTest(unittest.TestCase):
-    def watch(self, world, *, mark="enter", scope="room", rooms=(ROOM,)):
+    def watch(self, world, *, mark="enter", scope="room", rooms=(ROOM,), outage="switch-port"):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         base = Path(scratch.name).resolve()
@@ -199,6 +199,8 @@ class WatchTest(unittest.TestCase):
                 "--scope", scope, "--probe", "unused", "--clock", str(base / "clock.json"), "--environment", "lab",
                 "--protocol", "results/2026-12-22-f05-manual.md", "--hub", "h1", "--student", "s1", "--teacher", "t1",
                 "--out", str(base / "out.json")]
+        if outage is not None:
+            argv += ["--conditions", json.dumps({"outage": outage})]
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         with unittest.mock.patch.dict(os.environ, {"NETSCHOOL_LAB_EVIDENCE": str(base)}), \
                 contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
@@ -241,11 +243,11 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(step["details"]["restoredAt"], stamp(1040))
 
     def test_healthz_mark_starts_at_the_last_failed_request(self):
-        # Hub 30..35 s yiqiq. Oxirgi muvaffaqiyatsiz so'rov 34,75 s da boshlangan: tiklanish shu paytdan (kechroq emas).
-        world = FakeWorld({DEVICE: steady(35.5)}, {DEVICE: 36.75}, down=(30, 35), skew=1000)
-        code, step = self.watch(world, mark="healthz:https://hub.test", scope="campus")
+        # Hub 30..50 s yiqiq. Oxirgi muvaffaqiyatsiz so'rov 49,75 s da boshlangan: tiklanish shu paytdan (kechroq emas).
+        world = FakeWorld({DEVICE: steady(50.5)}, {DEVICE: 51.75}, down=(30, 50), skew=1000)
+        code, step = self.watch(world, mark="healthz:https://hub.test", scope="campus", outage="hub-restart")
         self.assertEqual((code, step["id"], step["value"]), (0, "K06", 2.0), self.stderr.getvalue())
-        self.assertEqual(step["details"]["restoredAt"], stamp(1034.75))
+        self.assertEqual(step["details"]["restoredAt"], stamp(1049.75))
         self.assertEqual(step["status"], "partial")
 
     def test_healthz_without_an_observed_outage_exits_2(self):
@@ -253,6 +255,36 @@ class WatchTest(unittest.TestCase):
         code, step = self.watch(world, mark="healthz:https://hub.test")
         self.assertEqual((code, step, world.sent_at), (2, None, None))
         self.assertIn("uzilish ko'rinmadi", self.stderr.getvalue())
+
+    def test_healthz_outage_shorter_than_the_silence_exits_2(self):
+        # 0,5 s lik uzilish yoki 14 s: 10 s lik heartbeat jim qolganini hech narsa ko'rsatmaydi.
+        for down in ((30, 30.5), (30, 44)):
+            with self.subTest(down):
+                world = FakeWorld({DEVICE: list(range(1, 100, 10))}, {DEVICE: 51}, down=down)
+                code, step = self.watch(world, mark="healthz:https://hub.test", scope="campus", outage="hub-restart")
+                self.assertEqual((code, step, world.sent_at), (2, None, None))
+                self.assertIn("uzilish qisqa", self.stderr.getvalue())
+
+    def test_only_the_defined_outage_gets_a_criteria_step(self):
+        healthz = "healthz:https://hub.test"
+        cases = [("room", "enter", "switch-port", "K05"), ("campus", healthz, "hub-restart", "K06"),
+                 ("room", healthz, "hub-restart", "F05-room"), ("campus", healthz, "gateway", "F05-campus"),
+                 ("room", "enter", "hub-restart", "F05-room"), ("campus", "enter", "hub-restart", "F05-campus"),
+                 ("room", "enter", None, "F05-room"), ("campus", healthz, None, "F05-campus")]
+        for scope, mark, outage, expected in cases:
+            with self.subTest((scope, mark, outage)):
+                world = FakeWorld({DEVICE: steady(50.5)}, {DEVICE: 51}, down=(30, 50), enter_at=50)
+                code, step = self.watch(world, mark=mark, scope=scope, outage=outage)
+                self.assertEqual((code, step["id"]), (0, expected), self.stderr.getvalue())
+                self.assertIn(f"dalil qadami {expected}.", self.stdout.getvalue())  # operator uzishdan oldin ko'radi
+
+    def test_campus_wide_db_outage_is_not_k06(self):
+        rooms = [f"00000000-0000-4000-8000-{n:012d}" for n in range(100)]
+        devices = [f"00000000-0000-4000-9000-{n:012d}" for n in range(100)]
+        world = FakeWorld({d: steady(50.5) for d in devices}, {d: 51 for d in devices}, down=(30, 50),
+                          members=[(room, LESSON, device) for room, device in zip(rooms, devices)])
+        code, step = self.watch(world, mark="healthz:https://hub.test", scope="campus", rooms=rooms, outage="db")
+        self.assertEqual((code, step["id"], step["observed"]), (0, "F05-campus", 100), self.stderr.getvalue())
 
     def test_enter_with_a_device_that_never_went_silent_exits_2(self):
         world = FakeWorld({DEVICE: steady(), OTHER: list(range(1, 100, 10))})
@@ -307,10 +339,14 @@ class RunbookTest(unittest.TestCase):
                     word = word.replace("<sana>", "2026-12-22").replace("<versiya>", "1.0.0")
                     argv[i] = swap.get(word, word)
                 argv[argv.index("--out") + 1] = str(base / "out.json")
-                world = FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41}, down=(30, 40))
+                room = argv[argv.index("--scope") + 1] == "room"
+                world = (FakeWorld({DEVICE: steady(40.5)}, {DEVICE: 41}) if room
+                         else FakeWorld({DEVICE: steady(60.5)}, {DEVICE: 61}, down=(30, 60)))  # runbook: kamida 30 s
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
                     code = reconnect_watch.run(argv, world)
                 self.assertIn(code, (0, 1), err.getvalue())
+                step = json.loads((base / "out.json").read_text(encoding="utf-8"))["steps"][0]
+                self.assertEqual(step["id"], "K05" if room else "K06")
 
 
 if __name__ == "__main__":

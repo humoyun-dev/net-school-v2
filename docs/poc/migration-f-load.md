@@ -550,7 +550,11 @@ Skript avval 25 s sog‘lom holatni kuzatadi va `TAYYOR` chiqaradi. **`TAYYOR` c
 - `--mark enter` — operator tiklashdan **oldin** Enter bosadi. Har qurilma Enter paytida kamida 15 s jim turgan bo‘lishi shart (10 s lik heartbeat), shuning uchun uzilish **kamida 30 s** bo‘lsin.
 - `--mark healthz:https://<hub>` — healthz ketma-ket yiqilib, keyin birinchi 200 qaytgan so‘rov. Belgi oxirgi muvaffaqiyatsiz so‘rov boshiga qo‘yiladi (natija kech emas, ortiqcha chiqishi mumkin).
 
-2 kodi (dalil yozilmaydi): xonada faol dars yoki darsda qurilma yo‘q; 25 s oynada biror qurilmada 2 tadan kam heartbeat (heartbeat yozuvi siyrak yoki PC o‘chiq — uni yoqing yoki darsdan chiqaring); uzilish ko‘rinmadi; sinov xabarini hub qabul qilmadi; tasdiq belgidan oldin (soatlar mos emas).
+2 kodi (dalil yozilmaydi): xonada faol dars yoki darsda qurilma yo‘q; 25 s oynada biror qurilmada 2 tadan kam heartbeat (heartbeat yozuvi siyrak yoki PC o‘chiq — uni yoqing yoki darsdan chiqaring); uzilish ko‘rinmadi; `healthz` rejimida ko‘rilgan uzilish 15 s dan qisqa; sinov xabarini hub qabul qilmadi; tasdiq belgidan oldin (soatlar mos emas).
+
+**Uzilish boshlangandan keyin skript 2 kodi bilan tugasa yoki Ctrl-C bosilsa: avval darhol portni ulang yoki xizmatni yoqing**, sababini keyin qidiring. Skript hech narsani o‘zi tiklamaydi.
+
+Mezon qadami faqat o‘z ta’rifidagi yurishdan chiqadi: `K05` — `--scope room`, `--mark enter`, `"outage":"switch-port"`; `K06` — `--scope campus`, `--mark healthz:…`, `"outage":"hub-restart"`. Boshqa har qanday yurish `F05-room` yoki `F05-campus` deb yoziladi va mezon indeksiga kirmaydi. `TAYYOR` qatorida qadam nomi chiqadi: kutilgani bo‘lmasa hech narsani uzmang, Ctrl-C bosib argumentlarni tuzating.
 
 ### Kerak
 
@@ -558,6 +562,7 @@ Skript avval 25 s sog‘lom holatni kuzatadi va `TAYYOR` chiqaradi. **`TAYYOR` c
 - Drayver: `go build -o classroom-probe tests/migration/classroom_probe.go`.
 - `rooms.txt` — o‘lchanadigan xonalar UUID si (har qatorda bittadan).
 - `accounts.json` — sinov xabarini yuboradigan o‘qituvchilar: `{"origin": "https://<hub>", "rooms": [{"roomId": "…", "username": "…", "password": "…"}]}`, har xonadan bittadan. `umask 077` bilan yarating, repoga qo‘ymang, o‘lchovdan keyin o‘chiring.
+- Har hisob shu xonadagi faol darsni ochgan o‘qituvchi (yoki sayt/tashkilot admini) bo‘lsin. `TAYYOR` faqat loginni tekshiradi, darsga xabar yuborish huquqini emas: noto‘g‘ri hisobda rad javobi (403) uzilishdan **keyin** chiqadi va uzilishni takrorlashga to‘g‘ri keladi. Shuning uchun oldindan har hisob bilan panelda o‘sha darsga bitta xabar yuborib ko‘ring.
 - `chrony.json` — F01 dagi `clock_collect.py merge` chiqishi.
 
 ### K05: bir xonaning kommutator porti
@@ -583,16 +588,38 @@ python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark heal
   --out docs/poc/results/<sana>-f05-k06.json < accounts.json
 ```
 
-`TAYYOR` dan keyin hub xizmatini qayta ishga tushiring (hamma shlyuz birga). Skript qolganini o‘zi qiladi.
+`TAYYOR` dan keyin hub xizmatini (hamma shlyuz birga) to‘xtating, **kamida 30 s** kuting va ishga tushiring. Oddiy `restart` juda qisqa bo‘lib, 2 kodi bilan tugaydi. Skript qolganini o‘zi qiladi.
 
 ### Shlyuz va PG uzilishi
 
-K06 buyrug‘i, `--out` nomi (`-f05-gateway.json`, `-f05-db.json`) va `"outage"` qiymati (`"gateway"`, `"db"`) almashtiriladi. Bu fayllardagi qadam ham `K06` deb yoziladi, lekin mezon indeksidagi **K06 katagiga faqat hub qayta ishga tushirilgan yurish (`-f05-k06.json`) qo‘yiladi** (K05 katagiga faqat `-f05-k05.json`). `TAYYOR` dan keyin:
+K06 buyrug‘i, `--out` nomi (`-f05-gateway.json`, `-f05-db.json`) va `"outage"` qiymati (`"gateway"`, `"db"`) almashtiriladi. Bu fayllardagi qadam `F05-campus`: mezon indeksidagi K06 katagiga faqat `-f05-k06.json`, K05 katagiga faqat `-f05-k05.json` qo‘yiladi. `TAYYOR` dan keyin:
 
-- **Shlyuz:** shlyuz jarayonini yoki quvvatini o‘chiring, 30 s dan keyin yoqing. `healthz` faqat butun xizmat yiqilsa ko‘rinadi: bir nechta shlyuzdan bittasi o‘chib qolgani ishlab tursa skript «uzilish ko‘rinmadi» bilan tugaydi — bu holat bu asbob bilan o‘lchanmaydi, bayonnomaga alohida yozing.
+- **Shlyuz:** shlyuz jarayonini yoki quvvatini o‘chiring, 30 s dan keyin yoqing. `healthz` faqat butun xizmat yiqilsa ko‘rinadi: bir nechta shlyuzdan bittasi o‘chib qolgani ishlab tursa skript «uzilish ko‘rinmadi» bilan tugaydi — bu holat quyida qo‘lda sanaladi.
 - **PG:** PG xizmatini 30 s to‘xtating va qayta yoqing.
 
 `details.returnedBy5s` va `observed` — 5 s va 60 s ichida qaytganlar; qolgani `expected` dan ayirmasi. Vaqt tiklash buyrug‘idan emas, belgidan (hub yana 200 bergan paytdan) sanaladi: labda HAProxy shlyuzni qaytarib qo‘shguncha belgi buyruqdan taxminan 2 s keyin tushdi. Tiklash buyrug‘i vaqtini ham bayonnomaga yozing.
+
+### Bir nechta shlyuzdan bittasi: qo‘lda sanash
+
+1. `ns_report` bilan `psql` oching. Bitta shlyuzni o‘chiring va shu zahoti baza vaqtini oling: `SELECT now() AS t \gset`
+2. Darhol har faol darsga paneldan bitta xabar yuboring.
+3. 60 s o‘tib, shu `psql` sessiyasida:
+
+```sql
+SELECT count(*) FILTER (WHERE ok) AS qaytgan, count(*) FILTER (WHERE NOT ok) AS qolgan
+  FROM (SELECT coalesce(d.last_heartbeat_at > :'t', false) AND EXISTS (
+          SELECT 1 FROM commands c JOIN command_targets ct ON ct.command_id = c.id
+           WHERE c.lesson_id = l.id AND ct.device_id = d.id AND c.type = 'message.show'
+             AND c.issued_at > :'t' AND ct.acknowledged_at IS NOT NULL) AS ok
+          FROM lessons l
+          JOIN lesson_devices ld ON ld.lesson_id = l.id AND ld.released_at IS NULL
+          JOIN devices d ON d.id = ld.device_id
+         WHERE l.status = 'active') AS a;
+```
+
+4. Shlyuzni yoqing. `qaytgan`, `qolgan`, `t` va yoqilgan vaqtni bayonnomaga yozing.
+
+`qaytgan` — o‘chirilgandan keyin heartbeat’i ham, xabar tasdig‘i ham bor qurilma. Xabar yuborilmagan dars qurilmalari `qolgan` ga tushadi. 5 s ichida qaytganlar soni bu usulda chiqmaydi.
 
 ### LiveKit tugunini to‘xtatish
 
