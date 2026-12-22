@@ -9,7 +9,8 @@ export const fileNameSchema = z
   .regex(/^[^\p{Cc}\p{Cf}]+$/u);
 export const shareFileQuerySchema = z.object({ name: fileNameSchema });
 export const declareFileRequestSchema = z.strictObject({
-  lessonId: z.uuid(),
+  // Yo'q — faqat eski (dbb4a09) Companion: hub qurilmaning faol darsini oladi.
+  lessonId: z.uuid().optional(),
   name: fileNameSchema,
   size: z.int().positive(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),

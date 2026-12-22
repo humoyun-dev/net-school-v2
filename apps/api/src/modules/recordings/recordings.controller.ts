@@ -35,6 +35,10 @@ export class DeviceRecordingsController {
   @Post()
   @UseGuards(DeviceAuthGuard)
   declare(@Body() body: unknown, @Req() req: Request) {
+    // dbb4a09 Companion `captureMode` yubormaydi. Bo‘lak qabul qilinmaydi, lekin javob 409: o‘sha klient 400 da faylni diskdan
+    // o‘chiradi, 409 da saqlab, 30 s gacha oraliqda qayta uradi.
+    if (typeof body === 'object' && body && 'sha256' in body && !('captureMode' in body))
+      throw new ApiError('capability_unavailable', 'Recording requires a newer Companion');
     return this.recordings.declare(authenticatedDevice(req), parseBody(declareRecordingRequestSchema, body));
   }
 

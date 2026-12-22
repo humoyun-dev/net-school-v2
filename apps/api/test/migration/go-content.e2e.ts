@@ -364,6 +364,11 @@ const fileSteps = async (r: Rec, w: World, lessonId: string, filesDir: string) =
   await r.dev('discard other device', b, 'DELETE', `/api/v1/device/files/${second.json.id}?lessonId=${lessonId}`);
   await r.dev('discard', a, 'DELETE', `/api/v1/device/files/${second.json.id}?lessonId=${lessonId}`);
   await r.dev('discard again', a, 'DELETE', `/api/v1/device/files/${second.json.id}?lessonId=${lessonId}`);
+  // dbb4a09 Companion `lessonId` yubormaydi: ikkala hub qurilmaning faol darsini oladi.
+  const old = await declare('declare old companion', { lessonId: undefined, name: 'eski.zip' });
+  expect(old.status).toBe(201);
+  await declare('declare old companion outside', { lessonId: undefined }, outside);
+  await declare('declare null lesson', { lessonId: null });
   await r.as('list with work', 'teacher', 'GET', `/api/v1/rooms/${w.room}/lesson-files`);
   await r.as('download work', 'teacher', 'GET', `/api/v1/lesson-files/${workId}/content`);
   await r.dev('device download work', a, 'GET', `/api/v1/device/files/${workId}`);
@@ -409,6 +414,10 @@ const crossLessonSteps = async (r: Rec, w: World, lessonId: string) => {
   await r.dev('declare from another lesson', outside, 'POST', '/api/v1/device/files', {
     body: { lessonId, name: 'ish.zip', size: material.length, sha256: sha(material) },
   });
+  // Eski tana: qurilmaning o'z (boshqa) darsiga tushadi.
+  await r.dev('old companion declare in another lesson', outside, 'POST', '/api/v1/device/files', {
+    body: { name: 'ish.zip', size: material.length, sha256: sha(material) },
+  });
   await r.dev('help in another lesson', outside, 'POST', '/api/v1/device/help-request', { body: {} });
 };
 
@@ -451,6 +460,13 @@ const recordingSteps = async (r: Rec, w: World, nest: TestApp, recordingsDir: st
   await declare('declare outside', seg(WEBM, 0), w.pcs.outside);
   const first = await declare('declare webm', seg(WEBM, 0));
   await declare('declare again', seg(WEBM, 0));
+  // dbb4a09 Companion tanasi (`captureMode`siz): ikkala hub 409 beradi, o‘sha klient bo‘lakni diskda saqlaydi.
+  for (const [label, over] of [
+    ['declare old companion', { captureMode: undefined }],
+    ['declare old companion lessonless', { captureMode: undefined, lessonId: undefined }],
+  ] as const)
+    expect((await declare(label, seg(WEBM, 9, over))).status).toBe(409);
+  await declare('declare empty body', {});
   const second = await declare(
     'declare mp4',
     seg(MP4, 1, { startedAt: new Date(Date.now() - 20 * 60_000).toISOString() }),

@@ -300,9 +300,19 @@ describe('device uploads recording segments', () => {
   });
 });
 
-test('no legacy upload, lessonless capture, implicit opt-in or overdue lesson', async () => {
+// dbb4a09 Companion tanasi (darsdagi va darssiz): 400 da u bo‘lakni diskdan o‘chiradi, 409 da saqlab qayta urinadi.
+test('an old Companion segment is refused with 409 so the PC keeps it', async () => {
   const data = randomBytes(100);
-  expect((await declare(data, { captureMode: undefined })).status).toBe(400);
+  for (const over of [{ captureMode: undefined }, { captureMode: undefined, lessonId: undefined }]) {
+    const res = await declare(data, over);
+    expect([res.status, res.json.error.code]).toEqual([409, 'capability_unavailable']);
+  }
+  expect((await asDevice('POST', '/api/v1/device/recordings', {})).status).toBe(400);
+  expect(await app.db.db.select().from(lessonRecordings)).toEqual([]);
+});
+
+test('no lessonless capture, implicit opt-in or overdue lesson', async () => {
+  const data = randomBytes(100);
   expect((await declare(data, { lessonId: undefined })).status).toBe(400);
   now += 91 * 60_000;
   const beat = () => asDevice('POST', '/api/v1/device/heartbeat?recording=visible-lesson', {});

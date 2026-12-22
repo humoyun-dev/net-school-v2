@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -349,4 +350,17 @@ describe('parity table', () => {
     const poc = fileURLToPath(new URL('../../../docs/poc/', import.meta.url));
     expect(checkParity(readFileSync(join(poc, 'migration-parity.md'), 'utf8'), poc)).toEqual([]);
   });
+});
+
+// Buyruq tanilmasa 0 qaytmasin: `"gate G05"` bitta argument bo'lib kelsa, darvoza tekshirilmagan bo'ladi.
+test.each([['gate G05'], ['gates'], ['']])('CLI: unknown command %j exits non-zero', (command) => {
+  const cli = fileURLToPath(new URL('../criteria.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [cli, command], { encoding: 'utf8' });
+  expect(run.stderr).toContain('unknown command');
+  expect(run.status).toBe(1);
+});
+
+test('CLI: no command still checks the index and exits 0', () => {
+  const cli = fileURLToPath(new URL('../criteria.mjs', import.meta.url));
+  expect(spawnSync(process.execPath, [cli], { encoding: 'utf8' }).status).toBe(0);
 });

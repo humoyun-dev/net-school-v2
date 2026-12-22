@@ -38,7 +38,7 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 | TLS sertifikatini qayta chiqarish buyrug'i | `init.sh` faqat yangi hubda ishlaydi | hub mas'uli |
 | Internetsiz hubni qayta yig'ish | Yig'ish Docker imijlari va paketlarni tarmoqdan oladi | egasi |
 | Tashkilot code signing sertifikati va imzolangan N, N−1 | Egasining xaridi va qarori | egasi |
-| Media portlari o'zgarishi `main` da | `fix/media-udp-ports` merge qilinmagan ([tarmoq](tarmoq.md)) | egasi |
+| Media portlari o'zgarishi `main` va maktab hubida | `integration/migration` da bor (7882–7897/udp); `main` va pilot hub hali 50000–50100/udp ni ochadi. Alohida `fix/media-udp-ports` shoxi faqat lokal: push va merge qilinmagan ([tarmoq](tarmoq.md)) | egasi |
 | NTP manbai | Repoda sozlanmagan | IT mas'uli |
 | Xona segmentlari (A01 varag'i) | Joyida sanalmagan | IT mas'uli |
 | Oflayn saqlash joyi | Tanlanmagan | egasi, IT mas'uli |

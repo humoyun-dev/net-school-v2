@@ -407,7 +407,7 @@ func (s *Service) DeviceDownload(ctx context.Context, device deviceauth.Device, 
 	return s.open(f)
 }
 
-// DeclareInput `declareFileRequestSchema` natijasi.
+// DeclareInput `declareFileRequestSchema` natijasi. LessonID bo‘sh — eski (dbb4a09) Companion yubormagan.
 type DeclareInput struct {
 	LessonID, Name, SHA256 string
 	Size                   int64
@@ -431,6 +431,12 @@ func (s *Service) Declare(ctx context.Context, device deviceauth.Device, in Decl
 	if err := archive.Writable(ctx, s.DB, "lesson files", store.Dir, archive.FilesRows); err != nil {
 		return nil, err
 	}
+	lessonID := in.LessonID
+	if lessonID == "" {
+		if lessonID, err = s.activeLesson(ctx, device.ID); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -439,7 +445,7 @@ func (s *Service) Declare(ctx context.Context, device deviceauth.Device, in Decl
 	if err := lockQuota(ctx, tx, device.OrganizationID); err != nil {
 		return nil, err
 	}
-	lesson, err := requireMember(ctx, tx, device.ID, in.LessonID)
+	lesson, err := requireMember(ctx, tx, device.ID, lessonID)
 	if err != nil {
 		return nil, err
 	}

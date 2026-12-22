@@ -163,8 +163,24 @@ describe('a computer submits work', () => {
     const next = await startLesson(app, teacher, roomId);
     expect(next.status).toBe(201);
     expect((await declare(pc, body)).status).toBe(403);
-    expect((await declare(pc, body, { lessonId: undefined })).status).toBe(400);
+    // Yuborilgan, lekin yaroqsiz `lessonId` faol darsga almashtirilmaydi.
+    expect((await declare(pc, body, { lessonId: null })).status).toBe(400);
+    expect((await declare(pc, body, { lessonId: '' })).status).toBe(400);
     expect((await declare(pc, body, { lessonId: next.json.id })).status).toBe(201);
+  });
+
+  test('the old Companion body without lessonId submits into the active lesson of the computer', async () => {
+    // dbb4a09 `LessonFiles.submit` aynan shu tanani yuboradi.
+    const body = randomBytes(32);
+    const old = (d: typeof pc) =>
+      asDevice(d, 'POST', '/api/v1/device/files', { name: 'ish.zip', size: body.length, sha256: sha(body) });
+    const declared = await old(pc);
+    expect(declared.status).toBe(201);
+    expect(await put(pc, declared.json.id, body)).toBe(204);
+    expect((await list()).json.files).toMatchObject([{ id: declared.json.id, lessonId, kind: 'submission' }]);
+    expect((await old(await device('outside', undefined))).status).toBe(403);
+    await endLesson(app, teacher, lessonId);
+    expect((await old(pc)).status).toBe(403);
   });
 
   test.each(['lesson ends', 'device leaves'])('an upload cannot finish after %s mid-stream', async (change) => {
