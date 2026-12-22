@@ -155,6 +155,9 @@ describe('electron-refs.sh', () => {
         expect(record('Linux', bad).status, JSON.stringify(bad)).toBe(2);
         expect(existsSync(out)).toBe(false);
       }
+      // Bo'sh `uname -s` (yo'q yoki yiqilgan) muhitni isbotlamaydi.
+      expect(record('', hashes).status).toBe(2);
+      expect(existsSync(out)).toBe(false);
       // Chaqiruvchi bergan `uname` haqiqiysini almashtira olmaydi.
       const mac = record('Darwin', { ...hashes, uname: 'Linux' });
       expect(mac.status, mac.stderr).toBe(2);

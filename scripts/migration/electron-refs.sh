@@ -100,6 +100,8 @@ import evidence
 out, environment, protocol, hub, student, teacher, conditions, rev, m15, m16, uname = sys.argv[2:]
 try:
     conditions = {**json.loads(conditions), "rev": rev, "uname": uname}
+    if environment == "clean-build" and not uname:
+        sys.exit("electron-refs: `uname -s` bo'sh, clean-build muhiti isbotlanmadi")
     if environment == "clean-build" and not all(
             re.fullmatch(r"[0-9a-f]{64}", str(conditions.get(key))) for key in ("studentMsiSha256", "teacherMsiSha256")):
         sys.exit("electron-refs: clean-build dalili faqat clean-build.sh orqali yoziladi (MSI xeshlari yo'q)")

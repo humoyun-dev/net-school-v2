@@ -183,6 +183,13 @@ describe('apply-gated.sh', () => {
     unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
   });
 
+  test('a gate reopened in the working tree but not committed does not merge', () => {
+    closeB06();
+    commit('evidence');
+    put('docs/poc/migration-gates.md', table('Darvoza', Object.keys(GATE_ROWS), []));
+    unchanged(apply('prep/x', 'B06'), git('rev-parse', 'HEAD'), 1);
+  });
+
   test('a tag with the same name as the branch is not what gets merged', () => {
     closeB06();
     commit('evidence');

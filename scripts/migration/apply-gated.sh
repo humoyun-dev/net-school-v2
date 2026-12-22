@@ -30,6 +30,12 @@ fail() {
   echo "apply-gated: $1, $branch merge qilinmadi" >&2
   exit 1
 }
+# Ish daraxtida boshlangan tahrir (masalan, qayta ochilgan, hali commit qilinmagan darvoza) ham merge'ni to'xtatadi.
+dirty=$(git status --porcelain -- docs/poc scripts/poc) || fail "git status yiqildi"
+if [ -n "$dirty" ]; then
+  printf '%s\n' "$dirty" >&2
+  fail "docs/poc yoki scripts/poc da commit qilinmagan o'zgarish bor"
+fi
 head=$(git rev-parse --verify HEAD) || fail "HEAD topilmadi"
 copy=$(mktemp -d) || fail "vaqtinchalik katalog yaratilmadi"
 trap 'rm -rf "$copy"' EXIT
