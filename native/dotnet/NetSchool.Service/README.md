@@ -127,7 +127,7 @@ N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInsta
 | `D:\NetSchool\yozuvlar\<o‘quvchi>-…` papkalari | Eski Companion yozuvlari, faqat egasi va administratorlar o‘qiydi. Kerak bo‘lmasa administrator o‘chiradi |
 | Yangilanish `no_rollback_package` | Panel orqali yangiroq MSI’ni «o‘rnatish» amali bilan qo‘ying (o‘sha MSI’ni qayta o‘rnatish hech narsani qayta yozmaydi; fizik Windows’da tekshirilmagan) |
 | EventLog: «yangilanishdan qaytish hali bajarilmadi», dastur amallari turib qoldi | N−1 o‘rnatilmayapti (`service\update\msi`). Sababni bartaraf etib, kompyuterni qayta yuklang |
-| EventLog: «yangilanish qayta yuklashni kutmoqda» | 3010: kompyuterni to‘liq qayta yuklang (Windows «tez ishga tushirish»li o‘chirib-yoqish hisobga o‘tmaydi) |
+| EventLog: «yangilanish qayta yuklashni kutmoqda» | 3010: «Qayta ishga tushirish» bilan qayta yuklang («tez ishga tushirish» yoqilgan bo‘lsa, o‘chirib-yoqish yetmasligi mumkin; fizik Windows’da tekshirilmagan) |
 
 ## B03 · bo‘sh holat o‘lchagichi
 
