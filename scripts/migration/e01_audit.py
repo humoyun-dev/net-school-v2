@@ -5,6 +5,7 @@
   e01_audit.py report VITEST_JSON     tayyor vitest JSON hisobotidan holatlar (+ lab dalili)
   e01_audit.py apply VITEST_JSON      audit hujjatidagi «.NET/Go dalili» va «Holat» ustunlarini qayta yozadi
   e01_audit.py check                  hujjat, e01-bands.json va test nomlari mos kelishini tekshiradi (CI)
+  e01_audit.py record NN ...          S1 (windows-pc) da odam o'lchagan qiymatlardan E01.NN dalil JSON yozadi
 
 Muhit: REPO (vitest va yopuvchi fayllar tekshiriladigan daraxt, standart shu repo), MIGRATION_GO_HUB (sinalayotgan Go binari),
 MIGRATION_DEVICE_HOST (.NET DeviceHost). Mac yurishi lab (mashq): holat eng yaxshi holda `lab (dalil)`; `yopiq` faqat S1 da.
@@ -27,6 +28,7 @@ import evidence  # noqa: E402
 
 ROOT = evidence.ROOT
 MAPPING = ROOT / "tests/migration/e01-bands.json"
+POC = ROOT / "docs/poc"
 AUDIT = ROOT / "docs/superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md"
 STATUSES = ("ochiq", "lab (dalil)", "yopiq (dalil)", "cheklangan (qaror)")
 EVIDENCE_COLUMN, STATUS_COLUMN = ".NET/Go dalili", "Holat"
@@ -228,7 +230,7 @@ def closed_problems(band, text, base=None):
     """`yopiq (dalil)`: katak `results/<fayl>.json#E01.<band>` ni keltiradi va fayl criteria.mjs ning haqiqiy tekshiruvidan
     o'tadi (sxema, sana, reliz, windows-pc muhiti, qurilma ID si, lab belgilari, chegara, to'ldirilgan bayonnoma).
     Yo'l realpath bilan docs/poc/results/ ichida bo'lishi shart (`..` va symlink bilan chiqib ketish rad etiladi)."""
-    base = Path(base) if base else ROOT / "docs/poc"
+    base = Path(base) if base else POC
     ref = re.search(r"(?<![\w./-])results/([\w-][\w.-]*\.json)#E01\.%s\b" % band, text)
     if not ref:
         return [f"`yopiq (dalil)` katagi `results/<fayl>.json#E01.{band}` dalilini keltirishi shart (faqat S1)"]
@@ -248,6 +250,25 @@ def closed_problems(band, text, base=None):
     if run.returncode == 0:
         return []
     return [line for line in run.stderr.splitlines() if line.strip()] or ["criteria.mjs evidence ishlamadi"]
+
+
+def record(band, day, environment, release, devices, value, expected, observed):
+    """S1 dalili, to'ldirilgan bayonnomasi yonida. `check` qabul qilmaydigan natijadan fayl qolmaydi."""
+    if expected <= 0:
+        raise ValueError("--expected 0 dan katta bo'lishi shart: bo'sh yurish dalil emas")
+    name = f"{day}-e01-{band}"
+    path = evidence.write(POC / "results" / f"{name}.json", environment=environment, release=release,
+                          conditions={"devices": devices}, protocol=f"results/{name}-manual.md", date=day,
+                          steps=[{"id": f"E01.{band}", "stat": "count", "unit": "ta", "value": value, "limit": 0,
+                                  "expected": expected, "observed": observed}])
+    ref = f"results/{path.name}#E01.{band}"
+    try:
+        if problems := closed_problems(band, ref):
+            raise ValueError("; ".join(problems) + " (dalil yozilmadi)")
+    except BaseException:
+        path.unlink()  # hozir o'zimiz yaratgan fayl
+        raise
+    return ref
 
 
 def check():
@@ -352,9 +373,24 @@ def main(argv=None):
         cmd.add_argument("--no-write", action="store_true")
         cmd.add_argument("--allow-downgrade", action="store_true")
     sub.add_parser("check")
+    s1 = sub.add_parser("record", help="S1 dalili; bayonnoma: docs/poc/results/<sana>-e01-<NN>-manual.md")
+    s1.add_argument("band", choices=[f"{n:02d}" for n in range(1, 25)])
+    s1.add_argument("--date", required=True, help="sinov sanasi, YYYY-MM-DD")
+    s1.add_argument("--environment", required=True, choices=["windows-pc"], help="lab yurishi dalil emas")
+    for key in sorted(evidence.RELEASE_KEYS):
+        s1.add_argument(f"--{key}", required=True, help=f"{key} versiyasi")
+    s1.add_argument("--device", required=True, action="append", help="qurilma ID si yoki hostname (takrorlanadi)")
+    s1.add_argument("--expected", required=True, type=int, help="bayonnomadagi tekshiruvlar soni")
+    s1.add_argument("--observed", required=True, type=int, help="shundan kutilgandek chiqqani")
+    s1.add_argument("--value", required=True, type=int, help="ochiq nosozliklar soni")
     args = parser.parse_args(argv)
     if args.command == "check":
         return check()
+    if args.command == "record":
+        ref = record(args.band, args.date, args.environment, {k: getattr(args, k) for k in sorted(evidence.RELEASE_KEYS)},
+                     args.device, args.value, args.expected, args.observed)
+        print(f"audit qatori {args.band}: katakka `{ref}`, Holat `yopiq (dalil)`; so'ng `e01_audit.py check`")
+        return 0
     repo = Path(os.environ.get("REPO") or ROOT).resolve()
     mapping = load_mapping()
     if args.command == "run":

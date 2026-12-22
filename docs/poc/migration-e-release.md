@@ -4,7 +4,7 @@ Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). B
 
 ## E01 · Funksiyalar va audit kamchiliklari
 
-24 band ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): 11 ta P1 va 13 ta P2. Jadvalning «.NET/Go dalili» va «Holat» ustunlari `scripts/migration/e01_audit.py` natijasidan yoziladi, qo'lda tahrirlanmaydi.
+24 band ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): 11 ta P1 va 13 ta P2. Jadvalning «.NET/Go dalili» va «Holat» ustunlari `scripts/migration/e01_audit.py` natijasidan yoziladi, qo'lda tahrirlanmaydi (S1 dagi `yopiq (dalil)` va egasi qaroridagi `cheklangan (qaror)` bundan mustasno).
 
 ### Holat qoidalari
 
@@ -41,7 +41,24 @@ python3 scripts/migration/e01_audit.py check            # hujjat va test nomlari
 
 ### Fizik qadamlar (S1)
 
-Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e01-<band>-manual.md` ga, to'ldiriladi (reliz, qurilma ID si, imzo roli). Faqat shu yozma bayonnoma so'raladi: dalil JSON yozadigan buyruq hali yo'q (`evidence.py` da faqat `from-vitest`), u paydo bo'lguncha band `yopiq (dalil)` qilinmaydi. Qurilma ID si va hostname yoziladi, o'quvchi ismi yozilmaydi.
+Har band uchun: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e01-<band>-manual.md` ga, to'ldiriladi (reliz, qurilma ID si, imzo roli). Qurilma ID si va hostname yoziladi, o'quvchi ismi yozilmaydi.
+
+**Dalil yozish va bandni yopish** (har band uchun, qadamlari bajarilgach):
+
+1. Bayonnomani to'ldiring.
+2. O'zingiz o'lchagan qiymatlarni bering (hech birining standart qiymati yo'q):
+
+   ```sh
+   python3 scripts/migration/e01_audit.py record 02 --date <sana> --environment windows-pc \
+     --hub <versiya> --student <versiya> --teacher <versiya> --device <PC ID> \
+     --expected <tekshiruvlar soni> --observed <kutilgandek chiqqani> --value <ochiq nosozliklar soni>
+   ```
+
+   `--device` takrorlanadi. Versiyalar bayonnomaning «Reliz:» qatoridagidek. Dalil `results/<sana>-e01-<band>.json` ga yoziladi. `--value` 0 emas, `--observed` `--expected` ga teng emas, bayonnoma bo'sh yoki relizi boshqa, qurilma nomida Mac, Wine yoki lab belgisi bo'lsa, fayl yozilmaydi va band `ochiq` qoladi (nosozlik bayonnomada turadi). Mavjud dalil ustidan yozilmaydi.
+3. Audit jadvalida band qatorining «.NET/Go dalili» katagiga buyruq chiqargan `results/<sana>-e01-<band>.json#E01.<band>` ni qo'shing, «Holat» ni `yopiq (dalil)` qiling.
+4. `python3 scripts/migration/e01_audit.py check` `mos` chiqarishi shart. Bayonnoma, dalil va audit qatorini birga commit qiling.
+
+Bu buyruq lab (Mac, Wine) mashqida ishlatilmaydi: lab dalilini `run` yozadi. Buyruq qiymatlar rostligini tekshira olmaydi, buning uchun o'lchagan odam javob beradi.
 
 **Band 02 (P1) · eski darsning majburiy qayta yuklashi**
 1. Windows PC'da talaba ilovasi va MeshAgent ishlayotgan bo'lsin. Xonada A darsini boshlang: «Darsni boshlash».
