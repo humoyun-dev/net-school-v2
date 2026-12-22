@@ -16,11 +16,15 @@ internal static class ShowChecks
     private sealed class Probe
     {
         private readonly List<string> events = [];
-        public readonly List<(MediaGrant Grant, CancellationToken Token)> Watches = [];
-        public readonly List<(MediaGrant Grant, CancellationToken Token)> Presents = [];
+        private readonly List<(MediaGrant Grant, CancellationToken Token)> watches = [], presents = [];
         public PresentIndicator? Indicator;
         public volatile bool FailWatch, SilentWatch, FailPresent;
 
+        // Portlar pool oqimlaridan yoziladi: o'qish nusxadan.
+        public List<(MediaGrant Grant, CancellationToken Token)> Watches { get { lock (events) return [.. watches]; } }
+        public List<(MediaGrant Grant, CancellationToken Token)> Presents { get { lock (events) return [.. presents]; } }
+        public void AddWatch(MediaGrant grant, CancellationToken token) { lock (events) watches.Add((grant, token)); }
+        public void AddPresent(MediaGrant grant, CancellationToken token) { lock (events) presents.Add((grant, token)); }
         public void Add(string item) { lock (events) events.Add(item); }
         public List<string> Events { get { lock (events) return [.. events]; } }
     }
@@ -52,7 +56,7 @@ internal static class ShowChecks
             },
             async (grant, present, token) =>
             {
-                probe.Watches.Add((grant, token));
+                probe.AddWatch(grant, token);
                 if (probe.FailWatch) throw new IOException("media tugadi");
                 try
                 {
@@ -67,8 +71,9 @@ internal static class ShowChecks
             },
             async (grant, indicator, token) =>
             {
-                probe.Presents.Add((grant, token));
+                // Avval hodisa, keyin ro'yxat: sinov ro'yxat soniga qarab hodisalarni o'qiydi.
                 probe.Add(indicator.IsShownNow() ? "present:badge-visible" : "present:badge-missing");
+                probe.AddPresent(grant, token);
                 if (probe.FailPresent) throw new IOException("kodlovchi xato");
                 try { await Task.Delay(Timeout.Infinite, token); }
                 catch (OperationCanceledException) { }
@@ -89,15 +94,18 @@ internal static class ShowChecks
         });
     }
 
-    private static async Task Opened(FakeService service, ShowOpenMessage open, string what)
+    // Oyna ochilishi va (media/uzatish) porti ishga tushishi alohida: port pool oqimida boshlanadi, sinov ikkalasini ham kutadi.
+    private static async Task Opened(FakeService service, Probe probe, ShowOpenMessage open, string what)
     {
+        var started = open.Role == ShowRole.Watch ? probe.Watches.Count : probe.Presents.Count;
         await service.SendAsync(open);
         await CheckKit.Until(() => open.Role == ShowRole.Watch ? Viewer() != null : Badge() != null, what);
+        await CheckKit.Until(() => (open.Role == ShowRole.Watch ? probe.Watches.Count : probe.Presents.Count) > started, $"{what}: media/uzatish porti ishga tushdi");
     }
 
     private static async Task Watching(FakeService service, Probe probe)
     {
-        await Opened(service, Open(A), "o'qituvchi ekrani oynasi ochildi");
+        await Opened(service, probe, Open(A), "o'qituvchi ekrani oynasi ochildi");
         var window = Viewer()!;
         var (grant, token) = probe.Watches[^1];
         CheckKit.Require(grant.ShowId == A && grant.Role == "watch" && grant.Origin == Origin && grant.Url == Url && grant.Token == "tok-a" && grant.Fps == 15,
@@ -134,7 +142,7 @@ internal static class ShowChecks
             "tasdiq kelmasa oyna yopiladi va xizmatga showFailed{id, confirm_timeout} ketadi (begona id tasdig'i hisobga olinmaydi)");
 
         // Eski id ning `showClose` i yangi oynaga ta'sir qilmaydi; to'g'risi sokin yopadi (showFailed yo'q).
-        await Opened(service, Open(A), "ko'rsatuv A qayta ochildi");
+        await Opened(service, probe, Open(A), "ko'rsatuv A qayta ochildi");
         await service.SendAsync(Open(B));
         await CheckKit.Until(() => probe.Watches.Count >= 3 && Viewer() != null, "ko'rsatuv B oynasi ochildi");
         CheckKit.Require(probe.Watches[^2].Token.IsCancellationRequested && !probe.Watches[^1].Token.IsCancellationRequested && Application.OpenForms.OfType<WatchWindow>().Count(w => !w.IsDisposed) == 1,
@@ -151,7 +159,7 @@ internal static class ShowChecks
 
     private static async Task Lock(FakeService service, Probe probe)
     {
-        await Opened(service, Open(A), "lock sinovi: oyna ochildi");
+        await Opened(service, probe, Open(A), "lock sinovi: oyna ochildi");
         await service.SendAsync(Status(locked: true));
         await CheckKit.Until(() => Viewer() == null && probe.Watches[^1].Token.IsCancellationRequested, "dars qulflanganda ko'rsatuv oynasi yopiladi");
         var before = probe.Watches.Count;
@@ -160,7 +168,7 @@ internal static class ShowChecks
         CheckKit.Require(Viewer() == null && probe.Watches.Count == before, "qulflangan ekranda `show` oyna ochmaydi");
         await service.SendAsync(Status(locked: false));
         await Task.Delay(300);
-        await Opened(service, Open(A), "lock tushgach ko'rsatuv oynasi ochiladi");
+        await Opened(service, probe, Open(A), "lock tushgach ko'rsatuv oynasi ochiladi");
         await service.SendAsync(new ShowCloseMessage { ShowId = A });
         await CheckKit.Until(() => Viewer() == null, "lock sinovi tugadi");
     }
@@ -217,7 +225,7 @@ internal static class ShowChecks
     {
         service.Drain();
         probe.Add("start");
-        await Opened(service, Open(A, ShowRole.Publish), "taqdimot: belgi ochildi");
+        await Opened(service, probe, Open(A, ShowRole.Publish), "taqdimot: belgi ochildi");
         await CheckKit.Until(() => probe.Presents.Count == 1, "taqdimot: uzatish boshlandi");
         var badge = Badge()!;
         var events = probe.Events;
@@ -237,7 +245,7 @@ internal static class ShowChecks
         await CheckKit.Until(() => Badge() == null && probe.Presents[^1].Token.IsCancellationRequested, "lock: taqdimot to'xtadi, belgi yopildi");
         await service.SendAsync(Status(locked: false));
         await Task.Delay(300);
-        await Opened(service, Open(A, ShowRole.Publish), "taqdimot qayta boshlandi");
+        await Opened(service, probe, Open(A, ShowRole.Publish), "taqdimot qayta boshlandi");
         await CheckKit.Until(() => probe.Presents.Count == 2, "ikkinchi uzatish boshlandi");
         await service.SendAsync(new ShowCloseMessage { ShowId = B });
         await Task.Delay(300);
@@ -275,12 +283,12 @@ internal static class ShowChecks
 
     private static async Task Disconnect(FakeService service, Probe probe)
     {
-        await Opened(service, Open(A), "uzilish sinovi: oyna ochildi");
+        await Opened(service, probe, Open(A), "uzilish sinovi: oyna ochildi");
         service.Drop();
         await CheckKit.Until(() => Viewer() == null && probe.Watches[^1].Token.IsCancellationRequested, "xizmat bilan quvur uzildi: oyna yopildi");
         await service.NextAsync<HelloMessage>("UI qayta ulandi");
         service.Drain();
-        await Opened(service, Open(A, ShowRole.Publish), "uzilish sinovi: taqdimot ochildi");
+        await Opened(service, probe, Open(A, ShowRole.Publish), "uzilish sinovi: taqdimot ochildi");
         await CheckKit.Until(() => probe.Presents.Count >= 3, "uzatish boshlandi");
         service.Drop();
         await CheckKit.Until(() => Badge() == null && probe.Presents[^1].Token.IsCancellationRequested, "quvur uzildi: taqdimot to'xtadi, belgi yopildi");

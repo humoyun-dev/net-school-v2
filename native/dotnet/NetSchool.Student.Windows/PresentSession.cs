@@ -65,9 +65,13 @@ internal static class PresentSession
                     await input.WriteAsync(header, startup.Token);
                     await input.WriteAsync(hello, startup.Token);
                     await input.FlushAsync(startup.Token);
+                    CryptographicOperations.ZeroMemory(hello);
+                    await PublisherFeedback.ReadPublishedAsync(output, startup.Token);
                 }
+                // Muddat yoki bekor qilish jarayonni o'ldiradi, kutayotgan o'qish esa poyga bilan bekor qilish yoki oqim tugashi bo'lib uziladi:
+                // chaqiruvchiga ikkala holda ham bitta istisno.
+                catch (Exception) when (startup.IsCancellationRequested) { throw new OperationCanceledException(startup.Token); }
                 finally { CryptographicOperations.ZeroMemory(hello); }
-                await PublisherFeedback.ReadPublishedAsync(output, startup.Token);
             }
             reading = Task.Run(() => feedback.ReadRequestsAsync(output, () => StudentWatchSession.Stop(process), token), CancellationToken.None);
             // Kodlovchi o'z oqimida yaratiladi va ishlatiladi (Media Foundation MTA).
