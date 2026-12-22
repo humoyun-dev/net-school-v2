@@ -169,15 +169,18 @@ internal static partial class DataDir
         finally { LocalFree(sd); }
     }
 
-    // Yangilanishning qaytish nuqtasi shu fayldan olinadi va keyin SYSTEM nomidan o'rnatiladi. Qoida: yo'lda havola yo'q
+    // Yangilanishning qaytish nuqtasi shu fayldan olinadi va keyin SYSTEM nomidan o'rnatiladi. Qoida: yo'l tizim hajmida
+    // (ko'chma yoki boshqa diskdagi ega va ACL'ni o'quvchi boshqa kompyuterda o'zi qo'ya oladi, HKLM'dagi yo'l esa har ishga
+    // tushishda qayta o'qiladi); yo'lda havola yo'q
     // (ochilgan dastakning yakuniy yo'li so'ralgani bilan bir xil: istalgan darajadagi junction uni o'zgartiradi); fayl oddiy (bitta nomli) fayl, va u ham, uni saqlayotgan katalog ham `ReadOnlyForUsers` (egasi Administrators/SYSTEM,
     // boshqalar faqat o'qiydi). Yuqoriroq darajalarning ACL'i talab qilinmaydi (ProgramData'da Users yarata oladi): hal
     // qiluvchisi ochilgan faylning o'z ACL'i. O'sha dastak qaytariladi: yozishga ulashilmaydi (nusxa davomida o'zgarmaydi),
     // o'chirishga ulashiladi (Go helper yoki Setup manbani o'chira oladi). null: ishonchsiz yoki yo'q.
-    public static FileStream? OpenTrustedSource(string path, Func<string, RawSecurityDescriptor?, bool>? readOnly = null)
+    public static FileStream? OpenTrustedSource(string path, Func<string, RawSecurityDescriptor?, bool>? readOnly = null, string? systemRoot = null)
     {
         readOnly ??= (_, security) => ReadOnlyForUsers(security);
         path = Path.GetFullPath(path);
+        if (!string.Equals(Path.GetPathRoot(path), systemRoot ?? Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase)) return null;
         if (Path.GetDirectoryName(path) is not { } directory) return null;
         using (var parent = Open(directory, ReadControl))
             if (parent == null || !Is(parent, directory: true) || !readOnly(directory, Security(parent))) return null;

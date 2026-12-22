@@ -441,9 +441,19 @@ internal static class CutoverChecks
         Check.True(!DataDir.TightenInPlace(outer, _ => true), "ichida havola bor katalogga tegilmaydi");
         Check.True(DataDir.TightenInPlace(real, _ => true), "havolasiz nishonning o'zi (nazorat)");
         // Yangilanish manbasi ham havola orqali olinmaydi.
+        // Standart qoida: faqat tizim hajmi. Boshqa hajmda (Wine: ish katalogi `Z:`) egasi va ACL to'g'ri bo'lsa ham olinmaydi:
+        // bunday diskni o'quvchi boshqa kompyuterda "Administrators egaligida" tayyorlab kelishi mumkin.
+        var volume = Path.GetPathRoot(Path.GetFullPath(real))!;
+        if (!volume.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase))
+        {
+            using var foreign = DataDir.OpenTrustedSource(Path.Combine(real, "device.key"), (_, _) => true);
+            Check.True(foreign == null, "tizim hajmidan boshqa hajmdagi manba olinmaydi");
+        }
+        else Console.WriteLine("SKIP boshqa hajm: sinov katalogi tizim hajmida (fizik Windows'da USB bilan)");
+        // Havola qoidasi shu hajm tizim hajmi deb olinib sinaladi.
         bool Source(string path)
         {
-            using var stream = DataDir.OpenTrustedSource(path, (_, _) => true);
+            using var stream = DataDir.OpenTrustedSource(path, (_, _) => true, volume);
             return stream != null;
         }
         Check.True(!Source(Path.Combine(link, "device.key")) && !Source(Path.Combine(outer, "inner", "device.key")), "havola orqali manba olinmaydi");

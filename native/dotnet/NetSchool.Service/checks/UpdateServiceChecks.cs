@@ -146,6 +146,8 @@ internal static class UpdateServiceChecks
             using (new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
                 Check.True(!Opens(file, all), "kimdir yozishga ochgan fayl olinmaydi");
             Check.True(!Opens(dir, all) && !Opens(Path.Combine(dir, "yoq.msi"), all), "katalog va yo'q fayl olinmaydi");
+            using (var other = DataDir.OpenTrustedSource(file, all, @"Q:\"))
+                Check.True(other == null, "tizim hajmida bo'lmagan yo'l olinmaydi");
             Check.True(!Opens(file, (path, _) => path != file), "fayl qoidadan o'tmasa olinmaydi");
             Check.True(!Opens(file, (path, _) => path != dir), "katalogi qoidadan o'tmasa olinmaydi");
             Check.True(CreateHardLinkW(Path.Combine(dir, "boshqa.msi"), file, 0) && !Opens(file, all), "ko'p nomli fayl olinmaydi");

@@ -179,7 +179,7 @@ internal static class StudentHost
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NetSchool\StudentInstaller");
             if (key?.GetValue("Package") is string package && File.Exists(package) && (source = DataDir.OpenTrustedSource(package)) == null)
-                startupLog.LogWarning("O'rnatish manbasi faqat administrator yozadigan fayl emas, saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Package}", package);
+                startupLog.LogWarning("O'rnatish manbasi tizim diskidagi faqat administrator yozadigan fayl emas, saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Package}", package);
         }
         catch (Exception e) { startupLog.LogWarning("O'rnatish manbasi ochilmadi: {Error}", e.Message); }
         await host.StartAsync();
