@@ -79,7 +79,13 @@ docker compose start
 curl --cacert secrets/hub-ca.pem https://<IP>/api/v1/healthz
 ```
 
-Avtomatik yangilash oldin yoqilgan bo'lsa, qayta yoqing:
+Avtomatik yangilash oldin yoqilgan bo'lsa, qayta yoqishdan **oldin** diskdagi skriptda PC relizi kaliti borligini tekshiring ([F07 §4, 6-band](../poc/migration-f-load.md); hub migratsiyaga o'tayotgan bo'lsa, o'sha banddagi hamma shart bajarilsin):
+
+```sh
+grep -c pcReleaseEnabled ../../scripts/auto-update/lib.mjs
+```
+
+Natija `0` bo'lsa **yoqmang** va egasiga xabar bering: diskda eski skript, u keyingi deploy'da butun tashkilotga PC relizi yuboradi. `0` emas bo'lsagina yoqing:
 
 ```sh
 # macOS
