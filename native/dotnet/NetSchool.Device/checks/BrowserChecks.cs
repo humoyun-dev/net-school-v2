@@ -487,6 +487,20 @@ internal static class BrowserChecks
                 "kesh o'qilgach Go yozuvi o'zlashtiriladi va almashtiriladi");
         }
 
+        // Bo'sh kesh (elektr uzilishi; Go uni yo'q deb o'qiydi): jurnal yaratiladi, siyosat qo'llanadi va kesh qayta yoziladi.
+        using (var rig = new OsChecks.PolicyRig())
+        {
+            var registry = new FakeBrowserRegistry();
+            var journal = Path.Combine(rig.Os.Dir, "browser-journal.json");
+            rig.Browser = new BrowserPolicy(new BrowserJournal(registry, journal), Path.Combine(rig.Os.Dir, "host.json"), HostExe, () => { }, _ => [], rig.Clock);
+            rig.Restart();
+            File.WriteAllBytes(rig.Cache, []);
+            rig.Hub.Body = Json(blocked: ["new.com"]);
+            rig.Step();
+            Check.True(File.Exists(journal) && Values(registry, Blocklist) == "1=.new.com" && File.ReadAllText(rig.Cache) == rig.Hub.Body &&
+                Rules(rig.Hub).Contains("web.blocked=applied", StringComparison.Ordinal), "bo'sh kesh yo'q deb olinadi");
+        }
+
         var lesson = new LessonRevision(LessonId, 1);
         var revision = new BaselineRevision(1, 0);
         using (var rig = new OsChecks.PolicyRig())

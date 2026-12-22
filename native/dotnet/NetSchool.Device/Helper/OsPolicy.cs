@@ -201,7 +201,8 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
     {
         try
         {
-            if (HelperFiles.Read(cachePath) is { } raw)
+            // Bo'sh fayl (Go fsync'siz yozadi: elektr uzilishi qoldirishi mumkin) Go'dagidek yo'q deb olinadi.
+            if (HelperFiles.Read(cachePath) is { Length: > 0 } raw)
             {
                 _legacy = HelperPolicy.Parse(raw);
                 _current ??= _legacy with { Lesson = null };
