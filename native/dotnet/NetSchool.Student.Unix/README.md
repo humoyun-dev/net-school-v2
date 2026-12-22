@@ -89,7 +89,7 @@ D07 faqat shu B05 oynasini saqlaydi va Unix uchun yangi funksiya qo‘shmaydi. R
 2. Ro‘yxatdan o‘tkazish, paket va yangilash Electron’siz qayta qilinadi. Bu o‘zi heartbeat va capability hisobotini qaytarmaydi: kompyuter oflayn qoladi, dars buyruqlarini olmaydi va 3-guruhdagi dars vazifalarining hammasi baribir yo‘q.
 3. Electron Companion faqat Unix uchun saqlanadi. [D rejasi](../../../docs/superpowers/plans/2026-12-21-d-bosqichi-dotnet-mijozlar.md)ning maqsadi Windows talaba kompyuterida Electron qoldirmaslik. Egasiga qo‘yilayotgan ziddiyat inventardagi qatorda: unga ko‘ra Unix paketlari ham Electron bilan olib tashlanadi. Bu variantda `apps/companion` va uning Unix paketlovchilarini saqlab, yuritish kerak.
 
-Laboratoriyalarda faqat Windows kompyuterlari bor (egasi, 2026-12-14; D rejasi, «Ochiq savollar bo‘yicha qarorlar», 5-band). O‘sha bandda Unix **sinf vazifalarining** yo‘qolishi qabul qilingan va egasiga yakuniy hisobotda alohida aytiladi; egasi qarorni o‘zgartirishi mumkin. O‘rnatish, ro‘yxatdan o‘tkazish va yangilash yo‘qolishi u yerda aytilmagan.
+Laboratoriyalarda faqat Windows kompyuterlari bor (egasi, 2026-12-14; D rejasi, «Ochiq savollar bo‘yicha qarorlar», 5-band). O‘sha bandda ish to‘xtamasligi uchun Unix **sinf vazifalarining** yo‘qolishi vaqtincha qabul qilingan. Egasi buni hali tasdiqlamagan (D rejasi, «Ochiq savollar (egasiga)», 5-band). O‘rnatish, ro‘yxatdan o‘tkazish va yangilash yo‘qolishi u yerda aytilmagan.
 
 ### 1. Go helper orqali qoladi
 
