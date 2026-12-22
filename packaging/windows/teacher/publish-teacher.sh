@@ -27,7 +27,7 @@ mkdir "$stage" "$work/src"
 # Oldingi bin/obj natijalarini olmasdan loyiha havolalari va Go modullari joylashuvini saqlaymiz.
 tar -C "$root" --exclude=bin --exclude=obj --exclude=dist -cf "$work/source.tar" \
     native/dotnet/NetSchool.Teacher native/dotnet/NetSchool.Client native/dotnet/NetSchool.Media.Windows \
-    native/media
+    native/dotnet/NetSchool.Device/Backoff.cs native/media
 tar -C "$work/src" -xf "$work/source.tar"
 cd "$work/src/native/dotnet"
 dotnet publish NetSchool.Teacher/NetSchool.Teacher.csproj \
