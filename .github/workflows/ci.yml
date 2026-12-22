@@ -60,6 +60,9 @@ jobs:
       - run: dotnet run --file tests/migration/HealthContract.cs -- tests/migration/healthz.json
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
       - run: dotnet run --project tests/migration/NetProbe -- --self-test
+      # Talaba agenti va xizmatining portable unit sinovlari (olib tashlangan Companion testlari o'rnida).
+      - run: dotnet run -c Release --project native/dotnet/NetSchool.Device/checks/DeviceCheck.csproj -- --portable
+      - run: dotnet run -c Release --project native/dotnet/NetSchool.Service/checks/ServiceCheck.csproj -- --portable
       - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
         working-directory: apps/hub-go
       # Statik: e03 sinovi shu binarni postgres:17 konteyneri ichida ham yurgizadi (PG xizmat konteynerida).
