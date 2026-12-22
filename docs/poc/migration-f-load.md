@@ -761,3 +761,48 @@ Qoida chegarasi: atigi 5 bo‘lak davom etgan o‘sish yoki o‘rtadagi bitta pa
 1 soat isinishni oqishdan ajratmaydi: HAProxy natijasini S2 dagi 8 soatlik yurish hal qiladi. Mashq F06 haqida xulosa bermaydi.
 
 Agentlar soketi 4 035 marta qayta ulandi. Hub WSS sessiyasini 5 daqiqada yopadi (`apps/hub-go/commands/stream.go`, koddan o‘qilgan): bu 300 agentga soatiga ~3 600 qayta ulanishni tushuntiradi. Qolgani va quyidagi xatolar **tushuntirilmagan** (vaqti yozib olinmagan), S2 da kuzating: soket ulanishida 503 — 202 ta, 500 — 45 ta; heartbeat’da 502 — 41 ta, tarmoq xatosi — 41 ta; kvitansiyada 502 — 2 ta.
+
+## F07 · Kampusga chiqish qarori
+
+Maqsad: G01 oldidan zaxiradan tiklash, N−1 ga qaytish, resurs va tarqatish rejasini dalil bilan tasdiqlash. Sessiya S3, maqsadli server. Qaror va bayonnoma: [`templates/f07-decision.md`](templates/f07-decision.md). Uning nusxasi `results/<sana>-f07-manual.md` bo‘ladi, egasi §1 dagi har shartni imzolaydi.
+
+**Hozir `F07.*` qatorlarining hammasi ochiq: bu bo‘lim yurgizilmagan, haqiqiy uskunada hech narsa o‘lchanmagan.** Kirish sharti: `node scripts/poc/criteria.mjs gate E07` kod 0 va F01–F06 dalillari. `data-check.sh`, `compose.go.yaml`, `release-dotnet.mjs`, `migration-e-release.md` va `migration-g-rollout.md` birlashgan shoxda.
+
+### 1. Zaxiradan tiklash (`F07.tiklash`, M18)
+
+Zaxira faqat hub kompyuterida yoki ajratilgan staging serverda ochiladi: dev Mac’ga va repoga ko‘chirilmaydi.
+
+1. Darsdan tashqari vaqtda jonli hubdan oflayn zaxira oling: `netschool` va `meshcentral` bazalari, `packages`, `lesson-files`, `recordings`, `meshcentral-data`, `meshcentral-files` volume’lari, `infra/compose/secrets/` va `.env`. Tashuvchi shifrlangan bo‘lsin.
+2. Maqsadli serverda bazani va volume’larni tiklang. Hubni hali ishga tushirmang.
+3. Maqsadli serverning haqiqiy `netschool` bazasini manbaga solishtiring: [`migration-restore.md`](migration-restore.md), `RESTORE_CHECK_VERIFY_ONLY=1`. Manba sifatida zaxira dump’i tiklangan bir martalik baza.
+4. `data-check.sh <manba DSN> <bo‘sh DSN> <manba fayllar> <nishon fayllar> --environment staging --hub <v> --student <v> --teacher <v> --protocol results/<sana>-f07-manual.md --host <ID> --out docs/poc/results/<sana>-f07-m18.json`. `<manba fayllar>` zaxira arxividan alohida katalogga ochiladi. `<nishon fayllar>` maqsadli hub o‘qiydigan volume’lardagi fayllarning o‘zi (`packages/`, `files/` = `lesson-files`, `recordings/`), manbadan yana bir ko‘chirilgan nusxa emas: E03 runbook’idagi `tar` nusxasi bu serverni isbotlamaydi.
+5. `data-check.sh` ko‘rmaydigan narsalarni alohida tekshiring va bayonnoma §2 jadvaliga yozing: `meshcentral` bazasi, `meshcentral-data` va `meshcentral-files`, sirlar, TLS sertifikati va CA, `secrets/campus/hub.key`. Sir fayllari `cmp` bilan solishtiriladi (qiymat ham, xesh ham yozilmaydi).
+
+M18 katagi faqat kod 0 bo‘lgan `staging` dalili bilan `passed` bo‘ladi. `F07.tiklash` qadamining `value` si: 3–5-bandlarda o‘tmagan tekshiruvlar soni.
+
+### 2. N−1 ga qaytish (`F07.n-1`)
+
+Avval hubdagi avtomatik yangilash vazifasini to‘xtating (`infra/compose/README.md`, «Avtomatik yangilash»): aks holda u eski commit’ga qaytarilgan checkout’ni 5 daqiqada yana N ga o‘tkazadi, va o‘sha checkout’da eski skript tursa, PC relizi ham yuboradi.
+
+1. Hub, bir qadamli qaytish: `.env` va xizmat muhitidagi `COMPOSE_FILE` dan `compose.go.yaml` ni olib tashlab, `docker compose up -d --build`. `/api/v1/healthz` 200 (`status=ok`, `db=ok`) va bitta xabar tasdig‘i. Keyin Go’ga qaytaring.
+2. Hub, Go N−1: N sxemasi ustida N−1 hub. Orqaga mos bo‘lmasa, N−1 ga qaytish bazani tiklashni talab qiladi: shuni bayonnomaga yozing. Buning avtomatik sinovi (`hub-rollback.e2e.ts`, E05) bu bo‘lim yozilganda hech bir shoxda commit qilinmagan edi.
+3. Mijozlar (bitta talaba va bitta o‘qituvchi PC): imzolangan N−1 Setup bilan (N olib tashlanadi), yoki park yo‘li: `release-dotnet.mjs prepare --source-rev <N−1> --version <N+1>`. Qurilma ID si o‘zgarmagani, xabar tasdiqlangani va Electron qaytmagani (`legacy-scan.ps1`) yoziladi.
+
+### 3. Resurs jadvali (`F07.resurs`)
+
+Bayonnoma §4 jadvalini F02, F03, F04 va F06 dalillaridan to‘ldiring: rol bo‘yicha soni, yadro, RAM, disk, NIC va LiveKit tugunlari soni. Disk yig‘uvchilarda yo‘q: `df` bilan qo‘lda. O‘lchanmagan katak bo‘sh qoladi va qadam `passed` bo‘lmaydi.
+
+### 4. Tarqatish rejasi va auto-update (`F07.reja`)
+
+Egasi to‘lqin rejasini, hubning Go’ga o‘tish yo‘lini va auto-update qarorini (bayonnoma §5, §6) tasdiqlaydi. `prep/f07-rollout` tanlansa, qo‘llash tartibi quyidagicha. Bu shox migratsiya oqimi ustida qurilgan, `main` ga yolg‘iz merge qilinmaydi.
+
+1. Shartlar: bayonnoma §1 ning 1 va 7-bandlari bajarilgan (firewall, `org.opencontainers.image.revision` yorlig‘i).
+2. Avtomatik yangilash ishlayotgan **har bir** hubda vazifani to‘xtating (`launchctl bootout gui/$(id -u)/uz.netschool.auto-update` yoki `systemctl stop netschool-auto-update.timer`).
+3. Egasining ruxsati bilan `main` ga migratsiya oqimi `prep/f07-rollout` bilan birga merge qilinadi.
+4. Har hubda: baza zaxirasi, `git pull --ff-only`, `NETSCHOOL_REVISION=$(git rev-parse HEAD) docker compose up -d --build` (`COMPOSE_FILE` da kerakli overlay’lar bilan), `healthz` tekshiruvi.
+5. `~/.netschool/auto-update/state.json` da `release` va `pendingDeploy` yo‘qligini tekshiring.
+6. Vazifani qayta yoqing. `NETSCHOOL_AUTO_UPDATE_PC` berilmaydi (yoqadigan yagona qiymat `on`; boshqa hamma qiymat o‘chiq).
+
+### Dalil va yopish
+
+`docs/poc/templates/migration-evidence.json` dan `results/<sana>-f07.json`: `F07.tiklash`, `F07.n-1`, `F07.resurs` (`environment: staging`, `conditions.hosts`) va alohida faylda `F07.reja` (`environment: decision`). Har qadam `stat: count`, `unit: ta`, `limit: 0`, `value` = bajarilmagan shartlar soni. [Darvozalar](migration-gates.md) katagi faqat `value` 0 va imzolangan bayonnoma bilan `passed (results/<sana>-f07.json#<qator ID>)` qilinadi. So‘ng `node scripts/poc/criteria.mjs gate F07` kod 0.
