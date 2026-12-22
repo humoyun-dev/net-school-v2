@@ -342,6 +342,15 @@ test.skipIf(absent.length > 0)(
               { timeout: 60_000 + 200 * agentCount, interval: 500 },
             )
             .toBe(commandIds.length * perRoom);
+          // Hamma bosqich bitta bazada: outbox navbati keyingi bosqich va topologiyaga o'tib, ularni sekinlashtirmasin.
+          const drainStart = Date.now();
+          await expect
+            .poll(async () => psql('select count(*) from outbox where processed_at is null and attempts < 10'), {
+              timeout: 300_000,
+              interval: 500,
+            })
+            .toBe('0');
+          const drainS = Math.round((Date.now() - drainStart) / 1000);
           if (capture) {
             // pg_stat_statements yuklanmagan klasterda skript 2 bilan tugaydi va hech narsa qoldirmaydi.
             if (profiling) {
@@ -355,7 +364,7 @@ test.skipIf(absent.length > 0)(
             }
           }
           await delay(1500);
-          phases.push({ step, scope, sends, from, to: new Date().toISOString(), targets: commandIds.length * perRoom });
+          phases.push({ step, scope, sends, from, to: new Date().toISOString(), targets: commandIds.length * perRoom, drainS });
           await delay(500);
         }
         await delay(2500);
@@ -437,7 +446,7 @@ test.skipIf(absent.length > 0)(
           const measured = evidence.steps.find((s) => s.id === phase.step) as Step;
           expect(measured.details.split).toMatchObject({ frames: phase.targets, framesMissing: 0 });
           const { http202P95Ms, frameP95Ms, ackP95Ms } = measured.details.split as Record<string, number>;
-          line.push(`${phase.step}: p95 202=${http202P95Ms} kadr=${frameP95Ms} ACK=${ackP95Ms} ms`);
+          line.push(`${phase.step}: p95 202=${http202P95Ms} kadr=${frameP95Ms} ACK=${ackP95Ms} ms, outbox ${phase.drainS} s da bo'shadi`);
         }
         const hostOut = join(evidenceDir, `f03-${agentCount}-${gateways}gw-${stamp}-host.json`);
         await run(

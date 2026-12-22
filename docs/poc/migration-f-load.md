@@ -242,7 +242,7 @@ Asbob C bosqichidan quyidagilarni kutadi: bir nechta shlyuzda WSS egaligi (`ns_m
    scripts/migration/gateways/run.sh 1     # `tayyor: …` qatorini kuting
    ```
    Shlyuzlar `127.0.0.1:9443+` da, profil `127.0.0.1:6061+` da turadi; tashqariga faqat HAProxy porti.
-3. 100 xona, 3 000 token (`load-seed.mjs` himoyalari F02 bo‘limida; DNS nomli manzilga `--allow-nonlocal` kerak):
+3. 100 xona, 3 000 token. `load-seed.mjs` himoyalari va parol o‘zgaruvchilari (`NETSCHOOL_LOAD_ADMIN_PASSWORD`, `NETSCHOOL_TEACHER_PASSWORD`) F02 bo‘limida; DNS nomli manzilga `--allow-nonlocal` kerak:
    ```sh
    node scripts/migration/load-seed.mjs --lab-hub --allow-nonlocal --origin https://hub.lab:8443 --ca hub-ca.pem \
      --user <admin> --out ~/seed-3000.json --rooms 100 --pcs-per-room 30 --prefix f03
@@ -274,13 +274,28 @@ Asbob C bosqichidan quyidagilarni kutadi: bir nechta shlyuzda WSS egaligi (`ns_m
    ```sh
    psql -Atc "select gateway_id, count(*) from ns_message_sessions group by 1 order by 1"
    ```
-5. **K02.** `FROM=$(date -u +%FT%TZ)`, `fanout` bitta xona bilan (30 oluvchi, 20 xabar, `endLessons: true`), `fanout` tugagach `TO`. Natija `sends-k02.csv`. Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
-6. **K03.** Yangi `FROM`, `fanout` 100 xona bilan (20 xabar, `endLessons: true`), `TO`. Natija `sends-k03.csv`. Shu yurish paytida serverda:
+5. `fanout` kirishlari (bir marta, drayverda; `seed-3000.json` va `NETSCHOOL_TEACHER_PASSWORD` dan; fayllarda parol bor, sinovdan keyin o‘chiring):
+   ```sh
+   python3 - <<'PY'
+   import json, os
+   home = os.path.expanduser('~')
+   seed = json.load(open(f'{home}/seed-3000.json'))
+   rooms = [{'roomId': r['id'], 'username': r['teacher']['username'], 'password': os.environ['NETSCHOOL_TEACHER_PASSWORD']} for r in seed['rooms']]
+   for name, selected in (('k02', rooms[:1]), ('k03', rooms)):
+       data = {'origin': seed['origin'], 'ca': open('hub-ca.pem').read(), 'messages': 20, 'intervalMs': 1000,
+               'text': f'F03 {name}', 'endLessons': True, 'rooms': selected}
+       with open(os.open(f'{home}/fanout-{name}.json', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as out:
+           json.dump(data, out)
+   PY
+   ```
+   Har bosqich oldidan outbox bo‘sh bo‘lsin (bir bazada oldingi navbat natijani buzadi): `psql -Atc "select count(*) from outbox where processed_at is null and attempts < 10"` `0` qaytargunicha kuting; bosqichdan keyin necha soniyada bo‘shaganini bayonnomaga yozing.
+6. **K02.** `FROM=$(date -u +%FT%TZ)`, `./fanout fanout < ~/fanout-k02.json > sends-k02.csv` (bitta xona, 30 oluvchi), tugagach `TO`. Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
+7. **K03.** Yangi `FROM`, `./fanout fanout < ~/fanout-k03.json > sends-k03.csv` (100 xona), `TO`. Shu yurish paytida serverda:
    ```sh
    PROFILE_SECONDS=30 scripts/migration/profile-capture.sh ~/f03-Ngw-profile http://127.0.0.1:6061   # N shlyuzga N ta URL (6061, 6062, …)
    ```
    100 o‘qituvchi kirishi bitta IP dan daqiqasiga 30 tadan (har shlyuzda): `fanout` 429 da o‘zi kutadi.
-7. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hisobot chiqaring (har bosqich uchun o‘z `FROM`/`TO`):
+8. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hisobot chiqaring (har bosqich uchun o‘z `FROM`/`TO`):
    ```sh
    psql -X -q --csv -v from="$FROM" -v to="$TO" -f scripts/migration/campus-report.sql > f03-Ngw-k03.csv
    python3 scripts/migration/campus_report.py f03-Ngw-k03.csv --heartbeats f03-Ngw-heartbeats.csv --sends sends-k03.csv \
