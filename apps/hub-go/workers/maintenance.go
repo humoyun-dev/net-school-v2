@@ -11,8 +11,10 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/lessonfiles"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
+	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
 	"github.com/lib/pq"
 )
@@ -35,8 +37,8 @@ type Result struct{ ExpiredTargets, ExpiredAccountTargets, EndedLessons, Expired
 // Maintenance maintenance.worker.ts: muddat va tozalash. Eskirgan nishonlar (buyruq va hisob amali), tugagan taqiq istisnolari
 // va yetkazilmagan kampus amallari (audit), rollout partiyalari, yangilanmagan ko‘rsatuvlar, vaqti tugagan darslar,
 // yangilanmagan masofaviy sessiyalar va eski yozuvlar. Ishchi `workers.Run` qulfi ostida bitta nusxada yuradi.
-// shortcut: hisob, rollout, taqiq, kampus, fayl va yozuv tozalashlari tegishli modul (Task 12–14) ko‘chguncha shu yerda SQL
-// ko‘rinishida turadi; modul paketi paydo bo‘lganda shu funksiyalar o‘sha yerga ko‘chiriladi, tick tartibi o‘zgarmaydi.
+// Hisob amali (`accounts`), rollout (`software`), dastur taqiqi istisnosi (`policy`), dars fayllari (`lessonfiles`) va yozuvlar
+// (`recordings`) qadamlari o‘z paketlarida. shortcut: kampus qadami modul (Task 14) ko‘chguncha shu yerda SQL ko‘rinishida.
 type Maintenance struct {
 	DB  *sql.DB
 	Now func() time.Time
@@ -45,8 +47,8 @@ type Maintenance struct {
 	// Media nil bo‘lsa ko‘rsatuvlar tekshirilmaydi (Config nil bo‘lsa ham no‘l amal).
 	Media *media.Service
 	// Files va Recordings nil bo‘lsa mos tozalash o‘tkazib yuboriladi (Nest: FILES_DIR yo‘q).
-	Files      *FilesStore
-	Recordings *RecordingsStore
+	Files      *lessonfiles.Store
+	Recordings *recordings.Store
 	// Every tick oralig‘i (sinov uchun); 0 — MaintenanceInterval.
 	Every time.Duration
 
@@ -294,10 +296,10 @@ func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool
 		n, _ := res.RowsAffected()
 		total += int(n)
 	}
-	files, err := m.Files.purge(ctx, m.DB, now)
+	files, err := m.Files.Purge(ctx, m.DB, now)
 	if err != nil {
 		return total, err
 	}
-	recordings, err := m.Recordings.purge(ctx, m.DB, now, scanArchive)
-	return total + files + recordings, err
+	archived, err := m.Recordings.Purge(ctx, m.DB, now, scanArchive)
+	return total + files + archived, err
 }

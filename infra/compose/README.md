@@ -211,6 +211,28 @@ Kalit o'g'irlangan bo'lsa ham xuddi shu tartib: avval markazda bekor qilish.
 
   CLI xatoda ham 0 bilan chiqadi: `api` loglarida MeshCentral'ga ulanish xatosi yo'qligini tekshiring.
 
+## Go hub (`HUB_IMPL=go`)
+
+`compose.go.yaml` overlay'i `api` va `api-migrate` servislarini NestJS o'rniga Go image'ida ([hub-go.Dockerfile](hub-go.Dockerfile)) ishga tushiradi. `HUB_IMPL` degan o'zgaruvchi yo'q: Go hub overlay bilan tanlanadi. Servis nomi, IP, portlar, sirlar, volume'lar va boshqa overlay'lar o'zgarmaydi.
+
+1. `.env` dagi `COMPOSE_FILE` oxiriga `:compose.go.yaml` qo'shing. Avtomatik yangilash yoqilgan bo'lsa uning launchd/systemd muhitidagi `COMPOSE_FILE` ga ham qo'shing — u `.env` dan ustun, aks holda keyingi yangilanish NestJS'ga qaytaradi.
+2. `docker compose up -d --build`.
+3. Orqaga qaytish: `compose.go.yaml`ni `COMPOSE_FILE` dan olib tashlab, yana `docker compose up -d --build`.
+
+- Image'da `hub`, `netschool-admin`, migratsiyalar va panel bor; uid 1000 (NestJS'dagi `node` bilan bir xil), shuning uchun mavjud volume va `secrets/campus` egaligi o'zgarmaydi. Build kontekstiga faqat [ruxsat ro'yxati](hub-go.Dockerfile.dockerignore) kiradi.
+- Boshqaruv buyruqlari nomi va parametrlari bir xil, `node dist/cli.mjs` o'rniga `netschool-admin`:
+
+  ```bash
+  docker compose run --rm api-migrate netschool-admin bootstrap --org "Maktab" --site "Asosiy bino" --admin admin
+  docker compose run --rm api-migrate netschool-admin reset-password <username>
+  docker compose exec api netschool-admin mesh-agent-installer --site "<bino>" --arch x64|arm64 --out /tmp/agent.exe
+  docker compose exec api netschool-admin campus-join --token <token>
+  ```
+
+- `PGSSLMODE: disable`: compose `postgres`i ichki tarmoqda TLS'siz (NestJS ham shunday ulanadi), Go drayveri esa aks holda TLS talab qilib ishga tushmaydi. Tashqi PostgreSQL ishlatsangiz buni o'chirib, `sslmode=verify-full` va CA'ni bering.
+- `HUB_WORKERS_OWNER=go` shu overlay'da: fon ishlari Go'da, NestJS ishlamaydi. `lesson-files` va `recordings` volume'lari (NestJS'dagi o'shalar) ulangan bo'lishi shart. Har birida arxiv belgisi `.netschool-archive` bo'ladi ([apps/hub-go/README.md](../../apps/hub-go/README.md) "Arxiv hajmi belgisi"): yangi o'rnatishda yoki fayllari bor volume'da uni hub o'zi yozadi; belgi ham, fayl ham yo'q, bazada esa qatorlar bo'lsa (volume ulanmagan bo'lishi mumkin) ogohlantiradi va qatorlarni o'chirmaydi.
+- Gateway (8444) va miniatura kadrlari jarayon xotirasida: Go hub'ning **bitta** nusxasi ishlasin (bir nechtasi uchun quyidagi bo'lim).
+
 ## Bir nechta Go shlyuzi: thumbnail yo'llari bitta shlyuzga mahkamlanadi
 
 Go hub (`HUB_IMPL=go`) oldida bir nechta shlyuz (nusxa) turganda quyidagi yo'llar ingress'da **doim bitta, belgilangan shlyuzga** yo'naltirilishi shart (ikkinchisi shu yo'llar uchun sovuq zaxira):

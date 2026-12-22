@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, lessonDevices, lessonFiles } from '../src/db/schema.ts';
+import { auditEvents, commandTargets, lessonDevices, lessonFiles } from '../src/db/schema.ts';
 import { LessonFilesService, lockQuota } from '../src/modules/lesson-files/lesson-files.service.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
 import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, signingInput } from './support/device.ts';
+import { gate, lockWaiters } from './support/gate.ts';
 import { endLesson, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
@@ -315,5 +316,28 @@ describe('review fixes', () => {
 
   test('names with direction-override characters are refused', async () => {
     expect((await share(randomBytes(10), teacher, 'hisobot\u202excod.exe')).status).toBe(400);
+  });
+});
+
+// Fayl yetkazish (`dispatch`) a'zolarni FOR NO KEY UPDATE bilan o'qiydi (Issue kabi): qurilma ko'chirilsa (#leaveLesson) u shu
+// yetkazish commit bo'lguncha kutadi va yangi nishonni ham bekor qiladi. Faqat haqiqiy PostgreSQL'da.
+describe.skipIf(!process.env.TEST_DATABASE_URL)('file delivery racing a device move', () => {
+  test('a move after the delivery read the members waits for it and cancels the new target', {
+    timeout: 20_000,
+  }, async () => {
+    await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
+    const admin = await loginAs(app, 'admin1');
+    const elsewhere = await seedRoom(app.db.db, orgId, siteId, '102');
+    const g = await gate(app, 'command_targets', 'BEFORE INSERT', 7431921);
+    const sharing = share(randomBytes(100));
+    await lockWaiters(app, 1);
+    const moving = app.request('PUT', `/api/v1/devices/${pc.id}/room`, { cookie: admin, body: { roomId: elsewhere } });
+    // Ko'chirish UPDATE lesson_devices da yetkazishning qator qulfini kutadi.
+    await lockWaiters(app, 2);
+    await g.release();
+    const [shared, moved] = await Promise.all([sharing, moving]);
+    expect([shared.status, moved.status]).toEqual([201, 200]);
+    const targets = await app.db.db.select().from(commandTargets).where(eq(commandTargets.deviceId, pc.id));
+    expect(targets.map((t) => t.status)).toEqual(['cancelled']);
   });
 });

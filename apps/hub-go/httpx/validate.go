@@ -3,7 +3,9 @@ package httpx
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -125,4 +127,20 @@ func IsUUID(s string) bool {
 		}
 	}
 	return true
+}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// IsSHA256Hex contracts `z.string().regex(/^[0-9a-f]{64}$/)`: kichik harfli 64 belgi.
+func IsSHA256Hex(s string) bool { return sha256Hex.MatchString(s) }
+
+var datetimeRE = regexp.MustCompile(`^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$`)
+
+// ParseDateTime zod `iso.datetime({ offset: true })` va JS `new Date(...)` (millisekundgacha kesiladi).
+func ParseDateTime(s string) (time.Time, bool) {
+	if !datetimeRE.MatchString(s) {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	return t.UTC().Truncate(time.Millisecond), err == nil
 }

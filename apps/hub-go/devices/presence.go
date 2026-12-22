@@ -32,8 +32,7 @@ type Thumbnails struct {
 }
 
 // Presence presence.service.ts: heartbeat, capability va helper hisobotlari, helper bloklash holati.
-// AgentOnline MeshAgent holati (Nest AgentStatus); nil bo‘lsa `null` — hub bilmaydi.
-// shortcut: AgentOnline’ni MeshCentral adapteri (Task 15) beradi; ungacha lock-state `meshAgentOnline: null` (Nest’da MeshCentral’siz ham shunday).
+// AgentOnline MeshAgent holati (AgentStatus); nil bo‘lsa `null` — hub bilmaydi (MeshCentral sozlanmagan).
 type Presence struct {
 	DB               *sql.DB
 	Now              func() time.Time
@@ -288,7 +287,8 @@ type LockState struct {
 
 // LockStateOf GET /device/helper/lock-state: faol dars overlay’ining ko‘zgusi, dars yo‘q bo‘lsa ochiq. Holat yaratmaydi va
 // presence’ni yangilamaydi.
-// shortcut: hisob, dastur amali va dastur taqiqi istisnosi yo‘llari Task 12/13 da; bu yerda faqat ularning eng eski kutilayotgan id’si.
+// Hisob va dastur amalidan faqat eng eski kutilayotgan id: so‘rovlar accounts.Pending va software.Fetch bilan bir xil shartli
+// (software `devices` paketini import qiladi, shuning uchun ularni bu yerdan chaqirib bo‘lmaydi).
 func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*LockState, error) {
 	now := p.now()
 	active, _, err := p.activeLock(ctx, device.ID, now)
@@ -326,10 +326,13 @@ func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*
 		ORDER BY a.created_at, a.id LIMIT 1`, device.ID); err != nil {
 		return nil, err
 	}
-	// suspension.service.ts `suspensionsOf`: eng kech tugaydigan faol istisno (Map’ga o‘sish tartibida yoziladi, oxirgisi qoladi).
-	if out.AppBlockSuspension, err = pending(`SELECT s.id FROM app_block_suspension_devices d JOIN app_block_suspensions s ON s.id = d.suspension_id
-		WHERE d.device_id = $1 AND s.cancelled_at IS NULL AND s.ends_at > $2 ORDER BY s.ends_at DESC, s.id DESC LIMIT 1`, device.ID, now); err != nil {
+	// suspension.service.ts `suspensionsOf`: eng kech tugaydigan faol istisno (policy paketi).
+	suspension, err := policy.ActiveSuspension(ctx, p.DB, device.ID, now)
+	if err != nil {
 		return nil, err
+	}
+	if suspension != nil {
+		out.AppBlockSuspension = &suspension.ID
 	}
 	if p.AgentOnline != nil {
 		out.MeshAgentOnline = p.AgentOnline(ctx, device.ID)

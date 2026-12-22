@@ -1,11 +1,12 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { auditEvents, commands, commandTargets, events, lessonDevices, outbox } from '../src/db/schema.ts';
 import { applyOverlay } from '../src/modules/commands/commands.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
-import { makeDeviceKey, seedDevice } from './support/device.ts';
+import { deviceRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { gate, lockWaiters } from './support/gate.ts';
 import { endLesson, idem, issueCommand, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
@@ -235,44 +236,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('issue racing a device move', ()
       app.request('PUT', `/api/v1/devices/${moved}/room`, { cookie: admin, body: { roomId: otherRoomId } });
     const targetsOf = async (deviceId: string) =>
       (await app.db.db.select().from(commandTargets).where(eq(commandTargets.deviceId, deviceId))).map((t) => t.status);
-    // Trigger to'sig'i: berilgan joyda `key` advisory qulfida kutadi, sinov ushlab turadi.
-    const gate = async (table: string, when: string, key: number) => {
-      await app.db.db.execute(
-        sql.raw(`CREATE FUNCTION gate_${key}() RETURNS trigger LANGUAGE plpgsql AS $$
-          BEGIN PERFORM pg_advisory_xact_lock(${key}, 1); RETURN NULL; END $$`),
-      );
-      await app.db.db.execute(
-        sql.raw(`CREATE TRIGGER gate_${key} ${when} ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION gate_${key}()`),
-      );
-      const holder = new pg.Client({ connectionString: app.db.databaseUrl });
-      await holder.connect();
-      await holder.query(`BEGIN; SELECT pg_advisory_xact_lock(${key}, 1)`);
-      let released = false;
-      const release = async () => {
-        if (released) return;
-        released = true;
-        await holder.query('COMMIT');
-        await holder.end();
-        await app.db.db.execute(sql.raw(`DROP TRIGGER gate_${key} ON ${table}; DROP FUNCTION gate_${key}()`));
-      };
-      // Sinov yiqilsa ham to'siq ochiladi: keyingi beforeEach (db.reset) qulfda qolib ketmasin.
-      onTestFinished(release);
-      return { release };
-    };
-    // Qator yoki advisory qulfida kutayotgan backend'lar soni n ga yetguncha.
-    const lockWaiters = (n: number) =>
-      expect
-        .poll(
-          async () =>
-            (
-              (await app.db.db.execute(
-                sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
-              )) as unknown as { rows: { n: number }[] }
-            ).rows[0]?.n,
-          { timeout: 5000, interval: 20 },
-        )
-        .toBe(n);
-    return { moved, stays, issue, move, targetsOf, gate, lockWaiters };
+    const hold = (table: string, when: string, key: number) => gate(app, table, when, key);
+    const waiters = (n: number) => lockWaiters(app, n);
+    return { moved, stays, issue, move, targetsOf, gate: hold, lockWaiters: waiters };
   };
 
   test('a move after the issue read the members waits for it and cancels the new target', {
@@ -305,5 +271,47 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('issue racing a device move', ()
     expect([moved.status, issued.status]).toEqual([200, 202]);
     expect(await f.targetsOf(f.moved)).toEqual([]);
     expect(await f.targetsOf(f.stays)).toEqual(['pending']);
+  });
+});
+
+// Ko'chirish (#leaveLesson) lock tartibi Go hub bilan bir xil: ochiq nishonlar yordam, sessiya va xona lock'idan OLDIN bekor
+// qilinadi (qator lock'lari xona lock'idan oldin). Long-poll (receipts.Take) nishon qatorini ushlab xona lock'ini kutadi, shuning
+// uchun aks tartibda sikl (40P01) bo'lardi. Xona lock'i boshqa ulanishda ushlangan: ko'chirish unda to'xtaganda nishon qatori
+// allaqachon qulflangan bo'lishi kerak.
+describe.skipIf(!process.env.TEST_DATABASE_URL)('device move lock order', () => {
+  test('the move locks the open targets before it waits for the room lock', { timeout: 20_000 }, async () => {
+    await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
+    const admin = await loginAs(app, 'admin1');
+    const key = makeDeviceKey();
+    const moved = await seedDevice(app.db.db, orgId, siteId, key.publicKey, { roomId });
+    await setCapabilities(app.db.db, orgId, moved, ALL);
+    await setHeartbeat(app.db.db, moved, now);
+    const lesson = await lessonIn();
+    expect(
+      (await issueCommand(app, teacher, lesson.id, { type: 'message.show', payload: { text: 'Salom' } })).status,
+    ).toBe(202);
+    expect((await deviceRequest(app, key, moved, 'POST', '/api/v1/device/help-request', {}, now)).status).toBe(200);
+    const roomLock = new pg.Client({ connectionString: app.db.databaseUrl });
+    const probe = new pg.Client({ connectionString: app.db.databaseUrl });
+    await Promise.all([roomLock.connect(), probe.connect()]);
+    onTestFinished(async () => {
+      await roomLock.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([roomLock.end(), probe.end()]);
+    });
+    await roomLock.query(`BEGIN; SELECT pg_advisory_xact_lock(7310001, hashtext('${roomId}'))`);
+    const moving = app.request('PUT', `/api/v1/devices/${moved}/room`, {
+      cookie: admin,
+      body: { roomId: otherRoomId },
+    });
+    await lockWaiters(app, 1);
+    // Ko'chirish xona lock'ida kutmoqda; nishon qatori unda allaqachon qulflangan (NOWAIT: 55P03).
+    await expect(
+      probe.query('SELECT 1 FROM command_targets WHERE device_id = $1 FOR UPDATE NOWAIT', [moved]),
+    ).rejects.toMatchObject({ code: '55P03' });
+    await roomLock.query('COMMIT');
+    expect((await moving).status).toBe(200);
+    expect(
+      (await app.db.db.select().from(commandTargets).where(eq(commandTargets.deviceId, moved))).map((t) => t.status),
+    ).toEqual(['cancelled']);
   });
 });

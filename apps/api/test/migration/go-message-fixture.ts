@@ -11,10 +11,15 @@ import { deviceRequest, makeDeviceKey } from '../support/device.ts';
 import { loginAs } from '../support/login.ts';
 import { seedOrg, seedRoom, seedUser } from '../support/seed.ts';
 
-type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void> };
+// Panel e2e (apps/web) test-support paketini o'zi ko'ra olmaydi.
+export { makeCert };
+
+export type Gateway = ReturnType<typeof localHttps> & { kill(): Promise<void>; pid: number | undefined };
 type Hub = {
   nest: TestApp;
   go: Gateway;
+  // Ikkala server ko'radigan arxiv papkalari (belgi fayli bilan ulangan hajm).
+  dirs: { files: string; recordings: string };
   // extraEnv: shu nusxaga qo'shimcha o'zgaruvchilar (masalan, ishchilarni keyinroq yoqish uchun HUB_WORKERS_OWNER).
   startGateway(extraEnv?: Record<string, string>): Promise<Gateway>;
   startIngress(backup: Gateway, executable: string): Promise<Gateway>;
@@ -22,12 +27,14 @@ type Hub = {
   startPinnedIngress(pinned: Gateway, other: Gateway, executable: string): Promise<Gateway>;
 };
 
-async function startEndpoint(
+// port berilmasa bo'sh port olinadi (panel e2e Go portini Nest'dan oldin bilishi kerak: PUBLIC_ORIGIN).
+export async function startEndpoint(
   ca: string,
   stops: (() => Promise<void>)[],
   launch: (port: number) => ChildProcess | Promise<ChildProcess>,
+  givenPort?: number,
 ): Promise<Gateway> {
-  const port = await freePort();
+  const port = givenPort ?? (await freePort());
   const endpoint = localHttps(port, ca);
   const child = await launch(port);
   let spawnError: Error | undefined;
@@ -56,10 +63,12 @@ async function startEndpoint(
     if (Date.now() > deadline) throw new Error('Sinov manzilidan HTTPS javobi kelmadi');
     await delay(50);
   }
-  return { ...endpoint, kill: () => stop('SIGKILL') };
+  return { ...endpoint, kill: () => stop('SIGKILL'), pid: child.pid };
 }
 
 export const binary = process.env.MIGRATION_GO_HUB;
+// `go build ./cmd/netschool-admin`.
+export const adminBinary = process.env.MIGRATION_GO_ADMIN;
 
 export function requireLocalGoLoad() {
   if (!binary) throw new Error('MIGRATION_GO_HUB sinov binariga ishora qilishi kerak');
@@ -85,17 +94,29 @@ export const migration = test.extend<{
   media: MediaConfig | undefined;
   // RECORDINGS_ENABLED=true (ikkala serverda).
   recordings: boolean;
+  // Dars fayllari (FILES_DIR, ikkala serverda bir papka); false — o'chiq.
+  files: false | { maxBytes?: number; quotaBytes?: number };
+  // Dastur paketlari ombori (PACKAGES_DIR, ikkala serverda bir papka); false — o'chiq.
+  software: false | { publishers: string[]; maxBytes: number; updateKey: string };
+  // Do'kondagi NetSchool extension ID'lari (ikkala serverda bir xil).
+  extensionIds: { chrome: string | null; edge: string | null } | undefined;
   // HUB_EVENTS_POLL_MS (Go /events kutish paytidagi zaxira o'qish oralig'i); undefined — standart (1 s).
   eventsPoll: number | undefined;
+  // Panel fayllari (WEB_DIST_DIR, ikkala serverda bir papka) va CSP frame-src uchun GATEWAY_PUBLIC_ORIGIN; undefined — panel yo'q.
+  web: { dir: string; gatewayOrigin?: string } | undefined;
   hub: Hub;
 }>({
   workersGo: false,
   media: undefined,
   recordings: false,
+  files: false,
+  software: false,
+  extensionIds: undefined,
   eventsPoll: undefined,
+  web: undefined,
   // true: Go ko'chirmagan yo'llarni shu Nest'ga uzatadi (HUB_NEST_UPSTREAM) va Go manzilini X-Forwarded-For uchun ishonchli deb biladi.
   fallback: false,
-  hub: async ({ fallback, workersGo, media, recordings, eventsPoll }, use) => {
+  hub: async ({ fallback, workersGo, media, recordings, files, software, extensionIds, eventsPoll, web }, use) => {
     if (!binary || !process.env.TEST_DATABASE_URL) throw new Error('MIGRATION_GO_HUB va TEST_DATABASE_URL kerak');
     const db = await createTestDb();
     try {
@@ -106,12 +127,23 @@ export const migration = test.extend<{
       const recordingsDir = await mkdtemp(join(tmpdir(), 'ns-go-recordings-'));
       // Ulangan hajm belgisi: bo'sh arxiv + qatorlar bo'lsa Go tozalash ENOENT ni "o'chgan" deb o'qimaydi (README), sinov hajmi esa ulangan.
       await writeFile(join(recordingsDir, '.netschool-archive'), '');
+      const filesDir = await mkdtemp(join(tmpdir(), 'ns-go-files-'));
+      await writeFile(join(filesDir, '.netschool-archive'), '');
+      const packagesDir = await mkdtemp(join(tmpdir(), 'ns-go-packages-'));
+      const fileLimits = {
+        maxBytes: files ? (files.maxBytes ?? 2 ** 20) : 0,
+        quotaBytes: files ? (files.quotaBytes ?? 2 ** 28) : 0,
+      };
       const nest = await startTestApp({
         db,
         tls,
         ...(fallback ? { trustedProxies: ['127.0.0.1'] } : {}),
         ...(workersGo ? { workers: true, workersOwner: 'go' as const } : {}),
         ...(media ? { media } : {}),
+        ...(extensionIds ? { extensionIds } : {}),
+        ...(web ? { webDistDir: web.dir, ...(web.gatewayOrigin ? { gatewayOrigin: web.gatewayOrigin } : {}) } : {}),
+        ...(files ? { files: { dir: filesDir, ...fileLimits, retentionDays: 30 } } : {}),
+        ...(software ? { software: { dir: packagesDir, ...software } } : {}),
         ...(recordings
           ? {
               recordings: {
@@ -159,6 +191,29 @@ export const migration = test.extend<{
                     ? { LIVEKIT_URL: media.url, LIVEKIT_API_KEY: media.apiKey, LIVEKIT_API_SECRET: media.apiSecret }
                     : {}),
                   RECORDINGS_DIR: recordingsDir,
+                  ...(files
+                    ? {
+                        FILES_DIR: filesDir,
+                        FILES_MAX_BYTES: String(fileLimits.maxBytes),
+                        FILES_QUOTA_BYTES: String(fileLimits.quotaBytes),
+                      }
+                    : {}),
+                  ...(software
+                    ? {
+                        PACKAGES_DIR: packagesDir,
+                        SOFTWARE_MAX_BYTES: String(software.maxBytes),
+                        SOFTWARE_PUBLISHERS: software.publishers.join(','),
+                        UPDATE_PUBLIC_KEY: software.updateKey,
+                      }
+                    : {}),
+                  ...(extensionIds?.chrome ? { NETSCHOOL_EXTENSION_ID_CHROME: extensionIds.chrome } : {}),
+                  ...(extensionIds?.edge ? { NETSCHOOL_EXTENSION_ID_EDGE: extensionIds.edge } : {}),
+                  ...(web
+                    ? {
+                        WEB_DIST_DIR: web.dir,
+                        ...(web.gatewayOrigin ? { GATEWAY_PUBLIC_ORIGIN: web.gatewayOrigin } : {}),
+                      }
+                    : {}),
                   ...(recordings ? { RECORDINGS_ENABLED: 'true' } : {}),
                   ...(eventsPoll ? { HUB_EVENTS_POLL_MS: String(eventsPoll) } : {}),
                   ...extraEnv,
@@ -225,7 +280,14 @@ backend shared
 `);
               return proxy;
             });
-          await use({ nest, go, startGateway, startIngress, startPinnedIngress });
+          await use({
+            nest,
+            go,
+            dirs: { files: filesDir, recordings: recordingsDir },
+            startGateway,
+            startIngress,
+            startPinnedIngress,
+          });
         } finally {
           await Promise.all(stops.map((stop) => stop()));
           await rm(dir, { recursive: true, force: true });
@@ -233,6 +295,8 @@ backend shared
       } finally {
         await nest.close();
         await rm(recordingsDir, { recursive: true, force: true });
+        await rm(filesDir, { recursive: true, force: true });
+        await rm(packagesDir, { recursive: true, force: true });
       }
     } finally {
       await db.close();

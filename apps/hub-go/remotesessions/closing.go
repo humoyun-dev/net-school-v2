@@ -1,5 +1,5 @@
-// Package remotesessions masofaviy sessiyalar (apps/api/src/modules/remote-sessions). Hozircha faqat yopish: dars tugashi va
-// muddat (lease) tugashi.
+// Package remotesessions masofaviy sessiyalar (apps/api/src/modules/remote-sessions): ochish, ticket, yangilash, yopish,
+// qayta ishga tushishdagi moslashtirish va boshqa modullar chaqiradigan yopish (closing.ts).
 package remotesessions
 
 import (
@@ -10,13 +10,14 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
 	"github.com/humoyun-dev/net-school/apps/hub-go/events"
+	"github.com/lib/pq"
 )
 
 // CloseByLesson closing.ts `closeRemoteSessions` ({ lessonId } ko‘lami): chaqiruvchining tranzaksiyasida darsning
 // yopilmagan sessiyalarini yopadi, lease’larni o‘chiradi, har xonali sessiya uchun voqea, `remote.revoke` outbox qatori
 // va audit yozadi. Lock tartibi: sessiya qatorlari, so‘ng xona lock’i; chaqiruvchi o‘z xona voqeasini shundan keyin yozadi.
-// shortcut: gateway soketlarini darhol uzish (Outbox.sessionsClosed) va `{ all }` ko‘lami
-// Task 15 (remotesessions + gateway) da keladi. `remote.revoke` qatorlarini ham Task 15 bajaradi (workers/outbox.go).
+// Shlyuz soketlari commit’dan keyin darhol uziladi (Nest Outbox.sessionsClosed): ClosedChannel ishorasi faqat commit bo‘lganda
+// yetkaziladi va har Go nusxasiga boradi. Principal esa outbox `remote.revoke` orqali qayta urinish bilan o‘chiriladi.
 func CloseByLesson(ctx context.Context, tx *sql.Tx, lessonID, reason string, at time.Time, closedBy *string, corr string) error {
 	_, err := closeWhere(ctx, tx, `lesson_id = $1`, lessonID, reason, at, closedBy, corr)
 	return err
@@ -33,6 +34,19 @@ func CloseByDevice(ctx context.Context, tx *sql.Tx, deviceID, reason string, at 
 func CloseExpired(ctx context.Context, tx *sql.Tx, at time.Time, corr string) (int, error) {
 	return closeWhere(ctx, tx, `expires_at <= $1`, at, "lease_expired", at, nil, corr)
 }
+
+// CloseSession `{ sessionId }` ko‘lami.
+func CloseSession(ctx context.Context, tx *sql.Tx, sessionID, reason string, at time.Time, closedBy *string, corr string) (int, error) {
+	return closeWhere(ctx, tx, `id = $1`, sessionID, reason, at, closedBy, corr)
+}
+
+// CloseAll `{ all: true }`: qayta ishga tushishda (shlyuz xotirasi bo‘sh) hamma yopilmagan sessiya.
+func CloseAll(ctx context.Context, tx *sql.Tx, reason string, at time.Time, corr string) (int, error) {
+	return closeWhere(ctx, tx, `$1::boolean`, true, reason, at, nil, corr)
+}
+
+// ClosedChannel yopilgan sessiya ID lari: shlyuz ularning soketlari va cookie’larini darhol uzadi (Gateway.Drop).
+const ClosedChannel = "ns_remote_closed"
 
 func closeWhere(ctx context.Context, tx *sql.Tx, where string, arg any, reason string, at time.Time, closedBy *string, corr string) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, organization_id, site_id, room_id, lesson_id, device_id, mode FROM remote_sessions
@@ -65,6 +79,13 @@ func closeWhere(ctx context.Context, tx *sql.Tx, where string, arg any, reason s
 		if _, err := tx.ExecContext(ctx, `DELETE FROM control_leases WHERE session_id = $1`, s.id); err != nil {
 			return 0, err
 		}
+	}
+	ids := make([]string, len(open))
+	for i, s := range open {
+		ids[i] = s.id
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_notify($1, id) FROM unnest($2::text[]) AS id`, ClosedChannel, pq.Array(ids)); err != nil {
+		return 0, err
 	}
 	// Xonasiz sessiyada xona lock’i, voqea va uyg‘otish yo‘q.
 	var roomIDs []string

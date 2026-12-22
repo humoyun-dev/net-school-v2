@@ -111,3 +111,13 @@ func ReadOptionalBody(c *Ctx) (Body, bool) {
 	var b Body
 	return b, json.Unmarshal(text, &b) == nil && b != nil
 }
+
+// CheckBody Mux’dagi tana tekshiruvini (400/413) mustaqil yo‘llar uchun beradi: Nest body-parser’i Express static’dan oldin turadi,
+// shuning uchun panelga kelgan GET ham buzilgan JSON tana bilan 400 oladi. Xato javobi yozilgan bo‘lsa false.
+func CheckBody(w http.ResponseWriter, r *http.Request) bool {
+	if _, _, err := readJSON(r, BodyLimit); err != nil {
+		failBody(w, r, err)
+		return false
+	}
+	return true
+}

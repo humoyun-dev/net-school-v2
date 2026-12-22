@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -37,20 +36,6 @@ type Claimed struct {
 	HeartbeatIntervalSeconds int    `json:"heartbeatIntervalSeconds"`
 }
 
-// parseKey device-keys.ts `parseDevicePublicKey`: faqat Ed25519 SPKI DER, kanonik kodlashda (bir kalit — bitta izi).
-func parseKey(encoded string) (ed25519.PublicKey, []byte) {
-	der := deviceauth.DecodeBase64URL(encoded)
-	parsed, err := x509.ParsePKIXPublicKey(der)
-	key, ok := parsed.(ed25519.PublicKey)
-	if err != nil || !ok {
-		return nil, nil
-	}
-	if canonical, err := x509.MarshalPKIXPublicKey(key); err != nil || !bytes.Equal(canonical, der) {
-		return nil, nil
-	}
-	return key, der
-}
-
 // validProof `verifyClaimProof`: kalit egaligi isbotlanadi va token bilan bog‘lanadi.
 func validProof(key ed25519.PublicKey, token, publicKey, proof string) bool {
 	return ed25519.Verify(key, []byte("NSCLAIM1\n"+token+"\n"+publicKey), deviceauth.DecodeBase64URL(proof))
@@ -68,14 +53,14 @@ func (s *Service) Claim(ctx context.Context, in ClaimInput, clientIP, corr strin
 		return nil, httpx.RateLimited
 	}
 	tokenHash := hashToken(in.Token)
-	key, der := parseKey(in.PublicKey)
+	key, der := deviceauth.ParsePublicKey(in.PublicKey)
 	// Proof tokenni sarflashdan oldin tekshiriladi: noto‘g‘ri proof tokenni yoqmaydi.
 	if key == nil || !validProof(key, in.Token, in.PublicKey, in.Proof) {
 		return nil, s.claimFailed(ctx, tokenHash, "invalid_proof", corr, in.Platform)
 	}
 	var helperKey *string
 	if in.HelperPublicKey != nil && in.HelperProof != nil {
-		parsed, helperDer := parseKey(*in.HelperPublicKey)
+		parsed, helperDer := deviceauth.ParsePublicKey(*in.HelperPublicKey)
 		// Companion kaliti bilan bir xil kalit ikki imzolovchini ajratib bo‘lmas qilardi.
 		if parsed == nil || bytes.Equal(helperDer, der) {
 			return nil, s.claimFailed(ctx, tokenHash, "invalid_helper_key", corr, in.Platform)

@@ -51,6 +51,8 @@ export async function closeRemoteSessions(
   // Yopilgan sessiya lease ushlamaydi: qurilma darhol boshqa controller uchun bo'sh.
   await tx.delete(controlLeases).where(inArray(controlLeases.sessionId, ids));
   deps.outbox.sessionsClosed(ids);
+  // Go shlyuzi (aralash rejim) NestJS yopgan sessiyaning soketlarini ham uzadi: ishora faqat commit'da yetkaziladi.
+  for (const id of ids) await tx.execute(sql`select pg_notify('ns_remote_closed', ${id}::text)`);
 
   // Xonasiz sessiyada xona lock'i, voqea va notify yo'q.
   await deps.events.lockRooms(

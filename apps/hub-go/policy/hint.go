@@ -24,7 +24,6 @@ type Hint struct {
 }
 
 // HintOf `hintOf(device, lessonId)`: bazaviy qatlamning tashkilot/sayt versiyasi va faol dars qatlami (bo‘lsa).
-// shortcut: siyosat yetkazish yo‘llari (GET /device/policy va boshqalar) Task 12 da; bu yerda faqat heartbeat va lock-state ishorasi.
 func HintOf(ctx context.Context, db *sql.DB, organizationID, siteID string, lessonID *string) (Hint, error) {
 	var h Hint
 	if err := db.QueryRowContext(ctx, `SELECT

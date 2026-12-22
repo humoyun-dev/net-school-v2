@@ -187,6 +187,9 @@ export class DevicesService {
 
   // Xonadan chiqqan yoki retire qilingan qurilma eski xona darsida qolmaydi: a'zolik tugaydi, yordam so'rovi va masofaviy
   // sessiyalari yopiladi, ochiq target'lar bekor. Chaqiruvchi commit'dan keyin Outbox.kick() qiladi (remote.revoke).
+  // Lock tartibi Go hub bilan bir xil: devices (chaqiruvchi) -> lesson_devices -> command_targets -> yordam va sessiya
+  // qatorlari -> xona lock'i. Target'lar xona lock'idan OLDIN bekor qilinadi: long-poll (receipts.Take) target qatorini ushlab
+  // xona lock'ini kutadi, shuning uchun aks tartibda sikl (40P01) mumkin edi. Voqealar tartibi o'zgarmaydi.
   async #leaveLesson(tx: Db, ctx: RequestContext, deviceId: string): Promise<void> {
     const at = new Date(this.now());
     const left = await tx
@@ -194,6 +197,23 @@ export class DevicesService {
       .set({ releasedAt: at })
       .where(and(eq(lessonDevices.deviceId, deviceId), isNull(lessonDevices.releasedAt)))
       .returning({ lessonId: lessonDevices.lessonId });
+    const cancelledIn: { commandId: string }[][] = [];
+    for (const { lessonId } of left) {
+      const lessonCommands = tx.select({ id: commands.id }).from(commands).where(eq(commands.lessonId, lessonId));
+      cancelledIn.push(
+        await tx
+          .update(commandTargets)
+          .set({ status: 'cancelled', updatedAt: at, finishedAt: at })
+          .where(
+            and(
+              eq(commandTargets.deviceId, deviceId),
+              inArray(commandTargets.commandId, lessonCommands),
+              inArray(commandTargets.status, ['pending', 'sent', 'acknowledged']),
+            ),
+          )
+          .returning({ commandId: commandTargets.commandId }),
+      );
+    }
     // Xona voqealaridan oldin: qator lock'lari (yordam, sessiya) xona lock'idan oldin olinadi (closing.ts dagi lock
     // tartibi); yordam voqealari sessiyalardan keyin.
     const actorUserId = this.access.actor(ctx).userId;
@@ -207,22 +227,10 @@ export class DevicesService {
       audit: this.audit,
     });
     await this.help.announceCleared(tx, clearedHelp);
-    for (const { lessonId } of left) {
+    for (const [i, { lessonId }] of left.entries()) {
       const [lesson] = await tx.select().from(lessons).where(eq(lessons.id, lessonId));
       if (!lesson) continue;
-      const lessonCommands = tx.select({ id: commands.id }).from(commands).where(eq(commands.lessonId, lessonId));
-      const cancelled = await tx
-        .update(commandTargets)
-        .set({ status: 'cancelled', updatedAt: at, finishedAt: at })
-        .where(
-          and(
-            eq(commandTargets.deviceId, deviceId),
-            inArray(commandTargets.commandId, lessonCommands),
-            inArray(commandTargets.status, ['pending', 'sent', 'acknowledged']),
-          ),
-        )
-        .returning({ commandId: commandTargets.commandId });
-      for (const c of cancelled) {
+      for (const c of cancelledIn[i] ?? []) {
         await this.events.append(tx, {
           organizationId: lesson.organizationId,
           siteId: lesson.siteId,

@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { API_CONFIG, type ApiConfig } from '../src/config/config.ts';
-import { auditEvents, lessonDevices, lessonRecordings } from '../src/db/schema.ts';
+import { auditEvents, lessonDevices, lessonRecordings, lessons } from '../src/db/schema.ts';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
@@ -210,6 +210,30 @@ describe('device uploads recording segments', () => {
     expect(await put(after.json.id, body)).toBe(204);
     expect((await declare(body, { seq: 3, startedAt, durationMs: 3000 })).status).toBe(403);
     expect((await declare(body)).status).toBe(403);
+  });
+
+  // Dars tugagach kelgan oxirgi segment (Go bilan bir xil chegara): segment tugashi dars haqiqiy tugashidan (ended_at) kech bo'lmasa
+  // 201, bir millisekund kech bo'lsa 403. Dars paytida e'lon qilingan segmentning baytlari dars tugagach ham qabul qilinadi.
+  test('the tail segment is accepted up to the lesson end and refused one millisecond past it', async () => {
+    const body = randomBytes(200);
+    const startedAt = new Date(now).toISOString();
+    const pending = await declare(body, { seq: 1, startedAt, durationMs: 1 });
+    expect(pending.status).toBe(201);
+    now += 2000;
+    await endLesson(app, teacher, lessonId);
+    const [ended] = await app.db.db.select({ at: lessons.endedAt }).from(lessons).where(eq(lessons.id, lessonId));
+    const endedAt = ended?.at?.getTime() ?? 0;
+    // Soat tugashdan keyin yuradi: "segment hozirdan keyin tugaydi" sharti emas, aynan ended_at sharti sinaladi.
+    now += 60_000;
+    const duration = (ms: number) => ({
+      seq: 5 + ms,
+      startedAt,
+      durationMs: endedAt - new Date(startedAt).getTime() + ms,
+    });
+    expect((await declare(body, duration(1))).status).toBe(403);
+    expect((await declare(body, duration(0))).status).toBe(201);
+    now += 60_000;
+    expect(await put(pending.json.id, body)).toBe(204);
   });
 
   test('a released member can send earlier media but cannot cross its release time', async () => {

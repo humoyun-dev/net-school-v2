@@ -11,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	arch "github.com/humoyun-dev/net-school/apps/hub-go/internal/archive"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
+	"github.com/humoyun-dev/net-school/apps/hub-go/lessonfiles"
 	"github.com/humoyun-dev/net-school/apps/hub-go/lessons"
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
+	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 )
 
 // mfixture maintenance.test.ts muhiti: soat qo‘lda suriladi, ishchi va dars servisi bir soatdan foydalanadi.
@@ -350,8 +353,8 @@ func TestMaintenanceOneFailingStepDoesNotStopOthers(t *testing.T) {
 func TestMaintenancePurgesLessonFilesAndRecordings(t *testing.T) {
 	f := newMaintenance(t)
 	files, archive := t.TempDir(), t.TempDir()
-	f.m.Files = &FilesStore{Dir: files, RetentionDays: 30}
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Files = &lessonfiles.Store{Dir: files, RetentionDays: 30}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
 	dev := f.Device(t, f.Room, &f.at)
 	lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
 	day := 24 * time.Hour
@@ -404,13 +407,13 @@ func TestMaintenancePurgesLessonFilesAndRecordings(t *testing.T) {
 	eq(t, "eski yetim", exists(archive, orphanOld), false)
 	eq(t, "vaqtinchalik", exists(archive, tempOld), false)
 	eq(t, "boshqa fayl", exists(archive, "notes.txt"), true)
-	eq(t, "arxiv belgisi", exists(archive, archiveSentinel) && exists(files, archiveSentinel), true)
+	eq(t, "arxiv belgisi", exists(archive, arch.Sentinel) && exists(files, arch.Sentinel), true)
 }
 
 func TestMaintenanceRecordingsQuotaKeepsNewestSegments(t *testing.T) {
 	f := newMaintenance(t)
 	archive := t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 25}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 25}
 	dev := f.Device(t, f.Room, &f.at)
 	ids := make([]string, 4)
 	for i := range ids {
@@ -430,7 +433,7 @@ func TestMaintenanceRecordingsQuotaKeepsNewestSegments(t *testing.T) {
 // Katalog ulanmagan bo‘lsa ENOENT faylning o‘chganini isbotlamaydi: qator va hajm qoladi (keyingi tick qayta urinadi).
 func TestMaintenanceRecordingsKeepRowsWhileArchiveIsUnmounted(t *testing.T) {
 	f := newMaintenance(t)
-	f.m.Recordings = &RecordingsStore{Dir: t.TempDir() + "/missing", RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Recordings = &recordings.Store{Dir: t.TempDir() + "/missing", RetentionDays: 7, QuotaBytes: 1 << 40}
 	dev := f.Device(t, f.Room, &f.at)
 	f.exec(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		VALUES ($1, $2, $3, 1, $4, 1000, 10, 'sha', 'ready', $4)`, f.Org, f.Site, dev, f.at.Add(-8*24*time.Hour))
@@ -441,7 +444,7 @@ func TestMaintenanceRecordingsKeepRowsWhileArchiveIsUnmounted(t *testing.T) {
 func TestMaintenanceArchiveScanIsHourly(t *testing.T) {
 	f := newMaintenance(t)
 	archive := t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
 	hour := f.at.Truncate(time.Hour).Add(time.Hour) // soat chegarasidan keyingi bosqich
 	f.tick(hour)                                    // birinchi tick: skan
 	orphan := f.one(`SELECT gen_random_uuid()::text`)
@@ -476,7 +479,7 @@ func exists(dir, name string) bool {
 func TestMaintenanceRecordingsRetryUnlinkErrors(t *testing.T) {
 	f := newMaintenance(t)
 	archive := t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
 	dev := f.Device(t, f.Room, &f.at)
 	id := f.one(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		VALUES ($1, $2, $3, 1, $4, 1000, 10, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, dev, f.at.Add(-8*24*time.Hour))
@@ -496,8 +499,8 @@ func TestMaintenanceRecordingsRetryUnlinkErrors(t *testing.T) {
 func TestMaintenanceRecordingsDrainsMultiplePages(t *testing.T) {
 	f := newMaintenance(t)
 	archive := t.TempDir()
-	writeFile(t, archive, archiveSentinel) // ulangan (hozircha bo‘sh) hajm
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 10_000}
+	writeFile(t, archive, arch.Sentinel) // ulangan (hozircha bo‘sh) hajm
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 10_000}
 	dev := f.Device(t, f.Room, &f.at)
 	f.exec(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		SELECT $1, $2, $3, n, $4::timestamptz + n * interval '1 millisecond', 1, 5000, 'sha', 'ready', $4::timestamptz + n * interval '1 millisecond'
@@ -521,8 +524,8 @@ func logs(t *testing.T) *strings.Builder {
 func TestMaintenanceEmptyArchiveWithRowsKeepsRowsUntilSentinel(t *testing.T) {
 	f := newMaintenance(t)
 	archive, files := t.TempDir(), t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
-	f.m.Files = &FilesStore{Dir: files, RetentionDays: 30}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Files = &lessonfiles.Store{Dir: files, RetentionDays: 30}
 	dev := f.Device(t, f.Room, &f.at)
 	lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
 	day := 24 * time.Hour
@@ -539,13 +542,13 @@ func TestMaintenanceEmptyArchiveWithRowsKeepsRowsUntilSentinel(t *testing.T) {
 	eq(t, "yozuvlar", f.count(`SELECT 1 FROM lesson_recordings`), 3)
 	eq(t, "deleting", f.count(`SELECT 1 FROM lesson_recordings WHERE status = 'deleting'`), 2)
 	eq(t, "fayl qatori", f.count(`SELECT 1 FROM lesson_files`), 1)
-	eq(t, "belgi yozilmadi", exists(archive, archiveSentinel) || exists(files, archiveSentinel), false)
+	eq(t, "belgi yozilmadi", exists(archive, arch.Sentinel) || exists(files, arch.Sentinel), false)
 	eq(t, "yozuvlar ogohlantirishi bir marta", strings.Count(out.String(), "recordings: "+archive), 1)
 	eq(t, "fayllar ogohlantirishi bir marta", strings.Count(out.String(), "lesson files: "+files), 1)
 	eq(t, "qayta urinish shovqini yo‘q", strings.Contains(out.String(), "will be retried"), false)
 	// Egasi hajmni tasdiqlaydi (belgi): hozirgi xatti-harakat.
-	writeFile(t, archive, archiveSentinel)
-	writeFile(t, files, archiveSentinel)
+	writeFile(t, archive, arch.Sentinel)
+	writeFile(t, files, arch.Sentinel)
 	eq(t, "belgi bilan", f.tick(f.at.Add(time.Minute)).Purged, 2+1)
 	eq(t, "tirik yozuv", f.one(`SELECT id FROM lesson_recordings`), ready)
 	eq(t, "fayl qatori o‘chdi", f.count(`SELECT 1 FROM lesson_files`), 0)
@@ -555,17 +558,17 @@ func TestMaintenanceEmptyArchiveWithRowsKeepsRowsUntilSentinel(t *testing.T) {
 func TestMaintenanceFreshArchiveGetsSentinel(t *testing.T) {
 	f := newMaintenance(t)
 	archive := t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
 	f.tick(f.at)
-	eq(t, "belgi", exists(archive, archiveSentinel), true)
+	eq(t, "belgi", exists(archive, arch.Sentinel), true)
 }
 
 // Dars fayllari: o‘chirish xatosi qolgan fayllarni to‘xtatmaydi, xatolar birlashtiriladi, qatorlar o‘chgan hisoblanadi.
 func TestMaintenanceFilesContinuePastUnlinkErrors(t *testing.T) {
 	f := newMaintenance(t)
 	files := t.TempDir()
-	writeFile(t, files, archiveSentinel)
-	f.m.Files = &FilesStore{Dir: files, RetentionDays: 30}
+	writeFile(t, files, arch.Sentinel)
+	f.m.Files = &lessonfiles.Store{Dir: files, RetentionDays: 30}
 	lesson := f.Lesson(t, f.Room, f.Teacher, f.at)
 	var ids []string
 	for range 3 {
@@ -579,7 +582,7 @@ func TestMaintenanceFilesContinuePastUnlinkErrors(t *testing.T) {
 	writeFile(t, files, ids[1])
 	writeFile(t, files, ids[2])
 	f.at = f.at.Add(time.Minute)
-	n, err := f.m.Files.purge(t.Context(), f.DB, f.at)
+	n, err := f.m.Files.Purge(t.Context(), f.DB, f.at)
 	if err == nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -591,7 +594,7 @@ func TestMaintenanceFilesContinuePastUnlinkErrors(t *testing.T) {
 func TestMaintenanceReconcileIgnoresSymlinksAndDirectories(t *testing.T) {
 	f := newMaintenance(t)
 	archive, outside := t.TempDir(), t.TempDir()
-	f.m.Recordings = &RecordingsStore{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
 	target := f.one(`SELECT gen_random_uuid()::text`)
 	writeFile(t, outside, target)
 	age(t, outside, target, f.at.Add(-30*24*time.Hour))

@@ -1,0 +1,46 @@
+// Package env NestJS config.ts ning hub va netschool-admin uchun umumiy o‘qish qoidalari.
+package env
+
+import (
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+)
+
+// Read config.ts `read`: `NAME_FILE` (Docker secret) bo‘lsa fayldan o‘qiladi va JS trim qilinadi.
+func Read(getenv func(string) string, name string) (string, error) {
+	if file := getenv(name + "_FILE"); file != "" {
+		raw, err := os.ReadFile(file)
+		return httpx.JSTrim(string(raw)), err
+	}
+	return getenv(name), nil
+}
+
+// IsHTTPSOrigin config.ts `originSchema`: `z.url({ protocol: /^https$/ })` va `new URL(v).origin === v`, ya’ni qiymat o‘zining
+// kanonik origin’i: `https://host[:port]`, yo‘l, so‘rov, fragment, foydalanuvchi ma’lumoti yo‘q, host kichik harfli ASCII,
+// standart port (443) yozilmaydi va port sonining boshida nol yo‘q.
+// shortcut: Unicode host (WHATWG punycode’ga aylantiradi) rad etiladi; origin’ni punycode shaklda yozing.
+func IsHTTPSOrigin(v string) bool {
+	host, ok := strings.CutPrefix(v, "https://")
+	if !ok || host == "" || host != strings.ToLower(host) {
+		return false
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host != host || u.User != nil || u.Opaque != "" || strings.ContainsAny(host, "/?#@\\ ") {
+		return false
+	}
+	for _, r := range host {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		return err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port && n != 443 && u.Hostname() != ""
+	}
+	return !strings.HasSuffix(host, ":") && u.Hostname() != ""
+}

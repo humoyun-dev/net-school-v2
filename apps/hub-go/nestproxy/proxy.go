@@ -66,7 +66,8 @@ func newProxy(upstream *url.URL, caFile string, idle time.Duration) (http.Handle
 				stalled = b.stalled.Load()
 			}
 			if stalled || !errors.Is(err, context.Canceled) {
-				log.Printf("nestproxy: %s %s: %v", r.Method, r.URL.Path, err)
+				// EscapedPath: dekodlangan yo‘ldagi yangi qator jurnalga soxta qator yozdira olardi (route_usage shunga tayanadi).
+				log.Printf("nestproxy: %s %s: %v", r.Method, r.URL.EscapedPath(), err)
 			}
 			w.Header().Set(httpx.CorrelationHeader, r.Header.Get(httpx.CorrelationHeader))
 			if stalled {

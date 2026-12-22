@@ -2,6 +2,7 @@
 package deviceauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -49,8 +50,26 @@ func validSignature(der []byte, method, uri, stamp string, body, signature []byt
 	if err != nil || !ok {
 		return false
 	}
-	input := fmt.Sprintf("NSDEV1\n%s\n%s\n%s\n%x", method, uri, stamp, sha256.Sum256(body))
-	return ed25519.Verify(public, []byte(input), signature)
+	return ed25519.Verify(public, SigningInput(method, uri, stamp, body), signature)
+}
+
+// SigningInput device-keys.ts `deviceSigningInput`: qurilma va kampus hub imzosi shu baytlar ustida.
+func SigningInput(method, uri, stamp string, body []byte) []byte {
+	return fmt.Appendf(nil, "NSDEV1\n%s\n%s\n%s\n%x", method, uri, stamp, sha256.Sum256(body))
+}
+
+// ParsePublicKey device-keys.ts `parseDevicePublicKey`: faqat Ed25519 SPKI DER, kanonik kodlashda (bir kalit — bitta izi).
+func ParsePublicKey(encoded string) (ed25519.PublicKey, []byte) {
+	der := DecodeBase64URL(encoded)
+	parsed, err := x509.ParsePKIXPublicKey(der)
+	key, ok := parsed.(ed25519.PublicKey)
+	if err != nil || !ok {
+		return nil, nil
+	}
+	if canonical, err := x509.MarshalPKIXPublicKey(key); err != nil || !bytes.Equal(canonical, der) {
+		return nil, nil
+	}
+	return key, der
 }
 
 func lookupError(err error) error {
@@ -63,22 +82,28 @@ func lookupError(err error) error {
 // Verify tananing HTTP dan o‘qilgan asl baytlarini kutadi. NestJS bilan bir xil
 // hisoblagich faqat imzo tasdiqlangandan so‘ng atomik yangilanadi.
 func Verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
-	return verify(ctx, db, r, body, now, false)
+	return verify(ctx, db, r, body, now, false, false)
+}
+
+// VerifyUpload Nest `DeviceUploadGuard`: ikkilik yuklash (`PUT .../content`) bo‘sh tana ustida imzolanadi, tana oqimi esa o‘qilmaydi;
+// shuning uchun Content-Length imzolangan baytlar soniga tenglanmaydi (u handler’da e’londagi o‘lcham bilan tekshiriladi).
+func VerifyUpload(ctx context.Context, db *sql.DB, r *http.Request, now time.Time) (Device, error) {
+	return verify(ctx, db, r, nil, now, false, true)
 }
 
 // VerifyHelper Nest `HelperAuthGuard`: faqat `X-Ns-Signer: helper`, qurilmaning helper kaliti va o‘z hisoblagichi
 // (`helper_last_signed_ts`). Companion imzosi bu yerda o‘tmaydi va aksincha.
 func VerifyHelper(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time) (Device, error) {
-	return verify(ctx, db, r, body, now, true)
+	return verify(ctx, db, r, body, now, true, false)
 }
 
-func verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time, helper bool) (Device, error) {
+func verify(ctx context.Context, db *sql.DB, r *http.Request, body []byte, now time.Time, helper, stream bool) (Device, error) {
 	signer := "companion"
 	if helper {
 		signer = "helper"
 	}
 	if singleHeader(r.Header, "X-Ns-Signer", "companion") != signer || r.RequestURI == "" ||
-		(r.ContentLength > 0 && r.ContentLength != int64(len(body))) {
+		(!stream && r.ContentLength > 0 && r.ContentLength != int64(len(body))) {
 		return Device{}, ErrUnauthenticated
 	}
 	id := singleHeader(r.Header, "X-Ns-Device-Id", "")

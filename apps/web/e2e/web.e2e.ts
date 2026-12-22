@@ -1,6 +1,5 @@
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { ThumbnailStore } from '../../api/src/modules/thumbnails/thumbnail-store.ts';
 import { makeDeviceKey } from '../../api/test/support/device.ts';
 import { PASSWORD } from '../../api/test/support/seed.ts';
 import { startWorld, type World } from './harness.ts';
@@ -52,8 +51,7 @@ describe('web panel in a headless browser', () => {
     await expect.poll(() => tile('pc-01').count()).toBe(1);
     await expect.poll(() => tile('pc-02').count()).toBe(1);
     const lessonId = await world.activeLessonId();
-    const store = world.app.get<ThumbnailStore>(ThumbnailStore);
-    for (const d of world.devices) store.put(d.id, lessonId, JPEG);
+    for (const d of world.devices) await world.putThumbnail(d, lessonId, JPEG);
     for (const d of world.devices) {
       await expect
         .poll(() => tile(d.hostname).locator('img').getAttribute('src'), { timeout: 10_000 })

@@ -22,7 +22,7 @@ run('Go forwards unported routes to Nest byte for byte', async ({ hub: { nest, g
   const { siteId, admin } = await classroom(nest);
   const origin = nest.origin;
   await parity({ nest, go }, [
-    // Task 11 dan keyin qurilmalar va yozilish ham Go'da: proksi namunasi sifatida hali ko'chirilmagan quvvat va siyosat yo'llari.
+    // Proksi namunasi: hibrid rejimda (MeshCentral'siz, ishchilar Nest'da) NestJS'ga uzatiladigan quvvat yo'llari.
     {
       name: 'authenticated read',
       method: 'GET',
@@ -150,7 +150,7 @@ run('a device request signed for the public path verifies through Go', async ({ 
   // Heartbeat Task 11 dan beri Go'da: imzo proksidan o'tishi hali ko'chirilmagan qurilma yo'lida tekshiriladi.
   const policy = await deviceRequest(go, device.key, device.id, 'GET', '/api/v1/device/policy', undefined, stamp());
   expect(policy.status).toBe(200);
-  // MeshAgent manbasi Go'da yo'q (Task 15): GET /device/mesh-agent ro'yxatdan o'tmagan va Nest'ga uzatiladi.
+  // Go'da MeshCentral yo'q va egasi nest: GET /device/mesh-agent Nest'ga uzatiladi, MeshCentral'siz Nest 409 qaytaradi.
   const agent = await deviceRequest(
     go,
     device.key,

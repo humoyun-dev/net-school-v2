@@ -155,7 +155,9 @@ export class CommandsService {
     ttlSeconds: number,
   ): Promise<void> {
     const now = this.now();
-    const gates = await this.#gate(tx, type, await this.#members(tx, lesson.id), now);
+    // A'zolar FOR NO KEY UPDATE (device_id tartibida), issue() bilan bir xil: ko'chirish (#leaveLesson) shu yetkazish commit
+    // bo'lguncha kutadi va uning nishonlarini ham bekor qiladi; oldinroq bo'lsa, chiqqan qurilma nishon bo'lmaydi.
+    const gates = await this.#gate(tx, type, await this.#members(tx, lesson.id, true), now);
     const [command] = await tx
       .insert(commands)
       .values({

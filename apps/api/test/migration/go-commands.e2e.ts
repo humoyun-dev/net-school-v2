@@ -865,7 +865,7 @@ migration.extend({ workersGo: true }).skipIf(!binary)(
       await delay(500);
       expect(seen.filter((id) => first.includes(id) || after.includes(id)).sort()).toEqual([...first, ...after].sort());
       expect(await second.request('GET', '/api/v1/healthz')).toMatchObject({ status: 200 });
-      // Go o‘zi bajarmaydigan mavzuni (remote.revoke, Task 15) olmaydi; media.close endi Go’da bajariladi (media o‘chiq: no‘l amal).
+      // media.close Go’da bajariladi (media o‘chiq: no‘l amal); MeshCentral’siz Go remote.revoke’ni olmaydi (NestJS egasi uchun qoladi).
       expect(
         (
           await db

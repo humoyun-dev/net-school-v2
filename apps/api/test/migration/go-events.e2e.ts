@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { THUMBNAIL_MAX_BYTES } from '@netschool/domain';
 import { and, count, eq, gt, ne, sql } from 'drizzle-orm';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   auditEvents,
@@ -48,7 +48,10 @@ const withRtc = migration
           socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
           return;
         }
-        wss.handleUpgrade(req, socket, head, (ws) => ws.on('message', (data) => ws.send(`echo:${data}`)));
+        // 'end': LiveKit xona o'chirilganda (DeleteRoom) signal soketini o'zi yopadi.
+        wss.handleUpgrade(req, socket, head, (ws) =>
+          ws.on('message', (data) => (String(data) === 'end' ? ws.close(1000) : ws.send(`echo:${data}`))),
+        );
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const { port } = server.address() as { port: number };
@@ -441,7 +444,10 @@ withRtc.skipIf(!binary)(
       const reply = once(ws, 'message');
       ws.send('ping');
       expect(String((await reply)[0])).toBe('echo:ping');
-      ws.terminate();
+      // LiveKit yopgan signal soketi brauzer tomonida ham yopiladi (dars tugashi → media.close → DeleteRoom).
+      const closed = once(ws, 'close', { signal: AbortSignal.timeout(5000) });
+      ws.send('end');
+      await closed;
       expect(rtc.seen, app.origin).toEqual([
         { url: `/rtc/v1?access_token=${token}&protocol=15`, cookie: undefined, authorization: undefined },
       ]);
@@ -611,9 +617,9 @@ migration.skipIf(!binary)(
     expect((await beat(b)).thumbnails).toBeUndefined();
   },
 );
-test.todo(
-  'Task 15: ending a lesson drops the thumbnail stream and /rtc sockets of its remote sessions with the gateway',
-);
+// Dars tugashi: miniatura oqimi 4410 bilan yopiladi (apps/hub-go/thumbnails/thumbnails_pg_test.go), /rtc: `media.close` LiveKit xonasini
+// o‘chiradi (go-workers.e2e.ts, DeleteRoom), LiveKit yopgan soketni proksi brauzerda ham yopadi (yuqoridagi /rtc sinovi), masofaviy sessiyalarning shlyuz soketlari esa
+// tests/contracts/go-meshcentral.contract.ts da ('ending the lesson closes viewer sockets within two seconds and deletes the principal').
 
 // Kadr do'koni va kuzatuv jarayonga xos: thumbnail yo'llari ingress'da bitta shlyuzga mahkamlanadi (infra/compose/README.md).
 // Ingress qolgan yo'llarni navbat bilan ikkala shlyuzga beradi, shuning uchun qurilma va o'qituvchi har safar bir shlyuzga tushishi shart.

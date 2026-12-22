@@ -38,11 +38,10 @@ func SendJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 		return
 	}
 	body := rawLineSeparators(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
-	sum := sha1.Sum(body)
-	tag := fmt.Sprintf(`W/"%x-%s"`, len(body), base64.RawStdEncoding.EncodeToString(sum[:]))
+	tag := WeakETag(body)
 	h := w.Header()
 	h.Set("ETag", tag)
-	if fresh(r, status, tag) {
+	if Fresh(r, status, tag, "") {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -54,21 +53,36 @@ func SendJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	}
 }
 
-// Express `req.fresh` (fresh@2.0.0). If-None-Match If-Modified-Since dan ustun. Last-Modified yuborilmaydi,
-// shuning uchun faqat If-Modified-Since kelsa javob yangi emas. Teglar faqat vergul bilan ajraladi, chetidagi bo‘shliq olinadi.
-func fresh(r *http.Request, status int, tag string) bool {
+// WeakETag Express `res.send` ETag’i: `W/"<uzunlik hex>-<sha1 base64 ning birinchi 27 belgisi>"`.
+func WeakETag(body []byte) string {
+	sum := sha1.Sum(body)
+	return fmt.Sprintf(`W/"%x-%s"`, len(body), base64.RawStdEncoding.EncodeToString(sum[:]))
+}
+
+// Fresh Express `req.fresh` (fresh@2.0.0). If-None-Match If-Modified-Since dan ustun. lastModified bo‘sh bo‘lsa
+// (JSON va sahifa javoblarida Last-Modified yuborilmaydi) faqat If-Modified-Since kelganda javob yangi emas.
+// Teglar faqat vergul bilan ajraladi, chetidagi bo‘shliq olinadi.
+func Fresh(r *http.Request, status int, tag, lastModified string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead || status < 200 || status >= 300 {
 		return false
 	}
 	match := strings.Join(r.Header.Values("If-None-Match"), ", ")
-	if match == "" || hasToken(r.Header, "Cache-Control", "no-cache") {
+	since := strings.Join(r.Header.Values("If-Modified-Since"), ", ")
+	if match == "" && since == "" || hasToken(r.Header, "Cache-Control", "no-cache") {
 		return false
 	}
-	if match == "*" {
-		return true
+	if match != "" {
+		return match == "*" || ETagIn(match, tag)
 	}
-	for token := range strings.SplitSeq(match, ",") {
-		if token = strings.Trim(token, " "); token == tag || "W/"+token == tag {
+	last, err := http.ParseTime(lastModified)
+	asked, err2 := http.ParseTime(since)
+	return err == nil && err2 == nil && !last.After(asked)
+}
+
+// ETagIn teg ro‘yxatda bormi (fresh@2 va send: zaif taqqoslash, `W/` ikki tomonda ham qabul qilinadi).
+func ETagIn(list, tag string) bool {
+	for token := range strings.SplitSeq(list, ",") {
+		if token = strings.Trim(token, " "); token == tag || "W/"+token == tag || token == "W/"+tag {
 			return true
 		}
 	}

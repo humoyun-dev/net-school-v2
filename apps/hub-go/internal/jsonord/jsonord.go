@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"sort"
 	"strconv"
@@ -94,16 +93,14 @@ func Marshal(v any) ([]byte, error) {
 // JS obyektida o‘sish tartibida avval turadi, takroriy kalitning oxirgi qiymati birinchi o‘rnida qoladi.
 // shortcut: haddan tashqari katta son (±Inf) JSON.stringify kabi null bo‘ladi.
 func Parse(text []byte) (any, error) {
+	// json.Valid Go’ning 10000 qavat chegarasini qo‘llaydi (d.Token qo‘llamaydi): value() rekursiyasi stekni to‘ldirib
+	// jarayonni o‘ldirmaydi. Qiymatdan keyingi ortiqcha matnni ham rad etadi.
+	if !json.Valid(text) {
+		return nil, errors.New("jsonord: yaroqsiz JSON")
+	}
 	d := json.NewDecoder(bytes.NewReader(text))
 	d.UseNumber()
-	v, err := value(d)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return nil, errors.New("jsonord: ortiqcha matn")
-	}
-	return v, nil
+	return value(d)
 }
 
 func value(d *json.Decoder) (any, error) {

@@ -99,7 +99,8 @@ export default defineConfig({
       {
         test: {
           name: 'contract',
-          include: ['tests/contracts/**/*.test.ts'],
+          // *.contract.ts: Go hub binari (MIGRATION_GO_HUB) bilan ayni pinlangan MeshCentral holatlari.
+          include: ['tests/contracts/**/*.test.ts', 'tests/contracts/**/*.contract.ts'],
           testTimeout: 60_000,
           hookTimeout: 180_000,
           fileParallelism: false,

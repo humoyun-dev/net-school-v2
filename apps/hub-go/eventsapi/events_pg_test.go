@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -266,4 +267,28 @@ func connector(t *testing.T, url string) driver.Connector {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// seq raqami 10 ga yetganda ham voqealar raqam bo‘yicha tartiblanadi (`SELECT seq::text … ORDER BY seq` matn bo‘yicha tartiblardi).
+func TestEventsAreOrderedNumericallyPastTen(t *testing.T) {
+	f := setup(t)
+	for range 12 {
+		f.event(t, f.Room, f.lesson, "command.created", `{}`)
+	}
+	body := f.get("roomId="+f.Room+"&after=5", "teacher").Body.String()
+	var page struct {
+		Cursor string
+		Events []struct{ Seq string }
+	}
+	if err := json.Unmarshal([]byte(body), &page); err != nil || len(page.Events) != 7 {
+		t.Fatalf("%v %s", err, body)
+	}
+	for i, e := range page.Events {
+		if want := strconv.Itoa(6 + i); e.Seq != want {
+			t.Fatalf("#%d seq %s, kutilgan %s", i, e.Seq, want)
+		}
+	}
+	if page.Cursor != "12" {
+		t.Fatalf("cursor %s", page.Cursor)
+	}
 }
