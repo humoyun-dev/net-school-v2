@@ -118,11 +118,14 @@ internal static class CutoverChecks
         Check.Eq(host.Calls.Count, 0, "toza kompyuterda hech narsa qilinmaydi");
 
         // Fayl band: o'tish tugamagan hisoblanadi, keyingi urinishda faqat fayllar (siyosat qaytarish qayta yurmaydi).
-        host = new FakeCutover { FileFailures = 2 };
+        host = new FakeCutover { FileFailures = int.MaxValue };
         log.Clear();
         cutover = new Cutover(host, clock, log.Add);
-        await Drive(cutover, clock, 9);
-        Check.True(host.Electron && host.Calls.Count(c => c == "siyosat") == 1 && await cutover.StepAsync() != CutoverState.Waiting, "fayl o'chmasa .NET baribir ishlaydi (Waiting emas)");
+        await Drive(cutover, clock, 20);
+        // Blocked: o'tish tugamagan (yana chaqiriladi), lekin Waiting emas — .NET boshqaruvni boshlaydi.
+        Check.Eq(await cutover.StepAsync(), CutoverState.Blocked, "fayl o'chmasa o'tish tugagan hisoblanmaydi va .NET to'silmaydi");
+        Check.True(host.Electron && host.Calls.Count(c => c == "siyosat") == 1, "fayllar hali joyida");
+        host.FileFailures = 0;
         Check.Eq(await Drive(cutover, clock, 5), CutoverState.Done, "keyingi urinishda fayllar o'chadi");
         Check.True(!host.Electron && host.Calls.Count(c => c == "siyosat") == 1 && log.Count(l => l.Contains("fayl band")) == 1,
             "siyosat qaytarish bir marta, band fayl bir marta yoziladi");
