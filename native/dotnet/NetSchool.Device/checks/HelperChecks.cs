@@ -23,6 +23,7 @@ internal static class HelperChecks
         Guarding();
         CadOffLoop();
         OsInLoop();
+        await DutiesInLoop();
         await Hub();
     }
 
@@ -507,6 +508,113 @@ internal static class HelperChecks
         Check.True(rig.Loop.HardLock is { Enforced: false, Reason: "policy_restore_failed" }, "tiklanmadi: policy_restore_failed");
     }
 
+    // Task 16 vazifalari orkestrda: faqat "Go helper yo'q" aniq bo'lganda; hub ishoralari, status va to'xtash.
+    private static async Task DutiesInLoop()
+    {
+        var hub = new FakeSoftwareHub();
+        var accountHub = new FakeAccountHub();
+        var sam = new FakeSam([new(SidA, "student", "local", true, false), new(SidB, "teacher", "local", true, false)]);
+        var mesh = new FakeMesh();
+        var installer = new FakeInstaller();
+        var (held, released) = (0, 0);
+        var rig = new Rig();
+        var journals = Temp();
+        var (softwareJournal, accountsJournal) = (Path.Combine(journals, "software-journal.json"), Path.Combine(journals, "accounts-journal.json"));
+        rig.Software = () => new SoftwareAgent(hub, installer, () => journals, softwareJournal);
+        rig.Accounts = () => new AccountAgent(accountHub, sam, accountsJournal);
+        rig.Mesh = mesh;
+        rig.KeepAwake = () =>
+        {
+            held++;
+            return new Released(() => released++);
+        };
+        const string action = "0b6c1f3e-5a2d-4c8b-9e1f-2a3b4c5d6e7f";
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(hub.Package));
+        hub.Action = Encoding.UTF8.GetBytes($$$"""{"action":{"id":"{{{action}}}","type":"install","sha256":"{{{sha}}}","size":{{{hub.Package.Length}}},"publishers":["{{{installer.SignerThumbprint}}}"]}}""");
+        accountHub.Action = Encoding.UTF8.GetBytes($$$"""{"action":{"id":"{{{action}}}","type":"demote","accounts":["student"]}}""");
+        rig.Hub.State = new HelperLockState
+        {
+            Locked = false, Sequence = null, LeaseSeconds = 120, AccountAction = action, SoftwareAction = action, MeshAgentOnline = false,
+        };
+        rig.Start();
+        async Task Steps(int count, long ms = 500, bool allowed = true)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                rig.Clock.Advance(ms);
+                rig.Loop!.Step(UserA, true, allowed);
+                await Task.Delay(5);
+            }
+        }
+
+        await Steps(20, 30_000, allowed: false);
+        Check.True(hub.Fetches == 0 && accountHub.Fetches == 0 && mesh.Checks == 0 && mesh.Restarts == 0 && held == 0 && sam.Calls.Count == 0 && !File.Exists(accountsJournal),
+            "Go helper holati noma'lum: dasturlar, hisoblar, MeshAgent va uyqu taqiqi yurmaydi");
+        Check.True(rig.Hub.Sent[^1] is { Inventory: null }, "inventar ham yig'ilmaydi");
+
+        await Steps(20);
+        Check.True(installer.Runs.Count == 1 && hub.Reports.Count == 1 && accountHub.Reports.Count == 1 && !sam.AdminSids.Contains(SidA), "lock-state ishoralari: dastur va hisob amali");
+        Check.True(mesh.Checks == 1 && held == 1 && released == 0, "MeshAgent tekshirildi, uyqu taqiqi ushlab turiladi");
+        var report = rig.Hub.Sent[^1];
+        Check.True(report.Features is ["software"] && report.Inventory is { Demoted: ["student"] } && report.MeshAgent == "running", "status: features, inventar, MeshAgent");
+
+        var sent = rig.Hub.Sent.Count;
+        await Steps(10);
+        Check.Eq(rig.Hub.Sent.Count, sent, "o'zgarmagan status (inventar bilan) har qadamda qayta yuborilmaydi");
+
+        mesh.State = "restarted";
+        await Steps(24, 15_000);
+        Check.True(mesh.Restarts == 1 && mesh.Checks > 10 && rig.Hub.Sent[^1].MeshAgent == "restarted", "4 daqiqa oflayn: MeshAgent bir marta qayta ishga tushirildi");
+        mesh.Fail = true;
+        rig.Hub.State = null;
+        await Steps(40, 60_000);
+        Check.True(mesh.Restarts == 1 && rig.Hub.Sent[^1].MeshAgent == "stopped", "hub bilan aloqa yo'q: tegilmaydi; tekshiruv yiqilsa `stopped`");
+
+        rig.Loop!.Stop();
+        Check.True(released == 1, "to'xtashda uyqu taqiqi bekor");
+
+        // Go'ga topshirish: tugagan amal ham jurnalga yozilmaydi.
+        rig = new Rig();
+        var handOver = Path.Combine(Temp(), "software-journal.json");
+        var agent = new SoftwareAgent(hub, installer, () => Path.GetDirectoryName(handOver)!, handOver);
+        rig.Software = () => agent;
+        rig.Hub.State = new HelperLockState { Locked = false, Sequence = null, LeaseSeconds = 120, SoftwareAction = action };
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        rig.Loop.Step(UserA, true);
+        for (var i = 0; i < 500 && agent.Running is not { IsCompleted: true }; i++)
+        {
+            if (agent.Running == null) rig.Loop.Step(UserA, true);
+            await Task.Delay(2);
+        }
+        rig.Loop.Stop(restore: false);
+        Check.True(agent.Running is { IsCompletedSuccessfully: true } && !File.Exists(handOver), "Go'ga topshirishda jurnalga tegilmaydi");
+    }
+
+    private sealed class Released(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
+
+    private sealed class FakeMesh : IMeshService
+    {
+        public string State = "running";
+        public bool Fail;
+        public int Checks, Restarts;
+
+        public Task<string> CheckAsync()
+        {
+            Checks++;
+            return Fail ? Task.FromException<string>(new IOException("SCM")) : Task.FromResult(State);
+        }
+
+        public Task RestartAsync()
+        {
+            Restarts++;
+            return Task.CompletedTask;
+        }
+    }
+
     private static async Task Hub()
     {
         var ca = TestCa.Create("helper-test");
@@ -717,6 +825,10 @@ internal static class HelperChecks
         public string LockPath { get; } = Path.Combine(Temp(), "lock.json");
         public HelperLoop? Loop { get; private set; }
         public OsPolicyAgent? Os { get; set; }
+        public Func<SoftwareAgent>? Software { get; set; }
+        public Func<AccountAgent>? Accounts { get; set; }
+        public IMeshService? Mesh { get; set; }
+        public Func<IDisposable>? KeepAwake { get; set; }
 
         // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
         public void Start()
@@ -724,7 +836,8 @@ internal static class HelperChecks
             Guard = new FakeGuard();
             Processes = new FakeProcesses(this);
             Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
-                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, os: Os);
+                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, os: Os, software: Software?.Invoke(), accounts: Accounts?.Invoke(),
+                mesh: Mesh, keepAwake: KeepAwake);
             Loop.Start();
         }
     }

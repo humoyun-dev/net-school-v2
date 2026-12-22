@@ -1,0 +1,1 @@
+{"demoted":[{"sid":"S-1-5-21-1-2-3-1001","name":"Ўқувчи \u003c1\u003e"}],"processed":[{"id":"0b6c1f3e-5a2d-4c8b-9e1f-2a3b4c5d6e7f","results":[{"account":"Ўқувчи \u003c1\u003e","outcome":"done"},{"account":"nobody","outcome":"failed","code":"account_not_found"}],"reported":false}]}

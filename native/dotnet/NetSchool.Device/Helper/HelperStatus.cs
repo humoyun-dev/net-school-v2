@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace NetSchool.Device.Helper;
 
-// PUT /device/helper/status tanasi (`helperStatusSchema`). `inventory` va `features` keyingi vazifalarda.
+// PUT /device/helper/status tanasi (`helperStatusSchema`).
 public sealed record HelperStatus
 {
     public required string Version { get; init; }
@@ -14,6 +14,9 @@ public sealed record HelperStatus
     public required string Cad { get; init; }
     public required string Companion { get; init; }
     public required string MeshAgent { get; init; }
+    // Hisoblar inventari; hali yig'ilmagan yoki o'qilmagan bo'lsa yuborilmaydi.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AccountInventory? Inventory { get; init; }
 }
 
 public static class HelperComponent

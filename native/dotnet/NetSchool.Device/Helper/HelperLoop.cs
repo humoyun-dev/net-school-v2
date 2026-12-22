@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace NetSchool.Device.Helper;
 
 public interface IHelperHub
@@ -34,17 +36,20 @@ public interface IShell
     void Ensure(uint session, string userSid);
 }
 
-// Go `service.Service` orkestri (lock, siyosat, klaviatura guard'i, process guard, Ctrl+Alt+Del, status). Bitta oqim: Start, so'ng
-// Step; to'xtashda Stop. Hub so'rovlari va PowerShell kutilmaydi (tugagani keyingi Step'da olinadi): osilgan hub yoki sekin filtr
-// lease muddatini ham, chaqiruvchi siklni ham kechiktirmaydi.
+// Go `service.Service` orkestri (lock, siyosat, klaviatura guard'i, process guard, Ctrl+Alt+Del, dasturlar, hisoblar, MeshAgent,
+// uyqu taqiqi, status). Bitta oqim: Start, so'ng Step; to'xtashda Stop. Hub so'rovlari va PowerShell kutilmaydi (tugagani keyingi
+// Step'da olinadi): osilgan hub yoki sekin filtr lease muddatini ham, chaqiruvchi siklni ham kechiktirmaydi.
 public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, IKeyboardGuard guard, IProcessGuard processes, IShell shell,
-    CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null, OsPolicyAgent? os = null)
+    CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null, OsPolicyAgent? os = null,
+    SoftwareAgent? software = null, AccountAgent? accounts = null, IMeshService? mesh = null, Func<IDisposable>? keepAwake = null)
 {
     private const long PollMs = 5_000, DriftMs = 10_000, CleanupMs = 30_000, StatusMs = 30_000;
     // Yangi sessiyada process guard baseline'i explorer paydo bo'lguncha, lekin ko'pi bilan shuncha kechiktiriladi.
     private const long LogonGraceMs = 60_000;
     // Sikl shuncha jim tursa process guard o'ldirishni to'xtatadi (klaviatura guard'ining 15 s qoidasi kabi).
     private const long StallMs = 15_000;
+    private const long MeshMs = 15_000;
+    private static readonly string[] SoftwareFeatures = ["software"];
 
     private readonly Dictionary<string, string> _notes = [];
     private bool _ready, _sessionKnown;
@@ -55,7 +60,15 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     private long _nextPoll, _nextDrift, _nextCleanup, _reportRetryAt, _sendingAt, _sentAt;
     private Task<HelperLockState>? _poll;
     private Task? _report;
-    private HelperStatus? _sending, _sent;
+    // Yuborilgan holat matni bilan solishtiriladi: ichidagi ro'yxatlar `==` bilan hech qachon teng chiqmaydi.
+    private string? _sending, _sent;
+    private readonly MeshRecovery _recovery = new();
+    private Task<string>? _meshCheck;
+    private Task? _meshStop;
+    private bool _meshRestart, _awakeTried;
+    private long _nextMesh;
+    private string _meshState = "running";
+    private IDisposable? _awake;
     private readonly CancellationTokenSource _cadStop = new();
     private Task? _cadTask;
     private bool _cadStarted, _cadLocked, _cadRetry, _guardDeferred, _guardFailed;
@@ -78,7 +91,8 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         if (!lease.Locked && _ready && policy.Pending) RestorePolicy();
     }
 
-    // `osAllowed`: false — OS cheklovlari agenti yurmaydi (Go helper holati hali noma'lum); qulf yo'li bunga bog'liq emas.
+    // `osAllowed`: false — Go helper holati hali noma'lum: OS cheklovlari, dasturlar, hisoblar, MeshAgent va uyqu taqiqi
+    // yurmaydi; qulf yo'li bunga bog'liq emas.
     public void Step((uint Id, string UserSid)? session, bool companionRunning, bool osAllowed = true)
     {
         var now = clock.UptimeMs;
@@ -89,7 +103,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             _ready = true;
             if (!lease.Locked) Restore();
         }
-        Poll(now);
+        Poll(now, osAllowed);
         // Lease hub'siz ham tugaydi.
         lease.Tick();
         Note("lock.json", lease.StoreError);
@@ -113,7 +127,11 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             else if (!locked && _ready && policy.Pending) RestorePolicy();
         }
         DriveCad();
-        if (osAllowed) StepOs();
+        if (osAllowed)
+        {
+            StepOs();
+            StepDuties(now);
+        }
         Note("process guard", processes.LastError);
         Report(now, companionRunning);
 
@@ -133,6 +151,11 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         guard.Set(false);
         var wasLocked = _locked;
         _locked = false;
+        // msiexec va hisob amali darhol bekor qilinadi; kutish qulf qaytarilgandan keyin.
+        software?.Cancel();
+        accounts?.Cancel();
+        _awake?.Dispose();
+        _awake = null;
         // Davom etayotgan PowerShell o'ldiriladi (jurnal qoladi); bundan keyin bizning hech narsamiz ishlamaydi.
         _cadStop.Cancel();
         Wait(_cadTask);
@@ -146,6 +169,9 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             NoteCad();
             if (wasLocked) EnsureShell();
         }
+        // `restore` false: jurnallar Go helper'niki.
+        Try("dastur amallari", () => software?.Stop(persist: restore && _ready));
+        Try("hisob amallari", () => accounts?.Stop());
         // OS cheklovlari qaytarilmaydi (Go kabi): faqat fondagi ishi to'xtatiladi.
         os?.Stop();
         _facts = new(false, "hook_unavailable");
@@ -156,12 +182,56 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     private void StepOs()
     {
         if (!_ready || os == null) return;
+        Try("os siyosati", () => os.Step(_session));
+    }
+
+    // Go `Service.Step` qolgan vazifalari. Hech biri bloklanmaydi (uzoq ish fonda) va xatosi qulfga ta'sir qilmaydi.
+    private void StepDuties(long now)
+    {
+        if (keepAwake != null && !_awakeTried)
+        {
+            _awakeTried = true;
+            Try("uyqu taqiqi", () => _awake = keepAwake());
+        }
+        if (mesh != null) Try("MeshAgent", () => StepMesh(now));
+        if (_ready && software != null) Try("dastur amallari", () => software.Step(now));
+        if (accounts != null) Try("hisob amallari", () => accounts.Step(now, _session, _ready));
+    }
+
+    private void StepMesh(long now)
+    {
+        if (_meshStop is { IsCompleted: true } stop)
+        {
+            _meshStop = null;
+            Note("MeshAgent restart", stop.IsCompletedSuccessfully ? null : Failure(stop));
+        }
+        if (_meshCheck is { IsCompleted: true } check)
+        {
+            _meshCheck = null;
+            _meshState = check.IsCompletedSuccessfully ? check.Result : "stopped";
+            Note("MeshAgent", Failure(check));
+        }
+        if (_meshStop != null || _meshCheck != null) return;
+        if (_meshRestart)
+        {
+            (_meshRestart, _nextMesh) = (false, now + 1_000);
+            _meshStop = mesh!.RestartAsync();
+        }
+        else if (now >= _nextMesh)
+        {
+            _nextMesh = now + MeshMs;
+            _meshCheck = mesh!.CheckAsync();
+        }
+    }
+
+    private void Try(string what, Action action)
+    {
         try
         {
-            os.Step(_session);
-            Note("os siyosati", null);
+            action();
+            Note(what, null);
         }
-        catch (Exception e) { Note("os siyosati", e); }
+        catch (Exception e) { Note(what, e); }
     }
 
     private void Wait(Task? task)
@@ -220,7 +290,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         Note("lock.json", lease.StoreError);
     }
 
-    private void Poll(long now)
+    private void Poll(long now, bool allowed)
     {
         if (_poll == null && now >= _nextPoll)
         {
@@ -230,9 +300,17 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         if (_poll is not { IsCompleted: true } poll) return;
         _poll = null;
         Note("hub lock-state", Failure(poll));
+        var online = poll.IsCompletedSuccessfully ? poll.Result.MeshAgentOnline : null;
+        if (mesh != null && allowed && _recovery.Observe(now, online))
+        {
+            log?.Invoke("hub MeshAgent'ni oflayn deyapti: xizmat qayta ishga tushiriladi");
+            _meshRestart = true;
+        }
         if (!poll.IsCompletedSuccessfully) return;
         lease.Apply(poll.Result);
         os?.Hint(poll.Result.Baseline, poll.Result.AppBlockSuspension, poll.Result.Lesson);
+        accounts?.Hint(poll.Result.AccountAction);
+        software?.Hint(poll.Result.SoftwareAction);
     }
 
     private void MoveSession((uint Id, string UserSid)? session, long now)
@@ -357,11 +435,13 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             ProcessGuard = processes.State,
             Cad = cad.State,
             Companion = _session == null ? "no_session" : companionRunning ? "running" : "restarting",
-            // MeshAgent kuzatuvi Task 16 da: ungacha Go'ning birinchi tekshiruvgacha bo'lgan qiymati.
-            MeshAgent = "running",
+            MeshAgent = _meshState,
+            Features = software == null ? null : SoftwareFeatures,
+            Inventory = accounts?.Inventory,
         };
-        if (status == _sent && now < _sentAt + StatusMs) return;
-        (_sending, _sendingAt) = (status, now);
+        var text = JsonSerializer.Serialize(status, JsonSerializerOptions.Web);
+        if (text == _sent && now < _sentAt + StatusMs) return;
+        (_sending, _sendingAt) = (text, now);
         _report = hub.ReportAsync(status);
         Reported();
     }

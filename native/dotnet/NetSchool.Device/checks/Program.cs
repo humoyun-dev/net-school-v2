@@ -26,6 +26,13 @@ if (args is ["--helper"])
     await CadChecks.RunAsync();
     await HelperChecks.RunAsync();
     await OsChecks.RunAsync();
+    await DutyChecks.RunAsync();
+    return 0;
+}
+// `--duties`: dasturlar, hisoblar va MeshAgent (Task 16).
+if (args is ["--duties"])
+{
+    await DutyChecks.RunAsync();
     return 0;
 }
 // `--web`: veb siyosati (PolicySync, web quvuri, HKLM brauzer siyosati).
@@ -48,7 +55,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --web");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --duties | --web");
     return 64;
 }
 SignerChecks.Run();
@@ -68,6 +75,7 @@ ProcChecks.Run();
 await CadChecks.RunAsync();
 await HelperChecks.RunAsync();
 await OsChecks.RunAsync();
+await DutyChecks.RunAsync();
 await WebChecks.RunAsync();
 BrowserChecks.Run();
 return 0;

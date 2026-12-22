@@ -4,7 +4,7 @@ namespace NetSchool.Device.Helper;
 
 // Go `LoadHub` + `lazyHub`: helper katalogidan device.json (faqat hubOrigin, deviceId), ixtiyoriy hub-ca.pem va helper.key.
 // Imzo `x-ns-signer: helper`. Yuklanmasa 30 s da qayta uriniladi; ishonchsiz katalogdan hech narsa o'qilmaydi.
-public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IPolicyHub, IDisposable
+public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IPolicyHub, ISoftwareHub, IAccountHub, IDisposable
 {
     private HubClient? _client;
     private long _nextLoad;
@@ -33,9 +33,38 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
         if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"receipt javobi {code}, 204 kutilgan");
     }
 
+    public Task<byte[]> SoftwareActionAsync() => GetAsync("/api/v1/device/helper/software-action");
+
+    public Task SoftwareResultAsync(string id, byte[] body) => ResultAsync("software-action", id, body);
+
+    // Sha256 va id yo'lga qo'shiladi (hub javobi yoki diskdagi jurnaldan): faqat qat'iy ko'rinishda.
+    public async Task DownloadAsync(string sha256, string file, long size, CancellationToken ct)
+    {
+        if (!HelperPolicy.ContentHash().IsMatch(sha256)) throw new ArgumentException("paket SHA-256'si yaroqsiz", nameof(sha256));
+        await Client().DownloadAsync("/api/v1/device/helper/packages/" + sha256, file, size, ct);
+    }
+
+    public Task<byte[]> AccountActionAsync() => GetAsync("/api/v1/device/helper/account-action");
+
+    public Task AccountResultAsync(string id, byte[] body) => ResultAsync("account-action", id, body);
+
+    private async Task<byte[]> GetAsync(string path) => (await Client().SendRawAsync(HttpMethod.Get, path, null, HubCall.Default, default)).Body;
+
+    private async Task ResultAsync(string kind, string id, byte[] body)
+    {
+        if (!DeviceProfile.IsUuid(id)) throw new ArgumentException($"amal ID'si yaroqsiz: {id}", nameof(id));
+        await Client().SendRawAsync(HttpMethod.Put, $"/api/v1/device/helper/{kind}/{id}/result", body, HubCall.Default, default);
+    }
+
     public void Dispose() => _client?.Dispose();
 
+    // Paket yuklash fondagi oqimdan ham chaqiradi.
     private HubClient Client()
+    {
+        lock (this) return Cached();
+    }
+
+    private HubClient Cached()
     {
         if (_client != null) return _client;
         if (clock.UptimeMs < _nextLoad) throw new InvalidOperationException(_error);

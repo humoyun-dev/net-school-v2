@@ -6,6 +6,7 @@ using NetSchool.Device.Ipc;
 // ServiceCheck --portable                 Linux konteynerda (nsdotnet run) yoki Wine'da
 // ServiceCheck --windows                  Wine/Windows: nomli quvur, SDDL, sessiyada ishga tushirish
 // ServiceCheck --publish-dir <katalog>    Student publish natijasidagi runtimeconfig
+// ServiceCheck --duties                   Faqat Task 16 (msiexec, Event Log chegarasi, hisoblar, uyqu, MeshAgent)
 // ServiceCheck --web | --web-windows      Faqat Task 15 (native host, web quvuri, brauzer reyestri); ular `--portable`/`--windows` ichida ham
 switch (args)
 {
@@ -19,6 +20,11 @@ switch (args)
         await GuardChecks.RunAsync();
         await LockdownChecks.RunAsync();
         await WebServiceChecks.RunPortableAsync();
+        await DutyServiceChecks.RunPortableAsync();
+        return 0;
+    case ["--duties"]:
+        await DutyServiceChecks.RunPortableAsync();
+        if (OperatingSystem.IsWindows()) await DutyServiceChecks.RunWindowsAsync();
         return 0;
     case ["--web"]:
         await WebServiceChecks.RunPortableAsync();
@@ -40,6 +46,8 @@ switch (args)
         await LockdownChecks.RunAsync();
         await WebServiceChecks.RunPortableAsync();
         await WebServiceChecks.RunWindowsAsync();
+        await DutyServiceChecks.RunPortableAsync();
+        await DutyServiceChecks.RunWindowsAsync();
         // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
         await LockdownChecks.RunWindowsAsync();
         return 0;

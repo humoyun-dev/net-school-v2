@@ -46,8 +46,10 @@ internal sealed partial class AppLockerBridge(string directory, CancellationToke
 
     public int Build() => Environment.OSVersion.Version.Build;
 
+    public bool DomainJoined() => IsDomainJoined();
+
     // Faqat klassik domen (Entra'ga ulanish bu yerda ko'rinmaydi).
-    public bool DomainJoined()
+    internal static bool IsDomainJoined()
     {
         var error = NetGetJoinInformation(null, out var name, out var status);
         if (error != 0) throw new Win32Exception(error, "domen holati o'qilmadi");

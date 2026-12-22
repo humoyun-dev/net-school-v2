@@ -17,6 +17,11 @@ public sealed record HelperLockState
     public string? AppBlockSuspension { get; init; }
     // Faol dars ishorasi: yo'q bo'lsa dars qatlami darhol olib tashlanadi, bir xili lease'ni uzaytiradi.
     public LessonRevision? Lesson { get; init; }
+    // Kutilayotgan hisob va dastur amallari (yo'q bo'lsa yoki eski hubda null).
+    public string? AccountAction { get; init; }
+    public string? SoftwareAction { get; init; }
+    // MeshCentral shu kompyuter agentini ko'ryaptimi; null: hub bilmaydi.
+    public bool? MeshAgentOnline { get; init; }
 }
 
 // `lock.json` (Go `lock.Saved`).

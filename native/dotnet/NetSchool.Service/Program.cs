@@ -106,7 +106,7 @@ internal static class StudentHost
         builder.Services.AddSingleton<IHostLifetime, SessionAwareLifetime>();
         // To'xtashda Ctrl+Alt+Del qaytariladi (PowerShell ko'pi bilan 30 s); SCM'ga kutish vaqti `SessionAwareLifetime` dan aytiladi.
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(40));
-        // Faqat holat o'tishlari va xatolar (sir, kadr yoki matn yozilmaydi). Log chegarasi Task 16 da.
+        // Faqat holat o'tishlari va xatolar (sir, kadr yoki matn yozilmaydi). Siyosat, dastur va hisob agentlari `Limited` ortida.
         builder.Logging.ClearProviders();
         builder.Logging.AddEventLog(new EventLogSettings { SourceName = ServiceName, LogName = "Application" });
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -164,6 +164,10 @@ internal static class StudentHost
         return 0;
     }
 
+    // Har agentga alohida chegara (Go `logLimiter`): bir xil ogohlantirish 10 daqiqada bir marta.
+    private static Action<string> Limited(ILogger log) =>
+        new LogLimiter(() => Environment.TickCount64).Wrap(message => log.LogWarning("{Message}", message));
+
     // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
     private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, ILogger log)
     {
@@ -203,19 +207,33 @@ internal static class StudentHost
             Environment.GetFolderPath(Environment.SpecialFolder.Windows), installDir, self);
         var processes = new ToolhelpProcesses();
         var shell = new ExplorerShell(launcher);
+        // Dasturlar (P2g) va hisoblar (P2h): har yoqilishda yangi agent, ya'ni jurnallar (Go formatida, shu katalogda) Go
+        // helper'dan egalik olinganda qayta o'qiladi.
+        var packages = Path.Combine(directory, "packages");
+        string Packages()
+        {
+            // Yuklanmalar faqat SYSTEM/Administrators: tekshirilgan paketni o'quvchi almashtira olmaydi.
+            if (DataDir.EnsureProtected(packages) is { } aside) warn($"Ishonchsiz paket katalogi chetga olindi: {aside}");
+            return packages;
+        }
+        var accountSystem = new LocalAccounts();
+        var (softwareLog, accountsLog, osLog) = (Limited(log), Limited(log), Limited(log));
         // OS cheklovlari (Go `osrules` o'rnida): har yoqilishda yangi holat, jurnallar Go formatida shu katalogda.
         OsPolicyAgent Os()
         {
             var stop = new CancellationTokenSource();
             var block = new AsyncAppBlock(new AppBlock(new AppLockerBridge(directory, stop.Token), Path.Combine(directory, "applocker-journal.json"),
-                Path.Combine(directory, "appx-snapshot.json"), clock, warn), clock);
-            var engine = new OsEngine(block, new WallpaperLock(registry, directory), Path.Combine(directory, "os-state.json"), warn);
-            return new OsPolicyAgent(hub, engine, StandardUserCheck.Read, Path.Combine(directory, "baseline.json"), clock, warn, block, stop,
-                new BrowserPolicy(browser, manifest, Environment.ProcessPath!, PrepareManifestDir, WebPipeServer.Unmanaged, clock, warn));
+                Path.Combine(directory, "appx-snapshot.json"), clock, osLog), clock);
+            var engine = new OsEngine(block, new WallpaperLock(registry, directory), Path.Combine(directory, "os-state.json"), osLog);
+            return new OsPolicyAgent(hub, engine, StandardUserCheck.Read, Path.Combine(directory, "baseline.json"), clock, osLog, block, stop,
+                new BrowserPolicy(browser, manifest, Environment.ProcessPath!, PrepareManifestDir, WebPipeServer.Unmanaged, clock, osLog));
         }
         return new HelperHost(policy, Cad,
             guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard,
-                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, DirReady, warn, Os()),
+                new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, DirReady, warn, Os(),
+                new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog),
+                new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
+                new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi")),
             DirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
     }

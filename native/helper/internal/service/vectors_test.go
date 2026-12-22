@@ -451,6 +451,7 @@ func sampleFiles(t *testing.T) map[string][]byte {
 	}
 	out["cad-journal.json"] = cadJournal(t, dir)
 	osSamples(t, dir, out)
+	dutySamples(t, dir, out, read)
 	return out
 }
 
