@@ -467,6 +467,26 @@ internal static class BrowserChecks
             Check.Eq(Values(registry, Blocklist), "3=.bad.com", "o'z keshimiz Go qoldig'i deb o'qilmaydi");
         }
 
+        // Go keshi bor-u o'qilmadi: bo'sh jurnal yaratilmaydi, kesh ustiga yozilmaydi; o'qilgach Go yozuvlari o'zlashtiriladi.
+        using (var rig = new OsChecks.PolicyRig())
+        {
+            var registry = new FakeBrowserRegistry();
+            var journal = Path.Combine(rig.Os.Dir, "browser-journal.json");
+            rig.Browser = new BrowserPolicy(new BrowserJournal(registry, journal), Path.Combine(rig.Os.Dir, "host.json"), HostExe, () => { }, _ => [], rig.Clock);
+            rig.Restart();
+            registry.Write(Blocklist, "1", ".go.com");
+            File.WriteAllText(rig.Cache, "{");
+            rig.Hub.Body = Json(blocked: ["new.com"]);
+            rig.Step();
+            Check.True(!File.Exists(journal) && File.ReadAllText(rig.Cache) == "{" && Values(registry, Blocklist) == "1=.go.com",
+                "o'qilmagan kesh: jurnal, kesh va reyestr o'zgarmaydi");
+            Check.True(Rules(rig.Hub).Contains("web.blocked=failed/apply_failed", StringComparison.Ordinal), "o'qilmagan kesh: applied deyilmaydi");
+            File.WriteAllText(rig.Cache, Json(blocked: ["go.com"]));
+            rig.Step(60_000);
+            Check.True(File.Exists(journal) && registry.Names(Blocklist) is [var name] && registry.Read(Blocklist, name) is ".new.com",
+                "kesh o'qilgach Go yozuvi o'zlashtiriladi va almashtiriladi");
+        }
+
         var lesson = new LessonRevision(LessonId, 1);
         var revision = new BaselineRevision(1, 0);
         using (var rig = new OsChecks.PolicyRig())

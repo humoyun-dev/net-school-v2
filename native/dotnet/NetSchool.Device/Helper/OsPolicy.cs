@@ -114,7 +114,7 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
     private const long DriftMs = 60_000, RefreshMs = 300_000, RetryMs = 30_000, ReceiptMs = 300_000, ReceiptRetryMs = 5_000;
 
     private HelperPolicy? _current;
-    private bool _loaded, _needFetch, _osVerified, _osSuspended;
+    private bool _loaded, _needFetch, _osVerified, _osSuspended, _cacheUnread;
     private long _retryAt, _refreshAt, _nextApply, _fetchStarted, _suspendUntil, _reportRetryAt, _nextReport;
     private Task<byte[]>? _fetch;
     // Faqat hub bergan istisno ID'si ("" — yo'q). Muddati o'tgani saqlanadi: eski ishora uni qayta olib tiriltirmaydi.
@@ -165,7 +165,7 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         var now = clock.UptimeMs;
         _session = session;
         appBlock?.Pump();
-        if (!_loaded) LoadCache();
+        if (!_loaded || _cacheUnread) LoadCache();
         Fetched(now);
         if (_fetch == null && now >= _retryAt && (_needFetch || now >= _refreshAt))
         {
@@ -196,21 +196,27 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         appBlock?.Completion.Wait(TimeSpan.FromSeconds(10));
     }
 
+    // O'qilmagan kesh har qadamda qayta o'qiladi (xato bir marta log qilinadi).
     private void LoadCache()
     {
-        _loaded = true;
         try
         {
             if (HelperFiles.Read(cachePath) is { } raw)
             {
                 _legacy = HelperPolicy.Parse(raw);
-                _current = _legacy with { Lesson = null };
+                _current ??= _legacy with { Lesson = null };
             }
+            _cacheUnread = false;
         }
-        catch (Exception e) { log?.Invoke($"siyosat keshi o'qilmadi: {e.Message}"); }
+        catch (Exception e)
+        {
+            if (!_cacheUnread) log?.Invoke($"siyosat keshi o'qilmadi: {e.Message}");
+            _cacheUnread = true;
+        }
         // Birinchi so'rovdan (kesh yozilishidan) oldin; yiqilsa `ApplyBrowser` qayta urinadi.
-        TakeOverBrowser();
-        if (_current == null) _needFetch = true;
+        if (!_cacheUnread) TakeOverBrowser();
+        if (!_loaded && _current == null) _needFetch = true;
+        _loaded = true;
     }
 
     private void Fetched(long now)
@@ -234,8 +240,10 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         // Istisno faqat jonli javobdan va so'rov boshlangan paytdan sanaladi: keshdagisi restartdan keyin tiklanmaydi.
         _suspension = policy.Suspension?.Id ?? "";
         if (policy.Suspension is { } s) _suspendUntil = _fetchStarted + s.RemainingSeconds * 1000;
-        try { HelperFiles.Write(cachePath, raw); }
-        catch (Exception e) { log?.Invoke($"bazaviy siyosat keshlanmadi: {e.Message}"); }
+        // Brauzer jurnali yaratilguncha kesh ustiga yozilmaydi: Go yozuvlari undan aniqlanadi.
+        if (browser is not { Pending: true })
+            try { HelperFiles.Write(cachePath, raw); }
+            catch (Exception e) { log?.Invoke($"bazaviy siyosat keshlanmadi: {e.Message}"); }
         // Dars faqat jonli javobdan, so'rov boshlangan paytdan sanaladi.
         if (_lesson?.Hash != policy.Lesson?.Hash || _lesson?.Version != policy.Lesson?.Version || _lesson?.LessonId != policy.Lesson?.LessonId) _nextBrowser = 0;
         _lesson = policy.Lesson;
@@ -311,7 +319,7 @@ public sealed class OsPolicyAgent(IPolicyHub hub, OsEngine engine, Func<uint, Co
         var key = $"{_current!.Hash}/{_lesson?.Hash}";
         try
         {
-            var changed = browser.Apply(Effective, _legacy);
+            var changed = browser.Apply(Effective, _legacy, _cacheUnread);
             if (key == _browserKey && changed.Count > 0)
             {
                 _repaired = [.. _repaired.Union(changed)];

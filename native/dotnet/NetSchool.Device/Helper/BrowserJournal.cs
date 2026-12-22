@@ -219,20 +219,24 @@ public sealed class BrowserPolicy(BrowserJournal journal, string manifestPath, s
     private string? _manifestError;
     private (uint Session, long At, RuleResult Result)? _only;
 
+    // Jurnal hali yaratilmagan: diskdagi kesh Go yozuvlarining yagona manbasi, ustiga yozilmaydi.
+    public bool Pending => !journal.Exists;
+
     // `legacy`: agent ishga tushganda diskda bo'lgan siyosat keshi. Jurnal yo'q bo'lsa uning qiymatlari Go helper yozgani
-    // deb qabul qilinadi; kesh bo'lmasa (toza o'rnatish) bo'sh jurnal yaratiladi. .NET keshni yozishidan oldin chaqiriladi,
-    // aks holda keyingi ishga tushish o'z keshini Go'niki deb o'qib, bir xil begona qiymatni o'zlashtirardi.
-    public void TakeOver(HelperPolicy? legacy)
+    // deb qabul qilinadi; kesh aniq yo'q bo'lsa (toza o'rnatish) bo'sh jurnal yaratiladi. `unread`: kesh bor, lekin
+    // o'qilmadi — jurnal yaratilmaydi, keyingi urinishda qabul qilinadi.
+    public void TakeOver(HelperPolicy? legacy, bool unread = false)
     {
-        if (!journal.Exists)
-            journal.Adopt(legacy == null ? [] : [.. BrowserPlan.Build(legacy, manifestPath), .. BrowserPlan.Build(legacy with { Lesson = null }, manifestPath)]);
+        if (!Pending) return;
+        if (unread) throw new IOException("eski siyosat keshi o'qilmaguncha brauzer jurnali yaratilmaydi");
+        journal.Adopt(legacy == null ? [] : [.. BrowserPlan.Build(legacy, manifestPath), .. BrowserPlan.Build(legacy with { Lesson = null }, manifestPath)]);
     }
 
-    public List<string> Apply(HelperPolicy policy, HelperPolicy? legacy)
+    public List<string> Apply(HelperPolicy policy, HelperPolicy? legacy, bool unread = false)
     {
         try
         {
-            TakeOver(legacy);
+            TakeOver(legacy, unread);
             var plan = BrowserPlan.Build(policy, manifestPath);
             string? manifestError = null;
             if (policy.Browser.Managed)

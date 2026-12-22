@@ -334,9 +334,8 @@ internal static class BrowserRestore
         }
         try
         {
-            var journal = Journal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "helper"));
-            journal.Restore();
-            journal.Forget();
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "helper");
+            BrowserRegistry.Restore(DataDir.EnsureProtected(directory), Journal(directory));
         }
         catch (Exception e)
         {

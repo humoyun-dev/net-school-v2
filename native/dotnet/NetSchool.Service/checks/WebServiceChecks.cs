@@ -159,23 +159,18 @@ internal static class WebServiceChecks
             Check.True(registry.Names(list).Count == 2 && registry.Read(list, "2") is ".bad.com" && registry.Read(BrowserPlan.ChromePolicies, "IncognitoModeAvailability") is 1u,
                 "haqiqiy reyestrda qo'llanadi, begona yozuv qoladi");
             Check.Eq(policy.Apply(on, null).Count, 0, "haqiqiy reyestr: takroriy qo'llash o'zgartirmaydi");
-            journal.Restore();
+            var journalFile = Path.Combine(dir, "browser-journal.json");
+            Check.Throws<IOException>(() => BrowserRegistry.Restore(@"C:\helper.untrusted", journal), "browser-restore: ishonchsiz katalog rad etiladi");
+            Check.True(registry.Names(list).Count == 2 && File.Exists(journalFile), "ishonchsiz katalog: reyestr va jurnal tegilmaydi");
+            BrowserRegistry.Restore(null, journal);
             Check.True(registry.Names(list) is ["1"] && registry.Read(BrowserPlan.ChromePolicies, "IncognitoModeAvailability") is 0u &&
-                registry.Read(host, "") == null, "qaytarish: faqat begona va avvalgi qiymatlar");
+                registry.Read(host, "") == null && !File.Exists(journalFile), "qaytarish: faqat begona va avvalgi qiymatlar, jurnal o'chadi");
 
-            // Kalit huquqlari: sinov foydalanuvchisiga to'liq huquq (HKLM SDDL'i egani o'zgartiradi).
-            var sid = WindowsIdentity.GetCurrent().User!.Value;
-            var secured = new BrowserRegistry(RegistryHive.CurrentUser, prefix, $"O:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KR;;;AU)");
-            if (PipeChecks.IsWine)
-            {
-                Console.WriteLine("SKIP reyestr DACL'i: Wine himoyalangan bayrog'ini saqlamaydi va ACE tartibini o'zgartiradi (Fizik Windows)");
-                Check.Throws<IOException>(() => secured.Secure([BrowserPlan.ChromePolicies]), "qaytib o'qilgan huquq farq qilsa xato (applied emas)");
-            }
-            else
-            {
-                Check.True(secured.Secure([BrowserPlan.ChromePolicies, list]), "DACL qo'yiladi (o'zgardi)");
-                Check.True(!secured.Secure([BrowserPlan.ChromePolicies, list]), "DACL joyida: qayta yozilmaydi");
-            }
+            // Kalit huquqlari: haqiqiy PolicyKeySddl xatosiz qo'yiladi; ikkinchi qo'llash (ACE'lar Go'dagidek SDDL tartibida
+            // yozilgan kalit) qayta yozmaydi.
+            var secured = new BrowserRegistry(RegistryHive.CurrentUser, prefix);
+            Check.True(secured.Secure([BrowserPlan.ChromePolicies, list]), "PolicyKeySddl qo'yiladi (o'zgardi)");
+            Check.True(!secured.Secure([BrowserPlan.ChromePolicies, list]), "PolicyKeySddl joyida: qayta yozilmaydi");
             Check.True(!secured.Secure([@"SOFTWARE\Yoq"]) && registry.Names(@"SOFTWARE\Yoq").Count == 0, "yo'q kalit yaratilmaydi");
             using var sd = ProcessSecurity.Descriptor(BrowserRegistry.PolicyKeySddl);
             Check.True(!sd.IsInvalid, "HKLM siyosat kaliti SDDL'i o'qiladi");

@@ -1,6 +1,9 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using NetSchool.Device.Helper;
 
 namespace NetSchool.Service;
@@ -8,7 +11,7 @@ namespace NetSchool.Service;
 // Chrome/Edge siyosati reyestri: HKLM ning 64-bit ko'rinishi (sinovda HKCU ostidagi kalit). Kalit huquqlari Go
 // `browser/acl_windows.go` dagidek: faqat SYSTEM va Administrators yozadi.
 [SupportedOSPlatform("windows")]
-internal sealed class BrowserRegistry(RegistryHive hive = RegistryHive.LocalMachine, string prefix = "",
+internal sealed partial class BrowserRegistry(RegistryHive hive = RegistryHive.LocalMachine, string prefix = "",
     string? sddl = BrowserRegistry.PolicyKeySddl) : IBrowserRegistry
 {
     public const string PolicyKeySddl = "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;AU)(A;CI;KR;;;AC)" +
@@ -56,8 +59,11 @@ internal sealed class BrowserRegistry(RegistryHive hive = RegistryHive.LocalMach
     public bool Secure(IReadOnlyList<string> keys)
     {
         if (sddl == null) return false;
-        const AccessControlSections parts = AccessControlSections.Owner | AccessControlSections.Access;
-        var wanted = Canonical(sddl);
+        // Kutilgan qiymat ham o'qiladigani bilan bir xil yo'ldan: RegistrySecurity ACE'larni SID bo'yicha qayta tartiblaydi.
+        var expected = new RegistrySecurity();
+        expected.SetSecurityDescriptorSddlForm(sddl, Parts);
+        var wanted = Canonical(expected);
+        using var descriptor = ProcessSecurity.Descriptor(sddl);
         var changed = false;
         using var root = Root();
         foreach (var path in keys)
@@ -66,19 +72,31 @@ internal sealed class BrowserRegistry(RegistryHive hive = RegistryHive.LocalMach
             using var key = root.OpenSubKey(prefix + path, RegistryKeyPermissionCheck.ReadWriteSubTree,
                 RegistryRights.ReadKey | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership);
             if (key == null) continue;
-            string Current() => Canonical(key.GetAccessControl(parts).GetSecurityDescriptorSddlForm(parts));
-            if (Current() == wanted) continue;
-            var security = new RegistrySecurity();
-            security.SetSecurityDescriptorSddlForm(sddl, parts);
-            key.SetAccessControl(security);
-            if (Current() is var set && set != wanted) throw new IOException($"{path} huquqi o'rnatilmadi: {set}");
+            if (Canonical(key.GetAccessControl(Parts)) == wanted) continue;
+            // `SetAccessControl` emas: deskriptor o'zicha yoziladi (Wine u yo'lda "himoyalangan" bayrog'ini tashlaydi).
+            var error = RegSetKeySecurity(key.Handle, 0x8000_0000 | 0x4 | 0x1 /* PROTECTED_DACL | DACL | OWNER */, descriptor);
+            if (error != 0) throw new Win32Exception(error, $"{path} huquqi o'rnatilmadi");
+            if (Canonical(key.GetAccessControl(Parts)) is var set && set != wanted) throw new IOException($"{path} huquqi o'rnatilmadi: {set}");
             changed = true;
         }
         return changed;
     }
 
+    private const AccessControlSections Parts = AccessControlSections.Owner | AccessControlSections.Access;
+
     // "AI" bayrog'i tizim tomonidan qo'yiladi: taqqoslashga kirmaydi.
-    private static string Canonical(string descriptor) =>
-        new RawSecurityDescriptor(descriptor).GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access)
-            .Replace("D:PAI(", "D:P(", StringComparison.Ordinal);
+    private static string Canonical(RegistrySecurity security) =>
+        security.GetSecurityDescriptorSddlForm(Parts).Replace("D:PAI(", "D:P(", StringComparison.Ordinal);
+
+    // `browser-restore`: jurnal faqat tekshirilgan katalogdan ishlatiladi. `aside` — `DataDir.EnsureProtected` chetga olgan
+    // ishonchsiz katalog: o'quvchi yoza olgan jurnal administrator nomidan HKLM'ga yozmaydi.
+    public static void Restore(string? aside, BrowserJournal journal)
+    {
+        if (aside != null) throw new IOException($"helper katalogi ishonchsiz edi ({aside} ga olindi): undagi jurnal ishlatilmadi");
+        journal.Restore();
+        journal.Forget();
+    }
+
+    [LibraryImport("advapi32.dll")]
+    private static partial int RegSetKeySecurity(SafeRegistryHandle key, uint info, LocalAllocHandle descriptor);
 }
