@@ -519,6 +519,19 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
       expectStatus: 401,
     },
   ]);
+  // Bekor qilish: birinchisi Go’da (holat va audit), takrori va noma’lum amal — ikkala serverda bir xil.
+  const cancel = `${base}/actions/${created.json.id}/cancel`;
+  const cancelled = await hub.go.request('POST', cancel, { cookie });
+  expect([cancelled.status, cancelled.json.status]).toEqual([200, 'cancelled']);
+  const [trail] = await rowsOf<{ n: number }>(
+    db,
+    sql`select count(*)::int as n from audit_events where action = 'campus.action_cancelled' and target_id = ${created.json.id}`,
+  );
+  expect(trail?.n).toBe(1);
+  await parity(hub, [
+    { name: 'takror bekor', method: 'POST', path: cancel, cookie, expectStatus: 200 },
+    { name: 'noma’lum amal', method: 'POST', path: `${base}/actions/${randomUUID()}/cancel`, cookie, expectStatus: 403 },
+  ]);
   // Imzoli, lekin havola qilinmagan paket.
   for (const endpoint of [hub.nest, hub.go]) {
     const path = `/api/v1/campus/packages/${'a'.repeat(64)}`;
