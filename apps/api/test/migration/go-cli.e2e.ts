@@ -116,6 +116,7 @@ describe.skipIf(!admin || !process.env.TEST_DATABASE_URL)('netschool-admin parit
       ['bootstrap', '--nope=1'],
       ['bootstrap', '--org'],
       ['bootstrap', '--org', '--site', 'x'],
+      ['bootstrap', 'extra'],
       ['reset-password'],
       ['reset-password', 'a', 'b'],
       ['mesh-agent-installer'],
@@ -125,7 +126,7 @@ describe.skipIf(!admin || !process.env.TEST_DATABASE_URL)('netschool-admin parit
     ]) {
       await both(args);
     }
-    // Ataylab farq: ortiqcha argument qiymati qaytarilmaydi (token xato matniga tushmasin).
+    // Ataylab farq: campus-join ortiqcha argumentni qaytarmaydi (token xato matniga tushmasin).
     const fromNest = await runNest(['campus-join', 'nsc_sir']);
     const fromGo = runGo(['campus-join', 'nsc_sir']);
     expect([fromGo.code, fromNest.code]).toEqual([1, 1]);

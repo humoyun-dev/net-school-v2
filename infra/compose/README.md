@@ -230,7 +230,7 @@ Kalit o'g'irlangan bo'lsa ham xuddi shu tartib: avval markazda bekor qilish.
   ```
 
 - `PGSSLMODE: disable`: compose `postgres`i ichki tarmoqda TLS'siz (NestJS ham shunday ulanadi), Go drayveri esa aks holda TLS talab qilib ishga tushmaydi. Tashqi PostgreSQL ishlatsangiz buni o'chirib, `sslmode=verify-full` va CA'ni bering.
-- `HUB_WORKERS_OWNER=go` shu overlay'da: fon ishlari Go'da, NestJS ishlamaydi. `lesson-files` va `recordings` volume'lari (NestJS'dagi o'shalar) ulangan bo'lishi shart. Har birida arxiv belgisi `.netschool-archive` bo'ladi ([apps/hub-go/README.md](../../apps/hub-go/README.md) "Arxiv hajmi belgisi"): fayllari bor volume'da belgi yo'q bo'lsa hub ogohlantiradi va qatorlarni o'chirmaydi.
+- `HUB_WORKERS_OWNER=go` shu overlay'da: fon ishlari Go'da, NestJS ishlamaydi. `lesson-files` va `recordings` volume'lari (NestJS'dagi o'shalar) ulangan bo'lishi shart. Har birida arxiv belgisi `.netschool-archive` bo'ladi ([apps/hub-go/README.md](../../apps/hub-go/README.md) "Arxiv hajmi belgisi"): yangi o'rnatishda yoki fayllari bor volume'da uni hub o'zi yozadi; belgi ham, fayl ham yo'q, bazada esa qatorlar bo'lsa (volume ulanmagan bo'lishi mumkin) ogohlantiradi va qatorlarni o'chirmaydi.
 - Gateway (8444) va miniatura kadrlari jarayon xotirasida: Go hub'ning **bitta** nusxasi ishlasin (bir nechtasi uchun quyidagi bo'lim).
 
 ## Bir nechta Go shlyuzi: thumbnail yo'llari bitta shlyuzga mahkamlanadi

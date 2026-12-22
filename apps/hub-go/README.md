@@ -101,7 +101,7 @@ DATABASE_URL_FILE=/run/secrets/netschool_database_url HUB_MIGRATIONS_DIR=apps/ap
 - Sozlama API bilan bir xil o‘zgaruvchilardan (`_FILE` ham); farqi: `HUB_MIGRATIONS_DIR` majburiy (image’da `/app/drizzle`). Hub ham `DATABASE_URL_FILE` ni o‘qiydi.
 - PostgreSQL drayveri (lib/pq) `sslmode` berilmasa TLS talab qiladi; NestJS esa TLS’siz ulanadi. TLS’siz ichki baza uchun `PGSSLMODE=disable` yoki DSN’da `sslmode=disable`.
 - Parity sinovlari: `apps/api/test/migration/go-cli.e2e.ts` va `go-campus.e2e.ts` (NestJS CLI bilan yonma-yon), `tests/contracts/go-meshcentral.contract.ts` (o‘rnatuvchi haqiqiy MeshCentral’dan) — `MIGRATION_GO_ADMIN` binar yo‘li va `TEST_DATABASE_URL` bilan.
-- DSN, parol va token xato matniga tushmaydi (NestJS’dan farq: ortiqcha yoki noto‘g‘ri argumentning qiymati qaytarilmaydi). `--token` ikkala CLI’da ham argv’da, `ps` ko‘radi; u bir martalik.
+- DSN, parol va token xato matniga tushmaydi. NestJS’dan farq: `campus-join` ortiqcha yoki noma’lum argumentni qaytarib yozmaydi. `--token` ikkala CLI’da ham argv’da, `ps` ko‘radi; u bir martalik.
 
 ## Yo‘l sanog‘i jurnali (route_usage)
 

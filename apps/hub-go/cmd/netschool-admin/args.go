@@ -8,21 +8,26 @@ import (
 )
 
 // parse Node `util.parseArgs({strict: true})`, faqat satrli parametrlar: `--nom qiymat` yoki `--nom=qiymat`, oxirgisi
-// ustun. Xato matnlari Node’niki, faqat berilgan qiymat qaytarilmaydi; secret (campus-join) bo‘lsa noma’lum parametr
-// nomi ham aytilmaydi — unga token yopishib qolishi mumkin.
+// ustun. Xato matnlari Node’niki. secret (campus-join) bo‘lsa berilgan argument (noma’lum parametr nomi ham — unga token
+// yopishib qolishi mumkin) qaytarilmaydi.
 func parse(args []string, secret bool, names ...string) (map[string]string, error) {
-	positional := errors.New("Unexpected argument. This command does not take positional arguments")
+	positional := func(arg string) error {
+		if secret {
+			return errors.New("Unexpected argument. This command does not take positional arguments")
+		}
+		return fmt.Errorf("Unexpected argument '%s'. This command does not take positional arguments", arg)
+	}
 	values := map[string]string{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--":
 			if i+1 < len(args) {
-				return nil, positional
+				return nil, positional(args[i+1])
 			}
 			return values, nil
 		case len(arg) < 2 || arg[0] != '-':
-			return nil, positional
+			return nil, positional(arg)
 		}
 		option, value, inline := strings.Cut(arg, "=")
 		name, long := strings.CutPrefix(option, "--")

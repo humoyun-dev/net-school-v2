@@ -447,7 +447,7 @@ func TestRunEnvironment(t *testing.T) {
 		"--nope":         "Unknown option '--nope'",
 		"--nope=1":       "Unknown option '--nope'",
 		"-x":             "Unknown option '-x'",
-		"extra":          "Unexpected argument. This command does not take positional arguments",
+		"extra":          "Unexpected argument 'extra'. This command does not take positional arguments",
 	} {
 		if code, _, errs := do(map[string]string{"DATABASE_URL": url}, append([]string{"bootstrap"}, strings.Fields(args)...)...); code != 1 || errs != "netschool-admin: "+want+"\n" {
 			t.Errorf("%q: %d %q", args, code, errs)
