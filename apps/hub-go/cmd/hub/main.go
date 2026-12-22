@@ -372,14 +372,20 @@ func run(ctx context.Context) error {
 		running.Go(func() { outbox.Run(workerCtx) })
 		running.Go(func() { maintenance.Run(workerCtx) })
 		running.Go(func() { powerWorker.Run(workerCtx) })
-		defer func() { stopWorkers(); running.Wait() }() // qulf ulanishi yopilgach baza yopiladi
+		var school *campus.School
+		// Avval ishchilar (yangi yuklash boshlanmaydi), keyin fon yuklashlari; qulf ulanishi yopilgach baza yopiladi.
+		defer func() {
+			stopWorkers()
+			running.Wait()
+			if school != nil {
+				school.Close()
+			}
+		}()
 		// Kampus sinxronlashi ham ishchi: `nest` egasida (gibrid ham) uni NestJS bajaradi.
 		if cfg.Central != nil {
-			school, err := newSchool(db, cfg, svc)
-			if err != nil {
+			if school, err = newSchool(db, cfg, svc); err != nil {
 				return err
 			}
-			defer school.Close()
 			running.Go(func() { workers.Campus(workerCtx, db, cfg.CampusSync, school.Tick) })
 		} else {
 			warnUnsyncedCampus(ctx, db)
