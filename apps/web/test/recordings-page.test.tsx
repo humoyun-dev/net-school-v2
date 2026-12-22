@@ -86,6 +86,22 @@ describe('recordings page', () => {
     expect(screen.getByRole('button', { name: 'Keyingisi' })).toBeTruthy();
   });
 
+  // MP4 (.NET yozuvchisi) WebM kabi ulab bo'lmaydi: har bo'lak alohida blob va alohida object URL bo'lib ijro etiladi.
+  test('plays MP4 segments one at a time, each from its own blob', async () => {
+    const mp4 = (n: number) => `\0\0\0\x18ftypisom-${n}`;
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((b: Blob | MediaSource) => `blob:seg-${blobs.push(b as Blob)}`);
+    fetchMock.mockResolvedValueOnce(new Response(mp4(1))).mockResolvedValueOnce(new Response(mp4(2)));
+    renderPage(<RecordingsPage />, siteAdmin, fake);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ijro etish' }));
+    const src = () => document.querySelector('video')?.getAttribute('src');
+    await waitFor(() => expect(src()).toBe('blob:seg-1'));
+    fireEvent.ended(document.querySelector('video') as HTMLVideoElement);
+    await waitFor(() => expect(src()).toBe('blob:seg-2'));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:seg-1');
+    expect(await Promise.all(blobs.map((b) => b.text()))).toEqual([mp4(1), mp4(2)]);
+  });
+
   test('switching to an empty room clears the previous recording list', async () => {
     const emptyRoom = id(22);
     renderPage(
