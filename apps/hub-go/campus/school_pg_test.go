@@ -55,6 +55,7 @@ type world struct {
 	catalog         string
 	seen            int
 	onDownload      func() // markaz paketni berishidan oldin
+	syncAnswer      []byte // markazning sync javobi o‘rniga (200)
 }
 
 func (w *world) now() time.Time {
@@ -95,6 +96,10 @@ func newWorld(t *testing.T) *world {
 		w.mu.Lock()
 		w.seen++
 		w.mu.Unlock()
+		if w.syncAnswer != nil && r.URL.Path == SyncPath {
+			rw.Write(w.syncAnswer)
+			return
+		}
 		if w.onDownload != nil && strings.HasPrefix(r.URL.Path, "/api/v1/campus/packages/") {
 			w.onDownload()
 		}
@@ -265,6 +270,16 @@ func TestSyncSignatureReplayAndOtherHub(t *testing.T) {
 
 	w.exec(w.central.DB, `UPDATE campus_hubs SET revoked_at = now() WHERE id = $1`, w.hubID)
 	code("bekor qilingan", w.send(w.hubID, w.key, w.now().UnixMilli()+2000, emptySync, emptySync), 401)
+}
+
+// Markazning juda chuqur javobi hubni yiqitmaydi: tick "failed", sabab central_link.last_error’da.
+func TestDeeplyNestedAnswerDoesNotCrash(t *testing.T) {
+	w := newWorld(t)
+	w.syncAnswer = bytes.Repeat([]byte("["), 8<<20)
+	if state, err := w.s.Tick(context.Background()); state != "failed" || err == nil {
+		t.Fatalf("%s %v", state, err)
+	}
+	want(t, "sabab", w.one(w.school.DB, `SELECT last_error FROM central_link`), "central hub answered 200")
 }
 
 func TestWrongCentralCAStopsSync(t *testing.T) {
