@@ -19,11 +19,15 @@ export const msiinfoStub = (bin: string) =>
   stub(
     bin,
     'msiinfo',
-    `const m = /^\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1\\[files=([^\\]]*)\\]/.exec(fs.readFileSync(argv[1], 'latin1'));
+    `if (argv[0] === '--version') process.exit(0);
+const m = /^\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1\\[files=([^\\]]*)\\]/.exec(fs.readFileSync(argv[1], 'latin1'));
 if (!m) process.exit(1);
 console.log('File\\tComponent_\\tFileName\\ns72\\ts72\\tl255\\nFile\\tFile');
 for (const name of m[1].split(',')) console.log('f\\tc\\t' + name);`,
   );
+
+// OLE sarlavhasi bor, lekin o'quvchi ocholmaydigan "MSI".
+export const unreadableMsi = () => Buffer.concat([OLE, Buffer.from('junk')]);
 
 export const msi = (files: string[], extra = '') =>
   Buffer.concat([OLE, Buffer.from(`[files=${files.join(',')}]${extra}`, 'latin1')]);

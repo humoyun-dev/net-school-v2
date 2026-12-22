@@ -161,6 +161,7 @@ else {
     'docker',
     `if (argv[0] === 'run') {
   fs.appendFileSync(${JSON.stringify(log)}, argv.join(' ') + '\\n');
+  if (process.env.BUNDLE_CHECK_FAILS && argv.includes('/recipe/check-bundle.py')) process.exit(1);
   // Tekshiruv davomida kimdir reliz katalogidagi MSI ni almashtiradi.
   if (process.env.SWAP_DURING_VERIFY) fs.appendFileSync(process.env.SWAP_DURING_VERIFY, 'swapped');
   const src = argv.find((a) => a.endsWith(':/repo:ro'));
@@ -412,6 +413,17 @@ describe('bundle --release verifies what it signs', () => {
     fakeFleetKey();
     forged();
     refused(bundle(args(), env), 2, message);
+    expect(existsSync(nsu())).toBe(false);
+  });
+
+  test('a Setup that check-bundle.py rejects, in verify and in bundle', () => {
+    staged();
+    fakeFleetKey();
+    const env = { BUNDLE_CHECK_FAILS: '1' };
+    refused(verify(releaseArgs(), env), 1, 'python3 kodi 1');
+    expect(hasManifest()).toBe(false);
+    forged();
+    refused(bundle(releaseArgs(), env), 1, 'python3 kodi 1');
     expect(existsSync(nsu())).toBe(false);
   });
 

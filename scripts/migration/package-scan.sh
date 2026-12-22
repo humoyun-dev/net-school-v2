@@ -2,7 +2,7 @@
 # M14: paketda Electron/WebView2 qoldig'i bormi. MSI File jadvali, Setup.exe (.NET single-file yozuvlari va ichidagi MSI)
 # va katalog (ichidagi MSI va .exe ham ochiladi) tekshiriladi.
 # Sanaladi: electron*.dll|exe, nomida webview2 borlar, *.asar, chrome_*.pak va NetSchool.Watch.exe.
-# Kod: 0 - toza, 1 - qoldiq bor, 2 - argument, vosita xatosi yoki tekshirib bo'lmaydigan narsa (arxiv, o'qilmagan MSI,
+# Kod: 0 - toza, 1 - qoldiq bor, 2 - argument, vosita xatosi (MSI o'quvchi ishlamasa ham) yoki tekshirib bo'lmaydigan narsa (arxiv, o'qilmagan MSI,
 # noma'lum qo'shimcha ma'lumotli .exe, symlink, bo'sh skan). Tekshirilmagan narsa "toza" emas.
 #   package-scan.sh [--allow NOM]... [--evidence OUT --hub V --student V --teacher V [--environment lab|release] [--protocol P]] FAYL|KATALOG...
 # --allow faqat lab sinovi uchun (D18 dan oldin talaba MSI da NetSchool.Watch.exe bor); --evidence bilan birga berilmaydi.
@@ -38,8 +38,15 @@ refuse() { echo "package-scan: $1: tekshirib bo'lmadi ($2), toza deb hisoblanmay
 # Nomidan ko'rinadigan, lekin ochilmaydigan konteynerlar.
 containers='zip|7z|cab|rar|tar|gz|tgz|xz|zst|bz2|nupkg|msix|appx|msixbundle|appxbundle|msp|msu|nsu|dmg|pkg|deb|rpm|appimage|iso'
 
-# MSI File jadvalidagi uzun nomlar. O'qilmasa yoki bo'sh bo'lsa 1.
 # msitools hostda bo'lmasa, B04 retseptining tarmoqsiz konteyneridan foydalanamiz.
+# O'quvchi ishlamasa har MSI "ichida hech narsa yo'q" bo'lib ko'rinadi: skandan oldin bir marta tekshiramiz.
+if command -v msiinfo >/dev/null 2>&1; then
+    msiinfo --version >/dev/null 2>&1 < /dev/null
+else
+    docker run --rm --pull never --network none netschool-teacher-pack:b04 msiinfo --version >/dev/null 2>&1 < /dev/null
+fi || { echo "package-scan: MSI o'quvchi ishlamayapti (msiinfo yoki netschool-teacher-pack:b04 konteyneri), hech narsa tekshirilmadi" >&2; exit 2; }
+
+# MSI File jadvalidagi uzun nomlar. O'qilmasa yoki bo'sh bo'lsa 1.
 msi_files() {
     dir=$(CDPATH= cd "$(dirname "$1")" && pwd)
     if command -v msiinfo >/dev/null 2>&1; then
@@ -142,8 +149,10 @@ PY
     msis=0
     for candidate in "$work"/ole*.msi; do
         [ -e "$candidate" ] || continue
-        # OLE sarlavhasi tasodifan uchrashi mumkin: MSI sifatida o'qilmagani sanalmaydi.
-        if msi_files "$candidate" > "$work/one"; then cat "$work/one"; msis=$((msis + 1)); fi
+        # Haqiqiy paketlarda OLE sarlavhasi faqat MSI ning o'zida uchraydi: o'qilmagani "yo'q" emas, tekshirilmagan.
+        msi_files "$candidate" > "$work/one" || return 1
+        cat "$work/one"
+        msis=$((msis + 1))
         rm -f "$candidate"
     done
     case $(cat "$work/kind") in
@@ -175,6 +184,7 @@ for target in "$@"; do
             printf '%s\n' "$name" >> "$work/names"
             case $(lower "$name") in
                 *.msi) inside msi_files "$file" ;;
+                *setup*.exe) inside exe_files "$file" setup ;; # paketning o'zi: bundle va ichki MSI shart
                 *.exe) inside exe_files "$file" file ;;
                 *) if printf '%s\n' "$name" | grep -Eiq "\.($containers)\$"; then refuse "$file" "arxiv yoki konteyner"; fi ;;
             esac
@@ -204,7 +214,7 @@ done
 [ ! -s "$work/allowed" ] || sed 's/^/package-scan: /' "$work/allowed" >&2
 
 if [ -n "$evidence" ]; then
-    SCANNED=$scanned python3 - "$here" "$evidence" "$environment" "$protocol" "$hub" "$student" "$teacher" "$total" <<'PY'
+    SCANNED=$scanned python3 -B - "$here" "$evidence" "$environment" "$protocol" "$hub" "$student" "$teacher" "$total" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1])
 import evidence

@@ -1,10 +1,19 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { dotnetBundle, msi, msiinfoStub, pe } from './stubs.ts';
+import { dotnetBundle, msi, msiinfoStub, pe, stub, unreadableMsi } from './stubs.ts';
 
 const SCAN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migration', 'package-scan.sh');
 
@@ -19,8 +28,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(work, { recursive: true, force: true }));
 
-const scan = (target: string) =>
-  spawnSync('sh', [SCAN, target], {
+const scan = (target: string, args: string[] = [], script = SCAN) =>
+  spawnSync('sh', [script, ...args, target], {
     env: { PATH: `${join(work, 'bin')}:${process.env.PATH}`, HOME: work },
     encoding: 'utf8',
   });
@@ -71,13 +80,80 @@ describe('directory target', () => {
 
   test('an installer exe with appended data (NSIS, SFX) is not clean: exit 2', () => {
     put('NetSchool.Teacher.dll');
-    put('Companion-Setup.exe', pe(4096));
+    put('Companion.exe', pe(4096));
     expect(scan(dir).status).toBe(2);
   });
 
   test('a symlink is not followed, so the directory is not clean: exit 2', () => {
     put('NetSchool.Teacher.dll');
     symlinkSync(work, join(dir, 'link'));
+    expect(scan(dir).status).toBe(2);
+  });
+});
+
+describe('what is found but cannot be read is never clean', () => {
+  const evidence = () => join(work, 'm14.json');
+  const release = () => [
+    ...['--evidence', evidence(), '--environment', 'release'],
+    ...['--hub', '1.0.0', '--student', '1.0.0', '--teacher', '1.0.0'],
+  ];
+  const brokenReader = () => stub(join(work, 'bin'), 'msiinfo', 'process.exit(1);');
+  const setupWith = (...inner: Buffer[]) => dotnetBundle(['NetSchool-Teacher-Setup.dll'], inner);
+
+  // Nusxadan ishga tushadi: dalil yozilganda repoda __pycache__ qolsa, `verify --release` daraxtni toza demaydi.
+  test('a working reader writes passed M14 evidence (control) and leaves no bytecode cache', () => {
+    const tools = join(work, 'tools', 'scripts', 'migration');
+    mkdirSync(tools, { recursive: true });
+    for (const name of ['package-scan.sh', 'evidence.py']) copyFileSync(join(dirname(SCAN), name), join(tools, name));
+    put('NetSchool.Teacher.dll');
+    expect(scan(dir, release(), join(tools, 'package-scan.sh')).status).toBe(0);
+    expect(JSON.parse(readFileSync(evidence(), 'utf8')).steps[0]).toMatchObject({ id: 'M14', status: 'passed' });
+    expect(existsSync(join(tools, '__pycache__'))).toBe(false);
+  });
+
+  test('a reader that does not run: exit 2 before anything is scanned, no evidence', () => {
+    put('NetSchool.Teacher.dll');
+    brokenReader();
+    const run = scan(dir, release());
+    expect(run.stderr).toContain("o'quvchi ishlamayapti");
+    expect(run.status).toBe(2);
+    expect(existsSync(evidence())).toBe(false);
+  });
+
+  // Host'da msitools bo'lsa docker zaxira yo'li ishlatilmaydi.
+  test.runIf(spawnSync('sh', ['-c', 'command -v msiinfo']).status !== 0)(
+    'a failing docker fallback with a Setup.exe that carries electron.dll: exit 2, no evidence',
+    () => {
+      put('NetSchool-Teacher-Setup.exe', setupWith(msi(['electron.dll'])));
+      rmSync(join(work, 'bin', 'msiinfo'));
+      stub(join(work, 'bin'), 'docker', 'process.exit(1);');
+      expect(scan(dir, release()).status).toBe(2);
+      expect(existsSync(evidence())).toBe(false);
+    },
+  );
+
+  test('a Setup.exe in a directory whose embedded MSI cannot be read', () => {
+    put('NetSchool-Teacher-Setup.exe', setupWith(unreadableMsi()));
+    expect(scan(dir, release()).status).toBe(2);
+    expect(existsSync(evidence())).toBe(false);
+  });
+
+  test('a second embedded MSI that cannot be read, as a target and in a directory', () => {
+    const path = put('Setup.exe', setupWith(msi(['NetSchool.Teacher.dll']), unreadableMsi()));
+    expect(scan(path, release()).status).toBe(2);
+    expect(scan(dir).status).toBe(2);
+    expect(existsSync(evidence())).toBe(false);
+  });
+
+  test('an embedded MSI in any other exe of a directory must be readable too', () => {
+    const image = pe();
+    unreadableMsi().copy(image, 600);
+    put('NetSchool.Teacher.exe', image);
+    expect(scan(dir).status).toBe(2);
+  });
+
+  test('a Setup.exe in a directory with no MSI at all', () => {
+    put('NetSchool-Teacher-Setup.exe', setupWith());
     expect(scan(dir).status).toBe(2);
   });
 });
