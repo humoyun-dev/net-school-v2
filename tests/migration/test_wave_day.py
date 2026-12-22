@@ -78,7 +78,10 @@ echo "DETAIL: Key (device_id)=(leaked-device-detail) is secret" >&2
 case "$*" in
   *legacy-report.sql*)
     echo "room_id,legacy_found,legacy_none,unreported,hostnames,generated_at"
-    [ -n "${STUB_LEGACY_EMPTY:-}" ] || echo "00000000-0000-4000-8000-000000000001,0,2,0,[],2026-12-01T08:00:00Z" ;;
+    if [ -n "${STUB_LEGACY_ROWS:-}" ]; then printf '%s\\n' "$STUB_LEGACY_ROWS"
+    elif [ -z "${STUB_LEGACY_EMPTY:-}" ]; then  # standart: sinovlardagi hamma xona (1..100) toza
+      for n in $(seq 1 100); do printf '00000000-0000-4000-8000-%012d,0,2,0,[],2026-12-01T08:00:00Z\\n' "$n"; done
+    fi ;;
   *)
     if [ -n "${STUB_REPORT_FILE:-}" ]; then cat "$STUB_REPORT_FILE"; exit 0; fi
     echo "kind,room_id"
@@ -86,6 +89,10 @@ case "$*" in
 esac
 '''
 CLEAN = [("K10", [0, 60, 60]), ("K11", [0, 60, 60]), ("K12", [0, 60, 60])]
+
+
+def legacy_row(room, found, unreported):
+    return f"{room},{found},2,{unreported},[],2026-12-01T08:00:00Z"
 
 
 def clean(**changes):
@@ -436,6 +443,28 @@ class WaveDayTest(WaveDayBase):
         run = self.run_cli(environment="campus", extra_env={"STUB_LEGACY_EMPTY": "1"})
         self.assertEqual(run.returncode, 2)
         self.assert_nothing_written()
+
+    def test_legacy_traces_or_unreported_devices_in_a_wave_room_fail_the_day(self):
+        cases = {"legacy_found": legacy_row(ROOM_B, 1, 0), "unreported": legacy_row(ROOM_B, 0, 1), "missing room": None}
+        for name, bad in cases.items():
+            with self.subTest(name):
+                self.wipe()
+                rows = [legacy_row(ROOM_A, 0, 0)] + ([bad] if bad else [])
+                run = self.run_cli(environment="campus", extra_env={"STUB_LEGACY_ROWS": "\n".join(rows)})
+                self.assertEqual(run.returncode, 2, run.stderr + run.stdout)
+                self.assertIn(ROOM_B, run.stderr)
+                self.assertNotIn(ROOM_A, run.stderr)
+                self.assertNotIn(BANNER, run.stdout)  # to'xtatish emas: yozuv yozilmaydi
+                self.assertEqual(list(self.stop_dir.iterdir()), [])
+                self.assert_nothing_written()
+
+    def test_clean_wave_rooms_pass_whatever_other_rooms_report(self):
+        named = f'{ROOM_A},0,2,0,"[""PC-1"", ""PC-2""]",2026-12-01T08:00:00Z'  # psql --csv shunday tirnoqlaydi
+        rows = [named, legacy_row(ROOM_B, 0, 0), legacy_row("00000000-0000-4000-8000-000000000099", 7, 9),
+                legacy_row("", 1, 1)]  # hali ko'chirilmagan xona va xonasiz qurilmalar to'lqinga kirmaydi
+        run = self.run_cli(environment="campus", extra_env={"STUB_LEGACY_ROWS": "\n".join(rows)})
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        self.assertIn("2026-12-21-g01-legacy.csv", self.listing(self.results))
 
     def test_zero_exit_without_evidence_file_exits_2(self):
         self.campus_cfg(write=False)

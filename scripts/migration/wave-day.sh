@@ -45,6 +45,9 @@
 #                  --conditions da `server` kaliti bo'lmasligi shart (u o'lchovdan olinadi). campus da G04/G05 uchun majburiy.
 #
 # Ketma-ketlik: campus-report.sql (psql, faqat o'qish) -> campus_report.py -> sample_host.py summarize -> legacy-report.sql.
+# Legacy qoidasi (lab va campus): rooms-file dagi har xona legacy hisobotida bo'lishi va legacy_found = 0, unreported = 0
+# bo'lishi shart, aks holda kod 2 (to'xtatish emas, yozuv yozilmaydi). .NET mijozlari legacy:* belgisini yubormaguncha har
+# yurish shu bilan tugaydi. Belgi 90 soniya yashaydi: skript to'lqin xonalarining PC'lari yoniq paytda yurgiziladi.
 # Natijalar avval vaqtinchalik `.stage-*` nomlarga yoziladi va faqat hamma tekshiruv o'tgach joyiga ko'chiriladi: kod 2 da
 # katalogda hech narsa qolmaydi. Natijalar <katalog>/<sana>-<g0n>-{campus,reconnect-N,host}.json, -campus-rooms.csv,
 # -legacy.csv, bayonnoma skeleti <sana>-<g0n>-manual.md (g-wave-day.md nusxasi; mavjud fayl ustidan yozilmaydi).
@@ -63,7 +66,8 @@
 # mktemp ko'rinishidagi katalogga ko'rsatsa rad etiladi; katalog yaratiladi (0700) va yozish sinaladi; yo'li har yurishda chiqadi
 # va dalilda `conditions.stopRecord`. Yozuvni o'chirish qaror egasining ishi (runbook §6).
 # Chiqish kodi: 0 toza (o'tkazib yuborilgan qadam bo'lsa chiqishda ro'yxati), 2 kirish yoki vosita xatosi, to'liqsiz o'lchov
-# (jurnal yo'q, yig'uvchi yiqildi, expected 0, majburiy qadam o'tkazib yuborilgan), 3 to'xtatish (2 dan ustun).
+# (jurnal yo'q, yig'uvchi yiqildi, expected 0, majburiy qadam o'tkazib yuborilgan, legacy qoidasi buzilgan), 3 to'xtatish
+# (2 dan ustun).
 # psql faqat o'qish (default_transaction_read_only=on). PGSSLMODE=verify-full tashqaridan berilishi shart (campus va lab);
 # PGDATABASE/PGSERVICE/PGOPTIONS dagi sslmode=disable|allow|prefer|require|verify-ca rad etiladi. Skript sslmode ni o'zgartirmaydi.
 # psql stderr dan faqat xato sarlavhalari ko'rsatiladi (DETAIL va qator mazmuni emas). Parol chiqarilmaydi.
@@ -327,11 +331,21 @@ elif cmd == "roomscsv":  # rooms-file, csv: har xonada onlayn nishon > 0
             bail(f"xona {room}: online soni son emas")
         if not online > 0:
             bail(f"xona {room}: onlayn nishon {online:g}: o'lchanmagan xona «0 yo'qotish» emas")
-elif cmd == "csvrows":  # fayl: sarlavhadan tashqari kamida bitta qator
-    with open(args[0], encoding="utf-8", newline="") as handle:
-        rows = [r for r in csv.reader(handle) if r]
-    if len(rows) < 2:
-        bail(f"{args[0]}: faqat sarlavha yoki bo'sh: o'lchov yo'q")
+elif cmd == "legacy":  # rooms-file, legacy-report.sql csv: to'lqin xonalarida iz ham, hisobotsiz qurilma ham yo'q
+    try:
+        with open(args[1], encoding="utf-8", newline="") as handle:
+            rows = {r["room_id"]: (int(r["legacy_found"]), int(r["unreported"])) for r in csv.DictReader(handle)}
+    except (OSError, KeyError, TypeError, ValueError):
+        bail(f"{args[1]}: legacy hisoboti o'qilmadi (room_id, legacy_found, unreported kerak)")
+    bad = []
+    for room in roomlist(args[0]):
+        if room not in rows:
+            bad.append(f"xona {room}: legacy hisobotida yo'q (o'lchanmagan xona toza emas)")
+        elif any(rows[room]):
+            bad.append("xona %s: legacy_found = %d, unreported = %d" % (room, *rows[room]))
+    if bad:
+        bail("\n".join([*bad, "to'lqin kuni o'tmadi (kod 2, to'xtatish emas). Qurilma nomlari: legacy-report.sql. "
+                                "Belgi 90 soniya yashaydi: PC'lar yoniq paytda qayta yurgizing."]))
 elif cmd == "stopfile":  # yo'l wave sana muhit sabablar... (katalog yaratiladi; mavjud yozuv ustidan yozilmaydi)
     os.makedirs(os.path.dirname(args[0]), exist_ok=True)
     body = {"wave": args[1], "date": args[2], "environment": args[3], "reasons": args[4:],
@@ -654,9 +668,9 @@ if [ -n "$server" ]; then
   py scale "$s_host" "$environment" "$full" || exit 2
 fi
 
-# 3. eski Electron izlari (M13 uchun xom CSV; sonlarni odam bayonnomaga ko'chiradi)
+# 3. eski Electron izlari: to'lqin xonasida iz yoki hisobotsiz qurilma bo'lsa kod 2 (xom CSV; sonlarni odam ko'chiradi)
 pg -f "$here/legacy-report.sql" >"$s_legacy" || fail "legacy-report.sql bajarilmadi (psql)"
-py csvrows "$s_legacy" || exit 2
+py legacy "$rooms_file" "$s_legacy" || exit 2
 
 # --- hammasi o'tdi: natijalar joyiga ko'chiriladi ---
 mv "$s_json" "$campus_json"
