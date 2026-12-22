@@ -4,11 +4,17 @@ using System.Text.Json;
 namespace NetSchool.Device.Helper;
 
 // GET /device/helper/lock-state javobining bloklashga tegishli qismi (qolgan maydonlar keyingi vazifalarda).
+// Bazaviy siyosat versiyalari (tashkilot va site; 0 — yo'q).
+public sealed record BaselineRevision(long Org, long Site);
+
 public sealed record HelperLockState
 {
     public required bool Locked { get; init; }
     public required string? Sequence { get; init; }
     public required long LeaseSeconds { get; init; }
+    // Siyosat ishoralari: revision farq qilsa yoki istisno yangi bo'lsa to'liq siyosat olinadi (eski hubda yo'q).
+    public BaselineRevision? Baseline { get; init; }
+    public string? AppBlockSuspension { get; init; }
 }
 
 // `lock.json` (Go `lock.Saved`).

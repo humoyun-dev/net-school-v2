@@ -67,7 +67,8 @@ internal static class FixedProcess
     internal static string[] PowerShellArgs(string script) => ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script];
 
     [SupportedOSPlatform("windows")]
-    public static async Task<string> RunAsync(string program, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken token)
+    public static async Task<string> RunAsync(string program, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken token,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         if (!Path.IsPathFullyQualified(program)) throw new ArgumentException($"dastur mutlaq yo'l bo'lishi kerak: {program}");
         var name = Path.GetFileName(program);
@@ -77,6 +78,7 @@ internal static class FixedProcess
             WorkingDirectory = Path.GetDirectoryName(program)!,
         };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>()) start.Environment[key] = value;
         // Bekor qilingan chaqiruv (xizmat to'xtayapti) skriptni boshlamaydi: boshlangan skript yarmida o'ldirilardi.
         token.ThrowIfCancellationRequested();
         using var job = SessionLauncher.NewJob();

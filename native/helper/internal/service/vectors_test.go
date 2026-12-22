@@ -450,13 +450,14 @@ func sampleFiles(t *testing.T) map[string][]byte {
 		out[name] = read(name)
 	}
 	out["cad-journal.json"] = cadJournal(t, dir)
+	osSamples(t, dir, out)
 	return out
 }
 
 func TestVectors(t *testing.T) {
 	vectors := map[string]any{"keys": keyVectors(), "lease": leaseVectors(t), "status": statusVectors(),
 		"decisions": append(namedDecisions(), randomDecisions()...), "baseline": baselineVectors(), "allow": allowVectors(),
-		"normalize": normalizeVectors(), "cad": cadVectors(t)}
+		"normalize": normalizeVectors(), "cad": cadVectors(t), "applocker": appLockerVectors(), "policy": policyVectors(t)}
 	encoded, err := json.Marshal(vectors)
 	if err != nil {
 		t.Fatal(err)

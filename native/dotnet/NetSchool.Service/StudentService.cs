@@ -46,6 +46,7 @@ internal sealed class StudentService : BackgroundService
     private IDisposable? _maintenance;
     // Kuchli bloklash (lock-state, guard, reyestr siyosati): faqat eski stek yo'q bo'lganda yuradi.
     private readonly HelperHost? _helper;
+    private readonly WallpaperImages? _images;
     private readonly PipeStudentUi _ui = new();
     private IUiSession? _uiSession;
     private (Agent Agent, IDisposable Owned)? _agent;
@@ -60,9 +61,9 @@ internal sealed class StudentService : BackgroundService
     private long _uiSeenMs = long.MinValue;
 
     public StudentService(ILegacyStack legacy, ISessionHost host, Func<IStudentUi, (Agent Agent, IDisposable Owned)?> createAgent, IClock clock,
-        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null, HelperHost? helper = null)
+        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null, HelperHost? helper = null, WallpaperImages? images = null)
     {
-        (_legacy, _host, _createAgent, _clock, _startMaintenance, _helper) = (legacy, host, createAgent, clock, startMaintenance, helper);
+        (_legacy, _host, _createAgent, _clock, _startMaintenance, _helper, _images) = (legacy, host, createAgent, clock, startMaintenance, helper, images);
         Options = options ?? new StudentServiceOptions();
         _log = log ?? NullLogger.Instance;
         Supervisor = new Supervisor(StartUi, clock);
@@ -158,6 +159,12 @@ internal sealed class StudentService : BackgroundService
         finally
         {
             _helper?.Step(session, session != null && session == Supervisor.Session && Supervisor.State == SupervisorState.Running && !UiDown);
+            // Oboi: rasm fonda yuklanadi, qo'riqchi esa UI jarayonida (oboi foydalanuvchi sessiyasiga tegishli).
+            if (_helper?.Wallpaper is { } wallpaper)
+            {
+                _images?.Ensure(wallpaper.Image);
+                _ui.Wallpaper(wallpaper);
+            }
         }
     }
 

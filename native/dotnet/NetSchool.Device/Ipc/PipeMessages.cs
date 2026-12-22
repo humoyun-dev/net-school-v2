@@ -30,6 +30,7 @@ namespace NetSchool.Device.Ipc;
 [JsonDerivedType(typeof(SaveReplyMessage), "saveReply")]
 [JsonDerivedType(typeof(SubmitMessage), "submit")]
 [JsonDerivedType(typeof(SubmitReplyMessage), "submitReply")]
+[JsonDerivedType(typeof(WallpaperMessage), "wallpaper")]
 public abstract record PipeMessage
 {
     // Sarlavhadan keyin keladigan xom baytlar soni. `PipeFrame.WriteAsync` o'zi qo'yadi.
@@ -225,6 +226,15 @@ public sealed record SubmitReplyMessage : PipeMessage
 {
     public required long Id { get; init; }
     public required bool Ok { get; init; }
+}
+
+// Xizmat -> UI: oboi qulfi va maktab rasmi (o'zgarganda va qayta ulanganda). Rasm fayl yo'li emas: UI uni umumiy
+// katalogdagi `<sha256>.<jpg|png>` dan o'zi topadi va SHA-256 ni tekshiradi. Xabar kelmasligi "qulf o'chirildi" degani emas.
+public sealed record WallpaperMessage : PipeMessage
+{
+    public required bool Lock { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WallpaperImage? Image { get; init; }
 }
 
 public static class PipeMessages

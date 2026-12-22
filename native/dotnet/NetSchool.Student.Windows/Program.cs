@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
@@ -42,6 +43,10 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly RecordingCapture recording;
     private readonly FileSaver files;
     private readonly System.Threading.Timer legacyCleanup;
+    // Oboi qo'riqchisi (2 s): UI oqimida emas, `SystemParametersInfo` osilsa oyna qotmasin.
+    private readonly WallpaperWatch wallpaper;
+    private readonly System.Threading.Timer wallpaperTimer;
+    private int wallpaperBusy;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
     private bool hotkeyBusy;
@@ -81,8 +86,19 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         // Eski Companion yozuv papkalari: shu foydalanuvchining o'z profilida, o'z huquqi bilan (xizmat ularga tegmaydi).
         var roaming = legacyRoaming ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         legacyCleanup = new System.Threading.Timer(_ => LegacyRecordingCleanup.Run(roaming, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), null, TimeSpan.Zero, LegacyRecordingCleanup.Every);
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetSchool", "wallpaper");
+        var shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "wallpaper");
+        wallpaper = new WallpaperWatch(new WallpaperGuard(new WallpaperPort(local), new FileWallpaperStore(local)), shared);
+        wallpaperTimer = new System.Threading.Timer(_ =>
+        {
+            if (Interlocked.Exchange(ref wallpaperBusy, 1) != 0) return;
+            try { wallpaper.Tick(); }
+            finally { Volatile.Write(ref wallpaperBusy, 0); }
+        }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         link.Start();
     }
+
+    public void WallpaperChanged(WallpaperState state) => wallpaper.Update(state);
 
     internal StatusWindow Status => status;
 
@@ -133,6 +149,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         if (disposing)
         {
             legacyCleanup.Dispose();
+            wallpaperTimer.Dispose();
             recording.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
             files.Reset();

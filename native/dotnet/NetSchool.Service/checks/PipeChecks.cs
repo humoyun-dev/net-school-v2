@@ -7,6 +7,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Serialization;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
@@ -24,9 +25,11 @@ internal static class PipeChecks
         await Limits();
         await Strict();
         Schema();
+        await WallpaperRoundTrip();
         Security();
         await Session();
         await EnrollmentSession();
+        await WallpaperSession();
         await LeaseAging();
         await ThumbnailSession();
         await FileSession();
@@ -215,10 +218,24 @@ internal static class PipeChecks
             ("""{"type":"saveReply","bytes":0,"id":1,"state":0}""", "raqamli holat rad etiladi"),
             ("""{"type":"saveReply","bytes":0,"id":1,"state":"done"}""", "noma'lum holat rad etiladi"),
             ("""{"type":"saveFile","bytes":0,"id":1,"name":"a","size":1}""", "`saveFile` sha256 siz rad etiladi"),
+            ("""{"type":"wallpaper","bytes":0}""", "`wallpaper` lock siz rad etiladi"),
+            ("""{"type":"wallpaper","bytes":0,"lock":true,"image":{"sha256":"a","contentType":"image/png","size":1,"path":"C:\x.png"}}""", "`wallpaper` rasmida `path` maydoni rad etiladi"),
             ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
         };
         foreach (var (json, why) in bad)
             await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw(json)), why);
+    }
+
+    private static async Task WallpaperRoundTrip()
+    {
+        var sent = new WallpaperMessage { Lock = true, Image = new WallpaperImage(new string('a', 64), "image/jpeg", 5) };
+        var stream = new MemoryStream();
+        await PipeFrame.WriteAsync(stream, sent, ReadOnlyMemory<byte>.Empty);
+        var text = Encoding.UTF8.GetString(stream.ToArray()[4..]);
+        Check.True(text.Contains("\"type\":\"wallpaper\"") && !text.Contains("fileName", StringComparison.OrdinalIgnoreCase) && !text.Contains("valid"),
+            "`wallpaper` sarlavhasida hisoblangan maydonlar yo'q");
+        var (read, _) = await Read(stream.ToArray());
+        Check.True(read.Equals(sent) && !PipeMessages.FromUi(read), "`wallpaper` qayta o'qiladi va uni faqat xizmat yuboradi");
     }
 
     private static void Schema()
@@ -227,7 +244,7 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 22 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 23 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
         Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,SaveReplyMessage,SubmitMessage,ThumbnailMessage,ThumbnailNoneMessage",
@@ -564,6 +581,38 @@ internal static class PipeChecks
         await Next<StatusMessage>(client2);
         ui.Notice(new StudentNotice(NoticeKind.DiskFull));
         Check.True(await Next<PipeMessage>(client2) is NoticeMessage, "holat kelgach eski sabab qayta yuborilmaydi");
+        await client2.DisposeAsync();
+        await run2.WaitAsync(TimeSpan.FromSeconds(5));
+        await server2.DisposeAsync();
+    }
+
+    // Oboi holati: hello'dan keyin va o'zgarganda; agent to'xtagach (Release) eski holat keyingi UI ga bormaydi.
+    private static async Task WallpaperSession()
+    {
+        var ui = new PipeStudentUi();
+        var state = new WallpaperState(true, new WallpaperImage(new string('a', 64), "image/png", 9));
+        ui.Wallpaper(state);
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        var first = await Next<WallpaperMessage>(client);
+        Check.True(first.Lock && first.Image == state.Image, "hello'dan keyin oboi holati yuboriladi");
+        ui.Wallpaper(state);
+        ui.Wallpaper(new WallpaperState(false, null));
+        var second = await Next<WallpaperMessage>(client);
+        Check.True(!second.Lock && second.Image == null, "o'zgargan holat yuboriladi, takrori emas");
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        ui.Publish(Status);
+        ui.Release();
+        var (server2, client2) = await Pair();
+        var run2 = ui.RunAsync(server2, CancellationToken.None);
+        await Send(client2, new HelloMessage { Version = "0.2.0" });
+        // Holat qayta yuboriladi (ulanish tayyor), undan keyin darhol bildirishnoma: oraliqda oboi xabari yo'q.
+        await Next<StatusMessage>(client2);
+        ui.Notice(new StudentNotice(NoticeKind.DiskFull));
+        Check.True(await Next<PipeMessage>(client2) is NoticeMessage, "Release'dan keyin eski oboi holati yuborilmaydi");
         await client2.DisposeAsync();
         await run2.WaitAsync(TimeSpan.FromSeconds(5));
         await server2.DisposeAsync();

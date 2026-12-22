@@ -1,4 +1,5 @@
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 
 namespace NetSchool.Student.Windows;
@@ -13,6 +14,7 @@ internal interface IStudentSurface
     // Chizilgani tasdiqlangach `true`; muddat, yopilish yoki bekor qilishda `false`.
     Task<bool> ShowMessageAsync(Guid commandId, string text, TimeSpan ttl, CancellationToken ct);
     void Notice(NoticeMessage notice);
+    void WallpaperChanged(WallpaperState state);
 }
 
 // O'quvchi oynasining xizmat bilan yagona aloqasi (per-session quvur). UI hubga ulanmaydi: hamma narsa xizmatdan keladi.
@@ -115,7 +117,7 @@ internal sealed class ServiceLink : IAsyncDisposable
         while (true)
         {
             var (message, bytes) = await PipeFrame.ReadAsync(stream, connection);
-            if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage)
+            if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage or WallpaperMessage)
             {
                 first = false;
                 firstValid();
@@ -133,6 +135,9 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case NoticeMessage notice:
                     Post(() => surface.Notice(notice));
+                    break;
+                case WallpaperMessage wallpaper:
+                    Post(() => surface.WallpaperChanged(new WallpaperState(wallpaper.Lock, wallpaper.Image)));
                     break;
                 case CaptureThumbnailMessage request:
                     _ = CaptureAsync(stream, request);

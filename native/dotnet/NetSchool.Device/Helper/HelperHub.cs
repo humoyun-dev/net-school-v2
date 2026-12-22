@@ -4,7 +4,7 @@ namespace NetSchool.Device.Helper;
 
 // Go `LoadHub` + `lazyHub`: helper katalogidan device.json (faqat hubOrigin, deviceId), ixtiyoriy hub-ca.pem va helper.key.
 // Imzo `x-ns-signer: helper`. Yuklanmasa 30 s da qayta uriniladi; ishonchsiz katalogdan hech narsa o'qilmaydi.
-public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IDisposable
+public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IPolicyHub, IDisposable
 {
     private HubClient? _client;
     private long _nextLoad;
@@ -22,6 +22,15 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
         var body = JsonSerializer.SerializeToUtf8Bytes(status, JsonSerializerOptions.Web);
         var (code, _) = await Client().SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/status", body, HubCall.Default, default);
         if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"status javobi {code}, 204 kutilgan");
+    }
+
+    public async Task<byte[]> PolicyAsync() =>
+        (await Client().SendRawAsync(HttpMethod.Get, "/api/v1/device/helper/policy", null, HubCall.Default, default)).Body;
+
+    public async Task ReceiptAsync(byte[] body)
+    {
+        var (code, _) = await Client().SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/policy/receipt", body, HubCall.Default, default);
+        if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"receipt javobi {code}, 204 kutilgan");
     }
 
     public void Dispose() => _client?.Dispose();

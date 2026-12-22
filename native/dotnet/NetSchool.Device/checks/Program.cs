@@ -25,6 +25,7 @@ if (args is ["--helper"])
     ProcChecks.Run();
     await CadChecks.RunAsync();
     await HelperChecks.RunAsync();
+    await OsChecks.RunAsync();
     return 0;
 }
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
@@ -59,6 +60,7 @@ await FileChecks.RunAsync();
 ProcChecks.Run();
 await CadChecks.RunAsync();
 await HelperChecks.RunAsync();
+await OsChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

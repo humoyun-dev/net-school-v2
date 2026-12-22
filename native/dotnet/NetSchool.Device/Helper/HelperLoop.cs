@@ -38,7 +38,7 @@ public interface IShell
 // Step; to'xtashda Stop. Hub so'rovlari va PowerShell kutilmaydi (tugagani keyingi Step'da olinadi): osilgan hub yoki sekin filtr
 // lease muddatini ham, chaqiruvchi siklni ham kechiktirmaydi.
 public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, IKeyboardGuard guard, IProcessGuard processes, IShell shell,
-    CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null)
+    CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null, OsPolicyAgent? os = null)
 {
     private const long PollMs = 5_000, DriftMs = 10_000, CleanupMs = 30_000, StatusMs = 30_000;
     // Yangi sessiyada process guard baseline'i explorer paydo bo'lguncha, lekin ko'pi bilan shuncha kechiktiriladi.
@@ -67,6 +67,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     // Bloklash qo'llangan (guard va siyosat yoqilgan).
     public bool Locked => _locked;
     public HardLockFacts HardLock => _facts;
+    public WallpaperState? Wallpaper => os?.Wallpaper;
     public Enforcement Enforcement => _hard ? Enforcement.Hard : Enforcement.Soft;
 
     // Shu boot'dagi muddati tugamagan lock tiklanadi; bloklash bo'lmasa qoldiq siyosat qaytariladi.
@@ -111,6 +112,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             else if (!locked && _ready && policy.Pending) RestorePolicy();
         }
         DriveCad();
+        StepOs();
         Note("process guard", processes.LastError);
         Report(now, companionRunning);
 
@@ -143,8 +145,22 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             NoteCad();
             if (wasLocked) EnsureShell();
         }
+        // OS cheklovlari qaytarilmaydi (Go kabi): faqat fondagi ishi to'xtatiladi.
+        os?.Stop();
         _facts = new(false, "hook_unavailable");
         _hard = false;
+    }
+
+    // Xatosi bloklashga ta'sir qilmaydi.
+    private void StepOs()
+    {
+        if (!_ready || os == null) return;
+        try
+        {
+            os.Step(_session);
+            Note("os siyosati", null);
+        }
+        catch (Exception e) { Note("os siyosati", e); }
     }
 
     private void Wait(Task? task)
@@ -213,7 +229,9 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         if (_poll is not { IsCompleted: true } poll) return;
         _poll = null;
         Note("hub lock-state", Failure(poll));
-        if (poll.IsCompletedSuccessfully) lease.Apply(poll.Result);
+        if (!poll.IsCompletedSuccessfully) return;
+        lease.Apply(poll.Result);
+        os?.Hint(poll.Result.Baseline, poll.Result.AppBlockSuspension);
     }
 
     private void MoveSession((uint Id, string UserSid)? session, long now)

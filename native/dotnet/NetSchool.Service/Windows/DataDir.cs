@@ -26,7 +26,8 @@ internal static partial class DataDir
     // Ishonchsiz katalog (reparse point, fayl, begona ega yoki merosli DACL) havolani kuzatmasdan chetga qayta nomlanadi
     // va o'rniga yangisi yaratiladi. Begona daraxt SYSTEM nomidan rekursiv o'chirilmaydi: junction almashtirish poygasida
     // boshqa joydagi fayllar o'chib ketishi mumkin edi; bo'sh bo'lsa o'chiriladi, aks holda chetda qoladi (`Moved`).
-    public static string? EnsureProtected(string path)
+    // `sddl`: katalogning o'z DACL'i (standart Private).
+    public static string? EnsureProtected(string path, string sddl = PrivateDir)
     {
         path = Path.GetFullPath(path);
         var parent = Path.GetDirectoryName(path) ?? throw new ArgumentException("ota katalog yo'q", nameof(path));
@@ -38,11 +39,11 @@ internal static partial class DataDir
         switch (Trust(path))
         {
             case null:
-                Create(path, PrivateDir);
+                Create(path, sddl);
                 return null;
             case true:
                 using (var dir = Open(path, ReadControl | WriteDac | WriteOwner) ?? throw new IOException($"{path} yo'qoldi"))
-                using (var sd = ProcessSecurity.Descriptor(PrivateDir))
+                using (var sd = ProcessSecurity.Descriptor(sddl))
                     if (!SetKernelObjectSecurity(dir, 0x1 | 0x4 /* OWNER | DACL */, sd))
                         throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{path} ACL o'rnatilmadi");
                 return null;
@@ -51,7 +52,7 @@ internal static partial class DataDir
         if (!MoveFileExW(path, aside, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"ishonchsiz {path} chetga olinmadi");
         if (RemoveDirectoryW(aside) || DeleteFileW(aside)) aside = null;
         else Seal(aside);
-        Create(path, PrivateDir);
+        Create(path, sddl);
         return aside;
     }
 

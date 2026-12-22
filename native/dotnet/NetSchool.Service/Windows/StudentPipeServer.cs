@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 
 namespace NetSchool.Service;
@@ -39,6 +40,7 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
     private int _helpBusy;
     // Agent ishga tushmagan sabab (profil yo'q/buzilgan). Holat kelgach bekor bo'ladi.
     private EnrollmentIssue? _enrollment;
+    private WallpaperMessage? _wallpaper;
 
     public Func<HelpAction, Task>? Help { get; set; }
 
@@ -293,6 +295,7 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
                 _sent.Clear();
                 _statusQueued = _status != null && outbox.Writer.TryWrite(null);
                 if (_enrollment is { } issue) outbox.Writer.TryWrite(new EnrollmentMessage { Issue = issue });
+                if (_wallpaper is { } wallpaper) outbox.Writer.TryWrite(wallpaper);
             }
             writer = WriteLoopAsync(link, outbox.Reader, stop);
             SendResults();
@@ -455,10 +458,24 @@ internal sealed class PipeStudentUi : IStudentUi, IFileSaver
     }
 
     // Agent to'xtadi (eski stek qaytdi, xizmat to'xtaydi): bloklash bo'shatiladi, UI ulangan bo'lsa darhol, qayta ulansa ham.
+    // Siyosatdagi oboi holati: o'zgarganda va qayta ulangan UI ga yuboriladi.
+    public void Wallpaper(WallpaperState state)
+    {
+        var message = new WallpaperMessage { Lock = state.Lock, Image = state.Image };
+        lock (_gate)
+        {
+            if (message == _wallpaper) return;
+            _wallpaper = message;
+            _out?.Writer.TryWrite(message);
+        }
+    }
+
     public void Release()
     {
         lock (_gate)
         {
+            // Xizmat to'xtayapti yoki eski stek qaytdi: eski oboi holati keyingi UI ga bormaydi.
+            _wallpaper = null;
             if (_status is not { } last) return;
             _status = last with { Overlay = last.Overlay with { Locked = false, Message = null }, OverlayRemainingMs = 0 };
             _statusAt = Stopwatch.GetTimestamp();

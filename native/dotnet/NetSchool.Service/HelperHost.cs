@@ -19,6 +19,8 @@ internal sealed class HelperHost(IPolicy policy, Func<CadGuard> createCad, Func<
     public bool Active => _loop != null;
     public HardLockFacts HardLock => _loop?.HardLock ?? new HardLockFacts(false, "hook_unavailable");
     public Enforcement Enforcement => _loop?.Enforcement ?? Enforcement.Soft;
+    // Faqat xizmat siklidan; siyosat olinmaguncha null.
+    public WallpaperState? Wallpaper => _loop?.Wallpaper;
 
     public void Step(Session? session, bool companionRunning)
     {

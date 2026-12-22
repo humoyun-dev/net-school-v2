@@ -32,7 +32,9 @@ public sealed partial class PolicyJournal(IRegistry registry, string path) : IPo
     private const string UserExplorer = @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
     private const string MachineSystem = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 
-    private static readonly (bool Machine, string Key, string Name)[] Values =
+    private const string UserDesktop = @"Software\Microsoft\Windows\CurrentVersion\Policies\ActiveDesktop";
+
+    private static readonly (bool Machine, string Key, string Name)[] LockValues =
     [
         (false, UserSystem, "DisableTaskMgr"),
         (false, UserSystem, "DisableLockWorkstation"),
@@ -41,6 +43,26 @@ public sealed partial class PolicyJournal(IRegistry registry, string path) : IPo
         (false, UserExplorer, "NoClose"),
         (true, MachineSystem, "HideFastUserSwitching"),
     ];
+
+    // Oboi qulfi (`os.lockWallpaper`); bloklash qiymatlari bilan kesishmaydi.
+    private static readonly (bool Machine, string Key, string Name)[] WallpaperValues =
+    [
+        (false, UserDesktop, "NoChangingWallPaper"),
+        (false, UserSystem, "NoDispBackgroundPage"),
+        (false, UserExplorer, "NoThemesTab"),
+    ];
+
+    private (bool Machine, string Key, string Name)[] _values = LockValues;
+
+    // Har foydalanuvchiga alohida `wallpaper-<SID>.json` (`WallpaperLock`).
+    public static PolicyJournal Wallpaper(IRegistry registry, string path) => new(registry, path) { _values = WallpaperValues };
+
+    // Hamma qiymat userSid uchun hozir 1.
+    public bool Applied(string userSid)
+    {
+        if (!IsValidSid(userSid)) throw new PolicyException("foydalanuvchi SID'i yaroqsiz");
+        return _values.All(v => registry.Read(v.Machine ? "HKLM" : $@"HKU\{userSid}", v.Key, v.Name) == 1);
+    }
 
     // SID reyestr yo'liga qo'shiladi: `\` yoki `..` bilan boshqa kalitga chiqib bo'lmasin.
     [GeneratedRegex(@"^S-1-[0-9]{1,15}(-[0-9]{1,10}){1,15}\z")]
@@ -67,7 +89,7 @@ public sealed partial class PolicyJournal(IRegistry registry, string path) : IPo
         journal = RestoreMatching(journal, e => e.Sid.Length != 0 && e.Sid != userSid, errors);
         if (journal.Count != count) Save(journal);
 
-        var targets = Values.Select(v => v.Machine
+        var targets = _values.Select(v => v.Machine
             ? new JournalEntry("HKLM", v.Key, v.Name, null, "")
             : new JournalEntry($@"HKU\{userSid}", v.Key, v.Name, null, userSid)).ToList();
         var changed = false;
@@ -125,7 +147,7 @@ public sealed partial class PolicyJournal(IRegistry registry, string path) : IPo
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException)
         {
-            throw new PolicyException($"policy-journal.json o'qilmadi: {e.Message}", e);
+            throw new PolicyException($"{Path.GetFileName(path)} o'qilmadi: {e.Message}", e);
         }
     }
 
@@ -158,13 +180,13 @@ public sealed partial class PolicyJournal(IRegistry registry, string path) : IPo
     }
 
     // Faqat shu siyosatning qiymatlari: jurnalni kim yozgan bo'lmasin, Restore ixtiyoriy reyestr qiymatiga tegmaydi.
-    private static bool Allowed(JournalEntry e)
+    private bool Allowed(JournalEntry e)
     {
         bool machine;
         if (e.Root == "HKLM") machine = true;
         else if (e.Root.StartsWith(@"HKU\", StringComparison.Ordinal) && IsValidSid(e.Root[4..])) machine = false;
         else return false;
-        return e.Sid == (machine ? "" : e.Root[4..]) && Values.Any(v => v.Machine == machine &&
+        return e.Sid == (machine ? "" : e.Root[4..]) && _values.Any(v => v.Machine == machine &&
             string.Equals(v.Key, e.Key, StringComparison.OrdinalIgnoreCase) && string.Equals(v.Name, e.Name, StringComparison.OrdinalIgnoreCase));
     }
 

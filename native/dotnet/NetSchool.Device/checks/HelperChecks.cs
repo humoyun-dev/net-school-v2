@@ -22,6 +22,7 @@ internal static class HelperChecks
         Facts();
         Guarding();
         CadOffLoop();
+        OsInLoop();
         await Hub();
     }
 
@@ -381,6 +382,40 @@ internal static class HelperChecks
             "Stop: osilgan Block to'xtatiladi, keyin Unblock");
     }
 
+    // OS cheklovlari siklda: lock-state ishoralari agentga boradi, DirGate'siz ishlamaydi, to'xtashda hech narsa qaytarilmaydi.
+    private static void OsInLoop()
+    {
+        using var os = new OsChecks.PolicyRig();
+        var rig = new Rig { DirReady = false, Os = os.Agent };
+        HelperLockState State(long org) => new() { Locked = false, Sequence = null, LeaseSeconds = 120, Baseline = new(org, 0) };
+        rig.Hub.State = State(1);
+        rig.Start();
+        void Step(long advance = 0)
+        {
+            rig.Clock.Advance(advance);
+            os.Clock.Advance(advance);
+            for (var i = 0; i < 3; i++)
+            {
+                rig.Loop!.Step((2u, "S-1-5-21-1-2-3-1001"), true);
+                Thread.Sleep(20);
+            }
+        }
+        Step();
+        Check.True(os.Hub.Fetches == 0 && rig.Loop!.Wallpaper == null, "helper katalogi ishonchsiz: OS siyosati ishlamaydi");
+        rig.DirReady = true;
+        Step(6_000);
+        Check.True(os.Hub.Fetches == 1 && os.Hub.Receipts.Count == 1 && rig.Loop!.Wallpaper is { Lock: true }, "siklda siyosat olinadi, qo'llanadi va receipt ketadi");
+        os.Hub.Body = os.Hub.Body.Replace("\"org\":1", "\"org\":2");
+        rig.Hub.State = State(2);
+        Step(6_000);
+        Step(1_000);
+        Check.True(os.Hub.Fetches == 2 && os.Hub.Receipts[^1].Contains("\"org\":2"), "lock-state'dagi yangi revision siyosatni darhol qayta oldiradi");
+        os.Os.Apps.Calls.Clear();
+        os.Os.Wall.Calls.Clear();
+        rig.Loop!.Stop();
+        Check.True(os.Os.Apps.Calls.Count == 0 && os.Os.Wall.Calls.Count == 0, "to'xtashda OS cheklovlari qaytarilmaydi (Go kabi)");
+    }
+
     private static HelperLockState Locked(string sequence) => new() { Locked = true, Sequence = sequence, LeaseSeconds = 120 };
 
     private static void Outages()
@@ -534,7 +569,7 @@ internal static class HelperChecks
     private static byte[] Ed25519Seed() =>
         [.. Convert.FromHexString("302e020100300506032b657004220420"), .. System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)];
 
-    private sealed class FakeRegistry : IRegistry
+    internal sealed class FakeRegistry : IRegistry
     {
         public Dictionary<string, uint> Values { get; } = [];
         public Func<string, bool>? Fail { get; set; }
@@ -681,6 +716,7 @@ internal static class HelperChecks
         public bool DirReady { get; set; } = true;
         public string LockPath { get; } = Path.Combine(Temp(), "lock.json");
         public HelperLoop? Loop { get; private set; }
+        public OsPolicyAgent? Os { get; set; }
 
         // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
         public void Start()
@@ -688,7 +724,7 @@ internal static class HelperChecks
             Guard = new FakeGuard();
             Processes = new FakeProcesses(this);
             Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
-                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady);
+                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, os: Os);
             Loop.Start();
         }
     }

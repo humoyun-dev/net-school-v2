@@ -17,7 +17,9 @@ internal static partial class LockdownChecks
         await Filter();
         await CancelledRunner();
         // Go manbasi faqat repo ko'rinadigan joyda (Wine'ga faqat publish katalogi ulanadi).
-        if (!OperatingSystem.IsWindows()) Scripts();
+        if (OperatingSystem.IsWindows()) return;
+        Scripts();
+        AppLockerScripts();
     }
 
     // Bekor qilingan chaqiruv dasturni umuman ishga tushirmaydi (xizmat to'xtayotganda yangi skript boshlanmaydi).
@@ -179,6 +181,26 @@ internal static partial class LockdownChecks
             "powershell.exe argumentlari qat'iy");
     }
 
+    // AppLocker skriptlari ham Go bilan bayt-bayt bir xil; hubdan kelgan matn skriptga qo'shilmaydi.
+#pragma warning disable CA1416 // faqat matn konstantalari
+    private static void AppLockerScripts()
+    {
+        var go = File.ReadAllText(Check.RepoFile("native/helper/internal/applocker/system_windows.go")).ReplaceLineEndings("\n");
+        string Go(string name) => Regex.Match(go, $@"\t{name} = `([^`]*)`").Groups[1].Value;
+        foreach (var (name, script) in new[]
+        {
+            ("psInstances", AppLockerBridge.ScriptInstances), ("psWrite", AppLockerBridge.ScriptWrite), ("psRemove", AppLockerBridge.ScriptRemove),
+            ("psPackages", AppLockerBridge.ScriptPackages),
+        })
+            Check.Eq(script, Go(name), $"Go skripti bilan bir xil: {name}");
+        Check.Eq(AppLockerBridge.Prelude, "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n" +
+            "trap { Write-Error -ErrorRecord $_ -ErrorAction Continue; exit 1 }\n$ns = 'root\\cimv2\\mdm\\dmmap'\n" +
+            "$parent = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/NetSchool'\n" +
+            "$classes = 'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03', 'MDM_AppLocker_MSI03', 'MDM_AppLocker_Script03', " +
+            "'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'\n", "skript boshi Go psPrelude bilan bir xil");
+    }
+#pragma warning restore CA1416
+
     [GeneratedRegex("`([^`]*)`")]
     private static partial Regex Literal();
 
@@ -186,8 +208,47 @@ internal static partial class LockdownChecks
     [SupportedOSPlatform("windows")]
     public static async Task RunWindowsAsync()
     {
+        OsAdapters();
         await RealRunner();
         RealScanner();
+    }
+
+    // Oboi porti (SystemParametersInfoW) va AppLocker ko'prigining P/Invoke qismi haqiqatan chaqiriladi; hech qaysi qoida
+    // yozilmaydi, oboi sinovdan keyin qaytariladi.
+    [SupportedOSPlatform("windows")]
+    private static void OsAdapters()
+    {
+        var dir = Directory.CreateTempSubdirectory("ns-os").FullName;
+        var port = new WallpaperPort(Path.Combine(dir, "lock"));
+        var before = port.Get();
+        try
+        {
+            var image = Path.Combine(dir, "a.bmp");
+            // 1x1 24-bit BMP.
+            File.WriteAllBytes(image, Convert.FromHexString(
+                "424D3A000000000000003600000028000000010000000100000001001800000000000400000000000000000000000000000000000000FF00"));
+            port.Set(image);
+            Check.Eq(port.Get(), image, "SPI_SETDESKWALLPAPER / SPI_GETDESKWALLPAPER");
+            var kept = port.Keep(image);
+            Check.True(kept.EndsWith("locked-wallpaper.bmp") && File.ReadAllBytes(kept).SequenceEqual(File.ReadAllBytes(image)), "qulflangan oboi nusxasi");
+            port.RefreshPolicy();
+        }
+        finally { port.Set(before); }
+        Check.Eq(port.Get(), before, "asl oboi qaytarildi");
+
+        var bridge = new AppLockerBridge(dir, default);
+        _ = bridge.DomainJoined();
+        _ = bridge.SrpV2Rules();
+        _ = bridge.PolicyFiles();
+        Check.True(bridge.Build() > 0, "NetGetJoinInformation, SrpV2 va MDM papkasi xatosiz o'qiladi");
+        try
+        {
+            using var self = Process.GetCurrentProcess();
+            var user = StandardUserCheck.Read((uint)self.SessionId);
+            Check.True(user.Sid.StartsWith("S-1-"), $"konsol foydalanuvchisi tokeni o'qildi (admin={user.Admin})");
+        }
+        catch (System.ComponentModel.Win32Exception e) { Console.WriteLine($"-- WTS tokeni bu muhitda yo'q (LocalSystem kerak): {e.NativeErrorCode}"); }
+        Directory.Delete(dir, recursive: true);
     }
 
     [SupportedOSPlatform("windows")]
