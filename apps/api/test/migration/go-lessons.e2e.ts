@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { eq, gt, inArray, eq as same, sql } from 'drizzle-orm';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
 import {
   auditEvents,
   commands,

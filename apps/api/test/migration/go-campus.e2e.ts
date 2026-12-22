@@ -44,7 +44,10 @@ async function joinCampus(central: Endpoint, cookie: string, school: Db, keyFile
   await writeFile(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
   const claim = await central.request('POST', '/api/v1/campus/claim', {
     origin: null,
-    body: { token: pairing.json.token, publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') },
+    body: {
+      token: pairing.json.token,
+      publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+    },
   });
   expect(claim.status, JSON.stringify(claim.json)).toBe(201);
   await school.insert(centralLink).values({ id: 1, hubId: claim.json.hubId, joinedAt: new Date() });
