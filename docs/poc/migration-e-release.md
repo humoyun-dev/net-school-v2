@@ -124,9 +124,11 @@ Ketma-ketlik: [`restore-check.sh`](migration-restore.md) manbani bo'sh nishonga 
 
 ### Lokal sinov (Mac)
 
-`TEST_DATABASE_URL` bir martalik PostgreSQL'ni, `MIGRATION_GO_HUB` Go hub binarini ko'rsatadi. PG konteynerda bo'lsa `MIGRATION_GO_ADMIN_LINUX` ga `netschool-admin` ning linux binari beriladi (`go build ./cmd/netschool-admin`, `GOOS=linux`), aks holda `MIGRATION_GO_ADMIN`.
+`TEST_DATABASE_URL` bir martalik PostgreSQL'ni, `MIGRATION_GO_HUB` Go hub binarini ko'rsatadi. PG konteynerda bo'lsa `MIGRATION_GO_ADMIN_LINUX` ga `netschool-admin` ning linux binari beriladi, aks holda `MIGRATION_GO_ADMIN` ga host binari. Ular berilmasa test **o'tkazib yuboriladi** (`skipped`), bu o'tdi degani emas.
 
 ```sh
+export MIGRATION_GO_ADMIN_LINUX="$(mktemp -d)/netschool-admin"
+(cd apps/hub-go && GOOS=linux CGO_ENABLED=0 go build -o "$MIGRATION_GO_ADMIN_LINUX" ./cmd/netschool-admin)
 pnpm exec vitest run --project migration apps/api/test/migration/e03-data.e2e.ts
 ```
 

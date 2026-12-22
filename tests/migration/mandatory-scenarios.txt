@@ -6,6 +6,7 @@
 
 # Migration loyihasi
 apps/api/test/migration/classroom.e2e.ts
+apps/api/test/migration/e03-data.e2e.ts
 apps/api/test/migration/go-commands.e2e.ts
 apps/api/test/migration/go-devices.e2e.ts
 apps/api/test/migration/go-events.e2e.ts
