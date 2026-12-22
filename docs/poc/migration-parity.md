@@ -6,6 +6,8 @@ Qatorlar uch manbadan, manbadagi tartibda olingan: [D rejasi](../superpowers/pla
 
 Katak grammatikasi `capability-matrix.md` dagidek: `not_tested`, `passed (dalil)`, `partial (dalil)`, `failed (dalil)`. `passed` faqat `results/<fayl>.json#<qadam>` yoki `results/<fayl>-manual.md` dalili bilan qabul qilinadi (`node scripts/poc/criteria.mjs` tekshiradi). Tekshiruvchi bayonnoma qaysi mijozda o‘tganini ajratmaydi: eski Electron yoki Go helper bayonnomasi bu jadvalda dalil emas, buni qatorni yopayotgan odam tekshiradi.
 
+Qatorlar ro‘yxati `scripts/poc/criteria.mjs` dagi `PARITY_ROWS` da mahkamlangan: qatorni qo‘shish, o‘chirish yoki matnini o‘zgartirish ikkala joyda qilinadi.
+
 Hozircha hech bir qator haqiqiy qurilmada o‘lchanmagan, shuning uchun hammasi ochiq. Mac, Wine va lab yurishlari qatorni yopmaydi.
 
 | Vazifa | Holat |
@@ -51,7 +53,7 @@ Hozircha hech bir qator haqiqiy qurilmada o‘lchanmagan, shuning uchun hammasi 
 | `netschool-watch` tomosha brokeri (vazifasi xizmatga o‘tadi) · D9 | not_tested |
 | Unix helper va `hubstatus`: o‘zgarmaydi, faqat oldin ro‘yxatdan o‘tgan kompyuterda (pastdagi Unix ro‘yxati) · D19 | not_tested |
 | `apps/companion`: talaba oynasi, ekran namoyishi, IPC; dars holati va ro‘yxatdan o‘tish xatti-harakati · A02 | not_tested |
-| `apps/desktop` va panel ko‘prigi: o‘qituvchi oynasi, tray, oyna tanlash; panel brauzerda mustaqil ham ishlaydi · A02 | not_tested |
+| `apps/desktop` va panel ko‘prigi: o‘qituvchi oynasi, oyna tanlash; panel brauzerda mustaqil ham ishlaydi · A02 | not_tested |
 | `pack-{win,linux,mac}.mjs`: yangi mijoz paketi va ro‘yxatdan o‘tish `ELECTRON_RUN_AS_NODE` siz (Unix qismi pastdagi ro‘yxatda) · A02 | not_tested |
 | `release.mjs`, `auto-update`, helper `install`/`session`/`update`: yangilanish paketi, mijozni ishga tushirish, relizni tanlash va qaytarish · A02 | not_tested |
 | Electron e2e sinovlari va Companion yadrosini import qiluvchi ssenariylar yangi mijoz ssenariylari bilan almashadi · A02 | not_tested |
@@ -86,3 +88,5 @@ Panel va hub tomonida:
 - brauzer extension’iga web qoidalarini uzatuvchi `web.sock` yo‘li (`web-socket`).
 
 Ataylab olib tashlangan (yo‘qotish emas): `NETSCHOOL_COMPANION_LOCALE`. Helper `NETSCHOOL_*` o‘zgaruvchilarini allaqachon tozalagani uchun u ishlab chiqarishda hech qachon ishlamagan (ADR 0014).
+
+Xuddi shunday o‘qituvchi ilovasining (`apps/desktop`) tray belgisi ko‘chirilmaydi: D rejasiga ko‘ra WPF oynasiga tray kerak emas, ulashish belgisi oyna sarlavhasida va vazifalar panelida ko‘rinadi, kichraytirilgan oynada esa ulashish B02 qoidasi bo‘yicha to‘xtaydi.

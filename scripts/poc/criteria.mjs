@@ -177,6 +177,7 @@ function strictProblems(file, stepId, id, rule, baseDir) {
 
 /** Bitta qatordagi xatolar (bo'sh bo'lsa katak to'g'ri). */
 function rowErrors(id, cell, rule, baseDir) {
+  if (rule === null) return []; // parity qatori: katakni checkMatrix tekshiradi
   const error = checkCell(cell, id, baseDir);
   if (error) return [error];
   const m = /^(\w+)(?:\s*\(([^)]*)\))?$/.exec(cell);
@@ -238,10 +239,67 @@ export function gateStatus({ gates, criteria }, baseDir, gate) {
   return { closed: list.length === 0, open: list };
 }
 
-/** Funksiya tengligi (Task 22): grammatika va `passed` qoidasi capability matrix niki, jadval sarlavhasi majburiy. */
+// migration-parity.md qatorlari (backtick siz): 22 Companion, 18 Go helper, 6 A02. Hujjat bilan birga o'zgartiriladi.
+export const PARITY_ROWS = [
+  'Profil (device.json, device.key, hub-ca.pem), buzilgan ro‘yxat holati · D1',
+  'Ed25519 NSDEV1 imzosi, soat farqini tuzatish · D1',
+  'HubClient: CA biriktirish, fail-closed TLS, control/poll yo‘laklari, hajm chegarasi, oqim · D1',
+  'Heartbeat, tls_error/rejected/offline holatlari, backoff · D2, D10',
+  'Buyruqlarni qayta ishlash, natija keshi, kvitansiyani qayta yuborish · D2',
+  'Overlay ijarasi (120 s, sequence, monoton va uptime soati, rebootdan keyin tiklanmaydi) · D2',
+  'Capability hisoboti · D2',
+  'Yordam so‘rash va qaytarib olish, Ctrl+Alt+Y holat oynasi · D2, D4',
+  'Xabar oynasi va chizilganini tasdiqlash · D4',
+  'Interfeys tillari: uz, ru, en · D4',
+  'Bitta nusxa, sinov build’i bayrog‘i, renderer xavfsizligi, IPC jo‘natuvchisini tekshirish · D3, D4',
+  'Overlay oynalari, qayta yuklash cheklovi (o‘rniga supervisor) · D5, D3',
+  'Kuchli bloklash: o‘rta IL hook, HKCU LockPolicy (o‘rniga SYSTEM guard va HKU siyosati) · D12',
+  'Miniatura (JPEG, WS, 4409/4000 yopish kodlari) · D6',
+  'Ekran yozuvi: ijara, belgi, spool, yuklash, D: katalogi, 7 kun va 2 GiB chegarasi · D7',
+  'O‘qituvchi ekranini ko‘rish · D9',
+  'O‘quvchi ekranini sinfga ko‘rsatish va uning belgisi · D9',
+  'Dars faylini qabul qilish va topshiriq yuborish · D11',
+  'P2c siyosati: bazaviy kesh, dars ijarasi, kvitansiya, web pipe, web.filter · D15',
+  'Oboi qo‘riqchisi va maktab oboi rasmi · D14',
+  'Ro‘yxatdan o‘tish (nse_/nsk_, MachineGuid, helper-key/set-hub), bir qadamli setup (0–6 kodlari) · D17',
+  'Windows paketi, .nsu to‘plami, reliz · D18',
+  'SCM xizmati, xizmat DACL, qayta ishga tushirish · D3',
+  'UI ni sessiyada ishga tushirish: tozalangan muhit, himoyalangan SD, supervisor · D3',
+  'Himoyalangan ma’lumot katalogi (ACL, reparse point’ga qarshi) · D3, D18',
+  'lock-state so‘rovi, lock.json, helper holati hisoboti · D12',
+  'SYSTEM klaviatura guard’i va uning quvuri · D12',
+  'Bloklash vaqtidagi reyestr siyosati va jurnali, drift · D12',
+  'Process guard · D13',
+  'Ctrl+Alt+Del (WEKF) va jurnali · D13',
+  'OS siyosati: AppLocker, allowedApps, olib turish, standardUser, lockWallpaper, applocker-restore · D14',
+  'Brauzer: majburiy kengaytma, native messaging manifesti va ACL, native host rejimi · D15',
+  'Dasturlarni o‘rnatish va olib tashlash (P2g), paketlar · D16',
+  'Hisob amallari va inventari · D16',
+  'Uyquga ketmaslik, MeshAgent kuzatuvi va tiklash · D16',
+  'Voqealar jurnali, log chegarasi, soat · D16',
+  'install, uninstall, helper-key, set-hub · D17',
+  '.nsu o‘z-o‘zini yangilash va 3 daqiqada qaytish · D18',
+  'netschool-watch tomosha brokeri (vazifasi xizmatga o‘tadi) · D9',
+  'Unix helper va hubstatus: o‘zgarmaydi, faqat oldin ro‘yxatdan o‘tgan kompyuterda (pastdagi Unix ro‘yxati) · D19',
+  'apps/companion: talaba oynasi, ekran namoyishi, IPC; dars holati va ro‘yxatdan o‘tish xatti-harakati · A02',
+  'apps/desktop va panel ko‘prigi: o‘qituvchi oynasi, oyna tanlash; panel brauzerda mustaqil ham ishlaydi · A02',
+  'pack-{win,linux,mac}.mjs: yangi mijoz paketi va ro‘yxatdan o‘tish ELECTRON_RUN_AS_NODE siz (Unix qismi pastdagi ro‘yxatda) · A02',
+  'release.mjs, auto-update, helper install/session/update: yangilanish paketi, mijozni ishga tushirish, relizni tanlash va qaytarish · A02',
+  'Electron e2e sinovlari va Companion yadrosini import qiluvchi ssenariylar yangi mijoz ssenariylari bilan almashadi · A02',
+  'pnpm-lock.yaml va spikes/keyboard-hook: yig‘ish va o‘rnatish yo‘llari toza muhitda Electron’siz (H) · A02',
+];
+
+/** Funksiya tengligi (Task 22): grammatika va `passed` qoidasi capability matrix niki, qatorlar PARITY_ROWS dagi. */
 export function checkParity(markdown, baseDir) {
-  const { error } = parseTable(markdown, 'Vazifa');
-  return error ? [error] : checkMatrix(markdown, baseDir);
+  const rules = Object.fromEntries(PARITY_ROWS.map((id) => [id, null]));
+  const errors = checkRows(markdown, 'Vazifa', rules, baseDir);
+  // Jadval bloki (sarlavhadan birinchi bo'sh qatorgacha): parserlar tashlab ketadigan qator qolmasin.
+  const lines = markdown.split('\n').map((l) => l.trim());
+  const rest = lines.slice(lines.findIndex((l) => l.startsWith('|')));
+  const block = rest.slice(0, [...rest, ''].indexOf(''));
+  if (!/^\|(\s*:?-+:?\s*\|)+$/.test(block[1] ?? '')) errors.push('separator line is missing under the table header');
+  for (const l of block) if (!l.startsWith('|')) errors.push(`table row without a leading pipe: ${l}`);
+  return [...errors, ...checkMatrix(markdown, baseDir)];
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
