@@ -177,6 +177,8 @@ fi
 
 **`volume'lar tiklandi` chiqmaguncha davom etmang:** bo'sh `meshcentral-data` yangi sertifikat yaratadi va hamma agent hubdan uziladi. 4- va 6-qadamlar `volumes_ok` bilan boshlanadi (volume'larni arxiv bilan solishtiradi), shuning uchun ular shu terminalda yurgiziladi. Solishtirish arxivlarni to'liq o'qiydi: katta `recordings` bilan uzoq davom etadi.
 
+Yangi terminalda `volumes_ok` va `src` yo'q bo'ladi: `infra/compose` ichida yuqoridagi blokdan faqat `src=` qatorini va `volumes_ok() { … }` ta'rifini qayta joylang. Blok tiklangan volume'larda to'liq qayta yurgizilsa, avval `TO'XTANG: meshcentral-data`, so'ng `volume'lar tiklandi` chiqadi: oxirgi qator hal qiladi.
+
 Yiqilgandan keyin qayta yurgizishda **ikkinchi** `for` ro'yxatida faqat yiqilgan va undan keyingi nomlarni qoldiring: tiklangan volume bo'sh emas deb rad etiladi. Ochish yarmida uzilgan volume ham bo'sh emas: faqat shu holatda, yangi yoki staging serverda, nomini tekshirib `docker volume rm netschool_<nom>` bilan o'chiring va blokni o'sha nomdan qayta yurgizing.
 
 4. Faqat bazani ko'taring va bo'sh bazalarga tiklang:
@@ -201,7 +203,7 @@ docker run --rm -v "netschool_pgdata:/to" -v "$src:/in:ro" postgres:17 tar -C /t
 echo "pgdata tiklandi" || echo "TO'XTANG"
 ```
 
-`pgdata tiklandi` chiqqach 4-qadam qayta yurgizilmaydi: 5-qadamga o'ting.
+`pgdata tiklandi` chiqqach 4-qadam qayta yurgizilmaydi. 5-qadam bazani talab qiladi, shuning uchun avval uni ko'taring (`volumes_ok && docker compose up -d --wait postgres`), so'ng 5-qadamga o'ting.
 
 5. Hubni ishga tushirishdan oldin tiklangan bazani va fayllarni manbaga solishtiring: [F07, 1-bo'lim, 3–5-bandlar](../poc/migration-f-load.md) (`RESTORE_CHECK_VERIFY_ONLY=1`, `data-check.sh`).
 6. Hubni ishga tushiring. `volumes_ok` faqat birinchi ishga tushirishgacha o'tadi, keyingi safar oddiy `docker compose up -d`:
