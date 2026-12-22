@@ -405,11 +405,21 @@ internal static class UpdateChecks
         // Standart o'quvchi ham ishlasin: WMI o'rnida qat'iy vaqtli obyekt (`current: "wmi"` da `-BootFile` berilmaydi).
         File.WriteAllText(script, SelfUpdate.DriverScript().Replace("3010", "194").Replace("1618", "82")
             .Replace("Get-CimInstance Win32_OperatingSystem", "[pscustomobject]@{ LastBootUpTime = [datetime]::SpecifyKind('2026-01-01T08:00:00', 'Utc') }"));
+        // Windows'da xizmat o'qiyotgan `plan.json` almashtirilmaydi (ulashish to'qnashuvi); Linux'da buni soxta `Move-Item` beradi.
+        string Colliding(int times)
+        {
+            var copy = Path.Combine(Temp(), "driver.ps1");
+            File.WriteAllText(copy, File.ReadAllText(script).Replace("$ErrorActionPreference = 'Stop'", "$ErrorActionPreference = 'Stop'\n$script:collisions = " + times +
+                "\nfunction Move-Item { param([switch]$Force, $LiteralPath, $Destination)\n" +
+                "    if ($script:collisions -gt 0) { $script:collisions--; throw [IO.IOException]::new('sharing violation') }\n" +
+                "    Microsoft.PowerShell.Management\\Move-Item -Force:$Force -LiteralPath $LiteralPath -Destination $Destination }"));
+            return copy;
+        }
 
         // `codes`: ketma-ket chaqiruvlarning chiqish kodlari; `alive`: N o'rnatilgach yangi xizmat yozadigan matn.
         // `during`: msiexec chaqirilganda bajariladigan qo'shimcha shell satri (`$DIR` — drayver katalogi).
         async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "", bool confirms = false,
-            string? current = "5000", string? recorded = null)
+            string? current = "5000", string? recorded = null, int collisions = 0)
         {
             var dir = Temp();
             var rig = new Rig();
@@ -425,7 +435,7 @@ internal static class UpdateChecks
                 (alive == null ? "" : $"printf '%s' '{alive}' > {dir}/alive\n") + $"set -- {string.Join(' ', codes)}\neval \"exit \\${{$n:-0}}\"\n");
             File.SetUnixFileMode(msiexec, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var start = new ProcessStartInfo("/usr/bin/pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", script, "-Dir", dir, "-Msiexec", msiexec, "-ConfirmSeconds", "2", "-BusySeconds", "0" })
+            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", collisions == 0 ? script : Colliding(collisions), "-Dir", dir, "-Msiexec", msiexec, "-ConfirmSeconds", "2", "-BusySeconds", "0" })
                 start.ArgumentList.Add(argument);
             if (current != "wmi")
             {
@@ -464,6 +474,9 @@ internal static class UpdateChecks
                 $"drayver: {name} (chiqish {got.Exit}, bosqich {got.Phase}, chaqiruvlar {string.Join(" | ", got.Calls)})");
 
         await Expect("o'rnatildi va tasdiqlandi", await Run("install", [0], alive: "2000"), 0, "done", [.. install]);
+        await Expect("plan.json band: qayta urinib bosqich saqlanadi", await Run("install", [0], alive: "2000", collisions: 3), 0, "done", [.. install]);
+        await Expect("plan.json ochilmaydi: cheklangan urinishdan keyin vazifa keyingi yonishga qoladi", await Run("install", [0], alive: "2000", collisions: 1000),
+            1, "install", [.. install]);
         await Expect("tasdiq yo'q: N−1 qaytadi, eski urinish belgisi hisobga olinmaydi", await Run("install", [0, 0]), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",
