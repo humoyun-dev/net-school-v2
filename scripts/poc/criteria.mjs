@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCell } from './matrix.mjs';
+import { checkCell, checkMatrix } from './matrix.mjs';
 
 const SCHEMA = 'netschool-evidence/1';
 const SERVER = { cores: 16, ramGiB: 32 };
@@ -238,11 +238,18 @@ export function gateStatus({ gates, criteria }, baseDir, gate) {
   return { closed: list.length === 0, open: list };
 }
 
+/** Funksiya tengligi (Task 22): grammatika va `passed` qoidasi capability matrix niki, jadval sarlavhasi majburiy. */
+export function checkParity(markdown, baseDir) {
+  const { error } = parseTable(markdown, 'Vazifa');
+  return error ? [error] : checkMatrix(markdown, baseDir);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const base = join(fileURLToPath(import.meta.url), '..', '..', '..', 'docs', 'poc');
   const gates = readFileSync(join(base, 'migration-gates.md'), 'utf8');
   const criteria = readFileSync(join(base, 'migration-criteria.md'), 'utf8');
-  const errors = [...checkCriteria(criteria, base), ...checkGates(gates, base)];
+  const parity = readFileSync(join(base, 'migration-parity.md'), 'utf8');
+  const errors = [...checkCriteria(criteria, base), ...checkGates(gates, base), ...checkParity(parity, base)];
   for (const e of errors) console.error(e);
   const [command, ...ids] = process.argv.slice(2);
   if (command === 'gate') {
@@ -263,6 +270,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       isClosed(cellMap(criteria, 'Mezon').get(id), id, CRITERIA[id], base),
     ).length;
     console.log(errors.length === 0 ? `18 mezon: ${closed} yopiq` : `migration criteria: ${errors.length} error(s)`);
+    const rows = parseTable(parity, 'Vazifa').rows;
+    const done = rows.filter(([, cell]) => cell.startsWith('passed')).length;
+    if (errors.length === 0) console.log(`parity: ${done}/${rows.length} yopiq`);
     process.exitCode = errors.length === 0 ? 0 : 1;
   }
 }

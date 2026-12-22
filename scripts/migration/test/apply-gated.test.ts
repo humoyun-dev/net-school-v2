@@ -80,6 +80,7 @@ beforeEach(() => {
   for (const file of ['criteria.mjs', 'matrix.mjs']) copyFileSync(join(POC, file), join(repo, 'scripts/poc', file));
   put('docs/poc/migration-gates.md', table('Darvoza', Object.keys(GATE_ROWS), []));
   put('docs/poc/migration-criteria.md', table('Mezon', Object.keys(CRITERIA), []));
+  put('docs/poc/migration-parity.md', table('Vazifa', ['A'], []));
   commit('base');
   git('switch', '-qc', 'prep/x');
   put('removed.txt', 'prepared\n');
@@ -125,6 +126,15 @@ describe('apply-gated.sh', () => {
     expect(result.stdout).toContain('gate B06: yopiq');
     expect(git('rev-parse', 'HEAD^2')).toBe(git('rev-parse', 'prep/x'));
     expect(existsSync(join(repo, 'removed.txt'))).toBe(true);
+  });
+
+  test('a parity row marked passed without evidence blocks a closed gate', () => {
+    closeB06();
+    put('docs/poc/migration-parity.md', '| Vazifa | Holat |\n|---|---|\n| A | passed |\n');
+    commit('evidence');
+    const result = apply('prep/x', 'B06');
+    unchanged(result, git('rev-parse', 'HEAD'), 1);
+    expect(result.stderr).toContain('passed needs evidence');
   });
 
   test('one open gate among closed ones blocks the merge', () => {

@@ -1,9 +1,9 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { CRITERIA, checkCriteria, checkGates, GATE_ROWS, gateStatus } from '../criteria.mjs';
+import { CRITERIA, checkCriteria, checkGates, checkParity, GATE_ROWS, gateStatus } from '../criteria.mjs';
 
 const TEMPLATE = fileURLToPath(new URL('../../../docs/poc/templates/migration-protocol.md', import.meta.url));
 const PROTOCOL =
@@ -314,5 +314,31 @@ describe('gates', () => {
     delete (criteria as Record<string, string>).M14;
     const r = gateStatus({ gates, criteria: criteriaMd(criteria) }, base, 'H01');
     expect(r).toEqual({ closed: false, open: ['M14'] });
+  });
+});
+
+describe('parity table', () => {
+  const parityMd = (row: string) => `| Vazifa | Holat |\n|---|---|\n${row}\n`;
+
+  test.each([
+    ['passed without evidence', '| A | passed |'],
+    ['evidence outside results/', '| A | passed (lab.json#x) |'],
+    ['a row without its closing pipe', '| A | passed'],
+    ['an empty status', '| A | |'],
+  ])('rejects %s', (_name, row) => {
+    expect(checkParity(parityMd(row), base)).toEqual([expect.stringMatching(/^A\b/)]);
+  });
+
+  test('accepts an open row and requires the Vazifa/Holat header', () => {
+    expect(checkParity(parityMd('| A | not_tested |'), base)).toEqual([]);
+    expect(checkParity(table('Mezon', { A: 'not_tested' }), base)).toEqual([expect.stringMatching(/Vazifa/)]);
+  });
+
+  test('the committed table is valid and keeps every inventory and A02 row', () => {
+    const poc = fileURLToPath(new URL('../../../docs/poc/', import.meta.url));
+    const md = readFileSync(join(poc, 'migration-parity.md'), 'utf8');
+    expect(checkParity(md, poc)).toEqual([]);
+    // 22 Companion + 18 Go helper + 6 A02; jadvaldan qator jimgina yo'qolmasin.
+    expect(md.split('\n').filter((l) => l.startsWith('|'))).toHaveLength(2 + 46);
   });
 });
