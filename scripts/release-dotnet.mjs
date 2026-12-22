@@ -445,7 +445,9 @@ function prepare(values) {
         ],
         cache: true,
         workdir: '/repo',
-        env: pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey } : {},
+        // Tarmoqsiz konteynerda NuGet audit ma'lumoti yo'q: NU1900 `TreatWarningsAsErrors` li loyihada restore'ni yiqitadi.
+        // Audit tarmoqli yig'ishda (CI) qoladi; Setup publish ham shu sozlama bilan.
+        env: { NuGetAudit: 'false', ...(pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey } : {}) },
       },
       ['sh', script, '/out/payload'],
     );
