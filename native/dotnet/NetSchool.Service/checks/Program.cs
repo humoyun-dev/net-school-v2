@@ -23,6 +23,11 @@ switch (args)
         await DutyServiceChecks.RunPortableAsync();
         SetupServiceChecks.RunPortable();
         await CutoverChecks.RunAsync();
+        await UpdateServiceChecks.RunAsync();
+        return 0;
+    case ["--update"]:
+        await UpdateServiceChecks.RunAsync();
+        if (OperatingSystem.IsWindows()) await UpdateServiceChecks.RunWindowsAsync();
         return 0;
     case ["--cutover"]:
         await CutoverChecks.RunAsync();
@@ -71,6 +76,8 @@ switch (args)
         SetupServiceChecks.RunWindows();
         await CutoverChecks.RunAsync();
         await CutoverChecks.RunWindowsAsync();
+        await UpdateServiceChecks.RunAsync();
+        await UpdateServiceChecks.RunWindowsAsync();
         // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
         await LockdownChecks.RunWindowsAsync();
         return 0;

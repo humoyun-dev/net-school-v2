@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -168,6 +169,47 @@ internal static partial class DataDir
         finally { LocalFree(sd); }
     }
 
+    // Yangilanishning qaytish nuqtasi shu fayldan olinadi va keyin SYSTEM nomidan o'rnatiladi. Qoida: yo'lda havola yo'q
+    // (ochilgan dastakning yakuniy yo'li so'ralgani bilan bir xil: istalgan darajadagi junction uni o'zgartiradi); fayl oddiy (bitta nomli) fayl, va u ham, uni saqlayotgan katalog ham `ReadOnlyForUsers` (egasi Administrators/SYSTEM,
+    // boshqalar faqat o'qiydi). Yuqoriroq darajalarning ACL'i talab qilinmaydi (ProgramData'da Users yarata oladi): hal
+    // qiluvchisi ochilgan faylning o'z ACL'i. O'sha dastak qaytariladi: yozishga ulashilmaydi (nusxa davomida o'zgarmaydi),
+    // o'chirishga ulashiladi (Go helper yoki Setup manbani o'chira oladi). null: ishonchsiz yoki yo'q.
+    public static FileStream? OpenTrustedSource(string path, Func<string, RawSecurityDescriptor?, bool>? readOnly = null)
+    {
+        readOnly ??= (_, security) => ReadOnlyForUsers(security);
+        path = Path.GetFullPath(path);
+        if (Path.GetDirectoryName(path) is not { } directory) return null;
+        using (var parent = Open(directory, ReadControl))
+            if (parent == null || !Is(parent, directory: true) || !readOnly(directory, Security(parent))) return null;
+
+        const uint genericRead = 0x8000_0000, shareRead = 0x1, shareDelete = 0x4;
+        var file = Open(path, genericRead | ReadControl, shareRead | shareDelete);
+        if (file == null) return null;
+        if (!Is(file, directory: false) || !string.Equals(FinalPath(file), path, StringComparison.OrdinalIgnoreCase) || !readOnly(path, Security(file)))
+        {
+            file.Dispose();
+            return null;
+        }
+        var stream = new FileStream(new SafeFileHandle(file.DangerousGetHandle(), ownsHandle: true), FileAccess.Read);
+        file.SetHandleAsInvalid();
+        return stream;
+    }
+
+    // Ochilgan obyektning haqiqiy DOS yo'li (`\\?\` siz); bo'sh: aniqlanmadi.
+    private static unsafe string FinalPath(KernelHandle handle)
+    {
+        var buffer = stackalloc char[1024];
+        var length = GetFinalPathNameByHandleW(handle, buffer, 1024, 0 /* FILE_NAME_NORMALIZED | VOLUME_NAME_DOS */);
+        if (length is 0 or >= 1024) return "";
+        var final = new string(buffer, 0, (int)length);
+        return final.StartsWith(@"\\?\", StringComparison.Ordinal) ? final[4..] : final;
+    }
+
+    // Reparse point emas; katalog yoki bitta nomli oddiy fayl.
+    private static bool Is(KernelHandle handle, bool directory) =>
+        GetFileInformationByHandle(handle, out var info) && (info.Attributes & AttributeReparsePoint) == 0 &&
+        ((info.Attributes & AttributeDirectory) != 0) == directory && (directory || info.Links == 1);
+
     // Hajm ildizining egasi administrator, SYSTEM yoki TrustedInstaller (aks holda egasi DACL'ni istagancha o'zgartiradi).
     public static bool RootOwnerTrusted(string root)
     {
@@ -244,10 +286,10 @@ internal static partial class DataDir
         }
     }
 
-    private static KernelHandle? Open(string path, uint access)
+    private static KernelHandle? Open(string path, uint access, uint share = ShareAll)
     {
         const uint readAttributes = 0x80, synchronize = 0x0010_0000;
-        var h = CreateFileW(path, access | readAttributes | synchronize, ShareAll, 0, 3 /* OPEN_EXISTING */, OpenReparsePoint | BackupSemantics, 0);
+        var h = CreateFileW(path, access | readAttributes | synchronize, share, 0, 3 /* OPEN_EXISTING */, OpenReparsePoint | BackupSemantics, 0);
         if (h != -1) return new KernelHandle(h);
         var error = Marshal.GetLastPInvokeError();
         if (error is 2 or 3) return null;
@@ -308,6 +350,9 @@ internal static partial class DataDir
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DeleteFileW(string path);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static unsafe partial uint GetFinalPathNameByHandleW(KernelHandle file, char* path, uint length, uint flags);
 
     [LibraryImport("advapi32.dll")]
     private static partial int GetSecurityDescriptorLength(nint sd);

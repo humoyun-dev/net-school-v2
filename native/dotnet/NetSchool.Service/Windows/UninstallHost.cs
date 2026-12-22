@@ -9,8 +9,10 @@ namespace NetSchool.Service;
 
 // `IUninstallHost` ning Windows realizatsiyasi. MSI uni o'chirishda SYSTEM nomidan chaqiradi.
 [SupportedOSPlatform("windows")]
-internal sealed class UninstallHost(string serviceName, string helperDirectory, Func<string, bool>? trusted = null) : IUninstallHost
+internal sealed class UninstallHost(string serviceName, string helperDirectory, Func<string, bool>? trusted = null, Func<Task>? removeTask = null) : IUninstallHost
 {
+    private readonly Func<Task>? _removeTask = removeTask;
+
     public bool IsLocalSystem() => ProcessSecurity.IsLocalSystem();
 
     public bool? HelperRegistered() => new LegacyStack().HelperRegistered();
@@ -47,8 +49,15 @@ internal sealed class UninstallHost(string serviceName, string helperDirectory, 
         // Ishonchli katalog yo'q — jurnal ham yo'q: faqat jurnalsiz qolgan MDM yozuvlari tekshiriladi, bridge fayllari xizmat
         // papkasida (unga faqat administrator yozadi).
         var directory = Usable() ? helperDirectory : AppContext.BaseDirectory;
-        return Uninstall.Steps(directory, new RegistryPolicy(), new UserHives(), KeyboardFilter.Windows(), new BrowserRegistry(),
-            new AppLockerBridge(directory, default), new DeviceClock(), message => Report(message, false));
+        var update = Path.Combine(Parent, "service", "update");
+        return
+        [
+            // Birinchi: qaytarish davomida drayver N−1 ni qayta o'rnatib yubormasin.
+            ("o'zini yangilash", () => UpdateCleanup.RunAsync(update, path => Trusted(Parent) && Trusted(Path.GetDirectoryName(path)!) && Trusted(path),
+                _removeTask ?? UpdateHost.RemoveTaskAsync, message => Report(message, true))),
+            .. Uninstall.Steps(directory, new RegistryPolicy(), new UserHives(), KeyboardFilter.Windows(), new BrowserRegistry(),
+                new AppLockerBridge(directory, default), new DeviceClock(), message => Report(message, false)),
+        ];
     }
 
     private string Parent => Path.GetDirectoryName(helperDirectory)!;

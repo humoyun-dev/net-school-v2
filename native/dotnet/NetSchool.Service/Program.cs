@@ -172,29 +172,37 @@ internal static class StudentHost
         }
         catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
         // O'rnatish manbasi SCM'ga "ishga tushdi" deyilishidan OLDIN ochiladi (msiexec hali kutib turibdi, fayl joyida), nusxa
-        // esa keyin fonda: katta faylni nusxalash SCM'ning 30 s ida o'rnatishni yiqitmasin. `Delete` ulashilgan: Go helper
-        // yoki Setup manbani o'chira oladi, ochiq dastak o'qishda davom etadi.
+        // esa keyin fonda: katta faylni nusxalash SCM'ning 30 s ida o'rnatishni yiqitmasin. Faqat administrator yoza
+        // oladigan fayl olinadi: u keyin SYSTEM nomidan o'rnatiladi.
         FileStream? source = null;
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NetSchool\StudentInstaller");
-            if (key?.GetValue("Package") is string package && File.Exists(package))
-                source = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (key?.GetValue("Package") is string package && File.Exists(package) && (source = DataDir.OpenTrustedSource(package)) == null)
+                startupLog.LogWarning("O'rnatish manbasi faqat administrator yozadigan fayl emas, saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Package}", package);
         }
         catch (Exception e) { startupLog.LogWarning("O'rnatish manbasi ochilmadi: {Error}", e.Message); }
         await host.StartAsync();
-        var keep = Task.Run(() =>
-        {
-            using (source)
-                try
-                {
-                    if (source != null) CreateUpdate(programData, startupLog).Keep(source);
-                }
-                catch (Exception e) { startupLog.LogWarning("O'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Error}", e.Message); }
-        });
+        var root = Path.Combine(programData, "NetSchool");
+        var keep = KeepSourceAsync();
         await host.WaitForShutdownAsync();
+        await keep;
         return 0;
+
+        async Task KeepSourceAsync()
+        {
+            try
+            {
+                await InstallSource.KeepAsync(source, () => Directory.Exists(root) && !DataDir.IsTrusted(root), RootSecured.Task, TimeSpan.FromMinutes(2),
+                    stream => CreateUpdate(programData, startupLog).Keep(stream), message => startupLog.LogWarning("{Message}", message),
+                    host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+            }
+            catch (Exception e) { startupLog.LogWarning("O'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Error}", e.Message); }
+        }
     }
+
+    // `SecureRoot` muvaffaqiyatli o'tdi (faqat eski stek yo'qligi ma'lum yo'llarda).
+    private static readonly TaskCompletionSource RootSecured = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Har agentga alohida chegara (Go `logLimiter`): bir xil ogohlantirish 10 daqiqada bir marta.
     private static Action<string> Limited(ILogger log) =>
@@ -311,6 +319,7 @@ internal static class StudentHost
         try
         {
             if (DataDir.EnsureRoot(Path.Combine(programData, "NetSchool")) is { } aside) log.LogWarning("Ishonchsiz NetSchool katalogi chetga olindi: {Dir}", aside);
+            RootSecured.TrySetResult();
         }
         catch (Exception e) { log.LogWarning("NetSchool katalogi himoyalanmadi: {Error}", e.Message); }
     }

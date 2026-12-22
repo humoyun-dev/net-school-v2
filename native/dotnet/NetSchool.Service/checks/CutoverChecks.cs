@@ -440,6 +440,14 @@ internal static class CutoverChecks
         Check.True(!DataDir.TightenInPlace(link, _ => true), "havola qilingan katalogga tegilmaydi");
         Check.True(!DataDir.TightenInPlace(outer, _ => true), "ichida havola bor katalogga tegilmaydi");
         Check.True(DataDir.TightenInPlace(real, _ => true), "havolasiz nishonning o'zi (nazorat)");
+        // Yangilanish manbasi ham havola orqali olinmaydi.
+        bool Source(string path)
+        {
+            using var stream = DataDir.OpenTrustedSource(path, (_, _) => true);
+            return stream != null;
+        }
+        Check.True(!Source(Path.Combine(link, "device.key")) && !Source(Path.Combine(outer, "inner", "device.key")), "havola orqali manba olinmaydi");
+        Check.True(Source(Path.Combine(real, "device.key")), "havolasiz manba (nazorat)");
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

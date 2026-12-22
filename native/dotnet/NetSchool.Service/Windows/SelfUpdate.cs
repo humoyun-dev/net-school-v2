@@ -9,6 +9,50 @@ using NetSchool.Device.Helper;
 
 namespace NetSchool.Service;
 
+// O'rnatish manbasidan (tekshirilgan, ochiq dastak) N−1 nusxasi.
+internal static class InstallSource
+{
+    // Darhol nusxalanadi. Faqat `%ProgramData%\NetSchool` oldindan yaratilgan va ishonchsiz bo'lsa (nusxa o'sha yerga
+    // yoziladi), ildiz himoyalanguncha kutiladi; `wait` ichida himoyalanmasa dastak qo'yib yuboriladi, aks holda Setup o'z
+    // staging katalogini o'chira olmaydi.
+    public static async Task KeepAsync(Stream? source, Func<bool> rootUntrusted, Task rootSecured, TimeSpan wait, Action<Stream> keep,
+        Action<string> log, CancellationToken stopping)
+    {
+        if (source == null) return;
+        await using (source)
+        {
+            if (rootUntrusted())
+            {
+                try { await rootSecured.WaitAsync(wait, stopping); }
+                catch (Exception e) when (e is TimeoutException or OperationCanceledException)
+                {
+                    log("NetSchool katalogi himoyalanmadi: o'rnatish paketi saqlanmadi (keyingi yangilanish qaytish nuqtasisiz)");
+                    return;
+                }
+            }
+            // Nusxa fonda: chaqiruvchi (xizmat ishga tushishi) kutmaydi.
+            await Task.Run(() => keep(source), CancellationToken.None);
+        }
+    }
+}
+
+// Mahsulot o'chirilganda drayver uni qaytarib o'rnatmasin: vazifa to'xtatilib olib tashlanadi, so'ng reja o'chadi. Vazifa
+// qolib ketsa ham plansiz drayver hech narsa o'rnatmaydi; rejani o'chirib bo'lmasa istisno (o'chirish bekor bo'ladi).
+internal static class UpdateCleanup
+{
+    public static async Task RunAsync(string directory, Func<string, bool> trusted, Func<Task> removeTask, Action<string> warn)
+    {
+        var plan = Path.Combine(directory, "plan.json");
+        // Hech qachon yangilanmagan: PowerShell chaqirilmaydi.
+        if (!File.Exists(plan) && !File.Exists(Path.Combine(directory, "driver.ps1"))) return;
+        try { await removeTask(); }
+        catch (Exception e) { warn($"yangilanish vazifasi olib tashlanmadi: {e.Message}"); }
+        // Ishonchsiz yoki havola katalogda SYSTEM nomidan hech narsa o'chirilmaydi.
+        if (trusted(directory)) File.Delete(plan);
+        else warn($"{directory} ishonchsiz: undagi fayllarga tegilmadi");
+    }
+}
+
 // `IUpdateHost`: MSI bazasini o'qish va drayverni Task Scheduler'ga topshirish. Faqat `powershell.exe` (mutlaq yo'l) va
 // o'zgarmas matn; hubdan kelgan hech narsa buyruqqa qo'shilmaydi.
 [SupportedOSPlatform("windows")]
@@ -28,6 +72,24 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
         Start-ScheduledTask -TaskName 'NetSchoolUpdate'
         """;
 
+    // Avval to'xtatiladi: tasdiq kutayotgan drayver rejani qayta yozib qo'ymasin.
+    private const string RemoveScript = """
+        $ErrorActionPreference = 'Stop'
+        if (Get-ScheduledTask -TaskName 'NetSchoolUpdate' -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName 'NetSchoolUpdate'
+            Unregister-ScheduledTask -TaskName 'NetSchoolUpdate' -Confirm:$false
+        }
+        """;
+
+    public static Task RemoveTaskAsync() => PowerShellAsync(RemoveScript);
+
+    private static Task PowerShellAsync(string script)
+    {
+        var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        return FixedProcess.RunAsync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))],
+            TimeSpan.FromMinutes(2), default);
+    }
+
     // Kalit va raqam yig'ishda qo'yiladi (`-p:UpdatePublicKey`, `-p:UpdateSequence`); bo'sh yoki buzuq bo'lsa yangilanish o'chiq.
     public static SelfUpdate Create(Assembly build, string directory, IClock clock, Action prepare, Action<string> log)
     {
@@ -35,7 +97,8 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
         var key = new byte[32];
         var valid = Convert.TryFromBase64String(Metadata("UpdatePublicKey"), key, out var length) && length == key.Length;
         _ = long.TryParse(Metadata("UpdateSequence"), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence);
-        return new(directory, valid ? key : null, sequence, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "amd64",
+        // Paket arxitekturasi shu build'niki (mashinaniki emas): ARM64 dagi x64 build amd64 paketini oladi.
+        return new(directory, valid ? key : null, sequence, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "amd64",
             new UpdateHost(directory), clock, prepare, log);
     }
 
@@ -43,9 +106,7 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
     {
         // Katalog faqat SYSTEM/Administrators (chaqiruvchi tayyorlagan).
         File.WriteAllText(Path.Combine(directory, "driver.ps1"), SelfUpdate.DriverScript());
-        var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        await FixedProcess.RunAsync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RegisterScript))],
-            TimeSpan.FromMinutes(2), default);
+        await PowerShellAsync(RegisterScript);
     }
 
     public PackageFacts Probe(string msi)
