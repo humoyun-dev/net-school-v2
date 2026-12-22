@@ -83,11 +83,19 @@ Haqiqiy Linux ish stoli, Intel Mac, enrollment bilan ishlayotgan helper va dars 
 
 D07 faqat shu B05 oynasini saqlaydi va Unix uchun yangi funksiya qo‘shmaydi. Ro‘yxat 2026-12-22 dagi koddan olingan: [Go helper](../../helper/), shu loyiha, [Companion](../../../apps/companion/) va hub. Haqiqiy Linux yoki macOS maktab kompyuterida bu vazifalarning hech biri qabul qilinmagan, shuning uchun capability matrix o‘zgarmaydi.
 
-**Egasi uchun ochiq savol.** Electron olib tashlansa, Unix kompyuterga helper’ni o‘rnatish, uni ro‘yxatdan o‘tkazish va yangilash yo‘li qolmaydi (3-guruhning birinchi jadvali). Rejada Unix helper o‘zgarmaydi, Unix paketlari esa Electron bilan olib tashlanadi deyilgan. Hozirgi kodda ikkalasi birga ishlamaydi. Tanlov: Unix qo‘llab-quvvatlanishi to‘xtatiladi, yoki ro‘yxatdan o‘tkazish, paket va yangilash Electron’siz qayta qilinadi.
+**Egasi uchun ochiq savol.** Electron olib tashlansa, Unix kompyuterga helper’ni o‘rnatish, uni ro‘yxatdan o‘tkazish va yangilash yo‘li qolmaydi (3-guruhning birinchi jadvali). Rejada Unix helper o‘zgarmaydi, Unix paketlari esa Electron bilan olib tashlanadi deyilgan. Hozirgi kodda ikkalasi birga ishlamaydi. Variantlar:
+
+1. Unix qo‘llab-quvvatlanishi to‘xtatiladi.
+2. Ro‘yxatdan o‘tkazish, paket va yangilash Electron’siz qayta qilinadi. Bu o‘zi heartbeat va capability hisobotini qaytarmaydi: kompyuter oflayn qoladi, dars buyruqlarini olmaydi va 3-guruhdagi dars vazifalarining hammasi baribir yo‘q.
+3. Electron Companion faqat Unix uchun saqlanadi. [D rejasi](../../../docs/superpowers/plans/2026-12-21-d-bosqichi-dotnet-mijozlar.md)ning maqsadi Windows talaba kompyuterida Electron qoldirmaslik. Egasiga qo‘yilayotgan ziddiyat inventardagi qatorda: unga ko‘ra Unix paketlari ham Electron bilan olib tashlanadi. Bu variantda `apps/companion` va uning Unix paketlovchilarini saqlab, yuritish kerak.
+
+Laboratoriyalarda faqat Windows kompyuterlari bor (egasi, 2026-12-14; D rejasi, «Ochiq savollar bo‘yicha qarorlar», 5-band). O‘sha bandda Unix **sinf vazifalarining** yo‘qolishi qabul qilingan va egasiga yakuniy hisobotda alohida aytiladi; egasi qarorni o‘zgartirishi mumkin. O‘rnatish, ro‘yxatdan o‘tkazish va yangilash yo‘qolishi u yerda aytilmagan.
 
 ### 1. Go helper orqali qoladi
 
 Quyidagilar Companion’siz ishlaydi, agar kompyuter allaqachon ro‘yxatdan o‘tgan va helper o‘rnatilgan bo‘lsa. Asos: [ADR 0027](../../../docs/adr/0027-unix-helper.md), [0028](../../../docs/adr/0028-unix-software-restrictions.md), [0015](../../../docs/adr/0015-policy.md), [0021](../../../docs/adr/0021-self-update.md).
+
+**Mavjud kompyuterni «faqat helper» holatiga o‘tkazishning tayyor yo‘li yo‘q.** Linux’da `netschool` paketini olib tashlash `helper uninstall`ni chaqiradi ([pack-linux.mjs](../../../apps/companion/scripts/pack-linux.mjs)), u esa `helper.key` va `device.json`ni o‘chiradi ([unix.go](../../helper/internal/install/unix.go)). Companion’siz `.nsu` rad etiladi. Demak, Companion fayllarini qo‘lda o‘chirmasdan o‘tib bo‘lmaydi; bu yo‘l sinalmagan. Linux’da qo‘lda o‘chirilgandan keyin ham paket o‘rnatilgan hisoblanadi va uni keyin olib tashlash `helper uninstall`ni baribir chaqiradi.
 
 | Vazifa | Linux | macOS |
 | --- | --- | --- |
@@ -127,14 +135,14 @@ Dars vazifalari:
 - Ekran miniaturalari, darsda va darssiz admin kuzatuvida. Linux’da X11 (Wayland’da hozir ham `unsupported`), macOS’da Screen Recording ruxsati bilan.
 - O‘qituvchi ekranini ko‘rish. Kodda OS cheklovi yo‘q, Linux va macOS’da ishlashi tekshirilmagan.
 - O‘quvchi ekranini sinfga ko‘rsatish va uning belgisi. Kodda OS cheklovi yo‘q, ishlashi tekshirilmagan.
-- Holat oynasi va tray belgisi: hubga ulanish holati, oxirgi aloqa, dars bor-yo‘qligi, «ekraningiz ko‘rilmoqda» ogohlantirishi. B05 oynasi bulardan faqat helper hisobotini ko‘rsatadi.
+- Holat oynasi va tray belgisi: hubga ulanish holati, oxirgi aloqa, dars bor-yo‘qligi, «ekraningiz miniaturasi ko‘rilmoqda» ogohlantirishi (u faqat miniatura uchun). B05 oynasi bulardan faqat helper hisobotini ko‘rsatadi.
 - O‘quvchi interfeysining ruscha va inglizcha tili.
 
 Panel va hub tomonidagi oqibatlar:
 
 - **Heartbeat.** Uni faqat Companion yuboradi, `lock-state` qurilmani onlayn qilmaydi. Panel va kampus hisoboti qurilmani oflayn ko‘rsatadi, dars buyruqlari unga yetmaydi (hamma nishon oflayn bo‘lsa, `device_offline`), ekranini sinfga ko‘rsatish ham `device_offline` qaytaradi.
 - **Capability hisoboti.** Uni faqat Companion yuboradi (birinchisi ro‘yxatdan o‘tishda). Hubda so‘nggi hisobot eskirgan holda qoladi.
-- **Extension uchun web qoidalari.** Companion ularni `web.sock` orqali brauzer extension’iga uzatadi. Extension qatlami (bloklangan sahifa) yangi qoidalarni olmaydi. Bloklashning o‘zi helper’ning brauzer siyosatida davom etadi.
+- **Extension uchun web qoidalari.** Companion ularni `web.sock` orqali brauzer extension’iga uzatadi. `web.sock` bo‘lmasa, native host `unavailable` yuboradi, extension uni e’tiborsiz qoldiradi ([background.ts](../../../extensions/browser/src/background.ts)) va saqlangan bazaviy ro‘yxatni qo‘llashda davom etadi ([state.ts](../../../extensions/browser/src/state.ts)). Shuning uchun avval Companion ishlagan, helper qoldirilgan va extension o‘rnatilgan kompyuterda panelda keyin blokdan chiqarilgan sayt bloklanganicha qoladi. Dars qoidasi muddati tugagach o‘chadi. Yangi bloklar helper’ning brauzer siyosati orqali qo‘llanishda davom etadi.
 - **Qoldiqlar.** Konsolda foydalanuvchi bor paytda helper hisobotida `companion: restarting` qoladi. Helper `install`i yozgan LaunchAgent va XDG avtostart yozuvlari mavjud bo‘lmagan faylga ishora qiladi. Buning tizimdagi oqibati (masalan, `launchd` qayta urinishlari) tekshirilmagan.
 
 ### Yo‘qotish hisoblanmaydi
