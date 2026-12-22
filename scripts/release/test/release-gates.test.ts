@@ -20,11 +20,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { fleetKeyPaths } from '../../release-dotnet.mjs';
+import { rawPublicKey } from '../bundle.mjs';
 import { dotnetBundle, msi, msiinfoStub, stub } from './stubs.ts';
 
 const REPO = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const MSI = 'NetSchool-Student.msi';
 const SETUP = 'NetSchool-Student-Setup.exe';
+// Yangilanishni imzolaydigan bir martalik kalit; prepare aynan shuning ochiq qismini yozadi.
+const updateKey = generateKeyPairSync('ed25519');
+const updatePubkey = rawPublicKey(updateKey.publicKey);
 
 // Bir martalik sertifikatlar: imzo baytlari (PKCS#7) va barg izi.
 let certs: string;
@@ -190,6 +194,8 @@ type Artifacts = {
   audit?: boolean;
   // prepare.json dagi yangilanish tartib raqami; null - --update-pubkey siz prepare.
   sequence?: number | null;
+  // prepare ga --update-pubkey bilan berilgan kalit.
+  pubkey?: string | null;
 };
 
 // stage qadamidan keyingi reliz katalogi.
@@ -201,12 +207,20 @@ function staged({
   msiExtra = '',
   audit = true,
   sequence = 1_800_000_000,
+  pubkey = updatePubkey,
 }: Artifacts = {}) {
   for (const part of ['staged', 'setup']) mkdirSync(join(rel, part), { recursive: true });
   const msiBytes = msi(files, `[sig=${msiSig}]${msiExtra}`);
   writeFileSync(
     join(rel, 'prepare.json'),
-    JSON.stringify({ role: 'student', version: '0.2.0', commit, audit, ...(sequence ? { sequence } : {}) }),
+    JSON.stringify({
+      role: 'student',
+      version: '0.2.0',
+      commit,
+      audit,
+      updatePubkey: pubkey,
+      ...(sequence ? { sequence } : {}),
+    }),
   );
   writeFileSync(join(rel, 'stage.json'), JSON.stringify({ publisherSha256: pin[msiSig] }));
   writeFileSync(join(rel, 'staged', MSI), msiBytes);
@@ -234,7 +248,7 @@ const bundle = (args: string[] = releaseArgs(), env: Record<string, string> = {}
 function fakeFleetKey() {
   const path = join(home, '.netschool', 'update-signing.key');
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), {
+  writeFileSync(path, updateKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), {
     mode: 0o600,
   });
   return path;
@@ -382,6 +396,25 @@ describe('bundle --release verifies what it signs', () => {
     expect(zippedMsi().equals(readFileSync(join(rel, 'staged', MSI)))).toBe(true);
     // PC .nsu raqamini MSI dagi (prepare da tanlangan) raqam bilan solishtiradi.
     expect(JSON.parse(readFileSync(nsu(), 'utf8').split('\n')[1] as string).sequence).toBe(1_800_000_000);
+  });
+
+  // Xato ko'chirilgan --update-pubkey: PC paketni eski (to'g'ri) kaliti bilan qabul qilardi, yangi xizmat esa noto'g'ri
+  // kalitga ishonib, har bir keyingi yangilanishni rad etardi.
+  test.each([
+    ['--release', () => releaseArgs()],
+    ['lab', () => [] as string[]],
+  ])('%s: a release prepared with another public key is not bundled', (_name, args) => {
+    for (const pubkey of [Buffer.alloc(32, 7).toString('base64'), null]) {
+      staged({ pubkey });
+      const env = { NETSCHOOL_UPDATE_LAB_KEY: join(work, 'lab.key') };
+      copyFileSync(fakeFleetKey(), env.NETSCHOOL_UPDATE_LAB_KEY);
+      expect(verify().status).toBe(0);
+      refused(bundle(args(), env), 2, 'updatePubkey');
+      expect(existsSync(nsu())).toBe(false);
+      expect(manifest().nsuSha256).toBeUndefined();
+      rmSync(rel, { recursive: true });
+      mkdirSync(rel);
+    }
   });
 
   test('a release prepared without an update key is not bundled', () => {

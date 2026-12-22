@@ -746,7 +746,8 @@ function bundle(values) {
   if (t && manifest.release !== true)
     throw new ConfigError('release-manifest.json --release siz yozilgan: avval verify --release');
   // PC .nsu dagi raqamni MSI ichidagi NETSCHOOLSEQUENCE bilan solishtiradi: boshqasi bad_package bo'ladi.
-  const sequence = c.read('prepare.json')?.sequence;
+  const prep = c.read('prepare.json');
+  const sequence = prep?.sequence;
   if (!Number.isSafeInteger(sequence) || sequence < 1)
     throw new ConfigError("prepare.json da sequence yo'q: .nsu uchun prepare ni --update-pubkey bilan qayta bajaring");
   withSnapshot(c, (snap) => {
@@ -764,6 +765,12 @@ function bundle(values) {
     // Kalit hamma darvozadan keyingina o'qiladi.
     if (!existsSync(keyPath)) throw new ConfigError(`kalit yo'q: ${keyPath}`);
     const key = createPrivateKey(readFileSync(keyPath));
+    // Xato ko'chirilgan --update-pubkey: PC bu .nsu ni eski kaliti bilan qabul qiladi, yangi xizmat esa noto'g'ri kalitga
+    // ishonib har bir keyingi yangilanishni rad etadi (faqat qo'lda qayta o'rnatish).
+    if (rawPublicKey(key) !== prep.updatePubkey)
+      throw new ConfigError(
+        `prepare.json dagi updatePubkey imzolash kalitiniki emas (${rawPublicKey(key)}): .nsu yasalmadi va bu relizni o'rnatmang, prepare ni to'g'ri --update-pubkey bilan qayta bajaring`,
+      );
     const zipPath = join(snap.dir, 'update.zip');
     // Zip ichida imzolangan talaba MSI (D18 qabul qiluvchisi bu repoda yo'q: a'zo nomi NetSchool-Student.msi).
     // Baytlar stdin dan: zip qilinadigani aynan yuqorida xeshlangani.
