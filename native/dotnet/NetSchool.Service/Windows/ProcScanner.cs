@@ -127,7 +127,6 @@ internal sealed partial class ToolhelpProcesses : IProcessTable
         }
     }
 
-    // Avval dastak, so'ng sessiya: dastak PID'ni ushlab turadi, ikkala javob ham bitta jarayonniki.
     private static void Inspect(Snapshot snapshot, uint pid, uint parent, uint session, bool kill, long before)
     {
         if (pid is 0 or 4)
@@ -135,10 +134,12 @@ internal sealed partial class ToolhelpProcesses : IProcessTable
             snapshot.Processes[pid] = new(pid, parent, 0, "", 0);
             return;
         }
-        var raw = kill ? OpenProcess(Terminate | QueryLimited | Synchronize, false, pid) : 0;
+        // To'xtatish huquqi faqat o'quvchi sessiyasidagi jarayon uchun so'raladi.
+        var raw = kill && ProcessIdToSessionId(pid, out var first) && first == session ? OpenProcess(Terminate | QueryLimited | Synchronize, false, pid) : 0;
         var killable = raw != 0;
         if (raw == 0) raw = OpenProcess(QueryLimited | Synchronize, false, pid);
         var process = raw == 0 ? null : new KernelHandle(raw);
+        // Dastak ochiq paytda qayta o'qiladi: PID boshqa jarayonga o'tgan bo'lsa ham javob dastakdagi jarayonniki.
         var own = ProcessIdToSessionId(pid, out var sid) ? sid : NoSession;
         var (created, image) = (0L, "");
         if (process != null)
@@ -181,7 +182,9 @@ internal sealed partial class ToolhelpProcesses : IProcessTable
             if (!_handles.TryGetValue(pid, out var process)) return false;
             // Kritik jarayonni to'xtatish Windows'ni ko'k ekranga tushiradi: hech qachon. `IsProcessCritical` o'rniga u ichida
             // ishlatadigan so'rov: Wine'da o'sha funksiya stub bo'lib, chaqirgan oqimni osib qo'yadi.
-            if (NtQueryInformationProcess(process, 29 /* ProcessBreakOnTermination */, out var critical, sizeof(uint), 0) == 0 && critical != 0) return false;
+            // So'rov yiqilsa ham tegilmaydi. Yagona istisno: bunday so'rov umuman yo'q (STATUS_INVALID_INFO_CLASS, Wine).
+            var status = NtQueryInformationProcess(process, 29 /* ProcessBreakOnTermination */, out var critical, sizeof(uint), 0);
+            if (status == 0 ? critical != 0 : status != unchecked((int)0xC000_0003)) return false;
             // Tugayotgan jarayonda TerminateProcess ERROR_ACCESS_DENIED beradi.
             return TerminateProcess(process, 1) || WaitForSingleObject(process, 0) == 0;
         }
