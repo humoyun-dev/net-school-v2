@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 
-// feat/dotnet-clients 3e2a886 dagi device-host.ts baytma-bayt shu sha256 ga ega (sarlavha `// vendored:` qatorlari hisobga olinmaydi).
-const PINNED = 'e5dd77d6edabb32197acd8df2da0aae809c1c4c9a98af2e62b583c5042c2ebb9';
+// feat/dotnet-clients d8c81f0 dagi device-host.ts baytma-bayt shu sha256 ga ega (sarlavha `// vendored:` qatorlari hisobga olinmaydi).
+const PINNED = '39256f34a4502b8e9f1b5777fc87641f6377a4a1627cf44a829d0217a70230e1';
 const file = join(dirname(fileURLToPath(import.meta.url)), '../../../apps/api/test/migration/device-host.ts');
 
 test('the vendored device-host.ts is the unedited feat/dotnet-clients copy', () => {
