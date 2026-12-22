@@ -1,6 +1,6 @@
 # E bosqichi runbook: reliz va ko'chirish
 
-Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01**, **E03** va **E04** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
+Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01**, **E03**, **E04** va **E06** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 
@@ -380,3 +380,49 @@ O'qituvchi (joriy foydalanuvchi, administratorsiz):
 2. Olib tashlang: qayd va ilova fayllari qolmaydi.
 
 Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U `LocalService` va `NetSchool.Watch.exe` ni kutadi, D18 paketiga moslanishi kerak. Release kataloglari bilan hali yurgizilmagan.
+
+## E06 · Ruxsat va maxfiylik
+
+[`e06-access.e2e.ts`](../../apps/api/test/migration/e06-access.e2e.ts) bir xil ssenariyni NestJS va Go hubida yurgizadi va javoblarni solishtiradi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi.
+
+Har rad etishning yonida o'sha so'rovning ruxsatli nusxasi turadi. Buyruqlar, namoyish, dars fayllari, yozuvlar, masofaviy sessiyalar, yordam so'rovlari, kvitansiya, kadr va ekran oqimlari tekshiriladi.
+
+| Kim yoki qaysi holat | Javob |
+| --- | --- |
+| Sessiyasiz | 401 |
+| B xonasi o'qituvchisi, boshqa sayt admini | 403 `scope_denied`, auditda bitta `denied` qatori |
+| B xonasi qurilmasi | 403 (fayl, yozuv), 409 (kvitansiya, namoyish) |
+| Imzosiz, boshqa kalit, boshqa yo'l yoki tana, eski yoki kelajak vaqt, helper sarlavhasi, takror | 401 |
+| Muddati tugab yopilgan dars | O'qituvchi 409 (kadr 403), qurilma 403 yoki 409, ochiq kadr soketi 4409 |
+
+Har HTTP rad etishdan keyin baza jadvallari va fayllar o'zgarmaganligi tekshiriladi (audit va kirish sessiyalari hisobga olinmaydi; imzosi o'tgan qurilma so'rovida `devices` ham). Go hub qayta ishga tushsa audit qatorlari soni o'zgarmaydi. Media baytlari bazaga tushmaganini skaner tekshiradi: belgili namuna hamma jadvalda, JPEG, H.264 start code va MP4 `ftyp` naqshlari hamma `jsonb` maydonida qidiriladi. Skanerning o'zi ataylab yozilgan namunalar bilan sinaladi.
+
+Ma'lum chegaralar (NestJS va Go'da bir xil, tuzatilmagan):
+
+- Qurilma rad etishlari (401, 403, 409) va panelning 409 javoblari auditga yozilmaydi. `denied` qatori faqat panel foydalanuvchisining 403 javobida bo'ladi.
+- `scheduled_end_at` o'tgan, lekin ishchi hali yopmagan dars `active` hisoblanadi: buyruq (202), namoyish (200), dars fayli (201), kadr (204), fayl e'loni (201) va yordam so'rovi (200) qabul qilinadi. Faqat darsdan tashqariga chiqqan yozuv segmenti rad etiladi. Ishchi har 1 s yuradi; u to'xtab qolsa bu oraliq cheklanmaydi.
+- `GET /rooms/:roomId/lesson-files` begona aktorga 403 emas, 200 va bo'sh ro'yxat beradi.
+- Dars ichida yozilgan segment dars tugagach ham yuklanadi (kech yuklash).
+- Ochiq kadr soketi dars tugashi bilan emas, keyingi kadrda (oxirgi tekshiruvdan kamida 5 s o'tgach) yopiladi.
+
+### Lokal sinov (Mac)
+
+```sh
+source ~/.netschool/migration-lab/env.sh
+REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh <nom>
+export MIGRATION_GO_HUB=~/.netschool/migration-lab/bin/hub-<nom>
+pnpm exec vitest run --project migration apps/api/test/migration/e06-access.e2e.ts
+```
+
+`MIGRATION_DEVICE_HOST` berilsa .NET mijozining imzosi ham sinaladi (CI'da berilmaydi). MeshCentral yo'q: masofaviy sessiya ruxsat darvozasidan o'tgach 409 `capability_unavailable` oladi.
+
+### Fizik qadamlar (S1)
+
+Ikki xona, har birida bitta Windows PC, ikki o'qituvchi (A va B). Hubda ekran yozuvi yoqilgan.
+
+1. B o'qituvchisi sifatida o'qituvchi ilovasiga (WPF) kiring. A xonasi va uning PC'si ko'rinmaydi.
+2. A o'qituvchisi panelda «Shu darsda ekran yozuviga ruxsat berish» ni belgilab, «Darsni boshlash» ni bosadi. A xonasi PC'siga «Bloklash» yuboradi. PC'da overlay va yozuv belgisi ko'rinadi.
+3. «Darsni tugatish» ni bosing. PC'da overlay olinadi va yozuv belgisi o'chadi. Admin «Yozuvlar» da shu PC uchun tugash vaqtidan keyingi segment yo'qligini tekshiradi.
+4. 2-qadamni takrorlang, lekin darsni tugatmang: dars muddati o'zi tugashini kuting. Natija 3-qadamdagidek bo'ladi.
+5. Band 22 ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): yozuv belgisi faqat ruxsatli darsda ko'rinadi. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yaratilmaydi.
+6. Natija: `docs/poc/templates/migration-protocol.md` dan bayonnoma, `migration-evidence.json` dan `E07.ruxsat` qadamli dalil (`value` = bajarilmagan qadamlar soni, `limit` 0, muhit `windows-pc`). So'ng [darvozalar](migration-gates.md) qatoriga bog'lang.
