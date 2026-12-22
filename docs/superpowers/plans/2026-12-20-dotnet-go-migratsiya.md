@@ -690,7 +690,7 @@ Sinovning o'zi nuqsonni tutishi uch ataylab buzilgan nusxada tekshirildi (NestJS
 
 Chegaralari: oynalar, ekran olish va video o'rnida `DeviceHost` qatorlari va sintetik kadrlar ishlaydi, LiveKit o'rnida soxta xona xizmati. Windows kodi va haqiqiy SFU bu sinovda yo'q. Bu Mac'dagi mashq: hech bir mezonni yopmaydi.
 
-**Topilgan, hal qilinmagan:** o'qituvchi yozuvli darsni muddatidan oldin tugatsa, dars tugashidan keyin tugaydigan bo'lakni hub `403` bilan rad etadi va qurilma uni o'chiradi (NestJS va Go bir xil; ADR 0030 «bo'lak boshidan oxirigacha dars ichida» qoidasi). Ishlab chiqarishda bo'lak 60 s, shuning uchun darsning oxiri shuncha qisqarishi mumkin. ADR 0030 «oxirgi to'liq bo'lmagan segment ham yuboriladi» deydi: yuboriladi, lekin qabul qilinmaydi. v1 hub xatti-harakati D bosqichida o'zgartirilmaydi, qaror egasida ([runbook](../../poc/migration-d-windows.md), 7.10).
+**Topilgan, hal qilinmagan:** o'qituvchi yozuvli darsni muddatidan oldin tugatsa, dars tugashidan keyin tugaydigan bo'lakni hub `403` bilan rad etadi va qurilma uni o'chiradi (hub bo'lak boshidan oxirigacha dars va ruxsat ichida bo'lishini tekshiradi, ADR 0030). Sinov xostining sintetik yozuvchisi bilan o'lchandi: NestJS hubida har agentda 1–2 bo'lak, Go hubida 1 bo'lak yo'qoldi. Ishlab chiqarishda bo'lak 60 s, shuning uchun darsning oxiri shuncha qisqarishi mumkin. ADR 0030 «oxirgi to'liq bo'lmagan segment ham yuboriladi» deydi: yuboriladi, lekin qabul qilinmaydi. v1 hub xatti-harakati D bosqichida o'zgartirilmaydi, qaror egasida ([runbook](../../poc/migration-d-windows.md), 7.10).
 
 Fizik Windows tekshiruvlari [bitta runbook'ga](../../poc/migration-d-windows.md) yig'ildi. Hammasi ochiq.
 

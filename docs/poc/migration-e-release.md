@@ -29,7 +29,7 @@ Jami taxminan 3 ish kuni. `gate E07` kod 0 bermaguncha F bosqichi boshlanmaydi.
 
 1. `E07.p1` barcha 11 P1 `yopiq (dalil)` bo'lishini talab qiladi. 10 va 11 (ikkalasi P1) ning fizik qadami esa S3 va `prep/f07-rollout` ga bog'langan, S3 esa `gate E07` dan keyin: hozirgi matn bo'yicha E07 yopilmaydi. 13, 16, 23, 24 uchun S1 qadamlari hali taklif.
 2. Rejaning S1 qamrovida E03 yo'q, lekin `gate E07` `E07.migratsiya` ni talab qiladi. Shu sabab u 8-qadamga qo'shildi.
-3. 2-qadamning 4–6 soati runbook yozilishidan oldin qo'yilgan. Runbook'da 123 qator bor, 4 tasi 30 PC talab qiladi va S1 ning 1–3 PC'siga sig'maydi: vaqt va joyni qayta belgilash kerak.
+3. 2-qadamning 4–6 soati runbook yozilishidan oldin qo'yilgan. Runbook'da 124 qator bor, 4 tasi 30 PC talab qiladi va S1 ning 1–3 PC'siga sig'maydi: vaqt va joyni qayta belgilash kerak.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 

@@ -74,6 +74,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 5.6 | 125 % va 150 % DPI, har monitorda har xil (DPI manifesti yo'q) | Overlay butun ekranni qoplaydi, matn o'qiladi | — | ochiq |
 | 5.7 | Overlay paytida logoff va o'chirish | Overlay ularni to'smaydi | — | ochiq |
 | 5.8 | Qulf paytida ochiq holat oynasi (har sekund qayta chiziladi) | Yordam tugmasi miltillamaydi va bosiladi | — | ochiq |
+| 5.9 | Overlay paytida boshqa dasturning eng ustki (always-on-top) oynasi (Task 5 da kechiktirilgan band) | Overlay uni qoplaydimi, yoziladi; qoplamasa kamchilik | — | ochiq |
 
 ## Miniatura (Task 6)
 
@@ -91,7 +92,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | № | Sinov sharti | Kutilgan natija | O'lchov (mezon) | Natija |
 | --- | --- | --- | --- | --- |
 | 7.1 | Ruxsatli dars; 125/150 % DPI, ikki monitor, boshqa eng ustki oynalar | Belgi kadr olishdan oldin ko'rinadi va ustda qoladi; sichqoncha belgidan o'tadi | — | ochiq |
-| 7.2 | Haqiqiy H.264 MFT (apparat va dasturiy), 60 s MP4, panelning «Yozuvlar» sahifasi | Har bo'lak o'zi ijro etiladi (boshida SPS/PPS bor) | bo'lak hajmi (maqsad ~600 kbit/s), kodlash kechikishi | ochiq |
+| 7.2 | Haqiqiy H.264 MFT (apparat va dasturiy), 60 s MP4; panelning «Yozuvlar» sahifasida ketma-ket ijro va yuklab olish | Har bo'lak o'zi ijro etiladi (boshida SPS/PPS bor) va keyingisiga o'tadi. Yuklab olingan nom: Go hubida `.mp4`, NestJS hubida `.webm` (ma'lum farq) | bo'lak hajmi (maqsad ~600 kbit/s), kodlash kechikishi | ochiq |
 | 7.3 | Yozuv paytida Win+L va UAC | Holat `degraded` (`capture_failed:desktop_secure`), 30 s da qayta tiklanadi | tiklanish ≤ 30 s | ochiq |
 | 7.4 | Logoff va xizmat qayta ishga tushishi | Spool yo'qolmaydi, bo'laklar keyin yuklanadi | — | ochiq |
 | 7.5 | Katta bo'lak (3–30 MB) sekin kompyuterda quvurdan o'tadi | 5 s chegarasida `pipe_closed` bo'lmaydi | o'tkazish vaqti, s | ochiq |
@@ -115,7 +116,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 
 | № | Sinov sharti | Kutilgan natija | O'lchov (mezon) | Natija |
 | --- | --- | --- | --- | --- |
-| 9.1 | Haqiqiy WGC, Media Foundation, `NetSchool.Media.exe` va hub; kamera bilan ([tartib](migration-display-latency.md)) | Ekrandan ekrangacha p95 ≤ 150 ms | p95 ms (K04 mashqi) | ochiq |
+| 9.1 | Haqiqiy WGC, Media Foundation, `NetSchool.Media.exe` va hub; kamera bilan ([tartib](migration-display-latency.md)) | Ekrandan ekrangacha p95 ≤ 150 ms | p95 ms; `B06.video` (K04 mashqi) | ochiq |
 | 9.2 | Ko'p monitor; eng sust PC; 1 → 30 (**30 PC**) | Namoyish hamma PC'da ochiladi; ko'rsatuv oynasi asosiy ekranda | birinchi kadr va kechikish | ochiq |
 | 9.3 | O'quvchi taqdimoti ikki monitorli PC'da | Haqiqiy asosiy ekran olinadi (`MonitorFromPoint`, x64) | — | ochiq |
 | 9.4 | Focus Assist yoqilgan va 125/150 % DPI; yozuv bilan birga | Belgilar ko'rinadi, ustma-ust emas, bosishni o'tkazadi | — | ochiq |
@@ -227,7 +228,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 18.4 | O'z-o'zini yangilash: PowerShell 5.1, Task Scheduler, ~9 KB `-EncodedCommand`; ataylab buzilgan reliz | Sog' reliz o'rnatiladi; buzilgani 3 daqiqada `rolled_back`, hamma fayl joyida | ≤ 3 daqiqa | ochiq |
 | 18.5 | O'rnatish va tasdiqlash paytida tok uziladi; xizmat kaliti yetim qolgan holat | N−1 o'rnatiladi va fayllar to'liq; Installer nima talab qilgani yoziladi | — | ochiq |
 | 18.6 | Brauzer ochiq holda yangilash 3010 beradi | Qayta yuklashdan keyin startup vazifasi fayl almashtirishlardan keyin davom etadi | — | ochiq |
-| 18.7 | 3010 dan keyin tez ishga tushirish (fast startup) bilan o'chirib-yoqish, so'ng restart | O'chirib-yoqish qayta yuklash hisoblanmaydi; restart hisoblanadi. Faqat shunday o'chiriladigan PC cheksiz kutishi mumkin | — | ochiq |
+| 18.7 | 3010 dan keyin tez ishga tushirish (fast startup) bilan o'chirib-yoqish, so'ng restart | O'chirib-yoqish qayta yuklash hisoblanmaydi; restart hisoblanadi. Faqat shunday o'chiriladigan PC cheksiz kutishi mumkin; 3010 paytida boot vaqti o'qilmasa ikki restart kerak bo'ladi (kuzatilsa yoziladi) | — | ochiq |
 | 18.8 | Qaytarish (rollback) paytida 3010 | Restartgacha `rollback`, keyin `rolled_back` | — | ochiq |
 | 18.9 | Soat oldinga va orqaga tuzatiladi; CMOS batareyasi o'lik PC; PowerShell 5.1 `"boot": null` rejani o'qiydi va yozadi | `LastBootUpTime` ga ta'siri yoziladi; yangilash va u bilan dastur amallari qulflanib qolsa, kamchilik | — | ochiq |
 | 18.10 | Yangilash o'rtasida olib tashlash | Vazifa o'chadi, hech narsa qayta paydo bo'lmaydi | — | ochiq |
