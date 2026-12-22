@@ -150,7 +150,7 @@ run('a device request signed for the public path verifies through Go', async ({ 
   // Heartbeat Task 11 dan beri Go'da: imzo proksidan o'tishi hali ko'chirilmagan qurilma yo'lida tekshiriladi.
   const policy = await deviceRequest(go, device.key, device.id, 'GET', '/api/v1/device/policy', undefined, stamp());
   expect(policy.status).toBe(200);
-  // GET /device/mesh-agent Go'da: MeshCentral sozlanmagan hub Nest kabi 409 capability_unavailable qaytaradi.
+  // Go'da MeshCentral yo'q va egasi nest: GET /device/mesh-agent Nest'ga uzatiladi, MeshCentral'siz Nest 409 qaytaradi.
   const agent = await deviceRequest(
     go,
     device.key,

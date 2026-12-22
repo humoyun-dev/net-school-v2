@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -153,6 +154,13 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, eventsapi.Routes(eventsapi.Deps{DB: db, Rooms: svc.rooms})...)
 	list = append(list, thumbnails.Routes(thumbnails.Deps{DB: db, PublicOrigin: cfg.PublicOrigin, Hub: svc.thumbs})...)
 	list = append(list, commands.Routes(commands.Deps{DB: db, Channels: channels})...)
+	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. MeshCentral va masofaviy sessiya yo‘llari
+	// ro‘yxatga olinmaydi va NestJS’ga uzatiladi. `go` egasida uzatilmaydi: sessiyaning remote.revoke qatori bajarilmay qolardi.
+	if fallback != nil && cfg.Mesh == nil && !cfg.WorkersGo {
+		list = slices.DeleteFunc(list, func(r httpx.Route) bool {
+			return strings.Contains(r.Pattern, "/mesh-") || strings.Contains(r.Pattern, "remote-sessions")
+		})
+	}
 	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
 }
 

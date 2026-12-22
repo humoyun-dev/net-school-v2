@@ -190,12 +190,14 @@ Hub arxiv hajmisiz (volume ulanmay) ishga tushsa `FILES_DIR` va `RECORDINGS_DIR`
 
 | O‘zgaruvchi | Ma’nosi |
 | --- | --- |
-| `MESHCENTRAL_URL` | `wss://host:port/control.ashx`; berilmasa MeshCentral yo‘llari `409 capability_unavailable`, shlyuz ishga tushmaydi |
+| `MESHCENTRAL_URL` | `wss://host:port/control.ashx`; berilmasa shlyuz ishga tushmaydi va MeshCentral yo‘llari `409 capability_unavailable` (gibrid rejimda uzatiladi, pastda) |
 | `MESHCENTRAL_USERNAME`, `MESHCENTRAL_PASSWORD`, `MESHCENTRAL_CA` | service account va MeshCentral CA PEM matni (`*_FILE` ham o‘qiladi) |
 | `MESH_INSTANCE_ID` | `mesh_bindings` dagi instance nomi, standart `local` |
 | `GATEWAY_PUBLIC_ORIGIN`, `GATEWAY_PORT` | brauzer ko‘radigan shlyuz origin’i va porti (standart 8444, `HUB_ADDR` hosti, API sertifikati) |
 
 Egasi qoidasi: shlyuz registry’si Go xotirasida, shuning uchun uning sessiyalarini yopadigan `remote.revoke` va qayta ishga tushishdagi reconciler ham Go’da bo‘lishi shart. `MESHCENTRAL_URL` `HUB_WORKERS_OWNER=go` siz berilsa hub ishga tushmaydi (`MESHCENTRAL_URL requires HUB_WORKERS_OWNER=go`); NestJS bu egada o‘z reconciler’ini ishga tushirmaydi. `go` egasi MeshCentral’siz bo‘lsa Go startda ogohlantiradi va `remote.revoke` qatorlarini olmaydi (no‘l amal bilan «bajarildi» deb belgilanmaydi), shuning uchun NestJS’da MeshCentral sozlab qo‘ymang. NestJS yopgan sessiya ham `ns_remote_closed` ishorasini beradi (closing.ts), Go shlyuzi uning soketlarini uzadi.
+
+Gibrid rejim: `HUB_NEST_UPSTREAM` berilgan, `MESHCENTRAL_URL` yo‘q va egasi `nest` bo‘lsa, Go MeshCentral va masofaviy sessiya yo‘llarini (`/device/mesh-agent`, `mesh-binding`, `mesh-domain`, `mesh-nodes`, `remote-sessions`) ro‘yxatga olmaydi va NestJS’ga uzatadi: MeshCentral, shlyuz va `remote.revoke` o‘sha yerda. `go` egasida uzatilmaydi (`409`), chunki uzatilgan sessiyaning `remote.revoke` qatorini hech kim bajarmasdi.
 
 **Ishlab chiqarish holati:** Task 13 (quvvat ishchisi) va Task 14 (kampus sinxronlash) Go’ga ko‘chmaguncha `HUB_WORKERS_OWNER=go` ularni hech kim bajarmaydigan holatda qoldiradi, `nest` esa MeshCentral’li Go hubini rad etadi. Shuning uchun Task 13/14 tugaguncha MeshCentral’li Go hubining xavfsiz ishlab chiqarish sozlamasi yo‘q: ishlab chiqarishda MeshCentral va shlyuz NestJS’da qoladi (Go `MESHCENTRAL_URL` siz).
 
