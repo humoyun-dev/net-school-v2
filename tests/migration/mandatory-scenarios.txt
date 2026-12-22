@@ -7,9 +7,14 @@
 # Migration loyihasi
 apps/api/test/migration/classroom.e2e.ts
 apps/api/test/migration/e03-data.e2e.ts
+apps/api/test/migration/go-admin-actions.e2e.ts
+apps/api/test/migration/go-campus.e2e.ts
+apps/api/test/migration/go-cli.e2e.ts
 apps/api/test/migration/go-commands.e2e.ts
+apps/api/test/migration/go-content.e2e.ts
 apps/api/test/migration/go-devices.e2e.ts
 apps/api/test/migration/go-events.e2e.ts
+apps/api/test/migration/go-extension-policy.e2e.ts
 apps/api/test/migration/go-fallback.e2e.ts
 apps/api/test/migration/go-identity.e2e.ts
 apps/api/test/migration/go-ingress.e2e.ts
@@ -23,7 +28,9 @@ apps/api/test/migration/go-pipeline.e2e.ts
 apps/api/test/migration/go-profile-client.e2e.ts
 apps/api/test/migration/go-profile.e2e.ts
 apps/api/test/migration/go-receipt.e2e.ts
+apps/api/test/migration/go-remote-sessions.e2e.ts
 apps/api/test/migration/go-two-gateways.e2e.ts
+apps/api/test/migration/go-web.e2e.ts
 apps/api/test/migration/go-workers.e2e.ts
 apps/api/test/migration/help-requests.e2e.ts
 apps/api/test/migration/lesson-lifecycle.e2e.ts
