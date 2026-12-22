@@ -45,6 +45,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
+	"github.com/humoyun-dev/net-school/apps/hub-go/routeusage"
 	"github.com/humoyun-dev/net-school/apps/hub-go/software"
 	"github.com/humoyun-dev/net-school/apps/hub-go/thumbnails"
 	"github.com/humoyun-dev/net-school/apps/hub-go/web"
@@ -73,6 +74,8 @@ type services struct {
 	gateway *gateway.Gateway
 	agents  devices.MeshAgentSource
 	remote  *remotesessions.Service
+	// classify buildRoutes’dan: route_usage jurnali uchun so‘rov → (yo‘l naqshi, fallback).
+	classify func(*http.Request) (string, bool)
 }
 
 func newServices(db *sql.DB, cfg settings) (*services, error) {
@@ -169,10 +172,12 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, campus.Routes(campus.Deps{DB: db, PackagesDir: packagesDir, TrustedProxies: cfg.TrustedProxies})...)
 	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. nestOwned yo‘llari ro‘yxatga olinmaydi va
 	// NestJS’ga uzatiladi. `go` egasida uzatilmaydi: masalan sessiyaning remote.revoke qatori bajarilmay qolardi.
+	served := list
 	if fallback != nil && cfg.Mesh == nil && !cfg.WorkersGo {
-		list = slices.DeleteFunc(list, nestOwned)
+		served = slices.DeleteFunc(slices.Clone(list), nestOwned)
 	}
-	return httpx.Mux(db, cfg.PublicOrigin, list, fallback)
+	svc.classify = routeusage.Classifier(served, list, cfg.WebDir != "")
+	return httpx.Mux(db, cfg.PublicOrigin, served, fallback)
 }
 
 // nestOwned gibrid rejimda (ishchilar egasi nest) NestJS xizmat qiladigan yo‘llar:
@@ -423,6 +428,15 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
+	// Har so‘rov sanaladi (panel, API va uzatiladiganlar): o‘chirish darvozasi shu jurnalga tayanadi.
+	usage := routeusage.New(cfg.HubName)
+	handler = usage.Wrap(handler, svc.classify)
+	socket, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	// Boshlang‘ich xulosa so‘rov qabul qilishdan oldin; final=true server so‘rovlarni tugatgach (defer tartibi).
+	defer usage.Start(routeusage.Interval)()
 	server := &http.Server{
 		Addr: addr, Handler: handler,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -433,7 +447,7 @@ func run(ctx context.Context) error {
 	}
 	defer server.Close()
 	done := make(chan error, 2)
-	go func() { done <- server.ListenAndServeTLS(cert, key) }()
+	go func() { done <- server.ServeTLS(socket, cert, key) }()
 	if svc.gateway != nil {
 		// Shlyuz (8444) API bilan bir xil sertifikat va host’da; upstream kutishi 30 s bo‘lgani uchun yozish muddati yo‘q.
 		gw := gatewayServer(gwAddr, svc.gateway)

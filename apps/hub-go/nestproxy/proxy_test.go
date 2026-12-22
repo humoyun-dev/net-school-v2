@@ -1,6 +1,7 @@
 package nestproxy
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -230,6 +232,23 @@ func TestUpstreamDownGivesEnvelope(t *testing.T) {
 		if header == "" || env.Error.CorrelationID != header || (corr != "" && header != corr) {
 			t.Fatalf("correlation: %q / %q", header, env.Error.CorrelationID)
 		}
+	}
+}
+
+// Xato jurnali dekodlangan yo‘lni yozmaydi: `%0A` soxta route_usage qatori yasay olmaydi.
+func TestProxyErrorLogCannotForgeALine(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	front, up, _ := start(t, http.NotFoundHandler())
+	up.Close()
+	res, err := front.Client().Get(front.URL + "/api/v1/x%0Aforged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := buf.String(); !strings.Contains(got, "/api/v1/x%0Aforged") || strings.Contains(got, "\nforged") {
+		t.Fatalf("jurnal: %q", got)
 	}
 }
 

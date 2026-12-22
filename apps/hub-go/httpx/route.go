@@ -80,6 +80,25 @@ func Mux(db *sql.DB, publicOrigin string, routes []Route, fallback http.Handler)
 	})
 }
 
+// Patterns Mux marshrutlash qoidasi (match) bilan so‘rovga mos yo‘l naqshini usulsiz qaytaradi; mos kelmasa "".
+// route_usage jurnali xom yo‘l o‘rniga shu naqshni yozadi.
+func Patterns(routes []Route) func(*http.Request) string {
+	mux := http.NewServeMux()
+	for _, rt := range routes {
+		mux.Handle(rt.Method+" "+rt.Pattern, http.NotFoundHandler())
+	}
+	mux.Handle("/", http.NotFoundHandler())
+	return func(r *http.Request) string {
+		target := match(mux, r)
+		if target == nil {
+			return ""
+		}
+		_, pattern := mux.Handler(target)
+		_, path, _ := strings.Cut(pattern, " ")
+		return path
+	}
+}
+
 // match Express marshrutini topadi: oxiridagi bitta "/" ixtiyoriy, "//" yoki ".." li yo‘l topilmaydi (ServeMux esa redirect qiladi).
 // shortcut: Express katta-kichik harfni farqlamaydi, ServeMux farqlaydi; mijozlar kanonik yo‘l yuboradi.
 func match(mux *http.ServeMux, r *http.Request) *http.Request {

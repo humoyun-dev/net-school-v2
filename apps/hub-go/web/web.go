@@ -79,7 +79,7 @@ func New(cfg Config, next http.Handler) (http.Handler, error) {
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Nest `req.path`: xom (dekodlanmagan) yo‘l. `/api` va `/api/...` hech qachon panelga tushmaydi (JSON 404 qoladi).
 	raw := r.URL.EscapedPath()
-	if r.Method != http.MethodGet && r.Method != http.MethodHead || raw == "/api" || strings.HasPrefix(raw, "/api/") || isUpgrade(r) {
+	if !Serves(r) {
 		h.next.ServeHTTP(w, r)
 		return
 	}
@@ -92,6 +92,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.page(w, r)
+}
+
+// Serves panel so‘rovga o‘zi javob beradimi: faqat GET/HEAD, `/api` va WebSocket upgrade’dan tashqari.
+func Serves(r *http.Request) bool {
+	raw := r.URL.EscapedPath()
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && raw != "/api" && !strings.HasPrefix(raw, "/api/") && !isUpgrade(r)
 }
 
 // isUpgrade Node’da `upgrade` hodisasi Express’ga tushmaydi (WebSocket yo‘llari: qurilma, miniatura, /rtc).

@@ -103,6 +103,21 @@ func TestLoadSettingsCampus(t *testing.T) {
 	}
 }
 
+// route_usage nomi: bo‘shliqsiz va `route_usage` yozdira olmaydi; standart "hub" (konteyner ID si emas).
+func TestLoadSettingsHubName(t *testing.T) {
+	if s, err := loadSettings(meshEnv(nil)); err != nil || s.HubName != "hub" {
+		t.Fatalf("%q %v", s.HubName, err)
+	}
+	if s, err := loadSettings(meshEnv(map[string]string{"HUB_NAME": "kampus-2.hub-1"})); err != nil || s.HubName != "kampus-2.hub-1" {
+		t.Fatalf("%q %v", s.HubName, err)
+	}
+	for _, bad := range []string{"hub 1", "route_usage", "a\nb", strings.Repeat("a", 65)} {
+		if _, err := loadSettings(meshEnv(map[string]string{"HUB_NAME": bad})); err == nil {
+			t.Errorf("%q qabul qilindi", bad)
+		}
+	}
+}
+
 func TestGatewayAddr(t *testing.T) {
 	if addr, err := gatewayAddr("127.0.0.1:9443", 8444); err != nil || addr != "127.0.0.1:8444" {
 		t.Fatal(addr, err)

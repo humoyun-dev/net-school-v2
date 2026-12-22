@@ -90,6 +90,21 @@ Sxema, jurnal jadvali va oxirgi `created_at` ni o‘qish tranzaksiya ichida, `pg
 
 Ctrl+C yoki SIGTERM yangi ulanishlarni to‘xtatadi va joriy so‘rovlar tugashini 10 soniyagacha kutadi.
 
+## Yo‘l sanog‘i jurnali (route_usage)
+
+Eski (NestJS) yo‘llarni o‘chirish darvozasi Go hub jurnaliga tayanadi: qator shartnomasi `scripts/migration/route_usage.py` da (H04). `routeusage` paketi hub qabul qilgan har so‘rovni (API, panel va uzatiladiganlar) kelgan zahoti sanaydi va har 5 daqiqada, so‘rov bo‘lmasa ham, yozadi:
+
+```
+route_usage hub=hub since=2026-12-22T03:00:00Z at=2026-12-22T03:05:00Z method=GET pattern="/api/v1/me" fallback=false client="node" count=3
+route_usage hub=hub since=2026-12-22T03:00:00Z at=2026-12-22T03:05:00Z records=1
+```
+
+- `HUB_NAME` — jurnaldagi nom (standart `hub`; harf, raqam, nuqta, `-`, 64 belgigacha). Har nusxaga alohida nom bering va uni o‘zgartirmang: tekshiruv nomni qayta ishga tushishlar bo‘ylab bog‘laydi.
+- Ishga tushishda bo‘sh xulosa, to‘xtashda (SIGINT/SIGTERM, so‘rovlar tugagach) qoldiq va `final=true`. `SIGKILL` yoki avariyada `final=true` yo‘q, shu oyna rad etiladi.
+- `pattern` — yo‘l naqshi (ID va so‘rov satri yozilmaydi); noma’lum yo‘llar `/api/v1/*`, `/rtc/*`, `/*` guruhlariga tushadi. `client` — User-Agent’ning birinchi tokeni (≤ 32 bayt, xavfsiz belgilar).
+- `fallback=true` — Go o‘zi javob bermagan so‘rov (NestJS’ga uzatildi yoki `404`). 8444 shlyuzi sanalmaydi.
+- Jurnalni saqlang (masalan `docker compose logs --no-log-prefix api > hub.log`): tekshiruv butun oynani uzilishsiz talab qiladi.
+
 ## Buyruqlar va outbox
 
 `POST /lessons/:lessonId/commands`, `GET /commands/:commandId`, `GET /device/commands` (long-poll), `POST /device/commands/:commandId/receipt` va `GET /device/messages/ws` `commands` paketida; qurilma tomoni (navbatni olish, WSS sessiyasi, tasdiq) `receipts` paketida.

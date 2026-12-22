@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"math"
 	"net"
@@ -23,6 +24,8 @@ import (
 // settings NestJS config.ts dan Go ko‘chirgan yo‘llar kerak qiladigan qismi.
 type settings struct {
 	PublicOrigin string
+	// HubName: HUB_NAME — route_usage jurnalidagi nom; nusxalarda har xil, qayta ishga tushganda o‘zgarmas. Standart "hub".
+	HubName string
 	// RecordingsEnabled: RECORDINGS_ENABLED=true (darsda yozuvga ruxsat berish mumkin).
 	RecordingsEnabled bool
 	// Media: LiveKit; nil bo‘lsa ekran uzatish o‘chiq.
@@ -67,6 +70,8 @@ type meshSettings struct {
 	GatewayPort             int
 }
 
+var hubName = regexp.MustCompile(`^[A-Za-z0-9.-]{1,64}$`)
+
 // extensionID config.ts: do‘kondagi extension ID’si 32 ta a–p harfi.
 var extensionID = regexp.MustCompile(`^[a-p]{32}$`)
 
@@ -93,6 +98,10 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	s := settings{PublicOrigin: getenv("PUBLIC_ORIGIN")}
 	if !isHTTPSOrigin(s.PublicOrigin) {
 		return s, errors.New("PUBLIC_ORIGIN must be an https origin without a path")
+	}
+	// Konteyner ID si emas: jurnal tekshiruvi nomni qayta ishga tushishlar bo‘ylab bog‘laydi.
+	if s.HubName = cmp.Or(getenv("HUB_NAME"), "hub"); !hubName.MatchString(s.HubName) {
+		return s, errors.New("HUB_NAME must be 1-64 letters, digits, dots or -")
 	}
 	enabled, err := readEnv(getenv, "RECORDINGS_ENABLED")
 	if err != nil {
