@@ -1,0 +1,537 @@
+using System.Text;
+using System.Text.Json;
+using NetSchool.Device;
+using NetSchool.Device.Helper;
+
+// Task 12 (D08): kuchli bloklashning portable qismi. Kutilgan qiymatlar Go helper kodidan (helper-vectors.json va
+// fixtures/helper) keladi: sh scripts/migration/helper-vectors.sh.
+internal static class HelperChecks
+{
+    private const string SidA = "S-1-5-21-1-2-3-1001", SidB = "S-1-5-21-1-2-3-1002";
+    private static readonly (uint, string) UserA = (2, SidA);
+
+    public static async Task RunAsync()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Check.RepoFile("tests/migration/helper-vectors.json")));
+        Keys(doc.RootElement.GetProperty("keys"));
+        Leases(doc.RootElement.GetProperty("lease"));
+        LockFiles();
+        Journals();
+        Statuses(doc.RootElement.GetProperty("status"));
+        Outages();
+        Facts();
+        await Hub();
+    }
+
+    private static string Temp() => Directory.CreateTempSubdirectory("ns-helper-").FullName;
+
+    private static string Sample(string name) => Check.RepoFile("native/dotnet/NetSchool.Device/checks/fixtures/helper/" + name);
+
+    private static void Keys(JsonElement vectors)
+    {
+        using var shared = JsonDocument.Parse(File.ReadAllBytes(Check.RepoFile("packages/contracts/fixtures/key-policy.json")));
+        var sequences = 0;
+        foreach (var sequence in shared.RootElement.GetProperty("sequences").EnumerateArray())
+        {
+            var policy = new KeyPolicy();
+            var expected = sequence.GetProperty("block").EnumerateArray().Select(b => b.ValueKind == JsonValueKind.Null ? "-" : b.GetBoolean().ToString()).ToList();
+            var actual = new List<string>();
+            foreach (var e in sequence.GetProperty("events").EnumerateArray())
+            {
+                if (e.GetProperty("kind").GetString() == "reset")
+                {
+                    policy.Reset();
+                    actual.Add("-");
+                    continue;
+                }
+                actual.Add(policy.Handle(new KeyEvent(e.GetProperty("vk").GetUInt32(), e.GetProperty("flags").GetUInt32(),
+                    e.GetProperty("kind").GetString() == "down")).ToString());
+            }
+            Check.Eq(string.Join(' ', actual), string.Join(' ', expected), $"key-policy.json: {sequence.GetProperty("name").GetString()}");
+            sequences++;
+        }
+        Check.True(sequences >= 5, "key-policy.json vektorlari o'qildi");
+
+        var (random, events, wrong) = (0, 0, 0);
+        foreach (var vector in vectors.EnumerateArray())
+        {
+            var policy = new KeyPolicy();
+            var block = vector.GetProperty("block").EnumerateArray().Select(b => b.GetBoolean()).ToArray();
+            var i = 0;
+            foreach (var e in vector.GetProperty("events").EnumerateArray())
+            {
+                var got = policy.Handle(new KeyEvent(e.GetProperty("vk").GetUInt32(), e.GetProperty("flags").GetUInt32(), e.GetProperty("down").GetBoolean()));
+                if (got != block[i++]) wrong++;
+                events++;
+            }
+            random++;
+        }
+        Check.True(random == 200 && events == 2400 && wrong == 0, $"Go tugma vektorlari: {random} ketma-ketlik, {events} hodisa, {wrong} farq");
+    }
+
+    private static void Leases(JsonElement vectors)
+    {
+        var scenarios = 0;
+        foreach (var scenario in vectors.EnumerateArray())
+        {
+            var path = Path.Combine(Temp(), "lock.json");
+            var clock = new FakeClock { UptimeMs = 3_600_000 };
+            var boot = "reg:7";
+            var lease = new LockLease(clock, () => boot, new LockFile(path));
+            var wrong = new List<string>();
+            var step = 0;
+            foreach (var s in scenario.GetProperty("steps").EnumerateArray())
+            {
+                if (s.TryGetProperty("advanceMs", out var advance)) clock.Advance(advance.GetInt64());
+                if (s.TryGetProperty("restart", out _))
+                {
+                    if (s.TryGetProperty("boot", out var next)) boot = next.GetString()!;
+                    lease = new LockLease(clock, () => boot, new LockFile(path));
+                    lease.Restore();
+                }
+                if (s.TryGetProperty("apply", out var apply)) lease.Apply(State(apply));
+                lease.Tick();
+                var (locked, file) = (s.GetProperty("locked").GetBoolean(), s.GetProperty("file").GetString()!);
+                var actual = File.Exists(path) ? File.ReadAllText(path) : "";
+                if (lease.Locked != locked || actual != file) wrong.Add($"qadam {step}: locked={lease.Locked}/{locked} fayl={actual}/{file}");
+                step++;
+            }
+            Check.Eq(string.Join("; ", wrong), "", $"Go ijara vektori: {scenario.GetProperty("name").GetString()}");
+            scenarios++;
+        }
+        Check.True(scenarios >= 13, "ijara vektorlari to'liq");
+    }
+
+    private static HelperLockState State(JsonElement s) => new()
+    {
+        Locked = s.GetProperty("locked").GetBoolean(),
+        Sequence = s.GetProperty("sequence").GetString(),
+        LeaseSeconds = s.GetProperty("leaseSeconds").GetInt64(),
+    };
+
+    private static void LockFiles()
+    {
+        foreach (var (name, expected) in new[]
+        {
+            ("lock.json", new SavedLock("reg:7", 42, 3_720_000)),
+            ("lock-no-sequence.json", new SavedLock("t:1800000000", null, 3_720_000)),
+        })
+        {
+            var go = File.ReadAllBytes(Sample(name));
+            var path = Path.Combine(Temp(), "lock.json");
+            File.WriteAllBytes(path, go);
+            var file = new LockFile(path);
+            var saved = file.Load();
+            Check.Eq(saved, expected, $"Go yozgan {name} o'qiladi");
+            File.Delete(path);
+            file.Save(saved!);
+            Check.True(File.ReadAllBytes(path).SequenceEqual(go), $"{name} aynan Go baytlari bilan qayta yoziladi");
+            Check.Eq(Directory.GetFiles(Path.GetDirectoryName(path)!).Length, 1, "vaqtinchalik fayl qolmadi");
+        }
+        var bad = Path.Combine(Temp(), "lock.json");
+        foreach (var text in new[]
+        {
+            "", "{", "[]", "null", """{"bootId":"","sequence":1,"deadlineUptimeMs":1}""", """{"sequence":1,"deadlineUptimeMs":1}""",
+            """{"bootId":"reg:7","sequence":1,"deadlineUptimeMs":-1}""", """{"bootId":"reg:7","sequence":-1,"deadlineUptimeMs":1}""",
+            """{"bootId":"reg:7","sequence":1,"deadlineUptimeMs":1,"extra":true}""", """{"bootId":"reg:7","sequence":"1","deadlineUptimeMs":1}""",
+            """{"bootId":"reg:7","sequence":1,"deadlineUptimeMs":1}{}""",
+        })
+        {
+            File.WriteAllText(bad, text);
+            Check.Throws<InvalidDataException>(() => new LockFile(bad).Load(), $"buzilgan lock.json rad etiladi: {text}");
+        }
+        // Buzilgan fayl: ochiq holat va fayl o'chadi (o'qib bo'lmaydigan holat PC'ni bloklab qo'ymaydi).
+        var clock = new FakeClock();
+        var lease = new LockLease(clock, () => "reg:7", new LockFile(bad));
+        lease.Restore();
+        Check.True(!lease.Locked && !File.Exists(bad) && lease.StoreError != null, "buzilgan lock.json o'chiriladi va xato ko'rinadi");
+        // Muddati MaxLease dan uzoq saqlangan holat ham tiklanmaydi.
+        new LockFile(bad).Save(new SavedLock("reg:7", 1, clock.UptimeMs + 3_600_001));
+        lease.Restore();
+        Check.True(!lease.Locked && !File.Exists(bad), "1 soatdan uzoq deadline tiklanmaydi");
+        // Saqlash yiqilsa lock baribir qo'llanadi va muddat ishlaydi.
+        var nowhere = new LockLease(clock, () => "reg:7", new LockFile(Path.Combine(Temp(), "yo'q", "lock.json")));
+        nowhere.Apply(new HelperLockState { Locked = true, Sequence = "1", LeaseSeconds = 120 });
+        Check.True(nowhere.Locked && nowhere.StoreError != null, "saqlash xatosi lock'ni bekor qilmaydi");
+        clock.Advance(120_000);
+        nowhere.Tick();
+        Check.True(!nowhere.Locked, "saqlanmagan lock ham muddatida tushadi");
+    }
+
+    private static void Journals()
+    {
+        var go = File.ReadAllBytes(Sample("policy-journal.json"));
+        var path = Path.Combine(Temp(), "policy-journal.json");
+        File.WriteAllBytes(path, go);
+        var reg = new FakeRegistry();
+        var journal = new PolicyJournal(reg, path);
+        var entries = journal.Load();
+        Check.Eq(entries.Count, 6, "Go jurnali o'qildi (6 yozuv)");
+        File.Delete(path);
+        journal.Save(entries);
+        Check.True(File.ReadAllBytes(path).SequenceEqual(go), "policy-journal.json aynan Go baytlari bilan qayta yoziladi");
+        Check.True(journal.Pending, "Go jurnali tiklanishi kerak");
+
+        // Xuddi shu boshlang'ich reyestrda Apply Go bilan aynan bir xil jurnal yozadi.
+        const string system = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
+        const string machine = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+        var fresh = new FakeRegistry();
+        fresh.Values[$@"HKU\{SidA}\{system}\DisableTaskMgr"] = 0;
+        fresh.Values[$@"HKLM\{machine}\HideFastUserSwitching"] = 4294967295;
+        var original = fresh.Snapshot();
+        var own = Path.Combine(Temp(), "policy-journal.json");
+        var applied = new PolicyJournal(fresh, own);
+        // Qiymat yozilishidan oldin jurnal diskda bo'ladi.
+        fresh.OnWrite = () => Check.True(File.Exists(own), "jurnal qiymatdan oldin yozilgan");
+        applied.Apply(SidA);
+        fresh.OnWrite = null;
+        Check.True(File.ReadAllBytes(own).SequenceEqual(go), "Apply Go jurnali bilan bir xil baytlar yozadi");
+        Check.True(fresh.Values.Count == 6 && fresh.Values.Values.All(v => v == 1), "oltita qiymat 1");
+        applied.Apply(SidA);
+        Check.True(File.ReadAllBytes(own).SequenceEqual(go), "takroriy Apply 'oldingi' qiymatni qayta yozmaydi");
+        applied.Restore();
+        Check.Eq(fresh.Snapshot(), original, "Restore aynan boshlang'ich holatga qaytaradi");
+        Check.True(!File.Exists(own) && !applied.Pending, "to'liq tiklangach jurnal fayli yo'q");
+
+        // Foydalanuvchi almashdi: eski foydalanuvchi qoldig'i tiklanadi, HKLM tegilmaydi.
+        applied.Apply(SidA);
+        applied.Apply(SidB);
+        Check.True(!fresh.Values.Keys.Any(k => k.StartsWith($@"HKU\{SidA}\") && !k.EndsWith("DisableTaskMgr")) &&
+                   fresh.Values[$@"HKU\{SidA}\{system}\DisableTaskMgr"] == 0 && fresh.Values[$@"HKLM\{machine}\HideFastUserSwitching"] == 1,
+            "eski foydalanuvchi tiklandi, mashina qiymati turibdi");
+        Check.Eq(applied.Load().Single(e => e.Root == "HKLM").Previous, 4294967295u, "HKLM 'oldingi' qiymati saqlanib qoldi");
+        applied.Restore();
+        Check.Eq(fresh.Snapshot(), original, "ikki foydalanuvchidan keyin ham boshlang'ich holat");
+
+        // Eski foydalanuvchi hive'i yuklanmagan: yozuvi qoladi, yangisi baribir bloklanadi.
+        applied.Apply(SidA);
+        fresh.Fail = key => key.StartsWith($@"HKU\{SidA}\");
+        Check.Throws<PolicyException>(() => applied.Apply(SidB), "eski qoldiq tiklanmasa xato");
+        Check.Eq(fresh.Values[$@"HKU\{SidB}\{system}\DisableTaskMgr"], 1u, "yangi foydalanuvchi baribir bloklandi");
+        Check.Throws<PolicyException>(applied.Restore, "qisman tiklash xato beradi");
+        Check.True(applied.Pending && applied.Load().All(e => e.Sid == SidA), "tiklanmagan yozuvlar jurnalda qoladi");
+        fresh.Fail = null;
+        applied.Restore();
+        Check.Eq(fresh.Snapshot(), original, "keyingi urinish tiklashni tugatadi");
+
+        // Oldingi qiymat o'qilmasa hech narsa yozilmaydi.
+        fresh.FailReads = true;
+        Check.Throws<PolicyException>(() => applied.Apply(SidA), "o'qish yiqilsa Apply xato");
+        fresh.FailReads = false;
+        Check.True(fresh.Snapshot() == original && !File.Exists(own), "o'qish yiqilganda reyestr va jurnal tegilmaydi");
+
+        foreach (var sid in new[] { "", "S-1", @"S-1-5-21\..\x", "S-1-5-18 " })
+            Check.Throws<PolicyException>(() => applied.Apply(sid), $"yaroqsiz SID rad etiladi: '{sid}'");
+
+        // Buzilgan yoki begona qiymatli jurnal: xato, fayl tegilmaydi, "tiklanishi kerak" deb hisoblanadi.
+        foreach (var text in new[]
+        {
+            "", "{}", "[1]", "[null]", """[{"root":"HKLM","key":"SOFTWARE\\Evil","name":"Run","previous":1,"sid":""}]""",
+            """[{"root":"HKLM","key":"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System","name":"HideFastUserSwitching","previous":1,"sid":"S-1-5-18"}]""",
+            """[{"root":"HKU\\x","key":"a","name":"b","previous":null,"sid":"x"}]""",
+            """[{"root":"HKLM","key":"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System","name":"HideFastUserSwitching","previous":1,"sid":"","more":1}]""",
+            "[] []",
+        })
+        {
+            File.WriteAllText(own, text);
+            Check.Throws<PolicyException>(applied.Restore, $"buzilgan jurnal rad etiladi: {text[..Math.Min(text.Length, 60)]}");
+            Check.Throws<PolicyException>(() => applied.Apply(SidA), "buzilgan jurnal bilan Apply ham rad etiladi");
+            Check.True(applied.Pending && File.ReadAllText(own) == text && fresh.Snapshot() == original, "buzilgan jurnal va reyestr tegilmadi");
+        }
+    }
+
+    // Go `Service` orkestri soxta portlar bilan yozgan qadamlar HelperLoop'da aynan takrorlanadi.
+    private static void Statuses(JsonElement vectors)
+    {
+        var scenarios = 0;
+        foreach (var scenario in vectors.EnumerateArray())
+        {
+            var rig = new Rig();
+            var wrong = new List<string>();
+            var step = 0;
+            foreach (var s in scenario.GetProperty("steps").EnumerateArray())
+            {
+                if (s.TryGetProperty("advanceMs", out var advance)) rig.Clock.Advance(advance.GetInt64());
+                if (s.TryGetProperty("boot", out var boot)) rig.Boot = boot.GetString()!;
+                bool Flag(string name) => s.TryGetProperty(name, out var v) && v.GetBoolean();
+                var hub = s.GetProperty("hub");
+                rig.Hub.State = hub.ValueKind == JsonValueKind.Null ? null : State(hub);
+                (rig.Hub.ReportFails, rig.Hub.Attempted) = (Flag("reportFails"), false);
+                (rig.ApplyFails, rig.RestoreFails) = (Flag("applyFails"), Flag("restoreFails"));
+                var user = s.GetProperty("user").GetString()!;
+                var (applied, restores, sent) = (rig.Policy.Applied.Count, rig.Policy.Restores, rig.Hub.Sent.Count);
+                if (rig.Loop == null || Flag("restart")) rig.Start();
+                rig.Guard.Override = s.TryGetProperty("hook", out var hook) ? hook.GetString() : null;
+                if (Flag("stop")) rig.Loop!.Stop();
+                else rig.Loop!.Step(user.Length == 0 ? null : (2u, user), Flag("companion"));
+
+                var report = rig.Hub.Sent.Count > sent ? rig.Hub.Sent[^1] : null;
+                var actual = Line(rig.Loop!.Locked, rig.Guard.Locked, rig.Policy.Applied.Skip(applied), rig.Policy.Restores - restores,
+                    rig.Hub.Attempted, report == null ? null : $"{report.Hook}/{report.Policy}/{report.Companion}");
+                var expected = Line(s.GetProperty("locked").GetBoolean(), s.GetProperty("guardOn").GetBoolean(),
+                    s.TryGetProperty("applied", out var a) ? a.EnumerateArray().Select(x => x.GetString()!) : [],
+                    s.TryGetProperty("restores", out var r) ? r.GetInt32() : 0, Flag("attempted"),
+                    s.TryGetProperty("sent", out var v) ? $"{v.GetProperty("hook").GetString()}/{v.GetProperty("policy").GetString()}/{v.GetProperty("companion").GetString()}" : null);
+                if (actual != expected) wrong.Add($"qadam {step}: olingan [{actual}] kutilgan [{expected}]");
+                step++;
+            }
+            Check.Eq(string.Join("; ", wrong), "", $"Go orkestr vektori ({step} qadam): {scenario.GetProperty("name").GetString()}");
+            scenarios++;
+        }
+        Check.True(scenarios >= 8, "orkestr vektorlari to'liq");
+
+        static string Line(bool locked, bool guard, IEnumerable<string> applied, int restores, bool attempted, string? sent) =>
+            $"locked={locked} guard={guard} applied={string.Join(',', applied)} restores={restores} attempted={attempted} sent={sent ?? "-"}";
+    }
+
+    private static HelperLockState Locked(string sequence) => new() { Locked = true, Sequence = sequence, LeaseSeconds = 120 };
+
+    private static void Outages()
+    {
+        // Osilgan hub so'rovi muddatni kechiktirmaydi: javob kelmasa ham lock aynan 120 s da tushadi.
+        var rig = new Rig();
+        rig.Hub.State = Locked("1");
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        Check.True(rig.Loop.Locked && rig.Guard.Locked, "hub lock bergan");
+        var hung = new TaskCompletionSource<HelperLockState>();
+        rig.Hub.Pending = hung.Task;
+        var polls = rig.Hub.Polls;
+        for (var t = 0; t < 119_500; t += 500)
+        {
+            rig.Clock.Advance(500);
+            rig.Loop.Step(UserA, true);
+        }
+        Check.True(rig.Loop.Locked && rig.Hub.Polls == polls + 1, "javobsiz so'rov bittadan ortiq boshlanmaydi, lock muddatigacha turadi");
+        rig.Clock.Advance(499);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.Locked, "muddatdan 1 ms oldin ochilmaydi");
+        rig.Clock.Advance(1);
+        rig.Loop.Step(UserA, true);
+        Check.True(!rig.Loop.Locked && !rig.Guard.Locked && rig.Policy.Restores == 1, "osilgan hub'da ham aynan 120 s da ochiladi va tiklanadi");
+        // Keyin kelgan javob (hub hozir ham qulflangan deydi) qayta qulflaydi.
+        hung.SetResult(Locked("1"));
+        rig.Hub.Pending = null;
+        rig.Clock.Advance(500);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.Locked && rig.Guard.Locked, "kechikkan javob teng sequence bilan qayta qulflaydi");
+
+        // Konfiguratsiya katalogi tekshirilmaguncha hech narsa o'qilmaydi va yozilmaydi; tekshirilgach bir marta tiklanadi.
+        rig = new Rig { DirReady = false };
+        new LockFile(rig.LockPath).Save(new SavedLock("reg:7", 5, rig.Clock.UptimeMs + 100_000));
+        rig.Policy.Pending = true;
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        Check.True(!rig.Loop.Locked && rig.Policy.Restores == 0 && File.Exists(rig.LockPath), "tekshirilmagan katalog: lock.json va jurnal tegilmaydi");
+        rig.DirReady = true;
+        rig.Clock.Advance(60_000);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.Locked && rig.Guard.Locked, "katalog tekshirilgach saqlangan lock tiklanadi");
+
+        // Tartibli to'xtash: hamma narsa qaytadi, lock.json qoladi (shu boot'da muddat ichida qayta tiklanadi).
+        rig.Loop.Stop();
+        Check.True(!rig.Guard.Locked && rig.Policy.Restores == 1 && File.Exists(rig.LockPath), "Stop: guard o'chdi, siyosat qaytdi, lock.json qoldi");
+    }
+
+    private static void Facts()
+    {
+        var rig = new Rig();
+        rig.Start();
+        rig.Loop!.Step(UserA, true);
+        Check.Eq(rig.Loop.HardLock, new HardLockFacts(true), "bloklash yo'q va hamma narsa joyida: kuchli bloklashga tayyor");
+        Check.Eq(rig.Loop.Enforcement, Enforcement.Soft, "bloklash yo'q: soft");
+        rig.Hub.State = Locked("1");
+        rig.Clock.Advance(5_000);
+        rig.Loop.Step(UserA, true);
+        Check.Eq(rig.Loop.Enforcement, Enforcement.Hard, "lock + hook active + siyosat active: hard");
+        var report = rig.Hub.Sent[^1];
+        Check.True(report is { ProcessGuard: "failed", Cad: "failed", MeshAgent: "running", Features: null, Version: "test" },
+            "hali ko'chirilmagan process guard va CAD 'failed' deyiladi (hub hard demaydi)");
+        rig.Guard.Override = "failed";
+        rig.Clock.Advance(500);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.HardLock is { Enforced: false, Reason: "hook_failed" } && rig.Loop.Enforcement == Enforcement.Soft, "o'lgan guard: hook_failed, soft");
+        Check.Eq(rig.Hub.Sent[^1].Hook, "failed", "holat o'zgarishi darhol yuboriladi");
+        rig.Guard.Override = null;
+        rig.ApplyFails = true;
+        rig.Clock.Advance(10_000);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.HardLock is { Enforced: false, Reason: "policy_failed" }, "siyosat yiqildi: policy_failed");
+        rig.RestoreFails = true;
+        rig.Hub.State = new HelperLockState { Locked = false, Sequence = "2", LeaseSeconds = 120 };
+        rig.Clock.Advance(5_000);
+        rig.Loop.Step(UserA, true);
+        Check.True(rig.Loop.HardLock is { Enforced: false, Reason: "policy_restore_failed" }, "tiklanmadi: policy_restore_failed");
+    }
+
+    private static async Task Hub()
+    {
+        var ca = TestCa.Create("helper-test");
+        var key = "-----BEGIN PRIVATE KEY-----\n" + Convert.ToBase64String(Ed25519Seed()) + "\n-----END PRIVATE KEY-----\n";
+        var reply = """{"locked":true,"sequence":"9","leaseSeconds":120,"baseline":null,"meshAgentOnline":null}""";
+        var status = 200;
+        await using var server = new TestHub(ca.Issue("localhost"), r => r.Method == "PUT"
+            ? new TestReply(status == 200 ? 204 : status, [])
+            : TestReply.Json(status, reply));
+        var dir = Temp();
+        var clock = new FakeClock();
+        var trusted = true;
+        using var hub = new HelperHub(dir, () => trusted, clock);
+        await Check.ThrowsAsync<InvalidOperationException>(() => hub.LockStateAsync(), "konfiguratsiya yo'q: so'rov yuborilmaydi");
+        var device = Guid.Parse("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+        File.WriteAllText(Path.Combine(dir, "device.json"), $$"""{"hubOrigin":"{{server.Origin.GetLeftPart(UriPartial.Authority)}}","deviceId":"{{device}}","siteId":"ortiqcha"}""");
+        File.WriteAllText(Path.Combine(dir, "hub-ca.pem"), ca.Pem);
+        File.WriteAllText(Path.Combine(dir, "helper.key"), key);
+        await Check.ThrowsAsync<InvalidOperationException>(() => hub.LockStateAsync(), "30 s ichida qayta yuklanmaydi");
+        clock.Advance(30_000);
+        trusted = false;
+        await Check.ThrowsAsync<InvalidOperationException>(() => hub.LockStateAsync(), "ishonchsiz katalogdan kalit o'qilmaydi");
+        trusted = true;
+        clock.Advance(30_000);
+        var state = await hub.LockStateAsync();
+        Check.True(state is { Locked: true, Sequence: "9", LeaseSeconds: 120 }, "lock-state o'qildi (ortiqcha maydonlar tushirildi)");
+        var seen = server.Requests.Last();
+        Check.True(seen is { Method: "GET", Path: "/api/v1/device/helper/lock-state" } && seen.Headers["x-ns-signer"] == "helper" &&
+                   seen.Headers["x-ns-device-id"] == device.ToString() && seen.Headers.ContainsKey("x-ns-signature"), "so'rov helper kaliti bilan imzolangan");
+        await hub.ReportAsync(new HelperStatus
+        {
+            Version = "1", Hook = "off", Policy = "off", ProcessGuard = "failed", Cad = "failed", Companion = "no_session", MeshAgent = "running",
+        });
+        Check.Eq(Encoding.UTF8.GetString(server.Requests.Last().Body),
+            """{"version":"1","hook":"off","policy":"off","processGuard":"failed","cad":"failed","companion":"no_session","meshAgent":"running"}""",
+            "status tanasi contracts shakliga mos");
+        foreach (var lease in new[] { "0", "-1" })
+        {
+            reply = $$"""{"locked":true,"sequence":"9","leaseSeconds":{{lease}}}""";
+            await Check.ThrowsAsync<HubException>(() => hub.LockStateAsync(), $"leaseSeconds={lease} rad etiladi");
+        }
+        foreach (var bad in new[] { """{"sequence":"9","leaseSeconds":120}""", """{"locked":true,"leaseSeconds":120}""", """{"locked":true,"sequence":null}""" })
+        {
+            reply = bad;
+            await Check.ThrowsAsync<HubException>(() => hub.LockStateAsync(), $"majburiy maydonsiz javob rad etiladi: {bad}");
+        }
+        status = 201;
+        await Check.ThrowsAsync<HubException>(() => hub.ReportAsync(new HelperStatus
+        {
+            Version = "1", Hook = "off", Policy = "off", ProcessGuard = "failed", Cad = "failed", Companion = "no_session", MeshAgent = "running",
+        }), "status javobi faqat 204");
+
+        // Bo'sh hub-ca.pem tizim ildizlariga qaytmaydi.
+        File.WriteAllText(Path.Combine(dir, "hub-ca.pem"), "");
+        using var empty = new HelperHub(dir, () => true, clock);
+        await Check.ThrowsAsync<InvalidOperationException>(() => empty.LockStateAsync(), "bo'sh hub-ca.pem rad etiladi");
+    }
+
+    // RFC 8410 PKCS#8: sobit prefiks va 32 baytlik urug'. Kalit har sinovda yangidan yaratiladi.
+    private static byte[] Ed25519Seed() =>
+        [.. Convert.FromHexString("302e020100300506032b657004220420"), .. System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)];
+
+    private sealed class FakeRegistry : IRegistry
+    {
+        public Dictionary<string, uint> Values { get; } = [];
+        public Func<string, bool>? Fail { get; set; }
+        public bool FailReads { get; set; }
+        public Action? OnWrite { get; set; }
+
+        public string Snapshot() => string.Join('\n', Values.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => $"{v.Key}={v.Value}"));
+
+        private string Path(string root, string key, string name)
+        {
+            var path = $@"{root}\{key}\{name}";
+            return Fail?.Invoke(path) == true ? throw new IOException("hive yuklanmagan") : path;
+        }
+
+        public uint? Read(string root, string key, string name)
+        {
+            var path = Path(root, key, name);
+            if (FailReads) throw new IOException("o'qilmadi");
+            return Values.TryGetValue(path, out var v) ? v : null;
+        }
+
+        public void Write(string root, string key, string name, uint value)
+        {
+            var path = Path(root, key, name);
+            OnWrite?.Invoke();
+            Values[path] = value;
+        }
+
+        public void Delete(string root, string key, string name) => Values.Remove(Path(root, key, name));
+    }
+
+    private sealed class FakeGuard : IKeyboardGuard
+    {
+        public bool Locked { get; private set; }
+        public string? Override { get; set; }
+        public void Set(bool locked) => Locked = locked;
+        public string Hook => Override ?? (Locked ? "active" : "off");
+    }
+
+    private sealed class FakeHub : IHelperHub
+    {
+        public HelperLockState? State { get; set; }
+        public Task<HelperLockState>? Pending { get; set; }
+        public int Polls { get; private set; }
+        public bool ReportFails { get; set; }
+        public bool Attempted { get; set; }
+        public List<HelperStatus> Sent { get; } = [];
+
+        public Task<HelperLockState> LockStateAsync()
+        {
+            Polls++;
+            return Pending ?? (State is { } state ? Task.FromResult(state) : Task.FromException<HelperLockState>(new IOException("offline")));
+        }
+
+        public Task ReportAsync(HelperStatus status)
+        {
+            Attempted = true;
+            if (ReportFails) return Task.FromException(new IOException("offline"));
+            Sent.Add(status);
+            return Task.CompletedTask;
+        }
+    }
+
+    // Go `fakePolicy` kabi: chaqiruvlar yoziladi, muvaffaqiyatli Restore "kutilayotgan"ni tozalaydi.
+    private sealed class FakePolicy(Rig rig) : IPolicy
+    {
+        public List<string> Applied { get; } = [];
+        public int Restores { get; private set; }
+        public bool Pending { get; set; }
+
+        public void Apply(string userSid)
+        {
+            Applied.Add(userSid);
+            Pending = true;
+            if (rig.ApplyFails) throw new PolicyException("apply");
+        }
+
+        public void Restore()
+        {
+            Restores++;
+            if (rig.RestoreFails) throw new PolicyException("restore");
+            Pending = false;
+        }
+    }
+
+    private sealed class Rig
+    {
+        public Rig() => Policy = new FakePolicy(this);
+        public FakeClock Clock { get; } = new() { UptimeMs = 3_600_000 };
+        public string Boot { get; set; } = "reg:7";
+        public FakeHub Hub { get; } = new();
+        public FakePolicy Policy { get; }
+        public FakeGuard Guard { get; private set; } = new();
+        public bool ApplyFails { get; set; }
+        public bool RestoreFails { get; set; }
+        public bool DirReady { get; set; } = true;
+        public string LockPath { get; } = Path.Combine(Temp(), "lock.json");
+        public HelperLoop? Loop { get; private set; }
+
+        // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
+        public void Start()
+        {
+            Guard = new FakeGuard();
+            Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Clock, "test", () => DirReady);
+            Loop.Start();
+        }
+    }
+}

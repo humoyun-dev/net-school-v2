@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using NetSchool.Device.Helper;
 
 namespace NetSchool.Device;
 
@@ -110,6 +111,7 @@ public sealed record OverlayFile
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
+[JsonSerializable(typeof(HelperLockState))]
 [JsonSerializable(typeof(CommandsResponse))]
 [JsonSerializable(typeof(DeclareRecordingReply))]
 [JsonSerializable(typeof(DeclareFileReply))]

@@ -10,6 +10,8 @@ namespace NetSchool.Service;
 internal interface ILegacyStack
 {
     bool Present();
+    // Go `NetSchoolHelper` qaydi bor: `%ProgramData%\NetSchool\helper` holati (jurnal, lock) uniki, .NET unga tegmaydi.
+    bool HelperRegistered();
 }
 
 internal sealed partial class LegacyStack : ILegacyStack
@@ -20,6 +22,14 @@ internal sealed partial class LegacyStack : ILegacyStack
     private const string RunValue = "NetSchool Companion";
     private const string CompanionProcess = "NetSchool Companion";
     private const string CompanionExe = @"NetSchool\companion\NetSchool Companion.exe";
+
+    // So'rov yiqilsa "bor": birovning jurnaliga tegmagan ma'qul.
+    [SupportedOSPlatform("windows")]
+    public bool HelperRegistered()
+    {
+        try { return Scm.Exists(HelperService); }
+        catch (Exception) { return true; }
+    }
 
     // SCM qaydi va HKLM yozuvi faqat administrator qo'li bilan paydo bo'ladi. Jarayon esa faqat `%ProgramFiles%` dagi
     // Companion exe'si bo'lsa hisoblanadi: o'quvchi Downloads'dan shu nomli exe'ni ishga tushirib, xizmatni (agent va UI ni)

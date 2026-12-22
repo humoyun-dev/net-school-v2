@@ -14,7 +14,9 @@
       "!pnpm-lock.yaml",
       "!**/packages.lock.json",
       "!apps/api/drizzle",
-      "!tests/migration/authorize-vectors.json"
+      "!tests/migration/authorize-vectors.json",
+      "!tests/migration/helper-vectors.json",
+      "!native/dotnet/NetSchool.Device/checks/fixtures/helper"
     ]
   },
   "formatter": {

@@ -15,11 +15,17 @@ switch (args)
         await PipeChecks.RunPortableAsync();
         await UiWatchdogChecks.RunAsync();
         await LegacyGateChecks.RunAsync();
+        await GuardChecks.RunAsync();
+        return 0;
+    case ["--guard"]:
+        await GuardChecks.RunAsync();
         return 0;
     case ["--windows"] when OperatingSystem.IsWindows():
         await PipeChecks.RunWindowsAsync();
         await EnvFilterChecks.RunWindowsAsync();
         LegacyGateChecks.RunWindows();
+        await GuardChecks.RunAsync();
+        await GuardChecks.RunWindowsAsync();
         return 0;
     case ["--publish-dir", var dir]:
         PublishChecks.Run(dir);

@@ -609,10 +609,15 @@ internal sealed partial class StudentPipeServer : IDisposable
 
     [SupportedOSPlatform("windows")]
     // `maxInstances` faqat sinov uchun (o'quvchi yaratgan cheksiz nusxali soxta quvur); xizmat doim bitta nusxa ochadi.
-    internal static unsafe SafePipeHandle CreateInstance(string name, string userSid, bool first, uint maxInstances = 1)
+    internal static SafePipeHandle CreateInstance(string name, string userSid, bool first, uint maxInstances = 1) =>
+        CreateRaw(name, Sddl(userSid), first, maxInstances);
+
+    // Guard quvuri ham shu yerdan: mahalliy, overlapped, berilgan DACL bilan.
+    [SupportedOSPlatform("windows")]
+    internal static unsafe SafePipeHandle CreateRaw(string name, string sddl, bool first, uint maxInstances)
     {
         const uint duplex = 0x3, overlapped = 0x4000_0000, firstInstance = 0x0008_0000, rejectRemote = 0x8;
-        using var sd = ProcessSecurity.Descriptor(Sddl(userSid));
+        using var sd = ProcessSecurity.Descriptor(sddl);
         var sa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = sd.DangerousGetHandle() };
         var handle = CreateNamedPipeW(@"\\.\pipe\" + name, duplex | overlapped | (first ? firstInstance : 0), rejectRemote, maxInstances, 64 * 1024, 64 * 1024, 0, &sa);
         if (handle == -1) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{name} yaratilmadi");

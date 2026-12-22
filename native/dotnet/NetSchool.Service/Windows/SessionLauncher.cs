@@ -15,6 +15,7 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
     private const uint CreateSuspended = 0x0000_0004;
     private const uint CreateUnicodeEnvironment = 0x0000_0400;
     private const uint KillOnJobClose = 0x0000_2000;
+    private const uint CreateNoWindow = 0x0800_0000;
 
     public Session? Active() => ConsoleSessions.Active();
 
@@ -43,43 +44,67 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
                 }
 
             var env = EnvironmentFilter.Serialize(EnvironmentFilter.ForStudentUi(Block(token.DangerousGetHandle()), Block(0), KnownFolders()));
-            using var processSd = ProcessSecurity.Descriptor(ProcessSecurity.ProtectedSddl(session.UserSid));
-            using var threadSd = ProcessSecurity.Descriptor(ProcessSecurity.ThreadSddl(session.UserSid));
-            var job = NewJob();
+            return Create(token, exe, arguments, env, session.UserSid, 0, beforeResume, onDispose);
+        }
+    }
+
+    // Klaviatura guard'i (Go `StartAsSystemInSession`): xizmatning SYSTEM tokeni nusxasiga sessiya raqami yoziladi (SeTcbPrivilege).
+    // O'quvchi ACE'si yo'q: uni Vazifalar menejeridan yopib bo'lmaydi. Muhit SYSTEM tokeniniki.
+    public unsafe IChildProcess StartSystem(string program, uint sessionId, string arguments)
+    {
+        if (!Path.IsPathFullyQualified(program)) throw new ArgumentException($"exe mutlaq yo'l bo'lishi kerak: {program}");
+        // TOKEN_DUPLICATE | TOKEN_QUERY
+        if (!OpenProcessToken(-1, 0x0002 | 0x0008, out var raw)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "o'z tokenimiz ochilmadi");
+        using var self = new KernelHandle(raw);
+        // TOKEN_QUERY | DUPLICATE | ASSIGN_PRIMARY | ADJUST_DEFAULT | ADJUST_SESSIONID; SecurityImpersonation, TokenPrimary.
+        if (!DuplicateTokenEx(self, 0x0008 | 0x0002 | 0x0001 | 0x0080 | 0x0100, 0, 2, 1, out var copy))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "token nusxalanmadi");
+        using var token = new KernelHandle(copy);
+        if (!SetTokenInformation(token, 12 /* TokenSessionId */, &sessionId, sizeof(uint)))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"tokenga sessiya {sessionId} yozilmadi");
+        var env = EnvironmentFilter.Serialize(Block(token.DangerousGetHandle()));
+        return Create(token, program, arguments, env, "", CreateNoWindow, null, null);
+    }
+
+    private static unsafe IChildProcess Create(KernelHandle token, string program, string arguments, string env, string userSid, uint flags,
+        Action<int>? beforeResume, Action? onDispose)
+    {
+        using var processSd = ProcessSecurity.Descriptor(ProcessSecurity.ProtectedSddl(userSid));
+        using var threadSd = ProcessSecurity.Descriptor(ProcessSecurity.ThreadSddl(userSid));
+        var job = NewJob();
+        try
+        {
+            var processSa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = processSd.DangerousGetHandle() };
+            var threadSa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = threadSd.DangerousGetHandle() };
+            var command = ($"\"{program}\"" + (arguments.Length > 0 ? " " + arguments : "") + "\0").ToCharArray();
+            var directory = Path.GetDirectoryName(program)!;
+            ProcessInformation pi;
+            fixed (char* app = program, line = command, block = env, dir = directory, desktop = Desktop)
+            {
+                var si = new StartupInfo { Size = sizeof(StartupInfo), Desktop = desktop };
+                if (!CreateProcessAsUserW(token, app, line, &processSa, &threadSa, false, flags | CreateSuspended | CreateUnicodeEnvironment, block, dir, &si, &pi))
+                    throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{program} ishga tushmadi");
+            }
+            var process = new KernelHandle(pi.Process);
+            using var thread = new KernelHandle(pi.Thread);
             try
             {
-                var processSa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = processSd.DangerousGetHandle() };
-                var threadSa = new SecurityAttributes { Length = sizeof(SecurityAttributes), Descriptor = threadSd.DangerousGetHandle() };
-                var command = ($"\"{exe}\"" + (arguments.Length > 0 ? " " + arguments : "") + "\0").ToCharArray();
-                var directory = Path.GetDirectoryName(exe)!;
-                ProcessInformation pi;
-                fixed (char* app = exe, line = command, block = env, dir = directory, desktop = Desktop)
-                {
-                    var si = new StartupInfo { Size = sizeof(StartupInfo), Desktop = desktop };
-                    if (!CreateProcessAsUserW(token, app, line, &processSa, &threadSa, false, CreateSuspended | CreateUnicodeEnvironment, block, dir, &si, &pi))
-                        throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{exe} ishga tushmadi");
-                }
-                var process = new KernelHandle(pi.Process);
-                using var thread = new KernelHandle(pi.Thread);
-                try
-                {
-                    if (!AssignProcessToJobObject(job, process)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "UI Job'ga qo'shilmadi");
-                    beforeResume?.Invoke(pi.ProcessId);
-                    if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastPInvokeError(), "UI davom ettirilmadi");
-                }
-                catch
-                {
-                    TerminateProcess(process, 1);
-                    process.Dispose();
-                    throw;
-                }
-                return new ChildProcess(process, job, pi.ProcessId, onDispose);
+                if (!AssignProcessToJobObject(job, process)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "jarayon Job'ga qo'shilmadi");
+                beforeResume?.Invoke(pi.ProcessId);
+                if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastPInvokeError(), "jarayon davom ettirilmadi");
             }
             catch
             {
-                job.Dispose();
+                TerminateProcess(process, 1);
+                process.Dispose();
                 throw;
             }
+            return new ChildProcess(process, job, pi.ProcessId, onDispose);
+        }
+        catch
+        {
+            job.Dispose();
+            throw;
         }
     }
 
@@ -207,6 +232,18 @@ internal sealed partial class SessionLauncher(string exe) : ISessionHost
         public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
         public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
     }
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(nint process, uint access, out nint token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DuplicateTokenEx(KernelHandle token, uint access, nint attributes, int level, int type, out nint duplicate);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool SetTokenInformation(KernelHandle token, int infoClass, void* info, uint length);
 
     [LibraryImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

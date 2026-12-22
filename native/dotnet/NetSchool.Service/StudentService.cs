@@ -44,6 +44,8 @@ internal sealed class StudentService : BackgroundService
     // (agent) holatiga bog'liq emas. Papkalar tayyorlanmasa null: yozuvsiz davom etadi.
     private readonly Func<IDisposable?>? _startMaintenance;
     private IDisposable? _maintenance;
+    // Kuchli bloklash (lock-state, guard, reyestr siyosati): faqat eski stek yo'q bo'lganda yuradi.
+    private readonly HelperHost? _helper;
     private readonly PipeStudentUi _ui = new();
     private IUiSession? _uiSession;
     private (Agent Agent, IDisposable Owned)? _agent;
@@ -57,9 +59,9 @@ internal sealed class StudentService : BackgroundService
     private long _uiSeenMs = long.MinValue;
 
     public StudentService(ILegacyStack legacy, ISessionHost host, Func<IStudentUi, (Agent Agent, IDisposable Owned)?> createAgent, IClock clock,
-        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null)
+        StudentServiceOptions? options = null, ILogger? log = null, Func<IDisposable?>? startMaintenance = null, HelperHost? helper = null)
     {
-        (_legacy, _host, _createAgent, _clock, _startMaintenance) = (legacy, host, createAgent, clock, startMaintenance);
+        (_legacy, _host, _createAgent, _clock, _startMaintenance, _helper) = (legacy, host, createAgent, clock, startMaintenance, helper);
         Options = options ?? new StudentServiceOptions();
         _log = log ?? NullLogger.Instance;
         Supervisor = new Supervisor(StartUi, clock);
@@ -111,6 +113,7 @@ internal sealed class StudentService : BackgroundService
             if (present != _legacyPresent)
                 _log.LogWarning(present ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
             _legacyPresent = present;
+            if (present) _helper?.Suspend(_legacy.HelperRegistered());
             // Saqlash muddati tozalagichi agentdan oldin va undan mustaqil: profil buzilgan bo'lsa ham ishlaydi, eski stek turganda esa yo'q
             // (eski Companion o'z spool'ini o'zi yuboradi, xizmat uni olib qo'ymaydi). Papkalar tayyorlanmasa har tekshiruvda qayta uriniladi.
             if (!present) _maintenance ??= StartMaintenance();
@@ -127,17 +130,26 @@ internal sealed class StudentService : BackgroundService
             await ShutdownAsync();
             return;
         }
-        var session = _host.Active();
-        if (session != Supervisor.Session)
+        // Oxirgi ma'lum sessiya: sessiyani o'qish yoki UI yo'li yiqilsa ham lock muddati ishlashi kerak.
+        var session = Supervisor.Session;
+        try
         {
-            Supervisor.Move(session);
-            _uiSession?.Dispose();
-            _uiSession = null;
+            session = _host.Active();
+            if (session != Supervisor.Session)
+            {
+                Supervisor.Move(session);
+                _uiSession?.Dispose();
+                _uiSession = null;
+            }
+            var before = Supervisor.LastError;
+            Supervisor.Step();
+            if (Supervisor.LastError is { } error && error != before) _log.LogWarning("O'quvchi oynasi: {Error}", error.Message);
+            Watch(_clock.MonotonicMs);
         }
-        var before = Supervisor.LastError;
-        Supervisor.Step();
-        if (Supervisor.LastError is { } error && error != before) _log.LogWarning("O'quvchi oynasi: {Error}", error.Message);
-        Watch(_clock.MonotonicMs);
+        finally
+        {
+            _helper?.Step(session, session != null && session == Supervisor.Session && Supervisor.State == SupervisorState.Running && !UiDown);
+        }
     }
 
     // Jarayon tirik, lekin xizmatga ulanmagan (osilgan, quvurni topa olmagan yoki uzilgan) UI ham qayta ochiladi.
@@ -175,6 +187,8 @@ internal sealed class StudentService : BackgroundService
 
     internal async Task ShutdownAsync()
     {
+        // Avval bloklash bo'shatiladi: agentning to'xtashi cho'zilsa ham o'quvchi qulfli qolmaydi.
+        if (_helper is { Active: true }) _helper.Suspend(_legacy.HelperRegistered());
         _maintenance?.Dispose();
         _maintenance = null;
         if (_agent is { } running)

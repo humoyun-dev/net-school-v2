@@ -3,16 +3,20 @@ using System.Security.Principal;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging.EventLog;
 using NetSchool.Device;
+using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
 using NetSchool.Service;
 
 bool selfCheck = args is ["--self-check"];
 bool studentService = args is ["--student-service"];
-if (args.Length != 0 && !selfCheck && !studentService)
+bool guard = args is ["--guard"];
+if (args.Length != 0 && !selfCheck && !studentService && !guard)
 {
-    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service]");
+    Console.Error.WriteLine("Foydalanish: NetSchool.Service [--self-check | --student-service | --guard]");
     return 2;
 }
+// Klaviatura guard'i: xizmat SYSTEM tokeni bilan o'quvchi sessiyasida ochadi (LocalSystem'ni `GuardHost` tekshiradi).
+if (guard) return await GuardHost.RunAsync();
 
 // Talaba xizmati faqat SCM orqali va LocalSystem hisobida (Session 0, qurilmaning yagona imzolovchisi).
 if (studentService)
@@ -126,8 +130,10 @@ internal static class StudentHost
                     maintenance.Dispose();
                 });
             }
-            return new StudentService(new LegacyStack(), new SessionLauncher(uiExe), ui => CreateAgent(ui, companion, state, spools, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
-                startMaintenance: StartMaintenance);
+            var launcher = new SessionLauncher(uiExe);
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), launcher, log);
+            return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
+                startMaintenance: StartMaintenance, helper: helper);
         });
         using var host = builder.Build();
         // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
@@ -140,6 +146,37 @@ internal static class StudentHost
         catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
         await host.RunAsync();
         return 0;
+    }
+
+    // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
+    private static HelperHost CreateHelper(string directory, SessionLauncher launcher, ILogger log)
+    {
+        var clock = new DeviceClock();
+        Action<string> warn = message => log.LogWarning("{Message}", message);
+        var trusted = false;
+        var nextCheck = 0L;
+        // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
+        bool DirReady()
+        {
+            if (trusted || clock.UptimeMs < nextCheck) return trusted;
+            nextCheck = clock.UptimeMs + 60_000;
+            try
+            {
+                if (DataDir.EnsureProtected(directory) is { } aside) warn($"Ishonchsiz helper katalogi chetga olindi: {aside}");
+                trusted = DataDir.IsTrusted(directory);
+            }
+            catch (Exception e) { warn($"Helper katalogi tayyorlanmadi: {e.Message}"); }
+            return trusted;
+        }
+        var bootId = RegistryPolicy.BootId(clock.UptimeMs, clock.WallMs);
+        var version = typeof(StudentHost).Assembly.GetName().Version?.ToString() ?? "0";
+        var policy = new PolicyJournal(new RegistryPolicy(), Path.Combine(directory, "policy-journal.json"));
+        var hub = new HelperHub(directory, DirReady, clock);
+        var lockFile = new LockFile(Path.Combine(directory, "lock.json"));
+        return new HelperHost(policy,
+            guard => new HelperLoop(hub, new LockLease(clock, () => bootId, lockFile), policy, guard, clock, version, DirReady, warn),
+            DirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
+            session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn);
     }
 
     // Profil (`companion`) faqat o'qiladi va faqat ishonchli katalogdan: o'quvchi soxta device.json/device.key qo'ya olmasin.
@@ -156,7 +193,7 @@ internal static class StudentHost
         }
     }
 
-    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, SpoolHolder spools, ILogger log, Action<EnrollmentIssue?> report)
+    private static (Agent, IDisposable)? CreateAgent(IStudentUi ui, string companion, string state, SpoolHolder spools, HelperHost helper, ILogger log, Action<EnrollmentIssue?> report)
     {
         DeviceProfile? profile;
         try
@@ -210,7 +247,7 @@ internal static class StudentHost
         var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
         // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
         var network = new SystemNetworkSignal();
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails, network));
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails, network));
     }
 }
 

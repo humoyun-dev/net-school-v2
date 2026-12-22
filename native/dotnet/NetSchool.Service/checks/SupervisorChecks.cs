@@ -201,7 +201,9 @@ internal static class SupervisorChecks
 internal sealed class FakeLegacy : ILegacyStack
 {
     public volatile bool Value = true;
+    public volatile bool Registered;
     public int Calls;
+    public bool HelperRegistered() => Registered;
     public bool Present()
     {
         Interlocked.Increment(ref Calls);
@@ -212,6 +214,7 @@ internal sealed class FakeLegacy : ILegacyStack
 internal sealed class FakeHost : ISessionHost
 {
     public Session? Current { get; set; } = new(1, "S-1-5-21-1-2-3-1001");
+    public bool Fail { get; set; }
     public int Opens { get; private set; }
     public int Launches { get; private set; }
     public List<FakeChild> Children { get; } = [];
@@ -219,7 +222,7 @@ internal sealed class FakeHost : ISessionHost
     public bool Connect { get; set; }
     public System.IO.Pipes.NamedPipeClientStream? Link { get; private set; }
     private PipeStudentUi? _ui;
-    public Session? Active() => Current;
+    public Session? Active() => Fail ? throw new InvalidOperationException("sessiya o'qilmadi") : Current;
 
     public IUiSession Open(Session session, PipeStudentUi ui)
     {

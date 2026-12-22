@@ -19,6 +19,12 @@ if (args is ["--files"])
     await FileChecks.RunAsync();
     return 0;
 }
+// `--helper`: kuchli bloklash (lock ijarasi, tugma siyosati, reyestr jurnali, holat).
+if (args is ["--helper"])
+{
+    await HelperChecks.RunAsync();
+    return 0;
+}
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
 if (args is ["--recording"])
 {
@@ -32,7 +38,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper");
     return 64;
 }
 SignerChecks.Run();
@@ -48,6 +54,7 @@ await ReconnectChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
 await RecordingChecks.RunAsync();
 await FileChecks.RunAsync();
+await HelperChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]
