@@ -23,6 +23,7 @@ internal static class GuardChecks
         await Silence();
         await Host();
         await InService();
+        await LegacyQueryErrors();
     }
 
     // Wine/Windows: haqiqiy quvur, haqiqiy peer tekshiruvi, reyestr, hook. Wine'da bitta foydalanuvchi bor va SYSTEM tokeni yo'q:
@@ -462,6 +463,63 @@ internal static class GuardChecks
         Check.True(rig.Host.Active && rig.Journal, "eski stek ketdi: helper qayta yuradi");
         await service.ShutdownAsync();
         Check.True(!rig.Host.Active && !rig.Journal && rig.Registry.Values.Count == 0 && rig.LockJson, "xizmat to'xtashi: siyosat qaytariladi, lock.json qoladi");
+    }
+
+    // SCM so'rovi xato bersa javob "noma'lum": oxirgi holat saqlanadi, qulf ochilmaydi va qoldiq siyosat abadiy qolmaydi.
+    private static async Task LegacyQueryErrors()
+    {
+        using var rig = new Rig();
+        var legacy = new FakeLegacy { Value = false };
+        var service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+        rig.Hub.State = new HelperLockState { Locked = true, Sequence = "1", LeaseSeconds = 3600 };
+        async Task For(StudentService on, int ticks)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                await on.TickAsync();
+                rig.Clock.Advance(500);
+            }
+        }
+        bool StillLocked(StudentService on) => rig.Host.Active && rig.Journal && rig.Registry.Values.Count == 6 && on.Supervisor.Session == Student;
+        // STOP
+        await For(service, 20);
+        Check.True(StillLocked(service), "tayyorgarlik: bloklangan");
+        legacy.Fail = true;
+        await service.ShutdownAsync();
+        Check.True(!rig.Host.Active && !rig.Journal && rig.Registry.Values.Count == 0, "to'xtashda so'rov xato bersa ham siyosat qaytariladi");
+        // STOP-END
+
+        legacy.Fail = false;
+        service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+        await For(service, 20);
+        var guards = rig.Guards.Count;
+        Check.True(StillLocked(service), "qayta bloklandi");
+
+        legacy.Fail = true;
+        await For(service, 400);
+        Check.True(StillLocked(service) && rig.Guards.Count == guards && rig.Guards[^1].Child.Kills == 0, "qulf paytida so'rovlar xato bersa (3 daqiqa) qulf qoladi");
+
+        // Eski stek topildi, lekin qayd so'rovi xato: kimga tegishli ekani noma'lum, hech narsa to'xtatilmaydi.
+        (legacy.Fail, legacy.Value, legacy.FailRegistered) = (false, true, true);
+        await For(service, 130);
+        Check.True(StillLocked(service), "faqat qayd so'rovi xato bersa ham qulf qoladi");
+
+        // Birinchi so'rovning o'zi xato (oxirgi javob yo'q): saqlangan lock tiklanadi va muddatida ochiladi.
+        rig.Host.Suspend(handOver: true); // qulash: jurnal va lock.json qoladi
+        (legacy.Value, legacy.FailRegistered, legacy.Fail) = (false, false, true);
+        rig.Hub.Offline = true;
+        service = new StudentService(legacy, new FakeHost(), _ => null, rig.Clock, helper: rig.Host);
+        await For(service, 4);
+        Check.True(StillLocked(service), "birinchi so'rov xato: saqlangan lock tiklanadi, erta ochilmaydi");
+        rig.Clock.Advance(3_600_000);
+        await For(service, 2);
+        Check.True(!rig.Journal && rig.Registry.Values.Count == 0, "birinchi so'rov xato davom etsa ham muddat tugab siyosat qaytariladi");
+
+        // Birinchi javob kelishi bilan (60 s kutmasdan) amal qiladi.
+        (legacy.Fail, legacy.Value, legacy.Registered) = (false, true, true);
+        await For(service, 1);
+        Check.True(!rig.Host.Active && service.Supervisor.Session == null, "birinchi muvaffaqiyatli javob keyingi qadamdayoq qo'llanadi");
+        await service.ShutdownAsync();
     }
 
     internal static string Name() => "ns-guard-" + Guid.NewGuid().ToString("N")[..12];

@@ -202,12 +202,14 @@ internal sealed class FakeLegacy : ILegacyStack
 {
     public volatile bool Value = true;
     public volatile bool Registered;
+    // So'rov xatosi (noma'lum javob): `Fail` ikkalasini, `FailRegistered` faqat qayd so'rovini.
+    public volatile bool Fail, FailRegistered;
     public int Calls;
-    public bool HelperRegistered() => Registered;
-    public bool Present()
+    public bool? HelperRegistered() => Fail || FailRegistered ? null : Registered;
+    public bool? Present()
     {
         Interlocked.Increment(ref Calls);
-        return Value;
+        return Fail ? null : Value;
     }
 }
 
@@ -397,7 +399,7 @@ internal static class LegacyGateChecks
     {
         Check.True(!Scm.Exists("NetSchoolHelper"), "toza tizimda NetSchoolHelper SCM qaydi yo'q");
         Check.True(Scm.Exists("PlugPlay") || Scm.Exists("RpcSs"), "o'rnatilgan xizmat SCM'da topiladi (ijobiy nazorat)");
-        Check.True(!new LegacyStack().Present(), "toza tizimda eski stek yo'q: darvoza ochiladi");
+        Check.True(new LegacyStack().Present() == false, "toza tizimda eski stek yo'q: darvoza ochiladi");
         try
         {
             Check.True(!ProcessSecurity.RecoveryConfigured("PlugPlay"), "recovery sozlanmagan xizmat taniladi (faqat o'qish)");
@@ -464,9 +466,9 @@ internal static class LegacyGateChecks
         {
             fake = System.Diagnostics.Process.Start(Stage(downloads), "--child-sleep");
             Until(() => System.Diagnostics.Process.GetProcessesByName("NetSchool Companion").Length > 0, "soxta Companion jarayoni ishlamoqda");
-            Check.True(!new LegacyStack().Present(), "Downloads'dagi shu nomli exe darvozani yopmaydi");
+            Check.True(new LegacyStack().Present() == false, "Downloads'dagi shu nomli exe darvozani yopmaydi");
             real = System.Diagnostics.Process.Start(Stage(installed), "--child-sleep");
-            Until(() => new LegacyStack().Present(), "Program Files'dagi Companion darvozani yopadi (ijobiy nazorat)");
+            Until(() => new LegacyStack().Present() == true, "Program Files'dagi Companion darvozani yopadi (ijobiy nazorat)");
         }
         finally
         {

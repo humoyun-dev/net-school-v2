@@ -51,6 +51,7 @@ internal sealed class StudentService : BackgroundService
     private (Agent Agent, IDisposable Owned)? _agent;
     // Quvur oqimidan (yordam tugmasi) o'qiladi.
     private volatile Agent? _helpTarget;
+    // Oxirgi muvaffaqiyatli javob; null: hali javob yo'q (eski stek yo'q deb yuriladi).
     private bool? _legacyPresent;
     private long _nextLegacyCheck = long.MinValue;
     // Watchdog: oxirgi marta UI ulangan yoki yangi UI ochilgan vaqt; `UiDown`: oxirgi marta UI kerak emas yoki ulangan vaqt.
@@ -110,14 +111,22 @@ internal sealed class StudentService : BackgroundService
         {
             _nextLegacyCheck = now + (long)Options.LegacyCheck.TotalMilliseconds;
             var present = _legacy.Present();
-            if (present != _legacyPresent)
-                _log.LogWarning(present ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
-            _legacyPresent = present;
-            if (present) _helper?.Suspend(_legacy.HelperRegistered());
+            var registered = present == true ? _legacy.HelperRegistered() : false;
+            if (present is { } found && registered is { } helper)
+            {
+                if (found != _legacyPresent)
+                    _log.LogWarning(found ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
+                _legacyPresent = found;
+                if (found) _helper?.Suspend(helper);
+            }
+            // So'rov xato berdi: oxirgi javob qoladi, hech narsa to'xtatilmaydi. Javob hali bo'lmasa, saqlangan qulf erta ochilmasin va
+            // muddati o'tgani qolib ketmasin: eski stek yo'q deb yuriladi va har qadamda qayta so'raladi.
+            else if (_legacyPresent == null) _nextLegacyCheck = now;
+            var absent = _legacyPresent != true;
             // Saqlash muddati tozalagichi agentdan oldin va undan mustaqil: profil buzilgan bo'lsa ham ishlaydi, eski stek turganda esa yo'q
             // (eski Companion o'z spool'ini o'zi yuboradi, xizmat uni olib qo'ymaydi). Papkalar tayyorlanmasa har tekshiruvda qayta uriniladi.
-            if (!present) _maintenance ??= StartMaintenance();
-            if (!present && _agent == null)
+            if (absent) _maintenance ??= StartMaintenance();
+            if (absent && _agent == null)
             {
                 _agent = _createAgent(_ui);
                 _agent?.Agent.Start();
@@ -125,7 +134,7 @@ internal sealed class StudentService : BackgroundService
                 _helpTarget = _agent?.Agent;
             }
         }
-        if (_legacyPresent != false)
+        if (_legacyPresent == true)
         {
             await ShutdownAsync();
             return;
@@ -188,7 +197,8 @@ internal sealed class StudentService : BackgroundService
     internal async Task ShutdownAsync()
     {
         // Avval bloklash bo'shatiladi: agentning to'xtashi cho'zilsa ham o'quvchi qulfli qolmaydi.
-        if (_helper is { Active: true }) _helper.Suspend(_legacy.HelperRegistered());
+        // Helper faqat oxirgi javob "eski stek yo'q" (yoki javob yo'q) bo'lganda yuradi: so'rov xato bersa shu javob qoladi, siyosat qaytariladi.
+        if (_helper is { Active: true }) _helper.Suspend(_legacy.HelperRegistered() == true);
         _maintenance?.Dispose();
         _maintenance = null;
         if (_agent is { } running)
