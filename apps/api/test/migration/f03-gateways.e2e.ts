@@ -364,7 +364,15 @@ test.skipIf(absent.length > 0)(
             }
           }
           await delay(1500);
-          phases.push({ step, scope, sends, from, to: new Date().toISOString(), targets: commandIds.length * perRoom, drainS });
+          phases.push({
+            step,
+            scope,
+            sends,
+            from,
+            to: new Date().toISOString(),
+            targets: commandIds.length * perRoom,
+            drainS,
+          });
           await delay(500);
         }
         await delay(2500);
@@ -446,7 +454,9 @@ test.skipIf(absent.length > 0)(
           const measured = evidence.steps.find((s) => s.id === phase.step) as Step;
           expect(measured.details.split).toMatchObject({ frames: phase.targets, framesMissing: 0 });
           const { http202P95Ms, frameP95Ms, ackP95Ms } = measured.details.split as Record<string, number>;
-          line.push(`${phase.step}: p95 202=${http202P95Ms} kadr=${frameP95Ms} ACK=${ackP95Ms} ms, outbox ${phase.drainS} s da bo'shadi`);
+          line.push(
+            `${phase.step}: p95 202=${http202P95Ms} kadr=${frameP95Ms} ACK=${ackP95Ms} ms, outbox ${phase.drainS} s da bo'shadi`,
+          );
         }
         const hostOut = join(evidenceDir, `f03-${agentCount}-${gateways}gw-${stamp}-host.json`);
         await run(
