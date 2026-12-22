@@ -311,7 +311,13 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
     snapshot: {
       hubVersion: '0.9.0',
       takenAt: new Date().toISOString(),
-      sites: [{ id: campusSite, name: 'Kampus <binosi> & "A"' }],
+      sites: [
+        {
+          id: campusSite,
+          name: 'Kampus <binosi> & "A"',
+          baseline: { version: 3, document: { schemaVersion: 1, web: { blocked: ['Example.COM'] } } },
+        },
+      ],
       rooms: [{ id: room, siteId: campusSite, name: '101' }],
       devices: [1, 2].map((n) => ({
         id: randomUUID(),
@@ -336,7 +342,7 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
       result: 'succeeded',
       correlationId: `c-${n}`,
       details: { zz: 1, a: 'ü' },
-      at: `2026-12-09T10:00:0${n}.00000${n}Z`,
+      at: n === 1 ? '2026-12-09T15:00:01.000001+05:00' : `2026-12-09T10:00:0${n}.00000${n}Z`,
     })),
   });
   const sync = async (endpoint: Endpoint) =>
@@ -345,7 +351,21 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
       headers: { ...signed('POST', '/api/v1/campus/sync', payload), 'content-type': 'application/json' },
       raw: Buffer.from(payload),
     });
-  const [fromNest, fromGo] = [await sync(hub.nest), await sync(hub.go)];
+  // Yozuv pariteti: bir xil tana avval Go’ga, keyin (audit o‘chirilib) NestJS’ga — saqlangan qatorlar bir xil.
+  const written = async () => ({
+    snapshot: await rowsOf(db, sql`select snapshot::text from campus_hubs where id = ${hubId}`),
+    audit: await rowsOf(
+      db,
+      sql`select id, site_id, actor_user_id, action, target_type, target_id, result, correlation_id,
+        details::text, "at"::text from campus_audit_events where hub_id = ${hubId} order by id`,
+    ),
+  });
+  const fromGo = await sync(hub.go);
+  const goRows = await written();
+  expect(goRows.audit).toHaveLength(3);
+  await db.execute(sql`delete from campus_audit_events where hub_id = ${hubId}`);
+  const fromNest = await sync(hub.nest);
+  expect(await written()).toEqual(goRows);
   expect([fromGo.status, fromGo.bytes.toString()]).toEqual([fromNest.status, fromNest.bytes.toString()]);
   expect(fromNest.status).toBe(200);
 
@@ -479,6 +499,18 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
       body: JSON.stringify({ pad: 'x'.repeat(70_000) }),
       expectStatus: 401,
     },
+    ...[
+      { name: '8 MiB ichidagi imzosiz tana', pad: 8 * 1024 * 1024 - 100, expectStatus: 401 },
+      { name: '8 MiB dan katta tana', pad: 8 * 1024 * 1024, expectStatus: 413 },
+    ].map(({ name, pad, expectStatus }) => ({
+      name,
+      method: 'POST',
+      path: '/api/v1/campus/sync',
+      origin: null,
+      headers: { 'x-ns-hub-id': hubId, 'x-ns-timestamp': String(Date.now()), 'x-ns-signature': 'AA' },
+      body: JSON.stringify({ pad: 'x'.repeat(pad) }),
+      expectStatus,
+    })),
     {
       name: 'imzosiz paket',
       method: 'GET',

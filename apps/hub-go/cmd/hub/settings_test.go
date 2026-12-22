@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testCA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
@@ -66,6 +67,39 @@ func TestLoadSettingsMeshOwner(t *testing.T) {
 	os.WriteFile(file, []byte("  secret\r\n"), 0o600)
 	if s, err := loadSettings(meshEnv(map[string]string{"MESHCENTRAL_PASSWORD": "<unset>", "MESHCENTRAL_PASSWORD_FILE": file})); err != nil || s.Mesh.Password != "secret" {
 		t.Fatalf("_FILE: %+v %v", s.Mesh, err)
+	}
+}
+
+// Kampus: uchala sozlama birga, markaz manzili yo‘lsiz https origin.
+func TestLoadSettingsCampus(t *testing.T) {
+	const origin = "CENTRAL_URL must be an https origin without a path"
+	const interval = "HUB_CAMPUS_SYNC_MS must be a whole number of milliseconds between 1 and 3600000"
+	load := func(over map[string]string) (settings, error) {
+		m := map[string]string{"CENTRAL_URL": "https://markaz", "CENTRAL_CA": testCA, "CAMPUS_KEY_FILE": "/kalit"}
+		for k, v := range over {
+			m[k] = v
+		}
+		return loadSettings(meshEnv(m))
+	}
+	for _, c := range []struct{ key, value, err string }{
+		{"CENTRAL_URL", "http://markaz", origin},
+		{"CENTRAL_URL", "https://markaz/yol", origin},
+		{"CENTRAL_CA", "<unset>", "CENTRAL_CA_FILE is required when CENTRAL_URL is set"},
+		{"CAMPUS_KEY_FILE", "<unset>", "CAMPUS_KEY_FILE is required when CENTRAL_URL is set"},
+		{"HUB_CAMPUS_SYNC_MS", "0", interval},
+		{"HUB_CAMPUS_SYNC_MS", "x", interval},
+		{"HUB_CAMPUS_SYNC_MS", "3600001", interval},
+	} {
+		if _, err := load(map[string]string{c.key: c.value}); err == nil || err.Error() != c.err {
+			t.Errorf("%s=%s: %v", c.key, c.value, err)
+		}
+	}
+	s, err := load(map[string]string{"HUB_CAMPUS_SYNC_MS": "300"})
+	if err != nil || s.Central == nil || s.Central.CentralURL != "https://markaz" || s.Central.KeyFile != "/kalit" || s.CampusSync != 300*time.Millisecond {
+		t.Fatalf("%+v %v", s.Central, err)
+	}
+	if s, err := load(map[string]string{"CENTRAL_URL": "<unset>"}); err != nil || s.Central != nil {
+		t.Fatalf("kampussiz: %+v %v", s.Central, err)
 	}
 }
 

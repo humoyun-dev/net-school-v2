@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -338,8 +339,34 @@ func TestCampusRefusesUnknownAndExpiredActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, "muddati o‘tgan", w.receipt(expired), "rejected expired")
+
+	// Markaz bera olmaydigan tur: hubda hech narsa bajarilmaydi.
+	const shell = "0197a000-0000-7000-8000-000000000002"
+	if err := w.s.run(context.Background(), delivered{ID: shell, Kind: "shell", Payload: payload,
+		RequestedBy: requester{ID: w.central.Admin, Name: "admin"}, ExpiresAt: iso(w.now().Add(time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "shell", w.receipt(shell), "rejected unsupported_action")
 	want(t, "quvvat amali yo‘q", w.one(w.school.DB, `SELECT count(*) FROM power_actions`), "0")
-	want(t, "rad auditi", w.one(w.school.DB, `SELECT count(*) FROM audit_events WHERE action = 'campus.central_action_rejected' AND result = 'denied'`), "2")
+	want(t, "rad auditi", w.one(w.school.DB, `SELECT count(*) FROM audit_events WHERE action = 'campus.central_action_rejected' AND result = 'denied'`), "3")
+}
+
+// Claim sessiyasiz: bitta IP daqiqasiga 30 urinishdan keyin 429 (Nest LoginThrottle bilan bir xil).
+func TestClaimThrottle(t *testing.T) {
+	c := testdb.NewClassroom(t)
+	s := &Central{DB: c.DB, Claims: identity.NewThrottle(time.Now)}
+	claim := func() error {
+		_, err := s.Claim(context.Background(), strings.Repeat("x", 43), "AAAA", "10.0.0.1", "c")
+		return err
+	}
+	for i := range 30 {
+		if err := claim(); err == nil || errors.Is(err, httpx.RateLimited) {
+			t.Fatalf("%d-urinish: %v", i+1, err)
+		}
+	}
+	if err := claim(); !errors.Is(err, httpx.RateLimited) {
+		t.Fatalf("31-urinish: %v", err)
+	}
 }
 
 func TestSoftwareDownloadFailures(t *testing.T) {
