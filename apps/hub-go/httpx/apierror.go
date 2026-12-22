@@ -53,8 +53,9 @@ func Work(c *Ctx) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(c.R.Context()), WorkTimeout)
 }
 
-// WorkTimeout bitta mutatsiya ishi (DB bosqichi) uchun chegara; sinovlar qisqartiradi.
-var WorkTimeout = 30 * time.Second
+// WorkTimeout bitta mutatsiya ishi (DB bosqichi) uchun chegara. Doimiy: hech bir sinov uni o‘zgartirmaydi (sekin tana sinovlari
+// `Work` kontekstini emas, tana oqimini kechiktiradi).
+const WorkTimeout = 30 * time.Second
 
 // After uzoq tana bosqichidan (fayl yuklash) keyin DB ishi uchun yangi kontekst: `Work` konteksti tana oqimi davomida ham ishlaydi,
 // shuning uchun sekin yuklash tugagach u allaqachon muddati o‘tgan bo‘ladi va `database/sql` uni rad etardi (fayl diskda, javob 500).
