@@ -530,7 +530,13 @@ run('campus routes answer byte for byte like NestJS', { timeout: 60_000 }, async
   expect(trail?.n).toBe(1);
   await parity(hub, [
     { name: 'takror bekor', method: 'POST', path: cancel, cookie, expectStatus: 200 },
-    { name: 'noma’lum amal', method: 'POST', path: `${base}/actions/${randomUUID()}/cancel`, cookie, expectStatus: 403 },
+    {
+      name: 'noma’lum amal',
+      method: 'POST',
+      path: `${base}/actions/${randomUUID()}/cancel`,
+      cookie,
+      expectStatus: 403,
+    },
   ]);
   // Imzoli, lekin havola qilinmagan paket.
   for (const endpoint of [hub.nest, hub.go]) {
