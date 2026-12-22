@@ -221,7 +221,7 @@ O'tishdan oldin quvvat jadvallarining vaqt mintaqalarini tekshiring (NestJS ishl
 docker compose exec postgres psql -U netschool -d netschool -c 'SELECT id, timezone, enabled, next_run_at FROM power_schedules'
 ```
 
-- NestJS API orqali saqlangan har qanday mintaqa nomini (`PST`, `IST`, `SystemV/*` ham) Go hub qabul qiladi. Qo'lda bazaga yozilgan noto'g'ri nomli jadval Go'da to'xtaydi (`next_run_at` bo'shaydi, logda `power schedule ... stopped`): uni panelda yangi qoida bilan saqlang.
+- NestJS (Node 24.24.0 image'i) API orqali qabul qiladigan 637 mintaqa nomining hammasini (`PST`, `IST`, `SystemV/*` ham) Go hub qabul qiladi. Qo'lda bazaga yozilgan noto'g'ri nomli jadval Go'da to'xtaydi (`next_run_at` bo'shaydi, logda `power schedule ... stopped`): panelda uni o'chirib, yangidan yarating (panel qoidani tahrirlamaydi).
 - `America/Vancouver`, `America/Edmonton`, `America/Winnipeg`, `America/Inuvik`, `America/Yellowknife`, `America/Rainy_River`, `Africa/Casablanca`, `Africa/El_Aaiun` (yoki ularning `Canada/*` kabi taxalluslari) bo'lsa, Go image'idagi vaqt bazasi (tzdata 2025c) eskiroq: jadval bir soat boshqa vaqtda ishlashi mumkin.
 
 1. `.env` dagi `COMPOSE_FILE` oxiriga `:compose.go.yaml` qo'shing. Avtomatik yangilash yoqilgan bo'lsa uning launchd/systemd muhitidagi `COMPOSE_FILE` ga ham qo'shing — u `.env` dan ustun, aks holda keyingi yangilanish NestJS'ga qaytaradi.
