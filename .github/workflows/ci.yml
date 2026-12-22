@@ -72,6 +72,7 @@ jobs:
       - run: node scripts/poc/criteria.mjs
       - run: python3 tests/migration/test_evidence.py
       - run: python3 tests/migration/test_wave_day.py
+      - run: python3 tests/migration/test_route_usage.py
 
   contract:
     runs-on: ubuntu-latest
