@@ -301,20 +301,20 @@ Har terminalda (server, drayver, yuk mashinasi) avval `export N=1` (keyingi topo
    K02_TO=$(date -u +%FT%TZ)
    ```
    Dars tugashi yakunlanmagan nishonlarni bekor qiladi, shuning uchun `fanout` darsni tugatishdan oldin har xonaning oxirgi buyrug‘i yakunlanishini o‘zi kutadi (ko‘pi bilan 90 s); binarni shu repodan qayta yig‘ing.
-7. **K03** (drayverda; 100 xona). Profil `fanout` «yuborish boshlandi» deb yozgandagina boshlanadi: undan oldin 100 o‘qituvchi kirishi bor (bitta IP dan daqiqasiga 30 tadan, har shlyuzda — `fanout` 429 da o‘zi kutadi), 1, 2 va 4 shlyuzda bu kutish har xil. `HUB_REPO` — serverdagi repo katalogi.
+7. **K03** (drayverda; 100 xona). Profil `fanout` «yuborish boshlandi» deb yozgandagina boshlanadi: undan oldin 100 o‘qituvchi kirishi bor (bitta IP dan daqiqasiga 30 tadan, har shlyuzda — `fanout` 429 da o‘zi kutadi), 1, 2 va 4 shlyuzda bu kutish har xil. `HUB_REPO` — serverdagi repo katalogi. SSH sessiyasida `PG*` muhiti yo‘q: serverda `~/f03-pg.env` (0600) `profile-capture.sh` ulanadigan `export PGHOST=… PGUSER=… PGSSLMODE=verify-full …` qatorlarini tutadi.
    ```sh
    K03_FROM=$(date -u +%FT%TZ)
    ./fanout fanout < ~/fanout-k03.json > sends-k03.csv 2> fanout-k03.log &
    FANOUT=$!
    until grep -qs 'yuborish boshlandi' fanout-k03.log || ! kill -0 $FANOUT 2>/dev/null; do sleep 0.2; done
    URLS=$(seq -f 'http://127.0.0.1:%g' 6061 $((6060 + N)) | paste -sd' ' -)
-   grep -qs 'yuborish boshlandi' fanout-k03.log && ssh hub-1 "cd ${HUB_REPO:-net-school} && PROFILE_SECONDS=20 scripts/migration/profile-capture.sh ~/f03-${N}gw-profile $URLS"
+   grep -qs 'yuborish boshlandi' fanout-k03.log && ssh -n hub-1 "cd ${HUB_REPO:-net-school} && . ~/f03-pg.env && PROFILE_SECONDS=20 scripts/migration/profile-capture.sh ~/f03-${N}gw-profile $URLS" || echo "PROFIL OLINMADI: sababi yuqorida; profil kerak bo‘lsa shu topologiyani takrorlang"
    wait $FANOUT || { echo "fanout yiqildi: sends-k03.csv yaroqsiz"; rm -f sends-k03.csv; }
    cat fanout-k03.log
    K03_TO=$(date -u +%FT%TZ)
    ```
    `PROFILE_SECONDS=20` yuborish davrini (20 xabar, orasi 1 s) oladi; undan keyingi kvitansiya va outbox bo‘shashi profilga kirmaydi. Serverga SSH bo‘lmasa, qator chiqishi bilan shu buyruqni serverda qo‘lda bering.
-8. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hamma faylni (`f03-${N}gw-*`, `sends-*.csv`, `chrony.json`) shu shell turgan katalogga yig‘ing va hisobot chiqaring. Blok birinchi xatoda to‘xtaydi: generator `0` bilan tugamagan, nishon soni 600 (K02) yoki 60 000 (K03) emas, oflayn qurilma yoki kelmagan kadr bo‘lsa dalil yozilmaydi va bu yurish solishtirilmaydi (topologiya qaytadan o‘tkaziladi).
+8. Yig‘uvchilarni va agentlarni to‘xtating (`Ctrl+C`), hamma faylni (`f03-${N}gw-*`, `sends-*.csv`, `chrony.json`) shu shell turgan katalogga yig‘ing va hisobot chiqaring. Blok birinchi xatoda to‘xtaydi: generator `0` bilan tugamagan, nishon soni 600 (K02) yoki 60 000 (K03) emas, oflayn qurilma yoki kelmagan kadr bo‘lsa dalil yozilmaydi va bu yurish solishtirilmaydi (topologiya qaytadan o‘tkaziladi). Takrorlashdan oldin shu topologiyaning fayllarini (`<katalog>/<sana>-f03-${N}gw-*`, `f03-${N}gw-*`, serverdagi profil katalogi) o‘chiring yoki boshqa joyga oling: asboblar mavjud faylni ustidan yozmaydi, K03 rad etilsa K02 dalili qolgan bo‘ladi va u solishtirilmaydi.
    ```sh
    (
    set -eu

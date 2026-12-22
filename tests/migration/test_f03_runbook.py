@@ -78,17 +78,24 @@ class Step7Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             home = Path(scratch)
             (home / "bin").mkdir()
-            # fanout: kirishlar (kutish), so'ng «yuborish boshlandi»; ssh: chaqirilgan paytda qator bor-yo'qligini yozadi.
+            # fanout: kirishlar (kutish), so'ng «yuborish boshlandi». ssh: chaqirilgan paytda qator bor-yo'qligini yozadi,
+            # `-n` siz haqiqiy ssh kabi stdin ni o'qib ketadi va profil olinmagandek 2 bilan chiqadi.
             script(home / "fanout", "cat >/dev/null; sleep 1; : >sending; echo '2026/12/22 yuborish boshlandi' >&2; sleep 1")
-            script(home / "bin/ssh", '[ -e sending ] && echo "after $*" >>ssh.log || echo "before $*" >>ssh.log')
+            script(home / "bin/ssh", '[ "$1" = -n ] || cat >/dev/null\n'
+                   '[ -e sending ] && echo "after $*" >>ssh.log || echo "before $*" >>ssh.log\nexit 2')
             (home / "fanout-k03.json").write_text("{}")
             env = {**os.environ, "HOME": str(home), "PATH": f"{home / 'bin'}:{os.environ['PATH']}", "N": "2"}
-            done = subprocess.run(["bash", "-c", block(7)], cwd=home, env=env, capture_output=True, text=True, timeout=60)
+            # Terminalga qo'yilgandek: bash qatorlarni stdin dan bittalab o'qiydi.
+            done = subprocess.run(["bash"], input=block(7) + 'echo "oxiri=${K03_TO:+yozildi}"\n', cwd=home, env=env,
+                                  capture_output=True, text=True, timeout=60)
             calls = (home / "ssh.log").read_text().splitlines() if (home / "ssh.log").exists() else []
             self.assertEqual(len(calls), 1, done.stderr)
-            self.assertTrue(calls[0].startswith("after "), calls[0])
+            self.assertIn(" after ", f" {calls[0]}")
             self.assertIn("profile-capture.sh", calls[0])
             self.assertIn("http://127.0.0.1:6061 http://127.0.0.1:6062", calls[0])
+            self.assertIn("f03-pg.env", calls[0])  # SSH sessiyasida PG* muhiti yo'q
+            self.assertIn("oxiri=yozildi", done.stdout, "blokning qolgani yurmadi")
+            self.assertIn("PROFIL OLINMADI", done.stdout)
 
 
 def script(path, body):
