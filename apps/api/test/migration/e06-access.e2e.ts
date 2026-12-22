@@ -63,6 +63,8 @@ const MAGIC_NEEDLES = [
   ...['00000001', 'aaaaaw', '0,0,0,1'],
   ...['ftyp', '66747970', 'z0ex', '102,116,121,112'],
 ];
+// Tasodifiy UUID ichida `ffd8ff` uchrab qolishi mumkin; magik qidiruvdan oldin olib tashlanadi.
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const hits = (text: string, needles: string[]) => {
   const flat = text.replace(/\s/g, '').toLowerCase();
   return needles.filter((n) => flat.includes(n));
@@ -74,18 +76,16 @@ async function scan(app: TestApp) {
   const columns = await query(`select c.table_name t, c.column_name c, c.data_type d from information_schema.columns c
     join information_schema.tables tb using (table_schema, table_name) where c.table_schema = 'public' and tb.table_type = 'BASE TABLE'`);
   const found = new Set<string>();
-  const rowsScanned: Record<string, number> = {};
   for (const table of new Set(columns.map((c) => c.t as string))) {
     const rows = await query(`select x::text v from "${table}" x`);
-    rowsScanned[table] = rows.length;
     for (const { v } of rows) for (const n of hits(v as string, MARK_NEEDLES)) found.add(`${table}: ${n}`);
   }
   for (const { t, c } of columns.filter((c) => c.d === 'jsonb')) {
     for (const { v } of await query(`select "${c}"::text v from "${t}" where "${c}" is not null`)) {
-      for (const n of hits(v as string, MAGIC_NEEDLES)) found.add(`${t}.${c}: ${n}`);
+      for (const n of hits((v as string).replace(UUID, ''), MAGIC_NEEDLES)) found.add(`${t}.${c}: ${n}`);
     }
   }
-  return { found: [...found].sort(), rowsScanned };
+  return { found: [...found].sort() };
 }
 
 const upgrade = async (app: Endpoint, path: string, headers: Record<string, string>) => {
@@ -403,7 +403,9 @@ async function scenario(hub: Hub, app: Endpoint, tag: 'n' | 'g', expire: (lesson
   const show = `/api/v1/lessons/${lessonA}/show`;
   const showId: string = (await human('start show', post(show), [200])).json.showId;
   await device('watch show', get('/api/v1/device/show'), [200], [409, 'conflict']);
-  await device('show status', get('/api/v1/device/show/status'), [200], [409, 'conflict']);
+  const watchStatus = await device('show status', get('/api/v1/device/show/status'), [200], [409, 'conflict']);
+  expect(watchStatus.json).toEqual({ lessonId: lessonA, showId });
+  expect(watchStatus.headers.get('cache-control')).toBe('no-store');
   await human('renew show', { method: 'POST', path: `${show}/renew?showId=${showId}` }, [204]);
   await human('stop show', del(`${show}?showId=${showId}`), [204]);
 
@@ -604,10 +606,11 @@ lessonsMigration.extend({ files: { maxBytes: 2 ** 20 } }).skipIf(!binary)(
     expect((await restarted.request('GET', read, { cookie: goWorld.teacherA.cookie })).status).toBe(200);
     expect(await auditCount()).toBe(before + 1);
 
-    // Bazada media baytlari yo‘q; tekshirilgan jadvallar bo‘sh emas.
-    const clean = await scan(nest);
-    expect(clean.found).toEqual([]);
-    for (const table of ['outbox', 'audit_events', 'events']) expect(clean.rowsScanned[table]).toBeGreaterThan(0);
+    // Bazada media baytlari yo‘q; Go yozgan qatorlar bor (bo‘sh jadvalda topilmaslik hech narsani isbotlamaydi).
+    expect((await scan(nest)).found).toEqual([]);
+    for (const table of [outbox, auditEvents, events]) {
+      expect((await db.select().from(table).where(eq(table.organizationId, goWorld.orgId))).length).toBeGreaterThan(0);
+    }
     // Skanerning o‘zi ishlashi: uchala jadvalga media har kodlanishda ataylab yoziladi va har naqsh topilishi shart.
     const annexB = media(START_CODE);
     const planted = {
