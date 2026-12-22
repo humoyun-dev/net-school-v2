@@ -7,8 +7,8 @@ namespace NetSchool.Student.Windows;
 // uch tilda ham bir xil to'plam. Matn hech qachon HTML emas: oynalarda faqat `Label.Text` ga beriladi.
 internal sealed class Strings
 {
-    // Companion'da bo'lmagan, shu vazifada qo'shilgan kalitlar (yozuv holati, band Ctrl+Alt+Y).
-    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken"];
+    // Companion'da bo'lmagan kalitlar (yozuv holati, band Ctrl+Alt+Y, topshiriq navbati).
+    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken", "fileSend", "fileQueued", "fileSubmitLessonEnded"];
 
     private static readonly Dictionary<string, string> Uz = new()
     {
@@ -51,6 +51,9 @@ internal sealed class Strings
         ["recordingUploading"] = "Ekran yozuvi yuklanmoqda",
         ["recordingUnsupported"] = "Bu kompyuterda ekran yozuvi qo'llab-quvvatlanmaydi",
         ["hotkeyTaken"] = "Ctrl+Alt+Y boshqa dastur tomonidan band: holat shu oynada ko'rsatildi",
+        ["fileSend"] = "Topshiriq yuborish",
+        ["fileQueued"] = "Topshiriq navbatga qo'yildi va yuboriladi",
+        ["fileSubmitLessonEnded"] = "Topshiriq yuborilmadi: dars tugagan",
     };
 
     private static readonly Dictionary<string, string> Ru = new()
@@ -94,6 +97,9 @@ internal sealed class Strings
         ["recordingUploading"] = "Запись экрана загружается",
         ["recordingUnsupported"] = "Запись экрана на этом компьютере не поддерживается",
         ["hotkeyTaken"] = "Ctrl+Alt+Y занято другой программой: состояние показано в этом окне",
+        ["fileSend"] = "Отправить задание",
+        ["fileQueued"] = "Задание поставлено в очередь и будет отправлено",
+        ["fileSubmitLessonEnded"] = "Задание не отправлено: урок закончился",
     };
 
     private static readonly Dictionary<string, string> En = new()
@@ -137,6 +143,9 @@ internal sealed class Strings
         ["recordingUploading"] = "The screen recording is uploading",
         ["recordingUnsupported"] = "Screen recording is not supported on this computer",
         ["hotkeyTaken"] = "Ctrl+Alt+Y is taken by another app: the status is shown in this window",
+        ["fileSend"] = "Send assignment",
+        ["fileQueued"] = "The assignment is queued and will be sent",
+        ["fileSubmitLessonEnded"] = "The assignment was not sent: the lesson has ended",
     };
 
     private readonly Dictionary<string, string> table;

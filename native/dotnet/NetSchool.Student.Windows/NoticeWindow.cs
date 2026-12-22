@@ -5,7 +5,7 @@ using NetSchool.Device.Ipc;
 
 namespace NetSchool.Student.Windows;
 
-// Qisqa bildirishnoma ("o'qituvchi fayl yubordi", "diskda joy yo'q"): ekran pastki o'ng burchagida, fokusni olmaydi, 8 s dan
+// Qisqa bildirishnoma ("o'qituvchi fayl yubordi", "diskda joy yo'q", topshiriq natijasi): ekran pastki o'ng burchagida, fokusni olmaydi, 8 s dan
 // keyin yoki bosilganda yopiladi. Matn faqat `Label.Text` orqali beriladi.
 internal sealed class NoticeWindow : Form
 {
@@ -61,6 +61,9 @@ internal sealed class NoticeWindow : Form
     {
         NoticeKind.FileReceived => strings.Format("fileReceived", DisplayName(notice.Name)),
         NoticeKind.DiskFull => strings["fileDiskFull"],
+        NoticeKind.Submitted => strings["fileSubmitted"],
+        NoticeKind.SubmitFailed => strings["fileSubmitFailed"],
+        NoticeKind.SubmitLessonEnded => strings["fileSubmitLessonEnded"],
         _ => "",
     };
 

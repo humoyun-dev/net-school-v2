@@ -166,7 +166,7 @@ public sealed class CommandProcessor(
             catch (Exception e)
             {
                 outcome = Outcome.Error;
-                if (IsDiskFull(e)) Notice(new StudentNotice(NoticeKind.DiskFull));
+                if (LessonFiles.IsDiskFull(e)) Notice(new StudentNotice(NoticeKind.DiskFull));
             }
             outcomes.Record(command.CommandId, outcome, _now());
             // Tarmoq uzilsa yakuniy natija diskdagi navbatda qoladi.
@@ -175,9 +175,6 @@ public sealed class CommandProcessor(
         }
         finally { _downloading.TryRemove(command.CommandId, out _); }
     }
-
-    // Windows ERROR_DISK_FULL (112) / ERROR_HANDLE_DISK_FULL (39) va Unix ENOSPC (28).
-    private static bool IsDiskFull(Exception e) => e is IOException io && ((io.HResult & 0xFFFF) is 112 or 39 || io.HResult == 28);
 
     // UI xatosi (masalan, quvur uzildi) allaqachon bajarilgan buyruq natijasini buzmasin.
     private void Notice(StudentNotice notice)

@@ -13,11 +13,11 @@ using NetSchool.Device.Ipc;
 namespace NetSchool.Service;
 
 // Agentning `IStudentUi` si quvur orqali: bitta ulanishga xizmat qiladi (`RunAsync`). UI ning birinchi xabari `hello`,
-// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail`, `thumbnailNone` va yozuv javoblarini (`recordingStarted`, `recordingSegment`, `recordingFailed`, `recordingStopped`) yuboradi;
+// shundan keyin oxirgi holat qayta yuboriladi (agent faqat o'zgarishni beradi). UI faqat `rendered`, `help`, `thumbnail`, `thumbnailNone`, yozuv javoblarini (`recordingStarted`, `recordingSegment`, `recordingFailed`, `recordingStopped`), `saveReply` va `submit` yuboradi;
 // boshqa tur, bayt tashimaydigan turdagi bayt yoki buzilgan kadr InvalidDataException bilan ulanishni uzadi.
 // `captureThumbnail` so'rovi va `thumbnail`/`thumbnailNone` javobi ham shu yerda (UI faqat so'ralganda kadr oladi).
 // Chiqish navbati yozuvchi oqimda: `Publish` bloklamaydi, holatlar birlashtiriladi, osilib qolgan UI 5 s dan keyin uziladi.
-internal sealed class PipeStudentUi : IStudentUi
+internal sealed class PipeStudentUi : IStudentUi, IFileSaver
 {
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
@@ -41,6 +41,17 @@ internal sealed class PipeStudentUi : IStudentUi
     private EnrollmentIssue? _enrollment;
 
     public Func<HelpAction, Task>? Help { get; set; }
+
+    // Dars fayllari: bir vaqtda bitta saqlash, har xabarga UI javobi (`saveReply`).
+    private static readonly TimeSpan SaveTimeout = TimeSpan.FromMinutes(2);
+    private readonly SemaphoreSlim _saveTurn = new(1, 1);
+    private (long Id, TaskCompletionSource<SaveReplyMessage> Reply)? _save;
+    private long _saveId;
+    // Topshiriq bo'laklari shu navbatga yoziladi (agent ishga tushgach; yo'q bo'lsa rad etiladi).
+    public SubmissionQueue? Submissions { get; set; }
+    // UI ulanmagan paytdagi topshiriq natijalari: ulanganda ko'rsatiladi, aks holda o'quvchi yuborilmaganini bilmay qoladi.
+    private const int MaxMissed = 8;
+    private readonly Queue<NoticeMessage> _missed = new();
 
     // Ekran yozuvi: UI bo'laklarni quvurdan beradi, xizmat spool'ga yozadi (UI diskka yozmaydi, fayl yo'li bermaydi).
     private readonly Lock _recGate = new();
@@ -271,6 +282,7 @@ internal sealed class PipeStudentUi : IStudentUi
                 _out = outbox;
                 _statusQueued = _status != null && outbox.Writer.TryWrite(null);
                 if (_enrollment is { } issue) outbox.Writer.TryWrite(new EnrollmentMessage { Issue = issue });
+                while (_missed.TryDequeue(out var missed)) outbox.Writer.TryWrite(missed);
             }
             writer = WriteLoopAsync(link, outbox.Reader, stop);
             while (true)
@@ -313,6 +325,13 @@ internal sealed class PipeStudentUi : IStudentUi
                     case RecordingStoppedMessage stopped:
                         lock (_recGate) if (_rec is { } done && done.Gen == stopped.Gen) done.Stopped.TrySetResult();
                         break;
+                    case SaveReplyMessage saved:
+                        lock (_gate) if (_save is { } waiting && waiting.Id == saved.Id) waiting.Reply.TrySetResult(saved);
+                        break;
+                    case SubmitMessage part:
+                        var accepted = Submissions?.Accept(part.Id, part.LessonId, part.Name, part.Size, part.Offset, bytes) ?? false;
+                        lock (_gate) _out?.Writer.TryWrite(new SubmitReplyMessage { Id = part.Id, Ok = accepted });
+                        break;
                     default:
                         throw new InvalidDataException("hello faqat birinchi xabar bo'lishi mumkin");
                 }
@@ -326,7 +345,10 @@ internal sealed class PipeStudentUi : IStudentUi
             {
                 if (_out == outbox) _out = null;
                 _statusQueued = false;
+                _save?.Reply.TrySetException(new TransientDeliveryException("o'quvchi oynasi uzildi"));
             }
+            // Tugamagan topshiriq o'tkazmasi tashlanadi.
+            Submissions?.Abandon();
             outbox.Writer.TryComplete();
             await stop.CancelAsync();
             await writer;
@@ -363,7 +385,7 @@ internal sealed class PipeStudentUi : IStudentUi
                     }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 timeout.CancelAfter(WriteTimeout);
-                await PipeFrame.WriteAsync(link, message, ReadOnlyMemory<byte>.Empty, timeout.Token);
+                await PipeFrame.WriteAsync(link, message, message is SaveDataMessage data ? data.Chunk : ReadOnlyMemory<byte>.Empty, timeout.Token);
             }
         }
         catch (Exception) { }
@@ -454,10 +476,67 @@ internal sealed class PipeStudentUi : IStudentUi
         }
     }
 
-    // UI ulanmagan bo'lsa bildirishnoma tushib qoladi (o'tkinchi xabar).
+    // UI ulanmagan bo'lsa o'tkinchi bildirishnoma tushib qoladi; topshiriq natijasi saqlanadi va UI ulanganda ko'rsatiladi.
     public void Notice(StudentNotice notice)
     {
-        lock (_gate) _out?.Writer.TryWrite(new NoticeMessage { Kind = notice.Kind, Name = notice.Name });
+        var message = new NoticeMessage { Kind = notice.Kind, Name = notice.Name };
+        lock (_gate)
+        {
+            if (_out != null) _out.Writer.TryWrite(message);
+            else if (notice.Kind is not (NoticeKind.FileReceived or NoticeKind.DiskFull))
+            {
+                if (_missed.Count == MaxMissed) _missed.Dequeue();
+                _missed.Enqueue(message);
+            }
+        }
+    }
+
+    public bool Ready => Connected;
+
+    // Tekshirilgan faylni UI ga beradi: UI o'quvchi huquqi bilan saqlaydi (xizmat o'quvchi papkasiga yozmaydi).
+    // UI yo'q, uzildi yoki javob bermadi: vaqtinchalik (natija yozilmaydi, hub qayta beradi).
+    public async Task<string> SaveAsync(string name, long size, string sha256, Stream content, CancellationToken ct)
+    {
+        await _saveTurn.WaitAsync(ct);
+        try
+        {
+            // O'tkazma shu ulanishga bog'liq: oraliqda qayta ulangan UI uni bilmaydi.
+            Channel<PipeMessage?>? link;
+            lock (_gate) link = _out;
+            var id = ++_saveId;
+            var reply = await AskAsync(link, id, new SaveMessage { Id = id, Name = name, Size = size, Sha256 = sha256 }, ct);
+            for (var left = size; reply.State == SaveState.Next && left > 0;)
+            {
+                var chunk = new byte[(int)Math.Min(SubmissionQueue.ChunkBytes, left)];
+                await content.ReadExactlyAsync(chunk, ct);
+                left -= chunk.Length;
+                reply = await AskAsync(link, id, new SaveDataMessage { Id = id, Chunk = chunk }, ct);
+            }
+            return reply.State switch
+            {
+                SaveState.Saved => reply.Name is { Length: > 0 and <= 200 } saved ? saved : name,
+                SaveState.DiskFull => throw LessonFiles.DiskFull(),
+                _ => throw new IOException("o'quvchi oynasi faylni saqlay olmadi"),
+            };
+        }
+        finally
+        {
+            lock (_gate) _save = null;
+            _saveTurn.Release();
+        }
+    }
+
+    private async Task<SaveReplyMessage> AskAsync(Channel<PipeMessage?>? link, long id, PipeMessage message, CancellationToken ct)
+    {
+        var reply = new TaskCompletionSource<SaveReplyMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (link == null || _out != link) throw new TransientDeliveryException("o'quvchi oynasi ulanmagan");
+            _save = (id, reply);
+            link.Writer.TryWrite(message);
+        }
+        try { return await reply.Task.WaitAsync(SaveTimeout, ct); }
+        catch (TimeoutException e) { throw new TransientDeliveryException("o'quvchi oynasi javob bermadi", e); }
     }
 }
 

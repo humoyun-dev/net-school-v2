@@ -47,6 +47,23 @@ public sealed record DeclareRecordingReply
     public required Guid Id { get; init; }
 }
 
+// `POST /device/files` javobi (topshiriq e'loni).
+public sealed record DeclareFileReply
+{
+    public required Guid Id { get; init; }
+    public required string Status { get; init; }
+}
+
+// Navbatdagi topshiriq (`submissions/<id>/meta.json`).
+public sealed record SubmissionMeta
+{
+    public required Guid LessonId { get; init; }
+    public required string Name { get; init; }
+    public required long Size { get; init; }
+    public required string Sha256 { get; init; }
+    public required long CreatedAt { get; init; }
+}
+
 public sealed record CommandsResponse
 {
     public required List<JsonElement> Commands { get; init; }
@@ -86,6 +103,8 @@ public sealed record OverlayFile
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(CommandsResponse))]
 [JsonSerializable(typeof(DeclareRecordingReply))]
+[JsonSerializable(typeof(DeclareFileReply))]
+[JsonSerializable(typeof(SubmissionMeta))]
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]

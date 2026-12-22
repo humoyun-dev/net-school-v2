@@ -64,6 +64,8 @@ internal sealed record TestRequest(string Method, string Path, Dictionary<string
 
 internal sealed record TestReply(int Status, byte[] Body, bool IsJson = false, DateTimeOffset? Date = null, int DelayMs = 0, Action? After = null)
 {
+    // E'lon qilingan `content-length` (tanadan katta: javob o'rtasida uzilgan yuklab olish).
+    public int? DeclaredLength { get; init; }
     public static TestReply Json(int status, string body) => new(status, Encoding.UTF8.GetBytes(body), true);
 }
 
@@ -188,7 +190,7 @@ internal sealed class TestHub : IAsyncDisposable
             Seen.Enqueue(request);
             var reply = _handler(request);
             if (reply.DelayMs > 0) await Task.Delay(reply.DelayMs, _stop.Token);
-            var text = new StringBuilder($"HTTP/1.1 {reply.Status} X\r\nconnection: close\r\ncontent-length: {reply.Body.Length}\r\n");
+            var text = new StringBuilder($"HTTP/1.1 {reply.Status} X\r\nconnection: close\r\ncontent-length: {reply.DeclaredLength ?? reply.Body.Length}\r\n");
             if (reply.IsJson) text.Append("content-type: application/json\r\n");
             if (reply.Date is { } date) text.Append($"date: {date.UtcDateTime:R}\r\n");
             text.Append("\r\n");

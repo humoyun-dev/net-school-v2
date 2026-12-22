@@ -8,9 +8,10 @@ using NetSchool.Device;
 // Ekransiz sinov agenti. stdout'da har qator bitta JSON.
 //   request --profile <dir> --method <M> --path <p> [--body <json>]    bitta imzolangan so'rov
 //   run --profile <dir> --state <dir> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
-//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N]]
-//       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail",...}. stdin (qator): `rendered <commandId>`,
-//       `help raise`, `help withdraw`, `quit`. `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
+//       [--thumbnails 1] [--recording-dir <dir> [--recording 1] [--recording-segment-ms N]] [--files-dir <dir>]
+//       agent sikli. stdout: {"type":"status"|"message"|"notice"|"thumbnail"|"submit",...}. stdin (qator): `rendered <commandId>`,
+//       `help raise`, `help withdraw`, `submit <lessonId> <fayl yo'li>`, `quit`. `--files-dir`: dars fayllari shu papkaga saqlanadi
+//       (o'quvchining `Documents\NetSchool` o'rnida) va `submit` faylni xizmat navbatiga beradi (xost oyna o'rnini bosadi). `--thumbnails`: ekran o'rniga sintetik kadr (`NSMARK-<n>`) yuboradi;
 //       `{"type":"thumbnail","event":"connect"|"open"|"close","code":N}` qatorlari soket hayotini ko'rsatadi (kadr baytlari hech qachon).
 //       `--recording-dir`: yozuv spool'i, arxivi va yuklovchisi (haqiqiy `SpoolUploader` + `HubRecordingUploader`) va saqlash muddati tozalagichi;
 //       `--recording 1`: ekran o'rniga sintetik MP4 bo'laklari (`NSMARK-REC-<n>`) yozuvchisi, hubning `recordingLease` ruxsati bilan.
@@ -104,7 +105,19 @@ static async Task<int> RunAsync(string[] rest)
     using var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
     using var ui = new HostUi();
     var overlay = new OverlayLease(clock, Path.Combine(stateDir, "overlay.json"), _ => { });
-    var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(stateDir, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+    LessonFiles? files = null;
+    SubmissionQueue? submissions = null;
+    if (options.TryGetValue("--files-dir", out var filesDir))
+    {
+        files = new LessonFiles(hub, Path.Combine(stateDir, "files"), new FolderSaver(filesDir));
+        submissions = new SubmissionQueue(hub, Path.Combine(stateDir, "submissions"), ui.Notice, new SubmissionQueueOptions
+        {
+            BackoffMin = TimeSpan.FromMilliseconds(200),
+            BackoffMax = TimeSpan.FromSeconds(1),
+            Log = message => Console.Error.WriteLine(message),
+        });
+    }
+    var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(stateDir, "outcomes.json")), overlay, ui, files, signer.HubTimeMs);
     // Sinov xosti Windows qurilmasi deb hisobot beradi (haqiqiy hub shunday kutadi); qolgan faktlar sinovga bog'liq emas.
     var facts = new PlatformFacts(PlatformKind.Windows, "x64");
     var thumbnails = options.ContainsKey("--thumbnails") ? new ThumbnailUploader(Logged(ThumbnailSockets.ForHub(hub), ui.Write), new SyntheticFrames()) : null;
@@ -128,7 +141,7 @@ static async Task<int> RunAsync(string[] rest)
         maintenance.Start();
     }
     using var network = new SystemNetworkSignal();
-    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Network = network, HubTime = signer.HubTimeMs }, agentOptions);
+    var agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs }, agentOptions);
 
     agent.Start();
     _ = Task.Run(async () =>
@@ -141,6 +154,9 @@ static async Task<int> RunAsync(string[] rest)
                 case ["rendered", var id] when Guid.TryParse(id, out var commandId): ui.Rendered(commandId); break;
                 case ["help", "raise"]: _ = Guarded(agent.RaiseHelpAsync); break;
                 case ["help", "withdraw"]: _ = Guarded(agent.WithdrawHelpAsync); break;
+                case ["submit", var rest] when submissions != null && rest.Split(' ', 2) is [var lesson, var path] && Guid.TryParse(lesson, out var lessonId):
+                    ui.Write(new JsonObject { ["type"] = "submit", ["ok"] = Submit(submissions, lessonId, path) });
+                    break;
                 case ["quit"]: quit.TrySetResult(); return;
             }
         }
@@ -151,6 +167,20 @@ static async Task<int> RunAsync(string[] rest)
     thumbnails?.Dispose();
     maintenance?.Dispose();
     return 0;
+
+    // Oyna o'rnida: faylni o'qib 1 MiB li bo'laklarda navbatga beradi.
+    static bool Submit(SubmissionQueue queue, Guid lessonId, string path)
+    {
+        using var file = File.OpenRead(path);
+        var chunk = new byte[SubmissionQueue.ChunkBytes];
+        for (long offset = 0; offset < file.Length;)
+        {
+            var read = file.Read(chunk);
+            if (!queue.Accept(1, lessonId, Path.GetFileName(path), file.Length, offset, chunk.AsSpan(0, read))) return false;
+            offset += read;
+        }
+        return file.Length > 0;
+    }
 
     static async Task Guarded(Func<Task> action)
     {
@@ -261,7 +291,14 @@ internal sealed class HostUi(int? agent = null) : IStudentUi, IDisposable
     public void Notice(StudentNotice n) => Write(new JsonObject
     {
         ["type"] = "notice",
-        ["kind"] = n.Kind == NoticeKind.DiskFull ? "diskFull" : "fileReceived",
+        ["kind"] = n.Kind switch
+        {
+            NoticeKind.DiskFull => "diskFull",
+            NoticeKind.Submitted => "submitted",
+            NoticeKind.SubmitFailed => "submitFailed",
+            NoticeKind.SubmitLessonEnded => "submitLessonEnded",
+            _ => "fileReceived",
+        },
         ["name"] = n.Name,
     });
 
@@ -282,6 +319,22 @@ internal sealed class HostUi(int? agent = null) : IStudentUi, IDisposable
     public void Dispose()
     {
         foreach (var rendered in _pending.Values) rendered.TrySetCanceled();
+    }
+}
+
+// Oyna o'rnida: UI ham aynan `FolderSave` bilan saqlaydi (`FileSaver`).
+internal sealed class FolderSaver(string folder) : IFileSaver
+{
+    public bool Ready => true;
+
+    public async Task<string> SaveAsync(string name, long size, string sha256, Stream content, CancellationToken ct)
+    {
+        using var save = FolderSave.Open(folder, name, size, sha256);
+        if (save.Existing is { } existing) return existing;
+        var chunk = new byte[SubmissionQueue.ChunkBytes];
+        int read;
+        while ((read = await content.ReadAsync(chunk, ct)) > 0) save.Write(chunk.AsSpan(0, read));
+        return save.Commit();
     }
 }
 

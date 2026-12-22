@@ -13,6 +13,12 @@ if (args is ["--reconnect"])
     await ReconnectChecks.RunAsync();
     return 0;
 }
+// `--files`: dars fayllari va topshiriqlar navbati.
+if (args is ["--files"])
+{
+    await FileChecks.RunAsync();
+    return 0;
+}
 // `--recording`: ekran yozuvi (yozuvchi, spool, yuklovchi, retention, MP4, agent).
 if (args is ["--recording"])
 {
@@ -26,7 +32,7 @@ if (args is ["--mp4-sample", var samplePath])
 }
 if (args is not ["--portable"])
 {
-    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect");
+    Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files");
     return 64;
 }
 SignerChecks.Run();
@@ -41,6 +47,7 @@ await AgentChecks.RunAsync();
 await ReconnectChecks.RunAsync();
 await ThumbnailChecks.RunAsync();
 await RecordingChecks.RunAsync();
+await FileChecks.RunAsync();
 return 0;
 
 [JsonSerializable(typeof(JsonNode))]

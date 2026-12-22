@@ -40,6 +40,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     private readonly ServiceLink link;
     private readonly OverlayWindows overlay;
     private readonly RecordingCapture recording;
+    private readonly FileSaver files;
     private readonly System.Threading.Timer legacyCleanup;
     // Ctrl+Alt+Y band: oyna yopilgach uni qayta ochish yo'li yo'q. Dars boshlanganda (yordam kerak bo'ladigan payt) u o'zi
     // qayta ochiladi, lekin `ReopenEvery` dan tez emas (o'quvchini bezovta qilmaslik uchun).
@@ -49,8 +50,10 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     // `capture`: xizmat so'raganda ekran kadri (sinov almashtiradi).
     // `recordingPorts`: sinov soxta kadr oluvchi va kodlovchi beradi (ko'rsatkich haqiqiy).
+    // `documents`: dars fayllari saqlanadigan papka (standart `Documents\NetSchool`).
     internal StudentApp(ServiceLink.Connector connect, Strings strings, bool registerHotkey = true, Func<int, byte[]?>? capture = null,
-        Func<ServiceLink, RecordingPorts>? recordingPorts = null, string? legacyRoaming = null, Action<string>? recordingLog = null)
+        Func<ServiceLink, RecordingPorts>? recordingPorts = null, string? legacyRoaming = null, Action<string>? recordingLog = null,
+        Func<string>? documents = null)
     {
         this.strings = strings;
         _ = ui.Handle;
@@ -62,7 +65,9 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             link.SendCurrentAsync,
             () => SystemInformation.PrimaryMonitorSize.Width), recordingLog);
         link.Recording = recording;
-        status = new StatusWindow(strings, link.SendHelpAsync);
+        files = new FileSaver(documents ?? FileSaver.Documents, link.SendCurrentAsync);
+        link.Files = files;
+        status = new StatusWindow(strings, link.SendHelpAsync, (path, lesson) => Task.Run(() => files.SubmitAsync(path, lesson)));
         overlay = new OverlayWindows(ui, strings);
         hotkey = new HotkeyWindow(ShowStatus);
         // Ctrl+Alt+Y band bo'lsa o'quvchida holat oynasiga yo'l qolmaydi: oyna darhol ochiladi va sabab uning notice qatorida.
@@ -115,6 +120,9 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
 
     public void Notice(NoticeMessage notice)
     {
+        // Topshiriq natijasi holat oynasida ham qoladi (bildirishnoma oynasi 8 s da yopiladi).
+        if (notice.Kind is NoticeKind.Submitted or NoticeKind.SubmitFailed or NoticeKind.SubmitLessonEnded)
+            status.SetNotice(NoticeWindow.Describe(strings, notice));
         try { NoticeWindow.Show(strings, notice); }
         catch (Exception) { }
     }
@@ -126,6 +134,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             legacyCleanup.Dispose();
             recording.Abort();
             link.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            files.Reset();
             hotkey.Dispose();
             overlay.Dispose();
             status.Quit();

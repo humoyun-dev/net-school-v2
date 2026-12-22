@@ -54,6 +54,9 @@ internal sealed class ServiceLink : IAsyncDisposable
     // Ekran yozuvi (xizmat `recording`/`recordingStop` yuboradi); UI oqimida chaqiriladi. Quvur uzilsa `Abort`: yozuv va ko'rsatkich to'xtaydi.
     internal IRecordingHost? Recording { get; set; }
 
+    // Dars fayli va topshiriq (o'quvchi huquqi bilan). Quvur uzilsa `Reset`.
+    internal FileSaver? Files { get; set; }
+
     // Joriy ulanishga yozadi (yozuv: `recordingStarted`, `recordingSegment` baytlari bilan, `recordingFailed`, `recordingStopped`). false: yetmadi.
     internal Task<bool> SendCurrentAsync(PipeMessage message, byte[]? bytes) => SendAsync(current, message, bytes ?? ReadOnlyMemory<byte>.Empty);
 
@@ -95,6 +98,7 @@ internal sealed class ServiceLink : IAsyncDisposable
                 await connection.CancelAsync();
                 if (ReferenceEquals(current, stream)) current = null;
                 if (stream != null) await stream.DisposeAsync();
+                Files?.Reset();
                 if (up) Post(() => surface.LinkChanged(false));
                 // Xizmat bilan aloqa uzildi: yozuv ruxsati endi yangilanmaydi, yozuv va ko'rsatkich darhol to'xtaydi.
                 Post(() => Recording?.Abort());
@@ -110,7 +114,7 @@ internal sealed class ServiceLink : IAsyncDisposable
         var first = true;
         while (true)
         {
-            var (message, _) = await PipeFrame.ReadAsync(stream, connection);
+            var (message, bytes) = await PipeFrame.ReadAsync(stream, connection);
             if (first && message is StatusMessage or ShowMessage or NoticeMessage or EnrollmentMessage)
             {
                 first = false;
@@ -141,6 +145,13 @@ internal sealed class ServiceLink : IAsyncDisposable
                     break;
                 case RecordingLeaseMessage lease:
                     Post(() => Recording?.Renew(lease.Gen, lease.LeaseMs));
+                    break;
+                // Disk ishi o'qish siklini to'smaydi; xizmat javobsiz keyingi bo'lakni yubormaydi.
+                case SaveMessage or SaveDataMessage when Files is { } saver:
+                    _ = Task.Run(() => SendAsync(stream, saver.Save(message, bytes)));
+                    break;
+                case SubmitReplyMessage reply:
+                    Files?.Replied(reply);
                     break;
                 // UI turlari (hello, rendered, help) xizmatdan kelmaydi.
                 default:

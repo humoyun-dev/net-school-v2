@@ -29,6 +29,8 @@ internal static class PipeChecks
         await EnrollmentSession();
         await LeaseAging();
         await ThumbnailSession();
+        await FileSession();
+        await StudentFileSession();
         await RecordingPipeChecks.RunAsync();
     }
 
@@ -76,6 +78,19 @@ internal static class PipeChecks
         Check.Eq(await Echo(new RecordingStartedMessage { Gen = 3 }), new RecordingStartedMessage { Gen = 3 }, "recordingStarted round trip");
         Check.Eq(await Echo(new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }), new RecordingFailedMessage { Gen = 3, Reason = "indicator_hidden" }, "recordingFailed round trip");
         Check.Eq(await Echo(new RecordingStoppedMessage { Gen = 3 }), new RecordingStoppedMessage { Gen = 3 }, "recordingStopped round trip");
+        var save = new SaveMessage { Id = 4, Name = "dars.pdf", Size = 10, Sha256 = new string('a', 64) };
+        Check.Eq(await Echo(save), save, "saveFile round trip");
+        var reply = new SaveReplyMessage { Id = 4, State = SaveState.DiskFull };
+        Check.Eq(await Echo(reply), reply, "saveReply round trip (nomsiz)");
+        Check.Eq(await Echo(new SubmitReplyMessage { Id = 2, Ok = true }), new SubmitReplyMessage { Id = 2, Ok = true }, "submitReply round trip");
+        var chunkFrame = new MemoryStream();
+        await PipeFrame.WriteAsync(chunkFrame, new SaveDataMessage { Id = 4, Chunk = new byte[] { 9, 9 } }, new byte[] { 1, 2, 3 });
+        Check.Eq(Encoding.UTF8.GetString(chunkFrame.ToArray(), 4, (int)chunkFrame.Length - 4 - 3), """{"type":"saveData","id":4,"bytes":3}""", "saveData sarlavhasida baytlar maydoni yo'q (faqat `bytes` soni)");
+        var submit = new MemoryStream();
+        await PipeFrame.WriteAsync(submit, new SubmitMessage { Id = 2, LessonId = Lesson, Name = "ish.txt", Size = 3, Offset = 0 }, new byte[] { 1, 2, 3 });
+        submit.Position = 0;
+        var (submitted, submitBytes) = await PipeFrame.ReadAsync(submit);
+        Check.True(submitted is SubmitMessage { Id: 2, Name: "ish.txt", Size: 3, Offset: 0, Bytes: 3 } s && s.LessonId == Lesson && submitBytes is [1, 2, 3], "submit round trip: baytlar sarlavhadan keyin");
         byte[] mp4 = [0, 0, 0, 24, .. "ftypisom"u8, 1, 2, 3];
         var segmentFrame = new MemoryStream();
         await PipeFrame.WriteAsync(segmentFrame, new RecordingSegmentMessage { Gen = 3, StartedAt = 1_800_000_000_000, DurationMs = 59_000 }, mp4);
@@ -133,6 +148,13 @@ internal static class PipeChecks
             "262145 baytli thumbnail yozilmaydi");
         await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"thumbnailNone","id":1,"bytes":4}""", [1, 2, 3, 4])), "thumbnailNone bayt tashimaydi");
         await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"captureThumbnail","id":1,"maxWidth":320,"bytes":4}""", [1, 2, 3, 4])), "captureThumbnail bayt tashimaydi");
+        // Fayl bo'laklari 1 MiB gacha; javob turlari bayt tashimaydi.
+        var submitHeader = $$"""{"type":"submit","id":1,"lessonId":"{{Lesson}}","name":"a","size":9,"offset":0,"bytes":""";
+        var (_, chunkAtLimit) = await Read(Raw(submitHeader + SubmissionQueue.ChunkBytes + "}", new byte[SubmissionQueue.ChunkBytes]));
+        Check.Eq(chunkAtLimit.Length, SubmissionQueue.ChunkBytes, "aynan 1 MiB topshiriq bo'lagi qabul qilinadi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw(submitHeader + (SubmissionQueue.ChunkBytes + 1) + "}")), "1 MiB+1 topshiriq bo'lagi e'loni rad etiladi");
+        await Check.ThrowsAsync<InvalidDataException>(() => PipeFrame.WriteAsync(new MemoryStream(), new SaveDataMessage { Id = 1 }, new byte[SubmissionQueue.ChunkBytes + 1]), "1 MiB+1 fayl bo'lagi yozilmaydi");
+        await Check.ThrowsAsync<InvalidDataException>(() => Read(Raw("""{"type":"saveReply","id":1,"state":"next","bytes":4}""", [1, 2, 3, 4])), "saveReply bayt tashimaydi");
         // Yozuv bo'lagi: aynan 32 MiB qabul qilinadi, +1 bufer ajratilishidan oldin rad etiladi; boshqa yozuv turlari bayt tashimaydi.
         var maxSegment = new byte[RecordingLimits.MaxSegmentBytes];
         var (_, segmentAtLimit) = await Read(Raw($$"""{"type":"recordingSegment","gen":1,"startedAt":1,"durationMs":1,"bytes":{{RecordingLimits.MaxSegmentBytes}}}""", maxSegment));
@@ -187,6 +209,11 @@ internal static class PipeChecks
             ("""{"type":"recordingLease","bytes":0,"gen":1}""", "`recordingLease` leaseMs siz rad etiladi"),
             ("""{"type":"recordingFailed","bytes":0,"gen":1,"reason":null}""", "reason null bo'lmaydi"),
             ("""{"type":"recording","bytes":0,"gen":1,"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600}""", "`recording` leaseMs siz rad etiladi"),
+            ($$"""{"type":"submit","bytes":0,"id":1,"lessonId":"{{Lesson}}","name":"a","size":1,"offset":0,"path":"C:\\x"}""", "to'liq `submit` + `path` rad etiladi"),
+            ($$"""{"type":"submit","bytes":0,"id":1,"name":"a","size":1,"offset":0}""", "`submit` lessonId siz rad etiladi"),
+            ("""{"type":"saveReply","bytes":0,"id":1,"state":0}""", "raqamli holat rad etiladi"),
+            ("""{"type":"saveReply","bytes":0,"id":1,"state":"done"}""", "noma'lum holat rad etiladi"),
+            ("""{"type":"saveFile","bytes":0,"id":1,"name":"a","size":1}""", "`saveFile` sha256 siz rad etiladi"),
             ("[1]", "obyekt bo'lmagan sarlavha rad etiladi"),
         };
         foreach (var (json, why) in bad)
@@ -199,11 +226,11 @@ internal static class PipeChecks
         var pathy = types.SelectMany(t => t.GetProperties().Select(p => $"{t.Name}.{p.Name}"))
             .Where(n => n.Contains("path", StringComparison.OrdinalIgnoreCase) || n.Contains("file", StringComparison.OrdinalIgnoreCase) ||
                         n.Contains("dir", StringComparison.OrdinalIgnoreCase)).ToList();
-        Check.True(types.Count == 17 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
+        Check.True(types.Count == 22 && pathy.Count == 0, $"hech bir quvur turida fayl yo'li maydoni yo'q ({string.Join(',', pathy)})");
         var fromUi = types.Where(t => PipeMessages.FromUi((PipeMessage)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)))
             .Select(t => t.Name).Order();
-        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,ThumbnailMessage,ThumbnailNoneMessage",
-            "UI faqat hello, rendered, help, thumbnail, thumbnailNone va yozuv javoblarini (started, segment, failed, stopped) yuboradi");
+        Check.Eq(string.Join(',', fromUi), "HelloMessage,HelpMessage,RecordingFailedMessage,RecordingSegmentMessage,RecordingStartedMessage,RecordingStoppedMessage,RenderedMessage,SaveReplyMessage,SubmitMessage,ThumbnailMessage,ThumbnailNoneMessage",
+            "UI faqat hello, rendered, help, thumbnail, thumbnailNone, yozuv javoblarini (started, segment, failed, stopped), saveReply va submit yuboradi");
     }
 
     private static void Security()
@@ -255,6 +282,176 @@ internal static class PipeChecks
     {
         var (header, _) = await PipeFrame.ReadAsync(s).WaitAsync(TimeSpan.FromSeconds(5));
         return header as T ?? throw new InvalidOperationException($"YIQILDI: {typeof(T).Name} kutilgan, {header.GetType().Name} keldi");
+    }
+
+    private static async Task<(PipeNamed Pipe, Task Run)> Connect(PipeStudentUi ui)
+    {
+        var (server, client) = await Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await Send(client, new HelloMessage { Version = "0.2.0" });
+        // hello qayta ishlanguncha (chiqish navbati ochilguncha) kutiladi.
+        for (var i = 0; i < 200 && !ui.Connected; i++) await Task.Delay(10);
+        return (new PipeNamed(server, client), run);
+    }
+
+    private sealed record PipeNamed(NamedPipeServerStream Server, NamedPipeClientStream Client) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Client.DisposeAsync();
+            await Server.DisposeAsync();
+        }
+    }
+
+    // Dars fayli (xizmat -> UI, so'rov-javob) va topshiriq (UI -> xizmat) quvur orqali.
+    private static async Task FileSession()
+    {
+        var ui = new PipeStudentUi();
+        var sha = new string('b', 64);
+        Task<string> Save(byte[] body, string name = "dars.bin") => ui.SaveAsync(name, body.Length, sha, new MemoryStream(body), CancellationToken.None);
+        Check.True(!ui.Ready, "UI ulanmagan: saqlashga tayyor emas");
+        await Check.ThrowsAsync<TransientDeliveryException>(() => Save([1]), "UI ulanmagan: vaqtinchalik xato");
+
+        var (pipe, run) = await Connect(ui);
+        var client = pipe.Client;
+        var body = System.Security.Cryptography.RandomNumberGenerator.GetBytes(SubmissionQueue.ChunkBytes + 500);
+        var saving = Save(body);
+        var offer = await Next<SaveMessage>(client);
+        Check.True(offer is { Name: "dars.bin", Sha256: var h } && h == sha && offer.Size == body.Length, "saveFile: nom, hajm, SHA-256");
+        // Begona id javobi e'tiborsiz.
+        await Send(client, new SaveReplyMessage { Id = offer.Id + 100, State = SaveState.Failed });
+        await Send(client, new SaveReplyMessage { Id = offer.Id, State = SaveState.Next });
+        var got = new MemoryStream();
+        while (got.Length < body.Length)
+        {
+            var (header, bytes) = await PipeFrame.ReadAsync(client).WaitAsync(TimeSpan.FromSeconds(5));
+            Check.True(header is SaveDataMessage d && d.Id == offer.Id && bytes.Length is > 0 and <= SubmissionQueue.ChunkBytes, "bo'lak 1 MiB gacha");
+            got.Write(bytes);
+            await Send(client, got.Length < body.Length
+                ? new SaveReplyMessage { Id = offer.Id, State = SaveState.Next }
+                : new SaveReplyMessage { Id = offer.Id, State = SaveState.Saved, Name = "dars (2).bin" });
+        }
+        Check.True(await saving.WaitAsync(TimeSpan.FromSeconds(5)) == "dars (2).bin" && got.ToArray().SequenceEqual(body), "baytlar aynan bordi, UI bergan nom qaytdi");
+
+        foreach (var (state, name, expected) in new (SaveState, string?, string)[]
+        {
+            (SaveState.Saved, null, "dars.bin"), (SaveState.Saved, new string('n', 300), "dars.bin"), (SaveState.Saved, "bor.bin", "bor.bin"),
+        })
+        {
+            var quick = Save([1, 2, 3]);
+            await Send(client, new SaveReplyMessage { Id = (await Next<SaveMessage>(client)).Id, State = state, Name = name });
+            Check.Eq(await quick.WaitAsync(TimeSpan.FromSeconds(5)), expected, "allaqachon bor: baytsiz saqlangan; nom chegaralanadi");
+        }
+        var full = Save([1]);
+        await Send(client, new SaveReplyMessage { Id = (await Next<SaveMessage>(client)).Id, State = SaveState.DiskFull });
+        Check.Eq((await Check.ThrowsAsync<IOException>(() => full, "UI: disk to'la")).HResult & 0xFFFF, 112, "disk to'la HResult");
+        var failed = Save([1]);
+        await Send(client, new SaveReplyMessage { Id = (await Next<SaveMessage>(client)).Id, State = SaveState.Failed });
+        await Check.ThrowsAsync<IOException>(() => failed, "UI saqlay olmadi: xato");
+        var greedy = Save([1]);
+        var id = (await Next<SaveMessage>(client)).Id;
+        await Send(client, new SaveReplyMessage { Id = id, State = SaveState.Next });
+        await Next<SaveDataMessage>(client);
+        await Send(client, new SaveReplyMessage { Id = id, State = SaveState.Next });
+        await Check.ThrowsAsync<IOException>(() => greedy, "hamma baytdan keyin yana `next`: xato (cheksiz sikl yo'q)");
+        var cut = Save([1, 2]);
+        await Next<SaveMessage>(client);
+        await client.DisposeAsync();
+        await Check.ThrowsAsync<TransientDeliveryException>(() => cut, "saqlash o'rtasida UI uzildi: vaqtinchalik");
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await pipe.DisposeAsync();
+
+        // UI yo'q paytda topshiriq natijasi saqlanadi, o'tkinchi fayl bildirishnomasi emas.
+        ui.Notice(new StudentNotice(NoticeKind.FileReceived, "x"));
+        for (var i = 0; i < 10; i++) ui.Notice(new StudentNotice(NoticeKind.SubmitLessonEnded, $"ish{i}"));
+        (pipe, run) = await Connect(ui);
+        for (var i = 2; i < 10; i++)
+            Check.Eq(await Next<NoticeMessage>(pipe.Client), new NoticeMessage { Kind = NoticeKind.SubmitLessonEnded, Name = $"ish{i}" }, "o'tkazib yuborilgan topshiriq natijasi ulanganda ko'rsatiladi (oxirgi 8)");
+
+        // Topshiriq: navbat yo'q (agent ishga tushmagan) - rad.
+        client = pipe.Client;
+        SubmitMessage Part(long transfer, long size, long offset) => new() { Id = transfer, LessonId = Lesson, Name = "ish.txt", Size = size, Offset = offset };
+        Task SendPart(SubmitMessage part, byte[] bytes) => PipeFrame.WriteAsync(client, part, bytes);
+        await SendPart(Part(1, 2, 0), [1, 2]);
+        Check.Eq(await Next<SubmitReplyMessage>(client), new SubmitReplyMessage { Id = 1, Ok = false }, "navbat yo'q: rad");
+        var dir = Directory.CreateTempSubdirectory("ns-submit-").FullName;
+        var ca = TestCa.Create("Pipe CA");
+        using var hub = new HubClient(new Uri("https://localhost:1"), ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => 0));
+        var queue = new SubmissionQueue(hub, dir, ui.Notice);
+        ui.Submissions = queue;
+        await SendPart(Part(2, 4, 0), [1, 2]);
+        Check.True((await Next<SubmitReplyMessage>(client)).Ok, "birinchi bo'lak qabul qilindi");
+        await SendPart(Part(2, 4, 2), [3, 4]);
+        Check.True((await Next<SubmitReplyMessage>(client)).Ok && queue.Count == 1, "topshiriq navbatga tushdi");
+        await SendPart(Part(3, 4, 0), [1, 2]);
+        Check.True((await Next<SubmitReplyMessage>(client)).Ok, "yarim topshiriq boshlandi");
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await pipe.DisposeAsync();
+        Check.True(queue.Count == 1 && Directory.GetDirectories(dir).Length == 1, "UI uzildi: tugamagan o'tkazma o'chirildi");
+        Directory.Delete(dir, true);
+    }
+
+    // Ikkala tomon birga: xizmatning `PipeStudentUi` si va UI ning `FileSaver` i haqiqiy quvurda.
+    private static async Task StudentFileSession()
+    {
+        var ui = new PipeStudentUi();
+        var (pipe, run) = await Connect(ui);
+        var root = Directory.CreateTempSubdirectory("ns-student-").FullName;
+        var folder = Path.Combine(root, "Documents", "NetSchool");
+        var saver = new NetSchool.Student.Windows.FileSaver(() => folder, async (m, b) =>
+        {
+            await PipeFrame.WriteAsync(pipe.Client, m, b ?? ReadOnlyMemory<byte>.Empty);
+            return true;
+        });
+        // UI o'qish sikli (`ServiceLink` kabi).
+        var reading = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var (message, bytes) = await PipeFrame.ReadAsync(pipe.Client);
+                    if (message is SaveMessage or SaveDataMessage) await Send(pipe.Client, saver.Save(message, bytes));
+                    else if (message is SubmitReplyMessage reply) saver.Replied(reply);
+                }
+            }
+            catch (Exception) { saver.Reset(); }
+        });
+
+        var body = System.Security.Cryptography.RandomNumberGenerator.GetBytes(2 * SubmissionQueue.ChunkBytes + 123);
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body));
+        Task<string> Save(string name, byte[] content, string hash) => ui.SaveAsync(name, content.Length, hash, new MemoryStream(content), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        Check.Eq(await Save("..\\..\\CON.txt", body, sha), ".._.._CON.txt", "dars fayli UI orqali saqlandi (nom xavfsiz)");
+        Check.True(File.ReadAllBytes(Path.Combine(folder, ".._.._CON.txt")).SequenceEqual(body), "mazmun aynan");
+        Check.Eq(await Save("..\\..\\CON.txt", body, sha), ".._.._CON.txt", "qayta yetkazish: bir xil fayl ikkinchi marta yozilmaydi");
+        Check.Eq(Directory.GetFileSystemEntries(folder).Length, 1, "bitta fayl, vaqtinchalik qoldiq yo'q");
+        Check.True(Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Length == 3, "papkadan tashqariga hech narsa yozilmadi");
+        await Check.ThrowsAsync<IOException>(() => Save("yomon.bin", body, new string('0', 64)), "nazorat yig'indisi mos emas: UI saqlamaydi");
+        Check.Eq(Directory.GetFileSystemEntries(folder).Length, 1, "yaroqsiz fayldan qoldiq yo'q");
+
+        var dir = Directory.CreateTempSubdirectory("ns-submit2-").FullName;
+        var ca = TestCa.Create("Pipe CA 2");
+        using var hub = new HubClient(new Uri("https://localhost:1"), ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => 0));
+        var queue = new SubmissionQueue(hub, dir, ui.Notice);
+        ui.Submissions = queue;
+        var work = Path.Combine(root, "Mening ishim.bin");
+        File.WriteAllBytes(work, body);
+        Check.True(await saver.SubmitAsync(work, Lesson).WaitAsync(TimeSpan.FromSeconds(20)), "topshiriq xizmatga berildi");
+        var entry = Directory.GetDirectories(dir).Single();
+        Check.True(File.ReadAllBytes(Path.Combine(entry, "data")).SequenceEqual(body) && File.ReadAllText(Path.Combine(entry, "meta.json")).Contains("Mening ishim.bin"),
+            "xizmat navbatida aynan shu baytlar va fayl nomi (yo'lsiz)");
+        Check.True(!File.ReadAllText(Path.Combine(entry, "meta.json")).Contains(root), "o'quvchi yo'li xizmatga bormaydi");
+        File.WriteAllBytes(work, []);
+        Check.True(!await saver.SubmitAsync(work, Lesson), "bo'sh fayl topshirilmaydi");
+        Check.True(!await saver.SubmitAsync(Path.Combine(root, "yo'q.bin"), Lesson), "yo'q fayl: false");
+        Check.True(!await saver.SubmitAsync(root, Lesson), "papka: false");
+
+        await pipe.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await reading.WaitAsync(TimeSpan.FromSeconds(5));
+        Directory.Delete(dir, true);
+        Directory.Delete(root, true);
     }
 
     // Agent ishga tushmagan sabab UI ga boradi: ulanganda oxirgisi, o'zgarsa yangisi, takrori emas, holat kelsa bekor.

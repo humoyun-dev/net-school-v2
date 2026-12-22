@@ -26,9 +26,9 @@ public sealed record AgentStatus(
     public bool UiDown { get; init; }
 }
 
-public enum NoticeKind { FileReceived, DiskFull }
+public enum NoticeKind { FileReceived, DiskFull, Submitted, SubmitFailed, SubmitLessonEnded }
 
-// O'quvchiga qisqa bildirishnoma: "o'qituvchi fayl yubordi" (`Name`), "diskda joy yo'q".
+// O'quvchiga qisqa bildirishnoma: "o'qituvchi fayl yubordi" (`Name`), "diskda joy yo'q", topshiriq natijasi.
 public sealed record StudentNotice(NoticeKind Kind, string? Name = null);
 
 // Agent va o'quvchi oynasi o'rtasidagi chegara. Windows'da xizmat uni sessiya quvuri orqali amalga oshiradi (Task 3), DeviceHost'da stdout/stdin.

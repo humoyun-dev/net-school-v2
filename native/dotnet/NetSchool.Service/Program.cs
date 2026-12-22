@@ -178,7 +178,9 @@ internal static class StudentHost
                 report(EnrollmentIssue.NotEnrolled);
                 return null;
             }
-            if (DataDir.EnsureProtected(state) is { } aside) log.LogWarning("Ishonchsiz holat katalogi chetga olindi: {Dir}", aside);
+            // `files` (yuklab olish) va `submissions` (topshiriq navbati) ham faqat SYSTEM/Administrators.
+            foreach (var dir in new[] { state, Path.Combine(state, "files"), Path.Combine(state, "submissions") })
+                if (DataDir.EnsureProtected(dir) is { } aside) log.LogWarning("Ishonchsiz holat katalogi chetga olindi: {Dir}", aside);
         }
         catch (Exception e)
         {
@@ -191,20 +193,24 @@ internal static class StudentHost
         var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
         var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
         var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { }, message => log.LogWarning("{Message}", message));
-        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
+        // Fayllar: xizmat yuklab tekshiradi, UI saqlaydi. Topshiriqlar: UI baytlarni beradi, xizmat navbatga yozib hubga yuklaydi.
+        var pipe = (PipeStudentUi)ui;
+        var files = new LessonFiles(hub, Path.Combine(state, "files"), pipe);
+        var submissions = new SubmissionQueue(hub, Path.Combine(state, "submissions"), ui.Notice, new SubmissionQueueOptions { Log = message => log.LogWarning("{Message}", message) });
+        pipe.Submissions = submissions;
+        var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, files, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
         var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource((PipeStudentUi)ui), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
         // (faqat hubning `recordingLease` ruxsati bilan). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
-        var pipe = (PipeStudentUi)ui;
         pipe.SpoolSource = () => spools.Current;
         pipe.RecordingLog = message => log.LogWarning("{Message}", message);
         var recorder = new Recorder(new UiRecordingSink(pipe), clock);
         var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
         // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
         var network = new SystemNetworkSignal();
-        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Network = network, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails, network));
+        return (new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs }), new Owned(hub, thumbnails, network));
     }
 }
 

@@ -118,7 +118,7 @@ internal sealed class AgentRig : IAsyncDisposable
     public Agent Agent { get; private set; } = null!;
 
     // `pinned`: qurilma ishonadigan CA; berilmasa hub sertifikatini bergan CA.
-    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null, Recorder? recorder = null, SpoolUploader? upload = null, ICommandSource? source = null, INetworkSignal? network = null)
+    public static AgentRig Create(AgentOptions? options = null, string? dir = null, FakeClock? clock = null, TestCa? pinned = null, int dropFirst = 0, bool keepDir = false, Action<OverlayView>? onOverlay = null, IThumbnailStream? thumbnails = null, Recorder? recorder = null, SpoolUploader? upload = null, ICommandSource? source = null, INetworkSignal? network = null, SubmissionQueue? submissions = null)
     {
         var sim = new HubSim();
         var ca = TestCa.Create("Agent CA");
@@ -126,18 +126,20 @@ internal sealed class AgentRig : IAsyncDisposable
         var client = new HubClient(hub.Origin, (pinned ?? ca).Pem,
             new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var rig = new AgentRig { Sim = sim, Hub = hub, Client = client, Clock = clock ?? new FakeClock(), Dir = dir ?? Directory.CreateTempSubdirectory("ns-agent-").FullName, KeepDir = keepDir };
-        rig.Build(options ?? Fast, onOverlay, thumbnails, recorder, upload, source, network);
+        rig.Build(options ?? Fast, onOverlay, thumbnails, recorder, upload, source, network, submissions);
         return rig;
     }
 
-    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails, Recorder? recorder, SpoolUploader? upload, ICommandSource? source, INetworkSignal? network)
+    private void Build(AgentOptions options, Action<OverlayView>? onOverlay, IThumbnailStream? thumbnails, Recorder? recorder, SpoolUploader? upload, ICommandSource? source, INetworkSignal? network, SubmissionQueue? submissions)
     {
         Overlay = new OverlayLease(Clock, Path.Combine(Dir, "overlay.json"), onOverlay ?? (_ => { }));
         Outcomes = new OutcomeStore(Path.Combine(Dir, "outcomes.json"));
         var processor = new CommandProcessor(Client, Outcomes, Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, options);
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, options);
     }
+
+    public static TestReply HubDown => new(503, []);
 
     public bool Has(Func<AgentStatus, bool> predicate) => Ui.Statuses.Any(predicate);
     public HubState? Last => Ui.Statuses.LastOrDefault()?.Hub;

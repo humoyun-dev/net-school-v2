@@ -73,6 +73,8 @@ public sealed record AgentDeps(
     public Recorder? Recorder { get; init; }
     // Spool'ni hubga bo'shatadi (agent umri davomida, darsdan mustaqil).
     public SpoolUploader? RecordingUpload { get; init; }
+    // Topshiriqlar navbati: agent umri davomida, qayta ulanish va qayta ishga tushishda davom etadi.
+    public SubmissionQueue? Submissions { get; init; }
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
     public Func<long>? HubTime { get; init; }
     // Tarmoq hodisalari; berilmasa faqat backoff.
@@ -149,6 +151,7 @@ public sealed class Agent
         if (deps.Network != null) deps.Network.Changed += OnNetworkChanged;
         deps.Overlay.Restore();
         deps.RecordingUpload?.Start();
+        deps.Submissions?.Start();
         Emit(s => s);
         _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token)];
     }
@@ -165,6 +168,7 @@ public sealed class Agent
         deps.Thumbnails?.Stop();
         await StopRecordingAsync();
         if (deps.RecordingUpload is { } upload) await upload.StopAsync();
+        if (deps.Submissions is { } submissions) await submissions.StopAsync();
         await deps.Commands.DrainAsync();
         // Sekin UI to'xtatishni cheksiz ushlab turmasin.
         Task pump;
@@ -241,6 +245,7 @@ public sealed class Agent
     private void PokeBackground()
     {
         deps.RecordingUpload?.Poke();
+        deps.Submissions?.Poke();
         deps.Thumbnails?.Poke();
     }
 
