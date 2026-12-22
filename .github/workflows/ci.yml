@@ -54,12 +54,16 @@ jobs:
       - run: dotnet run --file tests/migration/SetupPreflightContract.cs
       - run: go build -o "$RUNNER_TEMP/netschool-hub" ./cmd/hub
         working-directory: apps/hub-go
+      # Statik: e03 sinovi shu binarni postgres:17 konteyneri ichida ham yurgizadi (PG xizmat konteynerida).
       - run: go build -o "$RUNNER_TEMP/netschool-admin" ./cmd/netschool-admin
         working-directory: apps/hub-go
+        env:
+          CGO_ENABLED: 0
       - run: pnpm exec vitest run --project migration
         env:
           MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
           MIGRATION_GO_ADMIN: ${{ runner.temp }}/netschool-admin
+          MIGRATION_GO_ADMIN_LINUX: ${{ runner.temp }}/netschool-admin
           PGSSLMODE: disable # Lokal test bazasi.
       - run: pnpm build:extension
       - run: pnpm build:extension:chromeos

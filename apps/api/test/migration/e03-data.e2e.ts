@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -208,7 +209,7 @@ run(
           `docker run --rm --pull never --network container:${tools.container}`,
           `-v ${admin}:/netschool-admin:ro -v ${migrationsFolder()}:/drizzle:ro`,
           ...(ca ? [`-v ${ca}:/ca.pem:ro -e PGSSLROOTCERT=/ca.pem`] : []),
-          '-e DATABASE_URL -e HUB_MIGRATIONS_DIR=/drizzle -e PGSSLMODE postgres:17 /netschool-admin',
+          '-e DATABASE_URL -e HUB_MIGRATIONS_DIR=/drizzle -e PGSSLMODE -e PGPASSWORD postgres:17 /netschool-admin',
         ].join(' ')
       : (admin as string);
 
@@ -221,6 +222,7 @@ run(
     const source = await createEmptyDb();
     const target = await createEmptyDb();
     const empty = await createEmptyDb();
+    const staged = await createEmptyDb();
     const stops: (() => Promise<void>)[] = [];
     try {
       await migratePilot(source.url, work);
@@ -229,8 +231,15 @@ run(
       await cp(srcRoot, dstRoot, { recursive: true });
       await mkdir(evidence);
 
-      const src = tools.url(source.url);
-      const dst = tools.url(target.url);
+      // data-check parolli DSN'ni rad etadi: parol PGPASSWORD orqali beriladi.
+      const password = decodeURIComponent(base.password);
+      const dsn = (url: string) => {
+        const copy = new URL(tools.url(url));
+        copy.password = '';
+        return copy.toString();
+      };
+      const src = dsn(source.url);
+      const dst = dsn(target.url);
       let runs = 0;
       const check = (extra: Record<string, string> = {}, positional = [src, dst, srcRoot, dstRoot]) => {
         const out = join(evidence, `e03-${++runs}.json`);
@@ -242,17 +251,44 @@ run(
             ...tools.env,
             DATA_CHECK_ADMIN: adminCommand,
             NETSCHOOL_LAB_EVIDENCE: evidence,
+            ...(password ? { PGPASSWORD: password } : {}),
             ...extra,
           },
         });
         const printed = `${res.stdout}${res.stderr}`;
-        if (base.password) expect(printed).not.toContain(decodeURIComponent(base.password));
+        if (password) expect(printed).not.toContain(password);
         expect(printed, 'qator mazmuni chiqmasligi kerak').not.toContain(FILE_NAME);
-        expect(printed).not.toContain('postgresql://');
+        expect(printed).not.toMatch(/postgres(ql)?:\/\//);
         const step = async () => JSON.parse(await readFile(out, 'utf8')).steps[0];
         return { ...res, out, step };
       };
       const verify = { DATA_CHECK_VERIFY_ONLY: '1' };
+
+      // 0. Parolli DSN argumentda psql va docker jarayonlari ro'yxatiga tushadi: hech biri ishga tushmasdan rad etiladi.
+      const shim = join(work, 'shim');
+      const called = join(work, 'shim.log');
+      await mkdir(shim);
+      for (const tool of ['docker', 'psql', 'pg_dump', 'pg_restore'])
+        await writeFile(join(shim, tool), `#!/bin/sh\necho "$0" >>'${called}'\nexit 1\n`, { mode: 0o755 });
+      const secret = 'e03-sirli-parol';
+      for (const leaky of [
+        `postgresql://postgres:${secret}@127.0.0.1:5432/x`,
+        `postgres://postgres:p@${secret}@127.0.0.1/x`,
+        `postgresql://127.0.0.1/x?user=postgres&password=${secret}`,
+        `host=127.0.0.1 dbname=x password = '${secret}'`,
+      ]) {
+        for (const positional of [
+          [leaky, dst, srcRoot, dstRoot],
+          [src, leaky, srcRoot, dstRoot],
+        ]) {
+          const res = check({ PATH: `${shim}:${process.env.PATH}` }, positional);
+          expect(res.status, res.stderr).toBe(2);
+          expect(res.stderr).toMatch(/(manba|nishon) DSN.*parol/);
+          expect(`${res.stdout}${res.stderr}`).not.toContain(secret);
+          expect(existsSync(res.out)).toBe(false);
+        }
+      }
+      expect(existsSync(called), 'parolli DSN bilan vosita ishga tushmasligi kerak').toBe(false);
 
       // 1. To'liq yurish: tiklash, migratsiya, solishtirish.
       const before = await snapshot(source.url);
@@ -272,7 +308,7 @@ run(
       expect(passed.observed).toBe(passed.expected);
       const written = await readFile(ok.out, 'utf8');
       expect(written).not.toContain(FILE_NAME);
-      if (base.password) expect(written).not.toContain(decodeURIComponent(base.password));
+      if (password) expect(written).not.toContain(password);
       expect(await snapshot(source.url), 'manbaga yozilmasligi kerak').toEqual(before);
       expect(before.filter((t) => t.startsWith('public.thumbnail_watches'))).toEqual([]);
       expect(await query(target.url, 'select 1 from thumbnail_watches')).toEqual([]);
@@ -284,30 +320,38 @@ run(
       };
       refused(check(), /bo‘sh emas/);
       refused(check({ RESTORE_CHECK_VERIFY_ONLY: '1' }), /bo‘sh emas/);
-      refused(check(verify, [src, `${src}&application_name=x`, srcRoot, dstRoot]), /bir xil baza/);
+      const alias = new URL(src);
+      alias.searchParams.set('application_name', 'x');
+      refused(check(verify, [src, alias.toString(), srcRoot, dstRoot]), /bir xil baza/);
       refused(check(verify, [src, dst, srcRoot, srcRoot]), /bir xil papka/);
       refused(check(verify, [src, dst, srcRoot, work]), /papkasi yo‘q/);
-      refused(check(verify, [tools.url(empty.url), dst, srcRoot, dstRoot]), /manba bazasi/);
+      refused(check(verify, [dsn(empty.url), dst, srcRoot, dstRoot]), /manba bazasi/);
 
       // 3. Nazorat: solishtirish rejimi o'zgarmagan nishonda o'tadi, aks holda quyidagi 1 kodlari hech narsani isbotlamaydi.
       const control = check(verify);
       expect(control.status, `${control.stdout}${control.stderr}`).toBe(0);
 
-      // Staging (egasi ishlatadigan yo'l): sozlamalarsiz yoki Mac belgisi bilan boshlanmaydi, to'liq berilsa `passed` dalil.
-      const release = ['--hub', '1.0.0', '--student', '1.0.0', '--teacher', '1.0.0'];
-      const staging = (hostId: string) =>
-        check(
-          verify,
-          [src, dst, srcRoot, dstRoot, '--environment', 'staging', ...release].concat(
-            '--protocol',
-            'results/2026-12-22-e03-manual.md',
-            '--host',
-            hostId,
-          ),
-        );
-      refused(check(verify, [src, dst, srcRoot, dstRoot, '--environment', 'staging', ...release]), /--host/);
-      refused(staging('mac-mini'), /lab\/mac/);
-      const real = staging('hub-01');
+      // Staging (egasi ishlatadigan yo'l): sozlamalarsiz yoki Mac belgisi bilan boshlanmaydi. Solishtirish rejimi tiklash va
+      // migratsiyani o'tkazib yuboradi, shuning uchun undan `passed` yozilmaydi; to'liq yurish `passed` dalil beradi.
+      const release = ['--environment', 'staging', '--hub', '1.0.0', '--student', '1.0.0', '--teacher', '1.0.0'];
+      const staging = (hostId: string, into: string, extra: Record<string, string> = {}) =>
+        check(extra, [
+          src,
+          into,
+          srcRoot,
+          dstRoot,
+          ...release,
+          '--protocol',
+          'results/2026-12-22-e03-manual.md',
+          '--host',
+          hostId,
+        ]);
+      refused(check({}, [src, dst, srcRoot, dstRoot, ...release]), /--host/);
+      refused(staging('mac-mini', dst), /lab\/mac/);
+      const shortcut = staging('hub-01', dst, verify);
+      refused(shortcut, /DATA_CHECK_VERIFY_ONLY/);
+      expect(existsSync(shortcut.out)).toBe(false);
+      const real = staging('hub-01', dsn(staged.url));
       expect(real.status, real.stderr).toBe(0);
       expect(await real.step()).toMatchObject({ id: 'M18', status: 'passed', value: 0 });
 
@@ -415,6 +459,7 @@ run(
       await source.drop();
       await target.drop();
       await empty.drop();
+      await staged.drop();
       await rm(work, { recursive: true, force: true });
     }
   },

@@ -13,11 +13,11 @@
 # Chiqishda faqat jadval va FK nomlari, sonlar va fayl kalitlari (ID yoki SHA-256) bor. Qator mazmuni, fayl nomi, parol va DSN
 # chiqmaydi: psql va netschool-admin stderr’i uzatilmaydi.
 #
-# DATA_CHECK_VERIFY_ONLY=1   tiklamaydi va migratsiya qilmaydi; avval ko‘chirilgan nishonni qayta solishtiradi.
+# DATA_CHECK_VERIFY_ONLY=1   tiklamaydi va migratsiya qilmaydi; avval ko‘chirilgan nishonni qayta solishtiradi (faqat lab).
 # DATA_CHECK_ADMIN="..."     netschool-admin buyrug‘i (standart: PATH dagi netschool-admin). DATABASE_URL muhitda beriladi,
 #                            so‘zlar bo‘shliq bo‘yicha bo‘linadi (masalan `docker run ... -e DATABASE_URL ... netschool-admin`).
 # HUB_MIGRATIONS_DIR         migratsiyalar papkasi (standart: apps/api/drizzle).
-# RESTORE_CHECK_*, PG*       restore-check.sh bilan bir xil. Parolni DSN’ga yozmang: PGPASSWORD ishlating.
+# RESTORE_CHECK_*, PG*       restore-check.sh bilan bir xil. Parolli DSN rad etiladi: parol PGPASSWORD muhit o‘zgaruvchisida beriladi.
 set -euo pipefail
 umask 077
 
@@ -45,6 +45,10 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#positional[@]}" -eq 4 ] && [ -n "$out" ] || fail "$usage"
 src=${positional[0]} dst=${positional[1]} src_root=${positional[2]} dst_root=${positional[3]}
+# DSN psql, pg_dump va docker buyruq qatoriga tushadi (`ps` ko‘radi): parolli DSN hech biri ishga tushmasdan rad etiladi.
+userinfo='://[^@]*:[^@]*@'
+[[ ! $src =~ $userinfo && $src != *password* ]] || fail "manba DSN’da parol bor: DSN’dan olib tashlang va PGPASSWORD bilan bering"
+[[ ! $dst =~ $userinfo && $dst != *password* ]] || fail "nishon DSN’da parol bor: DSN’dan olib tashlang va PGPASSWORD bilan bering"
 
 case $environment in
   lab)
@@ -54,6 +58,8 @@ case $environment in
   staging)
     [ -n "$hub" ] && [ -n "$student" ] && [ -n "$teacher" ] && [ -n "$protocol" ] && [ -n "$host" ] \
       || fail "staging uchun --hub, --student, --teacher, --protocol va --host kerak"
+    # Solishtirish rejimi tiklash va migratsiyani o‘tkazib yuboradi: undan `passed` M18 yozilmaydi.
+    [ "${DATA_CHECK_VERIFY_ONLY:-}" != 1 ] || fail "staging dalili DATA_CHECK_VERIFY_ONLY=1 bilan yozilmaydi: to‘liq yurgizing"
     ;;
   *) fail "--environment faqat lab yoki staging" ;;
 esac

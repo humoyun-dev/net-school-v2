@@ -120,7 +120,7 @@ Ketma-ketlik: [`restore-check.sh`](migration-restore.md) manbani bo'sh nishonga 
 | 1 | Farq bor: jadval nomi yoki fayl kaliti chiqadi |
 | 2 | Tayyorgarlik yoki vosita xatosi: hech narsa isbotlanmagan |
 
-`DATA_CHECK_VERIFY_ONLY=1` tiklamaydi va migratsiya qilmaydi: ko'chirilgan nishonni qayta solishtiradi (masalan, fayl qayta nusxalangach). Qolgan sozlamalar skript boshida.
+`DATA_CHECK_VERIFY_ONLY=1` tiklamaydi va migratsiya qilmaydi: ko'chirilgan nishonni qayta solishtiradi (masalan, fayl qayta nusxalangach). `--environment staging` bilan birga rad etiladi: dalil to'liq yurishdan yoziladi. DSN'ga parol yozmang (skript rad etadi), `PGPASSWORD` ishlating. Qolgan sozlamalar skript boshida.
 
 ### Lokal sinov (Mac)
 
@@ -134,46 +134,77 @@ pnpm exec vitest run --project migration apps/api/test/migration/e03-data.e2e.ts
 
 ### Fizik qadamlar (S1, staging)
 
-Hub kompyuterida, repo ildizida, bitta terminalda. **Ma'lumot bu kompyuterdan chiqmaydi**: nusxa, log va xato matnini hech qayerga yubormang. Kerak: docker, python3 va fayllar hajmidan kamida 3 barobar bo'sh disk. Dars bo'lmagan vaqtda yuriting.
+Hub kompyuterida, bitta terminalda. **Ma'lumot bu kompyuterdan chiqmaydi**: nusxa, log va xato matnini hech qayerga yubormang. Kerak: git, docker, python3. Dars bo'lmagan vaqtda yuriting. Jonli hubning bazasi va volume'laridan faqat o'qiladi.
 
-1. Go hub imijini yig'ing (jonli imijlarga tegmaydigan nom):
+**Xato yoki `TO'XTANG` chiqsa to'xtang:** keyingi qadamga o'tmang, 9-qadam bilan tozalang.
+
+0. Kodni **alohida nusxaga** oling. Jonli checkout'da boshqa branch'ga o'tmang: auto-update to'xtaydi va jonli hubning compose fayllari o'zgaradi. Bu ish `feat/release-ops` branch'ida va hali push qilinmagan, shuning uchun ishlab chiqish kompyuterida fayl yasab, hub kompyuteriga ko'chiring:
+
+```sh
+git bundle create ~/netschool-e03.bundle feat/release-ops
+```
+
+Hub kompyuterida (keyingi buyruqlarning hammasi shu nusxa ichida yuradi):
+
+```sh
+git clone -b feat/release-ops ~/netschool-e03.bundle ~/netschool-e03 && cd ~/netschool-e03
+```
+
+1. Volume nomlari, jonli baza va diskni tekshiring. Bu tekshiruvsiz volume ulamang: noto'g'ri nom jimgina **bo'sh** volume yaratadi.
+
+```sh
+docker volume inspect netschool_packages netschool_lesson-files netschool_recordings > /dev/null &&
+docker run --rm -v netschool_packages:/v/packages:ro -v netschool_lesson-files:/v/files:ro -v netschool_recordings:/v/recordings:ro postgres:17 du -sh /v &&
+docker exec netschool-postgres-1 psql -U postgres -d netschool -Atc "select pg_size_pretty(pg_database_size('netschool'))" &&
+df -h "$HOME" || echo "TO'XTANG"
+```
+
+`netschool-postgres-1` ishlab turishi kerak. To'xtagan bo'lsa `docker start netschool-postgres-1` (konteyner o'zgarmaydi) va oxirida `docker stop netschool-postgres-1`. Bo'sh joy fayllar va baza hajmi yig'indisining kamida 3 barobari bo'lsin; imij yig'ish uchun ham joy kerak.
+
+2. Go hub imijini yig'ing (jonli imijlarga tegmaydigan nom):
 
 ```sh
 docker build -f infra/compose/hub-go.Dockerfile -t nsmig-hub-go .
 ```
 
-2. Bir martalik PostgreSQL oching:
+3. Bir martalik PostgreSQL oching:
 
 ```sh
-e03=$(mktemp -d)
+e03=$(mktemp -d "$HOME/e03.XXXXXX")
 docker run -d --name nsmig-e03-pg -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" postgres:17
 until docker exec nsmig-e03-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
 docker exec nsmig-e03-pg psql -q -h 127.0.0.1 -U postgres -c 'create role netschool' -c 'create database manba' -c 'create database nishon'
 ```
 
-3. Oxirgi haqiqiy zaxirani `manba` ga tiklang:
+4. Jonli bazadan **yangi zaxira** oling (`pg_dump` faqat o'qiydi), to'liqligini tekshiring va `manba` ga tiklang:
 
 ```sh
-backup=$(ls -t infra/compose/secrets/backup-netschool-auto-*.sql | head -1)
-docker exec -i nsmig-e03-pg psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d manba < "$backup" > /dev/null
+docker exec netschool-postgres-1 pg_dump -U postgres -d netschool > "$e03/backup.sql" &&
+tail -n 12 "$e03/backup.sql" | grep -q 'database dump complete' &&
+docker exec -i nsmig-e03-pg psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d manba < "$e03/backup.sql" > /dev/null &&
+echo "manba tiklandi" || echo "TO'XTANG: zaxira yoki tiklash"
 ```
 
-4. Fayllarni oling: volume'lar faqat o'qish uchun ulanadi. `nishon` fayllari `tar` zaxirasidan tiklanadi.
+5. Fayllarni oling: volume'lar faqat o'qish uchun ulanadi. `nishon` fayllari `tar` zaxirasidan tiklanadi.
 
 ```sh
 mkdir -p "$e03"/manba/{packages,files,recordings} "$e03/nishon"
 for v in packages:packages lesson-files:files recordings:recordings; do
-  docker run --rm -v "netschool_${v%:*}:/from:ro" -v "$e03/manba/${v#*:}:/to" postgres:17 cp -r /from/. /to/
+  docker volume inspect "netschool_${v%:*}" > /dev/null &&
+  docker run --rm -v "netschool_${v%:*}:/from:ro" -v "$e03/manba/${v#*:}:/to" postgres:17 \
+    sh -c 'cp -r /from/. /to/ && chown -R "$1" /to' sh "$(id -u):$(id -g)" ||
+  { echo "TO'XTANG: netschool_${v%:*}"; break; }
 done
-tar -C "$e03/manba" -cf "$e03/files.tar" .
-tar -C "$e03/nishon" -xf "$e03/files.tar"
+tar -C "$e03/manba" -cf "$e03/files.tar" . && tar -C "$e03/nishon" -xf "$e03/files.tar" || echo "TO'XTANG: tar"
 ```
 
-Zaxiradan keyin o'chirilgan fayl (muddati o'tgan yozuv yoki dars fayli) `manbada yo'q` deb chiqadi. Shunday bo'lsa yangi zaxira oling va 2-qadamdan takrorlang.
+Zaxiradan keyin o'chirilgan fayl (muddati o'tgan yozuv yoki dars fayli) `manbada yo'q` deb chiqadi. Shunday bo'lsa dalil yozmang: 9-qadam bilan tozalang va 3-qadamdan boshqa `--out` nomi bilan takrorlang (skript mavjud dalil faylini qayta yozmaydi).
 
-5. Bayonnomani tayyorlang: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e03-manual.md`. `- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlarini to'ldiring.
+6. Bayonnomani tayyorlang: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e03-manual.md`. `- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlarini to'ldiring va "Kuzatuvlar va og'ishlar" bo'limiga shu gapni yozing:
 
-6. Tekshiruvni yuriting. `<...>` o'rniga haqiqiy qiymatlarni yozing. `--host` — hub kompyuterining ID si. Unda `mac`, `macbook`, `darwin`, `wine` yoki `nsmig` kabi mashq belgisi bo'lsa skript rad etadi.
+> `lostFiles = 0` bu yurishda faqat manba bazasidagi qatorlar manba fayllariga mosligini va `tar` orqali nusxalash butunligini isbotlaydi. Hubning zaxira va tiklash tartibi hamda Go hubning fayllarni o'qishi bu bilan sinalmagan.
+
+7. Tekshiruvni yuriting. `<...>` o'rniga haqiqiy qiymatlarni yozing. `--host` — hub kompyuterining ID si. Unda `mac`, `macbook`, `darwin`, `wine` yoki `nsmig` kabi mashq belgisi bo'lsa skript rad etadi.
 
 ```sh
 RESTORE_CHECK_DOCKER_NETWORK=container:nsmig-e03-pg \
@@ -185,17 +216,19 @@ bash scripts/migration/data-check.sh \
   --host <ID> --out docs/poc/results/<sana>-e03.json
 ```
 
-`PGSSLMODE=disable` faqat shu konteyner ichidagi `127.0.0.1` ulanishi uchun: bir martalik bazada TLS yo'q ([`compose.go.yaml`](../../infra/compose/compose.go.yaml) ham ichki tarmoqda shunday).
+`PGSSLMODE=disable` faqat shu konteyner ichidagi `127.0.0.1` ulanishi uchun: bir martalik bazada TLS yo'q ([`compose.go.yaml`](../../infra/compose/compose.go.yaml) ham ichki tarmoqda shunday). DSN'larda parol yo'q: skript parolli DSN'ni rad etadi (parol kerak bo'lsa `PGPASSWORD`).
 
-7. Natijani kiriting. Chiqish kodi 0 bo'lsa: `docs/poc/templates/migration-evidence.json` dan `E07.migratsiya` qadamli dalil yozing (`value` = bajarilmagan shartlar soni, 0) va [darvozalar](migration-gates.md) qatoriga bog'lang. M18 F07 da maqsadli serverda yana bir marta yopiladi. Kod 1 yoki 2 bo'lsa qatorni `passed` qilmang.
+8. Natijani kiriting. Chiqish kodi 0 bo'lsa: `docs/poc/templates/migration-evidence.json` dan `E07.migratsiya` qadamli dalil yozing (`value` = bajarilmagan shartlar soni, 0). Kod 1 yoki 2 bo'lsa qatorni `passed` qilmang. Dalil fayllari alohida nusxadagi `~/netschool-e03/docs/poc/results/` da turadi: faqat shu JSON va bayonnomalarni ishlab chiqish daraxtiga ko'chiring, [darvozalar](migration-gates.md) qatoriga bog'lang va o'sha yerda commit qiling. M18 F07 da maqsadli serverda yana bir marta yopiladi.
 
-8. Tozalang (nusxalar o'chadi, jonli volume'larga tegilmaydi):
+9. Tozalang (nusxalar va `backup.sql` o'chadi, jonli volume'larga tegilmaydi):
 
 ```sh
 docker rm -f -v nsmig-e03-pg
 docker run --rm -v "$e03:/e03" postgres:17 sh -c 'rm -rf /e03/*'
 rmdir "$e03"
 ```
+
+Dalil fayllarini ko'chirib bo'lgach `~/netschool-e03` va `~/netschool-e03.bundle` ni o'chirishingiz mumkin.
 
 ## E04 · Platformalar bo'yicha reliz sinovi
 
