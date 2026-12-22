@@ -259,5 +259,75 @@ class ClosedEvidenceTest(unittest.TestCase):
         self.assertEqual((kept["02"], kept["03"], kept["01"]), ("yopiq (dalil)", "cheklangan (qaror)", "ochiq"))
 
 
+class RecordTest(unittest.TestCase):
+    """`record`: odam o'lchagan qiymatlardan `check` qabul qiladigan dalil yozadi, rad etiladiganidan fayl qolmaydi."""
+
+    ARGS = {"--date": "2026-12-20", "--environment": "windows-pc", "--hub": "1.0.0", "--student": "1.0.0",
+            "--teacher": "1.0.0", "--device": "PC-07", "--expected": "5", "--observed": "5", "--value": "0"}
+    REF = "results/2026-12-20-e01-02.json#E01.02"
+    FILLED = "- Reliz: hub 1.0.0, talaba 1.0.0, o'qituvchi 1.0.0\n\nImzo yoki tasdiq (rol): IT muhandisi\n"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.base = Path(scratch.name)
+        (self.base / "results").mkdir()
+        self.protocol = self.base / "results/2026-12-20-e01-02-manual.md"
+        self.protocol.write_text(self.FILLED)
+        patched = unittest.mock.patch.object(e01_audit, "POC", self.base)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def record(self, changed=()):
+        args = {**self.ARGS, **dict(changed)}
+        argv = ["record", "02", *[part for name, value in args.items() if value is not None for part in (name, value)]]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return e01_audit.main(argv), out.getvalue()
+            except SystemExit as stop:  # argparse
+                return stop.code, out.getvalue()
+            except (ValueError, OSError) as error:  # __main__ buni 2-kod bilan chiqaradi
+                return 2, str(error)
+
+    def written(self):
+        return sorted(p.name for p in (self.base / "results").glob("*.json"))
+
+    def test_recorded_evidence_closes_the_band_in_check(self):
+        code, out = self.record()
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.REF, out)
+        lines = e01_audit.AUDIT.read_text(encoding="utf-8").splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith("| 02 |"))
+        lines[i] = lines[i].rsplit("|", 3)[0] + f"| {self.REF} | yopiq (dalil) |"
+        doc = self.base / "audit.md"
+        doc.write_text("\n".join(lines), encoding="utf-8")
+        with unittest.mock.patch.object(e01_audit, "AUDIT", doc):
+            self.assertEqual(e01_audit.check(), 0)
+
+    def test_every_measured_field_is_required(self):
+        for name in self.ARGS:
+            self.assertEqual(self.record({name: None})[0], 2, name)
+        self.assertEqual(self.written(), [])
+
+    def test_existing_evidence_is_not_overwritten(self):
+        self.assertEqual(self.record()[0], 0)
+        path = self.base / "results/2026-12-20-e01-02.json"
+        first = path.read_bytes()
+        self.assertEqual(self.record({"--expected": "6", "--observed": "6"})[0], 2)
+        self.assertEqual(path.read_bytes(), first)
+
+    def test_what_check_would_not_accept_leaves_no_file(self):
+        for label, changed in {"nosozlik bor": {"--value": "1"}, "hammasi kuzatilmagan": {"--observed": "4"},
+                               "bo'sh yurish": {"--expected": "0", "--observed": "0"}, "lab muhiti": {"--environment": "lab"},
+                               "staging": {"--environment": "staging"}, "Mac qurilmasi": {"--device": "macbook-1"},
+                               "Wine qurilmasi": {"--device": "nswine-pc"}, "boshqa reliz": {"--hub": "2.0.0"},
+                               "bayonnoma yo'q": {"--date": "2026-12-19"}}.items():
+            code, out = self.record(changed)
+            self.assertEqual((code, self.written()), (2, []), f"{label}: {out}")
+        self.protocol.write_text("- Reliz: …\n\nImzo yoki tasdiq (rol): …\n")
+        self.assertEqual((self.record()[0], self.written()), (2, []), "bo'sh shablon")
+
+
 if __name__ == "__main__":
     unittest.main()
