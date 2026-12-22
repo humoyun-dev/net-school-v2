@@ -153,13 +153,14 @@ git clone -b feat/release-ops ~/netschool-e03.bundle ~/netschool-e03 && cd ~/net
 1. Volume nomlari, jonli baza va diskni tekshiring. Bu tekshiruvsiz volume ulamang: noto'g'ri nom jimgina **bo'sh** volume yaratadi.
 
 ```sh
+[ "$(docker inspect -f '{{.State.Running}}' netschool-postgres-1)" = true ] &&
 docker volume inspect netschool_packages netschool_lesson-files netschool_recordings > /dev/null &&
 docker run --rm -v netschool_packages:/v/packages:ro -v netschool_lesson-files:/v/files:ro -v netschool_recordings:/v/recordings:ro postgres:17 du -sh /v &&
 docker exec netschool-postgres-1 psql -U postgres -d netschool -Atc "select pg_size_pretty(pg_database_size('netschool'))" &&
 df -h "$HOME" || echo "TO'XTANG"
 ```
 
-`netschool-postgres-1` ishlab turishi kerak. To'xtagan bo'lsa `docker start netschool-postgres-1` (konteyner o'zgarmaydi) va oxirida `docker stop netschool-postgres-1`. Bo'sh joy fayllar va baza hajmi yig'indisining kamida 3 barobari bo'lsin; imij yig'ish uchun ham joy kerak.
+`netschool-postgres-1` ishlamayotgan bo'lsa (`TO'XTANG` chiqadi) **shu yerda to'xtang va uni yoqmang**: E03 faqat hub allaqachon ishlab turganda yuritiladi. Baza yoqilsa, auto-update 5 daqiqa ichida jonli hubni qayta yig'ib, bazasini migratsiya qilishi mumkin. Bo'sh joy fayllar va baza hajmi yig'indisining kamida 3 barobari bo'lsin; imij yig'ish uchun ham joy kerak.
 
 2. Go hub imijini yig'ing (jonli imijlarga tegmaydigan nom):
 
