@@ -14,7 +14,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/commands"
 )
 
-// Go mux’i ro‘yxatga olgan yo‘llar, go-routes.txt va pilot v1 shartnomasi aynan bir to‘plam (141).
+// Go mux’i ro‘yxatga olgan yo‘llar, go-routes.txt va pilot v1 shartnomasi aynan bir to‘plam (142).
 func TestRouteCoverage(t *testing.T) {
 	read := func(name string) []string {
 		body, err := os.ReadFile("../../../../tests/migration/" + name)
@@ -24,8 +24,8 @@ func TestRouteCoverage(t *testing.T) {
 		return strings.Split(strings.TrimSpace(string(body)), "\n")
 	}
 	contract := slices.Sorted(slices.Values(read("v1-routes.txt")))
-	if len(contract) != 141 {
-		t.Fatalf("v1-routes.txt: %d yo‘l, kutilgan 141", len(contract))
+	if len(contract) != 142 {
+		t.Fatalf("v1-routes.txt: %d yo‘l, kutilgan 142", len(contract))
 	}
 	if ported := slices.Sorted(slices.Values(read("go-routes.txt"))); !slices.Equal(ported, contract) {
 		t.Errorf("go-routes.txt != v1-routes.txt: %s", difference(ported, contract))
