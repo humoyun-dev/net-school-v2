@@ -53,14 +53,6 @@ internal static class UpdateCleanup
     }
 }
 
-// Yangilanishni tasdiqlash: ro'yxatdan o'tgan (`device.json` bor) kompyuterda shu jarayon agentining heartbeat'i kerak.
-// Buzilgan profil yoki hub rad etgan qurilma heartbeat yubora olmaydi: yangilanish N−1 ga qaytadi.
-internal static class UpdateConfirm
-{
-    public static bool Ready(string companion, Agent? agent) =>
-        agent?.HeartbeatSeen == true || !File.Exists(Path.Combine(companion, "device.json"));
-}
-
 // `IUpdateHost`: MSI bazasini o'qish va drayverni Task Scheduler'ga topshirish. Faqat `powershell.exe` (mutlaq yo'l) va
 // o'zgarmas matn; hubdan kelgan hech narsa buyruqqa qo'shilmaydi.
 [SupportedOSPlatform("windows")]
@@ -99,7 +91,7 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
     }
 
     // Kalit va raqam yig'ishda qo'yiladi (`-p:UpdatePublicKey`, `-p:UpdateSequence`); bo'sh yoki buzuq bo'lsa yangilanish o'chiq.
-    public static SelfUpdate Create(Assembly build, string directory, IClock clock, Action prepare, Action<string> log, Func<bool>? deviceReady = null)
+    public static SelfUpdate Create(Assembly build, string directory, IClock clock, Action prepare, Action<string> log, Func<bool>? deviceOnline = null)
     {
         string Metadata(string name) => build.GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == name)?.Value ?? "";
         var key = new byte[32];
@@ -107,7 +99,7 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
         _ = long.TryParse(Metadata("UpdateSequence"), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence);
         // Paket arxitekturasi shu build'niki (mashinaniki emas): ARM64 dagi x64 build amd64 paketini oladi.
         return new(directory, valid ? key : null, sequence, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "amd64",
-            new UpdateHost(directory), clock, prepare, log, deviceReady);
+            new UpdateHost(directory), clock, prepare, log, deviceOnline);
     }
 
     public async Task LaunchAsync()

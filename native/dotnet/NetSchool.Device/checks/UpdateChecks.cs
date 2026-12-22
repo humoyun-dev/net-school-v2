@@ -153,7 +153,7 @@ internal static class UpdateChecks
         public int Prepared;
         // Ishonchsiz (o'quvchi oldindan yaratgan) katalog: `prepare` uni ichidagilar bilan chetga oladi.
         public bool Planted;
-        public SelfUpdate Update(long own = Own, byte[]? key = null, Func<bool>? deviceReady = null) =>
+        public SelfUpdate Update(long own = Own, byte[]? key = null, Func<bool>? deviceOnline = null) =>
             new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () =>
             {
                 // Xizmatdagi kabi: himoyalangan kataloglar (`msi` bilan) yozishdan oldin yaratiladi.
@@ -161,7 +161,7 @@ internal static class UpdateChecks
                 if (Planted) Directory.Delete(Path.Combine(Dir, "msi"), true);
                 Planted = false;
                 Directory.CreateDirectory(Path.Combine(Dir, "msi"));
-            }, deviceReady: deviceReady);
+            }, deviceOnline: deviceOnline);
         public string BundleFile(byte[]? bytes = null)
         {
             var path = Path.Combine(Dir, "in.nsu");
@@ -353,21 +353,31 @@ internal static class UpdateChecks
         Check.True(hub.Downloads == downloads && rig.Host.Launches == 1, "drayver ishlayotganda qayta yuklanmaydi (xizmat qayta ishga tushsa ham)");
         Check.True(Directory.GetFiles(dir, "*.nsu").Length == 0, "yuklangan paket o'chirildi");
 
-        // Ro'yxatdan o'tgan kompyuter: qurilma heartbeat'isiz tasdiq ham, drayversiz yo'ldagi "done" ham yo'q.
-        var alive = Path.Combine(rig.Dir, "alive");
-        File.Delete(alive);
-        var ready = false;
-        var gated = rig.Update(own: Next, deviceReady: () => ready);
-        rig.Phase("confirm");
-        gated.Alive();
-        Check.True(!File.Exists(alive), "qurilma heartbeat'isiz tasdiq yozilmaydi");
-        gated.Finished();
-        rig.Clock.Advance(48 * 60 * 60_000);
-        Check.True(gated.Finished() == null, "qurilma heartbeat'isiz drayver yo'qolsa ham done emas");
-        ready = true;
-        gated.Alive();
-        Check.Eq(File.ReadAllText(alive), "2000", "heartbeat o'tgach tasdiq yoziladi");
-        Check.Eq(gated.Finished(), (Id, new SoftwareResult("done", null)), "heartbeat o'tgach drayversiz yo'l done beradi");
+        // Qurilma heartbeat'i sharti yangilanishdan OLDINGI holatdan (eski xizmat rejaga yozadi). O'tayotgan bo'lsa yangi xizmatda ham
+        // shart; profili buzilgan yoki hub rad etgan kompyuter avvalgidek faqat helper bilan tasdiqlaydi, aks holda har reliz qaytardi.
+        foreach (var before in new[] { true, false })
+        {
+            var pc = new Rig();
+            pc.SaveCurrent();
+            var online = before;
+            Check.True(await pc.Update(deviceOnline: () => online).ApplyAsync(Id, pc.BundleFile(), Yes) == null, "drayverga topshirildi");
+            // Drayver bosqichni almashtiradi, qolgan maydonlarni saqlaydi.
+            var plan = Path.Combine(pc.Dir, "plan.json");
+            File.WriteAllText(plan, File.ReadAllText(plan).Replace("\"install\"", "\"confirm\""));
+            online = false;
+            var next = pc.Update(own: Next, deviceOnline: () => online);
+            var alive = Path.Combine(pc.Dir, "alive");
+            var name = before ? "oldin heartbeat o'tayotgan" : "oldin ham heartbeat o'tmagan (buzilgan profil, rad etilgan)";
+            next.Alive();
+            Check.Eq(File.Exists(alive), !before, $"{name}: yangi xizmatda heartbeat'siz tasdiq");
+            next.Finished();
+            pc.Clock.Advance(48 * 60 * 60_000);
+            Check.Eq(next.Finished()?.Result.Outcome, before ? null : "done", $"{name}: drayver yo'qolsa heartbeat'siz natija");
+            online = true;
+            next.Alive();
+            Check.Eq(File.ReadAllText(alive), "2000", $"{name}: heartbeat o'tgach tasdiq bor");
+            Check.Eq(next.Finished()?.Result.Outcome, "done", $"{name}: heartbeat o'tgach done");
+        }
 
         var waiting = new Rig();
         waiting.Phase("rollback");
@@ -476,7 +486,8 @@ internal static class UpdateChecks
             if (File.Exists(Path.Combine(dir, "plan.json")))
             {
                 var root = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "plan.json"))).RootElement;
-                saved = root.GetProperty("phase").GetString()! + (root.TryGetProperty("boot", out var at) ? $"@{at.GetRawText()}" : "");
+                saved = root.GetProperty("phase").GetString()! + (root.TryGetProperty("boot", out var at) ? $"@{at.GetRawText()}" : "") +
+                    (root.TryGetProperty("deviceOnline", out var device) && device.GetBoolean() ? "+device" : "");
             }
             var calls = File.Exists(Path.Combine(dir, "calls"))
                 ? File.ReadAllLines(Path.Combine(dir, "calls")).Select(l => l.Replace(dir + "/", "")).ToArray()
@@ -493,6 +504,8 @@ internal static class UpdateChecks
         await Expect("plan.json band: qayta urinib bosqich saqlanadi", await Run("install", [0], alive: "2000", collisions: 3), 0, "done", [.. install]);
         await Expect("plan.json ochilmaydi: cheklangan urinishdan keyin vazifa keyingi yonishga qoladi", await Run("install", [0], alive: "2000", collisions: 1000),
             1, "install", [.. install]);
+        await Expect("qurilma belgisi drayver yozuvida saqlanadi", await Run("install", [0], alive: "2000",
+            plan: $$"""{"id":"{{Id}}","sequence":{{Next}},"previous":{{Own}},"phase":"install","deviceOnline":true}"""), 0, "done+device", [.. install]);
         await Expect("tasdiq yo'q: N−1 qaytadi, eski urinish belgisi hisobga olinmaydi", await Run("install", [0, 0]), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",

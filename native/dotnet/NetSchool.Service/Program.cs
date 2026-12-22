@@ -129,7 +129,7 @@ internal static class StudentHost
             // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
             var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
             var device = new DeviceHub(wallpaper);
-            var update = CreateUpdate(programData, log, () => UpdateConfirm.Ready(companion, device.Agent));
+            var update = CreateUpdate(programData, log, () => device.Agent?.Online == true);
             // Yozuv papkalari va saqlash muddati agent (profil) holatiga bog'liq emas va faqat eski stek yo'q bo'lganda (`StudentService`) ishga
             // tushadi. Papkalar tayyorlanmasa (masalan, ProgramData ishonchsiz) istisno `StudentService` da jurnalga yoziladi va agent yozuvsiz
             // ishlaydi: xizmat yiqilmaydi.
@@ -209,7 +209,7 @@ internal static class StudentHost
         new LogLimiter(() => Environment.TickCount64).Wrap(message => log.LogWarning("{Message}", message));
 
     // Yangilanish holati `%ProgramData%\NetSchool\service\update` da (faqat SYSTEM/Administrators; drayver ham shu yerdan).
-    private static SelfUpdate CreateUpdate(string programData, ILogger log, Func<bool>? deviceReady = null)
+    private static SelfUpdate CreateUpdate(string programData, ILogger log, Func<bool>? deviceOnline = null)
     {
         var service = Path.Combine(programData, "NetSchool", "service");
         var directory = Path.Combine(service, "update");
@@ -217,7 +217,7 @@ internal static class StudentHost
         {
             foreach (var dir in new[] { service, directory, Path.Combine(directory, "msi") })
                 if (DataDir.EnsureProtected(dir) is { } aside) log.LogWarning("Ishonchsiz yangilanish katalogi chetga olindi: {Dir}", aside);
-        }, message => log.LogWarning("{Message}", message), deviceReady);
+        }, message => log.LogWarning("{Message}", message), deviceOnline);
     }
 
     // Go `DirGate`: katalog himoyalanib tekshirilmaguncha undagi kalit, lock.json va jurnalga ishonilmaydi.
@@ -399,7 +399,7 @@ internal static class StudentHost
 internal sealed class DeviceHub(string wallpaperDirectory)
 {
     public volatile HubClient? Client;
-    // Yangilanish tasdig'i (`UpdateConfirm`) shu agentning heartbeat'ini so'raydi.
+    // Yangilanish (`SelfUpdate`) shu agentning heartbeat'i o'tayotganini so'raydi.
     public volatile Agent? Agent;
 
     public async Task DownloadAsync(string path, string tempFile, long size, CancellationToken ct)

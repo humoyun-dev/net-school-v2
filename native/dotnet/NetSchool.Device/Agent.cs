@@ -132,8 +132,8 @@ public sealed class Agent
     private CancellationTokenSource _netAbort = new();
     private AgentStatus _status = new(HubState.Connecting, null, null, new OverlayView(false, null, null), 0, Enforcement.Soft, null, "off", "off");
 
-    // Shu jarayonda kamida bitta qurilma heartbeat'i muvaffaqiyatli o'tdi (yangilanishni tasdiqlash sharti).
-    public bool HeartbeatSeen => Volatile.Read(ref _heartbeats) > 0;
+    // Oxirgi qurilma heartbeat'i muvaffaqiyatli (yangilanishni tasdiqlash sharti, `SelfUpdate`).
+    public bool Online => HubState == HubState.Online;
 
     public Agent(AgentDeps deps, AgentOptions? options = null)
     {
