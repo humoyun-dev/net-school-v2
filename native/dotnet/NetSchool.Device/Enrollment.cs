@@ -34,10 +34,12 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
     // Claim'dan OLDIN: ikkala katalog yaratiladi va yozib ko'riladi (token behuda sarflanmasin).
     public void Prepare()
     {
+        // Avval himoya (u ota katalogni ham tekshiradi): tekshirilmagan daraxt administrator nomidan o'chirilmaydi.
+        protect(helper);
         if (Directory.Exists(Staging)) Directory.Delete(Staging, true);
+        protect(Staging);
         foreach (var dir in new[] { helper, Staging })
         {
-            protect(dir);
             var probe = Path.Combine(dir, ".probe");
             File.WriteAllBytes(probe, []);
             File.Delete(probe);

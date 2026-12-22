@@ -174,13 +174,6 @@ if msi /i previous downgrade; then
 fi
 grep -Eq '^Property\([CS]\): NEWERSTUDENT = \{[[:xdigit:]-]+\}' "$drive/downgrade.log"
 check_installed current 'Bevosita quyi versiya rad etildi'
-# Cheklovni qaytarib bo‘lmasa (bu yerda: Wine yaratgan `helper` katalogi ishonchsiz) o‘chirish bekor bo‘ladi.
-mkdir -p "$drive/ProgramData/NetSchool/helper"
-if msi /x current blocked-current; then
-    echo 'Cheklov qaytmagan bo‘lsa ham o‘chirish muvaffaqiyatli bo‘ldi.' >&2; exit 1
-fi
-check_installed current 'Cheklov qaytmadi: o‘chirish bekor qilindi'
-rmdir "$drive/ProgramData/NetSchool/helper"
 msi /x current remove-current
 grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'
@@ -194,3 +187,12 @@ if [ "$enrolled" = 1 ]; then
 fi
 msi /x previous remove-previous
 check_removed 'N−1 olib tashlandi'
+# Cheklovni qaytarib bo‘lmasa (bu yerda: Wine yaratgan `helper` katalogi ishonchsiz) o‘chirish bekor bo‘ladi: amal xato
+# qaytaradi, fayllar va xizmat qaydi qoladi. Oxirgi qadam: Wine muvaffaqiyatsiz o‘chirishdan mahsulot qaydini tiklamaydi.
+msi /i current blocked-install
+check_installed current 'N qayta o‘rnatildi'
+mkdir -p "$drive/ProgramData/NetSchool/helper"
+if msi /x current blocked-current; then
+    echo 'Cheklov qaytmagan bo‘lsa ham o‘chirish muvaffaqiyatli bo‘ldi.' >&2; exit 1
+fi
+check_installed current 'Cheklov qaytmadi: o‘chirish bekor qilindi'

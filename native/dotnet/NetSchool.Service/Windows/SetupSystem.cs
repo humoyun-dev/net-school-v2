@@ -31,13 +31,14 @@ internal sealed class SetupSystem(string serviceName) : ISetupSystem
     public async Task EnsureServiceAsync(bool restart)
     {
         if (!Scm.Exists(serviceName)) throw new InvalidOperationException($"{serviceName} qayd etilmagan: avval talaba MSI o'rnatilsin");
-        foreach (var command in ProcessSecurity.ServiceCommands(serviceName)) await RunAsync(Path.Combine(System32, "sc.exe"), command);
         using var service = new ServiceController(serviceName);
+        // Avval to'xtatiladi: keyingi qadam yiqilsa ham qayta urinish (restart'siz) eski identitetli jarayonni qoldirmaydi.
         if (restart && service.Status != ServiceControllerStatus.Stopped)
         {
             if (service.Status != ServiceControllerStatus.StopPending) service.Stop();
             service.WaitForStatus(ServiceControllerStatus.Stopped, StopWait);
         }
+        foreach (var command in ProcessSecurity.ServiceCommands(serviceName)) await RunAsync(Path.Combine(System32, "sc.exe"), command);
         service.Refresh();
         if (service.Status == ServiceControllerStatus.Running) return;
         if (service.Status != ServiceControllerStatus.StartPending) service.Start();

@@ -183,6 +183,12 @@ internal static class EnrollChecks
         root.Deny = _ => new UnauthorizedAccessException("rad");
         var denied = await Fails(null, hub.Request(Nse), root, "yozib bo'lmaydigan katalog");
         Check.True(denied.ExitCode == 2 && denied.Message.Contains("administrator") && hub.Server.Requests.Count == sent, "2, hubga so'rov ketmaydi");
+        // Ota katalog tekshirilmaguncha (protect rad etsa) hech narsa o'chirilmaydi: u begona daraxt bo'lishi mumkin.
+        var planted = Path.Combine(root.Companion + ".new", "planted");
+        Directory.CreateDirectory(root.Companion + ".new");
+        File.WriteAllText(planted, "x");
+        await Fails(null, hub.Request(Nse), root, "ishonchsiz ota katalog");
+        Check.True(File.Exists(planted), "himoyadan oldin staging o'chirilmaydi");
         // Windows ACL xatosi (`DataDir`) Win32Exception bo'ladi.
         root.Deny = _ => new System.ComponentModel.Win32Exception(5);
         Check.Eq((await Fails(null, hub.Request(Nse), root, "Win32 ACL xatosi")).ExitCode, 2, "Win32Exception ham 2");
