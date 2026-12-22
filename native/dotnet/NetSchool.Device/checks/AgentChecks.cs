@@ -310,11 +310,13 @@ internal static class AgentChecks
         var healthy = Environment.TickCount64 + 600;
         late.Sim.Heartbeat = () => Environment.TickCount64 < healthy ? new TestReply(503, []) : TestReply.Json(200, HubSim.NoLesson);
         late.Agent.Start();
+        Check.True(!late.Agent.Online, "muvaffaqiyatli heartbeat'gacha Online emas");
         await Checks.Eventually(() => late.Sim.Count("GET /api/v1/device/commands") >= 1 && late.Sim.Count("POST /api/v1/device/heartbeat 200") >= 1, "poll heartbeat tiklangach boshlanadi");
         var log = late.Sim.Log;
         Check.True(log.FindIndex(l => l.StartsWith("GET /api/v1/device/commands", StringComparison.Ordinal)) > log.FindIndex(l => l == "POST /api/v1/device/heartbeat 200"),
             "birinchi muvaffaqiyatli heartbeat'dan oldin buyruq so'ralmaydi");
         Check.True(late.Has(s => s.Hub == HubState.Offline), "heartbeat xatosi: offline holat");
+        Check.True(late.Agent.Online, "heartbeat o'tgach Online");
 
         // Buzuq 200 javob (null maydon) agentni qulatmaydi: offline, keyin to'g'ri javob bilan online.
         await using var broken = AgentRig.Create();
@@ -385,6 +387,7 @@ internal static class AgentChecks
         rig.Sim.Heartbeat = HubSim.Unauthorized;
         rig.Agent.Start();
         await Checks.Eventually(() => rig.Last == HubState.Rejected, "ketma-ket ikki 401: rejected");
+        Check.True(!rig.Agent.Online, "rad etilgan qurilma Online emas");
         var polls = rig.Sim.Count("GET /api/v1/device/commands");
         await Task.Delay(700);
         Check.Eq(rig.Sim.Count("GET /api/v1/device/commands"), polls, "rejected holatda buyruq so'ralmaydi");

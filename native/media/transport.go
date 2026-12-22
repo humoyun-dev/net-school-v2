@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 const idle = 20 * time.Second
 
-func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h hello, done chan<- error) error {
+func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h hello, onAir *atomic.Bool, done chan<- error) error {
 	width, height, level := 1280, 720, "1f"
 	if h.FPS == 30 {
 		width, height, level = 1920, 1080, "28"
@@ -51,6 +52,7 @@ func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h h
 	if _, err = room.LocalParticipant.PublishTrack(track, &lk.TrackPublicationOptions{Name: "screen", Source: livekit.TrackSource_SCREEN_SHARE, VideoWidth: width, VideoHeight: height}); err != nil {
 		return err
 	}
+	onAir.Store(true)
 	// Birinchi blok doim tasdiq. Erta RTCP so‘rovi undan keyingina kanalga yoziladi.
 	if err := writeBlock(out, []byte("published")); err != nil {
 		return err
@@ -93,9 +95,8 @@ func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h h
 			return ctx.Err()
 		case <-ticks.C:
 		}
-		if err = track.WriteSample(media.Sample{Data: data, Duration: period, Timestamp: time.Now()}, nil); err != nil {
-			return err
-		}
+		// Qayta ulanish paytida eski ulanishning yozuvchisi xato qaytaradi: kadr tashlanadi. Haqiqiy uzilishni OnDisconnected aytadi.
+		_ = track.WriteSample(media.Sample{Data: data, Duration: period, Timestamp: time.Now()}, nil)
 	}
 }
 
@@ -192,16 +193,17 @@ type subscribedTrack struct {
 	peer  *lk.RemoteParticipant
 }
 
-func receive(src subscribedTrack, w io.Writer, progress chan<- struct{}) error {
+// Trek yopilishi (qayta ulanish, qayta nashr) nil qaytaradi: sessiyani faqat yozuv xatosi tugatadi.
+func receive(src subscribedTrack, write func([]byte) error, progress chan<- struct{}) error {
 	var a assembler
 	var nextPLI time.Time
 	for {
 		p, _, err := src.track.ReadRTP()
 		if err != nil {
-			return err
+			return nil
 		}
 		if data := a.push(p); data != nil {
-			if err = writeBlock(w, data); err != nil {
+			if err = write(data); err != nil {
 				return err
 			}
 			select {
@@ -219,38 +221,46 @@ func receive(src subscribedTrack, w io.Writer, progress chan<- struct{}) error {
 func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	cb := lk.NewRoomCallback()
-	cb.OnDisconnected, cb.OnReconnecting = cancel, cancel
+	// Qisqa uzilishda SDK o'zi qayta ulanadi (ADR 0020): sessiya faqat ulanish butunlay yo'qolganda tugaydi.
+	cb.OnDisconnected = cancel
 	var ready atomic.Bool
 	var selected atomic.Pointer[lk.RemoteTrackPublication]
 	stream := make(chan subscribedTrack, 1)
 	cb.OnTrackPublished = func(p *lk.RemoteTrackPublication, _ *lk.RemoteParticipant) {
 		if ready.Load() && p.Kind() == lk.TrackKindVideo && p.Source() == livekit.TrackSource_SCREEN_SHARE &&
-			strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) && selected.CompareAndSwap(nil, p) {
+			strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) {
+			// Xonada bitta nashriyotchi: eng yangi nashr eskisining o'rnini oladi (u yoki biz qayta ulanganda).
+			selected.Store(p)
 			if err := p.SetSubscribed(true); err != nil {
 				cancel()
 			}
 		}
 	}
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lk.RemoteTrackPublication, peer *lk.RemoteParticipant) {
-		if p != selected.Load() || !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264) {
+		if p != selected.Load() {
+			return // almashtirilgan eski nashr
+		}
+		if !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264) {
 			cancel()
 			return
 		}
 		select {
 		case stream <- subscribedTrack{t, peer}:
-		default:
-			cancel()
-		}
-	}
-	cb.OnTrackUnsubscribed = func(_ *webrtc.TrackRemote, p *lk.RemoteTrackPublication, _ *lk.RemoteParticipant) {
-		if p == selected.Load() {
-			cancel()
+		case <-ctx.Done():
 		}
 	}
 	if h.Role == "watch" {
 		go func() { var b [1]byte; in.Read(b[:]); cancel() }()
 	}
-	room := lk.NewRoom(cb)
+	var room *lk.Room
+	var onAir atomic.Bool
+	cb.OnReconnected = func() {
+		// SDK trekni qayta nashr qila olmagan bo'lsa jim qolmaymiz: ota jarayon yangi ko'rsatuv boshlaydi.
+		if onAir.Load() && len(room.LocalParticipant.TrackPublications()) == 0 {
+			cancel()
+		}
+	}
+	room = lk.NewRoom(cb)
 	opts := []lk.ConnectOption{lk.WithAutoSubscribe(false), lk.WithDisableRegionDiscovery(), lk.WithConnectTimeout(10 * time.Second)}
 	if h.Role == "publish" {
 		opts = append(opts, publisherPacing(ctx)...)
@@ -267,7 +277,7 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	// Nashrda media o‘quvchisi va boshqaruv yozuvchisi bir-birini kutmasdan tugashi mumkin.
 	done := make(chan error, 2)
 	if h.Role == "publish" {
-		go func() { done <- publish(ctx, in, out, room, h, done) }()
+		go func() { done <- publish(ctx, in, out, room, h, &onAir, done) }()
 		select {
 		case err := <-done:
 			return err
@@ -282,14 +292,31 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 		}
 	}
 	progress := make(chan struct{}, 1)
-	var incoming <-chan subscribedTrack = stream
+	// Faqat eng yangi trek stdout'ga yozadi: eskisining o'qilishi hali tugamagan bo'lishi mumkin.
+	var latest atomic.Pointer[webrtc.TrackRemote]
+	var writing sync.Mutex
 	timer := time.NewTimer(idle)
 	defer timer.Stop()
 	for {
 		select {
-		case t := <-incoming:
-			go func() { done <- receive(t, out, progress) }()
-			incoming = nil
+		case t := <-stream:
+			latest.Store(t.track)
+			write := func(data []byte) error {
+				writing.Lock()
+				defer writing.Unlock()
+				if latest.Load() != t.track {
+					return nil
+				}
+				return writeBlock(out, data)
+			}
+			go func() {
+				if err := receive(t, write, progress); err != nil {
+					select {
+					case done <- err:
+					default:
+					}
+				}
+			}()
 		case <-progress:
 			timer.Reset(idle)
 		case <-timer.C:

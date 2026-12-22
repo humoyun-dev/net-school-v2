@@ -136,8 +136,9 @@ public interface IUpdateHost
 }
 
 // `plan.json`: xizmat va drayver o'rtasidagi yagona holat. Phase: install → [reboot →] confirm → done | rollback → rolled_back.
+// `DeviceOnline`: yangilanishdan oldin qurilma heartbeat'i o'tayotgan edi, shuning uchun yangi xizmatda ham shart.
 // O'rnatish yiqilsa ham rollback: elektr uzilgan yangilashda eski xizmat allaqachon olingan bo'lishi mumkin.
-public sealed record UpdatePlan(string Id, long Sequence, long Previous, string Phase);
+public sealed record UpdatePlan(string Id, long Sequence, long Previous, string Phase, bool DeviceOnline = false);
 
 [JsonSerializable(typeof(UpdatePlan))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -145,9 +146,11 @@ internal sealed partial class UpdateJson : JsonSerializerContext;
 
 // Yangilanish holati. MSI ni xizmat emas, drayver o'rnatadi: u xizmat almashtirilganda ham, elektr uzilishidan keyin ham
 // davom etadi va yangi xizmat 3 daqiqada hubga yetmasa saqlangan N−1 MSI ni qaytaradi.
-// `directory` faqat SYSTEM/Administrators yozadigan katalog, uni `prepare` tayyorlaydi.
+// `directory` faqat SYSTEM/Administrators yozadigan katalog, uni `prepare` tayyorlaydi. `deviceOnline`: qurilma agentining
+// heartbeat'i hozir o'tyaptimi. Yangilanishdan oldin o'tgan bo'lsa, keyin ham o'tmaguncha tasdiqlanmaydi; oldin ham o'tmagan
+// (buzilgan profil, hub rad etgan) kompyuterda helperning o'zi yetarli.
 public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequence, string arch, IUpdateHost host, IClock clock,
-    Action? prepare = null, Action<string>? log = null)
+    Action? prepare = null, Action<string>? log = null, Func<bool>? deviceOnline = null)
 {
     public const string Family = "{A0AF4B52-604D-4CE8-BAEE-00CE3F927D38}";
     // Drayver shuncha vaqtda yakuniy holat yozmasa (vazifa o'chirilgan), natija ishlayotgan versiyadan aniqlanadi.
@@ -201,7 +204,8 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
             File.Delete(package);
             throw new UpdateDeferredException();
         }
-        JsonFile.Write(PlanFile, new UpdatePlan(id, manifest.Sequence, sequence, "install"), UpdateJson.Default.UpdatePlan);
+        JsonFile.Write(PlanFile, new UpdatePlan(id, manifest.Sequence, sequence, "install", deviceOnline?.Invoke() == true),
+            UpdateJson.Default.UpdatePlan);
         try { await host.LaunchAsync(); }
         catch (Exception e)
         {
@@ -232,6 +236,8 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
             // yozilib, N−1 paketi o'chirilardi.
             if (plan.Phase is "rollback" or "reboot") return null;
             if (clock.MonotonicMs - (_seenAt ??= clock.MonotonicMs) < StaleMs) return null;
+            // Drayver yo'qolganda ham shart o'sha.
+            if (plan.Sequence == sequence && plan.DeviceOnline && deviceOnline?.Invoke() == false) return null;
             result = plan.Sequence == sequence ? new(SoftwareResult.Done) : new(SoftwareResult.Failed, "rolled_back");
         }
         return (plan.Id, result);
@@ -253,6 +259,7 @@ public sealed class SelfUpdate(string directory, byte[]? publicKey, long sequenc
     public void Alive()
     {
         if (!Supported || Plan() is not { Phase: "install" or "confirm" } plan || plan.Sequence != sequence) return;
+        if (plan.DeviceOnline && deviceOnline?.Invoke() == false) return;
         var text = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (HelperFiles.Read(AliveFile) is { } old && Encoding.ASCII.GetString(old) == text) return;
         HelperFiles.Write(AliveFile, Encoding.ASCII.GetBytes(text));

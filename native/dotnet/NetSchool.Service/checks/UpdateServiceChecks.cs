@@ -1,6 +1,10 @@
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Text.Json.Serialization.Metadata;
+using System.Text.Json.Serialization;
+using System.Text.Json;
 using System.Text;
+using NetSchool.Device;
 using NetSchool.Service;
 
 // Task 18 fix 1: N−1 manbasi (faqat administrator yoza oladigan fayl, o'z vaqtida nusxalash) va o'chirishda yangilanish
@@ -102,7 +106,44 @@ internal static class UpdateServiceChecks
     {
         Rules();
         Source();
+        Sharing();
         await UninstallStep();
+    }
+
+    // Xizmat `plan.json` ni o'qiyotganda drayver uni o'chirib almashtira olishi kerak (`Move-Item -Force`).
+    [SupportedOSPlatform("windows")]
+    private static void Sharing()
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("netschool-share-").FullName, "plan.json");
+        try
+        {
+            File.WriteAllText(path, "{}");
+            Exception? refused = null;
+            var options = new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+            options.Converters.Add(new WhileOpen(() =>
+            {
+                try { File.Delete(path); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { refused = e; }
+            }));
+            JsonFile.Read(path, (JsonTypeInfo<Probe>)options.GetTypeInfo(typeof(Probe)));
+            Check.True(refused == null, "o'qilayotgan holat fayli o'chiriladi (delete sharing)");
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
+    private sealed record Probe;
+
+    // Deserializatsiya paytida (fayl ochiq turganda) berilgan amalni bajaradi.
+    private sealed class WhileOpen(Action action) : JsonConverter<Probe>
+    {
+        public override Probe Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            action();
+            reader.Skip();
+            return new Probe();
+        }
+
+        public override void Write(Utf8JsonWriter writer, Probe value, JsonSerializerOptions options) => throw new NotSupportedException();
     }
 
     // Setup.exe staging'ining haqiqiy deskriptori: SYSTEM (GPO) yaratsa qabul qilinadi, oddiy hisob yaratsa (yoki

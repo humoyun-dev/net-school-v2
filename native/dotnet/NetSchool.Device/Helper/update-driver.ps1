@@ -21,11 +21,23 @@ function Assert-Plan {
     if (-not (Test-Path -LiteralPath $planFile)) { Stop-Driver }
 }
 
+# Xizmat (yoki antivirus) faylni ochib turgan bo'lsa almashtirish bir lahza yiqiladi: bosqich saqlanmasdan o'lmaymiz. Urinishlar
+# orasida `Assert-Plan` yo'q: `Move-Item -Force` eskisini o'chirib bo'lgach yiqilishi mumkin; o'chirish (uninstall) esa rejani
+# o'chirishdan oldin vazifani to'xtatadi.
 function Save-Phase([string]$phase) {
     Assert-Plan
     $plan.phase = $phase
-    [IO.File]::WriteAllText("$planFile.tmp", (ConvertTo-Json -InputObject $plan -Compress))
-    Move-Item -Force -LiteralPath "$planFile.tmp" -Destination $planFile
+    $text = ConvertTo-Json -InputObject $plan -Compress
+    for ($try = 1; ; $try++) {
+        try {
+            [IO.File]::WriteAllText("$planFile.tmp", $text)
+            Move-Item -Force -LiteralPath "$planFile.tmp" -Destination $planFile
+            return
+        } catch {
+            if ($try -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 
 # Oxirgi yuklanish vaqti (Unix sekund). Yonishda WMI hali tayyor bo'lmasligi mumkin: bir necha urinish. $null: o'qilmadi.
@@ -97,7 +109,10 @@ if ($plan.phase -eq 'install') {
 if ($plan.phase -eq 'confirm') {
     $until = (Get-Date).AddSeconds($ConfirmSeconds)
     do {
-        if ((Test-Path -LiteralPath $aliveFile) -and [IO.File]::ReadAllText($aliveFile) -eq "$($plan.sequence)") {
+        # `alive` yozilayotgan lahzada o'qish yiqilsa keyingi soniyada qayta o'qiladi.
+        $alive = $null
+        try { $alive = [IO.File]::ReadAllText($aliveFile) } catch { }
+        if ($alive -eq "$($plan.sequence)") {
             Save-Phase 'done'
             Stop-Driver
         }

@@ -15,7 +15,7 @@ using NetSchool.Service;
 internal sealed class FakeCutover : ICutoverHost
 {
     public bool? Registered = true;
-    public bool Running = true, Disabled, Identity = true, Reachable = true, Busy, Electron = true, StopHangs;
+    public bool Running = true, Disabled, Identity = true, Profile = true, Reachable = true, Busy, Electron = true, StopHangs;
     public readonly List<string> Calls = [];
     public int FailAt = -1, FileFailures;
     private int _mutations;
@@ -29,6 +29,7 @@ internal sealed class FakeCutover : ICutoverHost
     public bool? HelperRegistered() => Registered;
     public bool Leftovers() => Electron;
     public bool HasIdentity() => Identity;
+    public bool ProfileUsable() => Profile;
     public Task<bool> HubReachableAsync()
     {
         Calls.Add("probe");
@@ -143,6 +144,7 @@ internal static class CutoverChecks
         foreach (var (name, host) in new[]
         {
             ("helper kaliti yoki device.json yo'q", new FakeCutover { Identity = false }),
+            ("companion profili buzilgan yoki ishonchsiz", new FakeCutover { Profile = false }),
             ("hubga TLS bilan yetib bo'lmaydi", new FakeCutover { Reachable = false }),
         })
         {
@@ -155,6 +157,13 @@ internal static class CutoverChecks
         var electron = new FakeCutover { Registered = false, Identity = false };
         Check.Eq(await new Cutover(electron, clock, _ => { }).StepAsync(), CutoverState.Done, "faqat Electron (helper shaxsi yo'q): kutiladigan narsa yo'q");
         Check.True(electron.Calls.Count == 0 && electron.Electron, "faqat Electron: tegilmaydi");
+
+        // Faqat Electron, lekin helper shaxsi bor: yangi agent ishga tusha olmaydigan profil bilan u ham olib tashlanmaydi.
+        var broken = new FakeCutover { Registered = false, Profile = false };
+        Check.True(await Drive(new Cutover(broken, clock, _ => { }), clock, 30) == CutoverState.Blocked && broken.Calls.Count == 0 && broken.Electron,
+            "buzilgan profil: Electron o'z joyida");
+        broken.Profile = true;
+        Check.Eq(await Drive(new Cutover(broken, clock, _ => { }), clock, 5), CutoverState.Done, "profil tuzatilgach o'tish yakunlanadi");
 
         var unknown = new FakeCutover { Registered = null };
         Check.Eq(await new Cutover(unknown, clock, _ => { }).StepAsync(), CutoverState.Waiting, "SCM javobi noma'lum: kutiladi");
@@ -240,6 +249,7 @@ internal static class CutoverChecks
         Installer();
         Rules();
         Tighten();
+        Profiles();
         // Tozalash HKLM Run, brauzer manifesti va foydalanuvchi hive'lariga yozadi: faqat bir martalik Wine prefiksida.
         if (PipeChecks.IsWine) Cleanup();
         await Task.CompletedTask;
@@ -426,6 +436,36 @@ internal static class CutoverChecks
             foreach (var dir in made)
                 try { Directory.Delete(dir, true); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // O'tishdan oldingi tekshiruv (`CreateAgent` bilan bir xil natija, hech narsa yozilmaydi). Profil yo'q bo'lsa to'smaydi.
+    [SupportedOSPlatform("windows")]
+    private static void Profiles()
+    {
+        var companion = Profile(DataDir.ReadableDir);
+        try
+        {
+            bool Usable(Func<RawSecurityDescriptor?, bool> readOnly) => CutoverHost.ProfileUsable(companion, _ => { }, readOnly);
+            Check.True(CutoverHost.ProfileUsable(companion + "-yoq", _ => { }), "katalog yo'q: ro'yxatdan o'tilmagan, to'smaydi");
+            File.Delete(Path.Combine(companion, "device.json"));
+            Check.True(Usable(_ => true), "device.json yo'q: ro'yxatdan o'tilmagan, to'smaydi");
+
+            var (key, publicKey) = DeviceKey.Generate();
+            File.WriteAllText(Path.Combine(companion, "device.json"), $$"""{"hubOrigin":"https://hub.test","deviceId":"{{Guid.NewGuid()}}","siteId":"{{Guid.NewGuid()}}","publicKey":"{{publicKey}}","enrolledAt":"2026-01-01T00:00:00Z"}""");
+            File.WriteAllText(Path.Combine(companion, "device.key"), key.ToPem());
+            File.Delete(Path.Combine(companion, "hub-ca.pem"));
+            var before = Sddl(companion);
+            Check.True(Usable(_ => true) && Sddl(companion) == before, "butun profil: yaroqli, ACL o'zgarmaydi");
+            if (!DataDir.IsTrusted(companion)) Check.True(!Usable(_ => false), "ishonchsiz katalog: to'sadi");
+            else Console.WriteLine("SKIP ishonchsiz profil: katalog allaqachon ishonchli");
+            File.WriteAllText(Path.Combine(companion, "device.key"), "buzuq");
+            Check.True(!Usable(_ => true), "buzilgan kalit: to'sadi");
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(companion)!, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 

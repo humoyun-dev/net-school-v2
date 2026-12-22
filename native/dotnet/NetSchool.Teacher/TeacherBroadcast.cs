@@ -19,7 +19,6 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     private readonly CancellationTokenSource lifetime;
     private readonly EncoderBackendStatus backend;
     internal string? EncoderLabel => backend.Label;
-    private readonly PublisherFeedback feedback = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     // Faqat xom kadrni tashlaymiz. Kodlangan kadrni tashlash keyingi tasvirni ham buzishi mumkin.
     private readonly Channel<byte[]> frames = Channel.CreateBounded<byte[]>(
@@ -92,13 +91,34 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
         var token = lifetime.Token;
         var executable = Path.Combine(AppContext.BaseDirectory, "NetSchool.Media.exe");
         if (!File.Exists(executable)) throw new FileNotFoundException("NetSchool.Media.exe o‘qituvchi paketidan topilmadi.");
+        try
+        {
+            await ShowHold.RunAsync(cancel => client.StartTeacherShowAsync(lessonId, cancel),
+                (grant, onAir, cancel) => PublishAsync(executable, origin, grant, onAir, cancel),
+                (showId, cancel) => RenewAsync(client, lessonId, showId, cancel),
+                showId => CloseLeaseAsync(client, lessonId, showId), Task.Delay, token).ConfigureAwait(false);
+        }
+        catch (Exception) when (token.IsCancellationRequested) { }
+        finally
+        {
+            lifetime.Cancel();
+            frames.Writer.TryComplete();
+            while (frames.Reader.TryRead(out var frame)) ReturnFrame(frame);
+        }
+    }
+
+    // Bitta nashr: media jarayoni va enkoder. Har safar yangisi, chunki sidecar birinchi blokda tayanch kadr kutadi.
+    private async Task PublishAsync(string executable, Uri origin, TeacherShow grant, Action onAir, CancellationToken cancellation)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var token = attempt.Token;
+        var feedback = new PublisherFeedback();
         using var child = new Process { StartInfo = new ProcessStartInfo(executable) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory,
             RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false),
             RedirectStandardOutput = true, RedirectStandardError = true
         } };
-        var grant = await client.StartTeacherShowAsync(lessonId, token).ConfigureAwait(false);
-        Task? encoding = null, renewing = null, exited = null, diagnostics = null, reading = null;
+        Task? encoding = null, exited = null, diagnostics = null, reading = null;
         CancellationTokenRegistration onStop = default;
         try
         {
@@ -134,26 +154,20 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
                 await PublisherFeedback.ReadPublishedAsync(output, startup.Token).ConfigureAwait(false);
             }
             reading = Task.Run(() => feedback.ReadRequestsAsync(output, StopChild, token));
-            encoding = Task.Factory.StartNew(() => Encode(input, token), CancellationToken.None,
+            encoding = Task.Factory.StartNew(() => Encode(input, feedback, onAir, token), CancellationToken.None,
                 TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            renewing = RenewAsync(client, lessonId, grant.ShowId, token);
-            await await Task.WhenAny(reading, encoding, renewing, exited).ConfigureAwait(false);
+            await await Task.WhenAny(reading, encoding, exited).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             throw new IOException("Namoyish media jarayoni bilan aloqani yo‘qotdi.");
         }
-        catch (Exception) when (token.IsCancellationRequested) { }
         finally
         {
-            lifetime.Cancel();
-            frames.Writer.TryComplete();
-            var closeLease = CloseLeaseAsync(client, lessonId, grant.ShowId);
-            foreach (var pending in new[] { reading, encoding, renewing, exited, diagnostics })
+            attempt.Cancel();
+            foreach (var pending in new[] { reading, encoding, exited, diagnostics })
             {
                 if (pending != null) try { await pending.ConfigureAwait(false); } catch { /* Asosiy xato yuqorida qaytariladi. */ }
             }
             onStop.Dispose();
-            while (frames.Reader.TryRead(out var frame)) ReturnFrame(frame);
-            await closeLease.ConfigureAwait(false);
         }
     }
 
@@ -167,22 +181,19 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
 
     private static async Task RenewAsync(ClassroomClient client, Guid lessonId, Guid showId, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(8));
-        while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-        {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(5));
-            await client.RenewTeacherShowAsync(lessonId, showId, deadline.Token).ConfigureAwait(false);
-        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        await client.RenewTeacherShowAsync(lessonId, showId, deadline.Token).ConfigureAwait(false);
     }
 
-    private void Encode(Stream input, CancellationToken token)
+    private void Encode(Stream input, PublisherFeedback feedback, Action onAir, CancellationToken token)
     {
         feedback.CheckActive(token);
         using var encoder = new H264Encoder(Profile.Width, Profile.Height, Profile.Fps, token);
         feedback.CheckActive(token);
         backend.Observe(encoder.IsHardwareAccelerated);
         ready.TrySetResult();
+        onAir();
         var header = new byte[4];
         void WriteUnit(byte[] unit)
         {

@@ -11,7 +11,8 @@ public static class JsonFile
     {
         try
         {
-            using var stream = File.OpenRead(path);
+            // Delete ulashiladi: o'qiyotganimizda yangilanish drayveri `plan.json` ni almashtira olsin.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return JsonSerializer.Deserialize(stream, type);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException)

@@ -91,7 +91,7 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
     }
 
     // Kalit va raqam yig'ishda qo'yiladi (`-p:UpdatePublicKey`, `-p:UpdateSequence`); bo'sh yoki buzuq bo'lsa yangilanish o'chiq.
-    public static SelfUpdate Create(Assembly build, string directory, IClock clock, Action prepare, Action<string> log)
+    public static SelfUpdate Create(Assembly build, string directory, IClock clock, Action prepare, Action<string> log, Func<bool>? deviceOnline = null)
     {
         string Metadata(string name) => build.GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == name)?.Value ?? "";
         var key = new byte[32];
@@ -99,7 +99,7 @@ internal sealed partial class UpdateHost(string directory) : IUpdateHost
         _ = long.TryParse(Metadata("UpdateSequence"), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence);
         // Paket arxitekturasi shu build'niki (mashinaniki emas): ARM64 dagi x64 build amd64 paketini oladi.
         return new(directory, valid ? key : null, sequence, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "amd64",
-            new UpdateHost(directory), clock, prepare, log);
+            new UpdateHost(directory), clock, prepare, log, deviceOnline);
     }
 
     public async Task LaunchAsync()

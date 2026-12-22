@@ -153,7 +153,7 @@ internal static class UpdateChecks
         public int Prepared;
         // Ishonchsiz (o'quvchi oldindan yaratgan) katalog: `prepare` uni ichidagilar bilan chetga oladi.
         public bool Planted;
-        public SelfUpdate Update(long own = Own, byte[]? key = null) =>
+        public SelfUpdate Update(long own = Own, byte[]? key = null, Func<bool>? deviceOnline = null) =>
             new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () =>
             {
                 // Xizmatdagi kabi: himoyalangan kataloglar (`msi` bilan) yozishdan oldin yaratiladi.
@@ -161,7 +161,7 @@ internal static class UpdateChecks
                 if (Planted) Directory.Delete(Path.Combine(Dir, "msi"), true);
                 Planted = false;
                 Directory.CreateDirectory(Path.Combine(Dir, "msi"));
-            });
+            }, deviceOnline: deviceOnline);
         public string BundleFile(byte[]? bytes = null)
         {
             var path = Path.Combine(Dir, "in.nsu");
@@ -353,6 +353,32 @@ internal static class UpdateChecks
         Check.True(hub.Downloads == downloads && rig.Host.Launches == 1, "drayver ishlayotganda qayta yuklanmaydi (xizmat qayta ishga tushsa ham)");
         Check.True(Directory.GetFiles(dir, "*.nsu").Length == 0, "yuklangan paket o'chirildi");
 
+        // Qurilma heartbeat'i sharti yangilanishdan OLDINGI holatdan (eski xizmat rejaga yozadi). O'tayotgan bo'lsa yangi xizmatda ham
+        // shart; profili buzilgan yoki hub rad etgan kompyuter avvalgidek faqat helper bilan tasdiqlaydi, aks holda har reliz qaytardi.
+        foreach (var before in new[] { true, false })
+        {
+            var pc = new Rig();
+            pc.SaveCurrent();
+            var online = before;
+            Check.True(await pc.Update(deviceOnline: () => online).ApplyAsync(Id, pc.BundleFile(), Yes) == null, "drayverga topshirildi");
+            // Drayver bosqichni almashtiradi, qolgan maydonlarni saqlaydi.
+            var plan = Path.Combine(pc.Dir, "plan.json");
+            File.WriteAllText(plan, File.ReadAllText(plan).Replace("\"install\"", "\"confirm\""));
+            online = false;
+            var next = pc.Update(own: Next, deviceOnline: () => online);
+            var alive = Path.Combine(pc.Dir, "alive");
+            var name = before ? "oldin heartbeat o'tayotgan" : "oldin ham heartbeat o'tmagan (buzilgan profil, rad etilgan)";
+            next.Alive();
+            Check.Eq(File.Exists(alive), !before, $"{name}: yangi xizmatda heartbeat'siz tasdiq");
+            next.Finished();
+            pc.Clock.Advance(48 * 60 * 60_000);
+            Check.Eq(next.Finished()?.Result.Outcome, before ? null : "done", $"{name}: drayver yo'qolsa heartbeat'siz natija");
+            online = true;
+            next.Alive();
+            Check.Eq(File.ReadAllText(alive), "2000", $"{name}: heartbeat o'tgach tasdiq bor");
+            Check.Eq(next.Finished()?.Result.Outcome, "done", $"{name}: heartbeat o'tgach done");
+        }
+
         var waiting = new Rig();
         waiting.Phase("rollback");
         var said = new List<string>();
@@ -405,11 +431,21 @@ internal static class UpdateChecks
         // Standart o'quvchi ham ishlasin: WMI o'rnida qat'iy vaqtli obyekt (`current: "wmi"` da `-BootFile` berilmaydi).
         File.WriteAllText(script, SelfUpdate.DriverScript().Replace("3010", "194").Replace("1618", "82")
             .Replace("Get-CimInstance Win32_OperatingSystem", "[pscustomobject]@{ LastBootUpTime = [datetime]::SpecifyKind('2026-01-01T08:00:00', 'Utc') }"));
+        // Windows'da xizmat o'qiyotgan `plan.json` almashtirilmaydi (ulashish to'qnashuvi); Linux'da buni soxta `Move-Item` beradi.
+        string Colliding(int times)
+        {
+            var copy = Path.Combine(Temp(), "driver.ps1");
+            File.WriteAllText(copy, File.ReadAllText(script).Replace("$ErrorActionPreference = 'Stop'", "$ErrorActionPreference = 'Stop'\n$script:collisions = " + times +
+                "\nfunction Move-Item { param([switch]$Force, $LiteralPath, $Destination)\n" +
+                "    if ($script:collisions -gt 0) { $script:collisions--; throw [IO.IOException]::new('sharing violation') }\n" +
+                "    Microsoft.PowerShell.Management\\Move-Item -Force:$Force -LiteralPath $LiteralPath -Destination $Destination }"));
+            return copy;
+        }
 
         // `codes`: ketma-ket chaqiruvlarning chiqish kodlari; `alive`: N o'rnatilgach yangi xizmat yozadigan matn.
         // `during`: msiexec chaqirilganda bajariladigan qo'shimcha shell satri (`$DIR` — drayver katalogi).
         async Task<(int Exit, string Phase, string[] Calls)> Run(string phase, int[] codes, string? alive = null, string plan = "", string during = "", bool confirms = false,
-            string? current = "5000", string? recorded = null)
+            string? current = "5000", string? recorded = null, int collisions = 0)
         {
             var dir = Temp();
             var rig = new Rig();
@@ -425,7 +461,7 @@ internal static class UpdateChecks
                 (alive == null ? "" : $"printf '%s' '{alive}' > {dir}/alive\n") + $"set -- {string.Join(' ', codes)}\neval \"exit \\${{$n:-0}}\"\n");
             File.SetUnixFileMode(msiexec, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var start = new ProcessStartInfo("/usr/bin/pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", script, "-Dir", dir, "-Msiexec", msiexec, "-ConfirmSeconds", "2", "-BusySeconds", "0" })
+            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", collisions == 0 ? script : Colliding(collisions), "-Dir", dir, "-Msiexec", msiexec, "-ConfirmSeconds", "2", "-BusySeconds", "0" })
                 start.ArgumentList.Add(argument);
             if (current != "wmi")
             {
@@ -450,7 +486,8 @@ internal static class UpdateChecks
             if (File.Exists(Path.Combine(dir, "plan.json")))
             {
                 var root = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "plan.json"))).RootElement;
-                saved = root.GetProperty("phase").GetString()! + (root.TryGetProperty("boot", out var at) ? $"@{at.GetRawText()}" : "");
+                saved = root.GetProperty("phase").GetString()! + (root.TryGetProperty("boot", out var at) ? $"@{at.GetRawText()}" : "") +
+                    (root.TryGetProperty("deviceOnline", out var device) && device.GetBoolean() ? "+device" : "");
             }
             var calls = File.Exists(Path.Combine(dir, "calls"))
                 ? File.ReadAllLines(Path.Combine(dir, "calls")).Select(l => l.Replace(dir + "/", "")).ToArray()
@@ -464,6 +501,11 @@ internal static class UpdateChecks
                 $"drayver: {name} (chiqish {got.Exit}, bosqich {got.Phase}, chaqiruvlar {string.Join(" | ", got.Calls)})");
 
         await Expect("o'rnatildi va tasdiqlandi", await Run("install", [0], alive: "2000"), 0, "done", [.. install]);
+        await Expect("plan.json band: qayta urinib bosqich saqlanadi", await Run("install", [0], alive: "2000", collisions: 3), 0, "done", [.. install]);
+        await Expect("plan.json ochilmaydi: cheklangan urinishdan keyin vazifa keyingi yonishga qoladi", await Run("install", [0], alive: "2000", collisions: 1000),
+            1, "install", [.. install]);
+        await Expect("qurilma belgisi drayver yozuvida saqlanadi", await Run("install", [0], alive: "2000",
+            plan: $$"""{"id":"{{Id}}","sequence":{{Next}},"previous":{{Own}},"phase":"install","deviceOnline":true}"""), 0, "done+device", [.. install]);
         await Expect("tasdiq yo'q: N−1 qaytadi, eski urinish belgisi hisobga olinmaydi", await Run("install", [0, 0]), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("boshqa raqam tasdiq emas", await Run("install", [0, 0], alive: "1000"), 0, "rolled_back", [.. install, .. rollback]);
         await Expect("o'rnatish yiqildi: N−1 qaytariladi (o'rnatilgan bo'lsa hech narsa o'zgarmaydi)", await Run("install", [1603, 0]), 0, "rolled_back",

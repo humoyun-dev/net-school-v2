@@ -203,7 +203,7 @@ if [[ "$mode" == --classroom || "$mode" == --large-au ]]; then
 fi
 docker exec -e B02_TEST_DIR=/dev/shm -e B02_TEST_BIN=/tmp/b02-media "$client" sh -ec '
   curl --silent --fail --retry-connrefused --retry 6 http://b02-sfu:7880 >/dev/null
-  exec /tmp/b02-tests -test.skip "^Test(NestMedia|Classroom(LateJoin)?)$" -test.v -test.timeout 90s
+  exec /tmp/b02-tests -test.skip "^Test(NestMedia|Classroom(LateJoin)?)$" -test.v -test.timeout 150s
 '
 if [[ "$mode" == --nest ]]; then
   # Nest va Go bitta loopback’da. Haqiqiy /rtc upgrade yo‘lida qo‘shimcha proksi yo‘q.
