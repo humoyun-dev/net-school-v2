@@ -674,6 +674,26 @@ Ikki cheklov:
 
 Fizik Windows, amd64 image yig‘ish, MeshCentral’li Compose to‘plamini ishga tushirish, yuk sinovi va NestJS zaxirasisiz veb-panel sinovi bajarilmadi. Electron Companion (`companion-e2e`), desktop (`desktop-e2e`) va ChromeOS (`chromeos-e2e`) sinovlarida Go rejimi yo‘q: ular Go hubiga qarshi yugurilmagan. Go’da kechikkan audit qatorini markazga qayta yuborish uchun alohida test yo‘q (NestJS’da bor). B06 va 18 ta qabul mezoni ochiq qoladi.
 
+## D. Yangi mijozlar: birga sinash (D09)
+
+2026-12-23, `integration/migration` shoxi (push va merge qilinmagan). `apps/api/test/migration/d09-classroom.e2e.ts` bitta darsda A xonasidagi uchta va B xonasidagi bitta .NET agentini (ekransiz `DeviceHost`) va .NET o'qituvchi mijozini birga yurgizadi. NestJS va Go hubida o'tdi.
+
+| Bo'lim | Tekshirilgani |
+| --- | --- |
+| Darsga kirish va chiqish | Har qurilma faqat o'z xonasining darsini oladi. Dars tugagach qulf tushadi, miniatura soketi yopiladi, yozuv va namoyish to'xtaydi |
+| Yordam | So'rovni faqat dars egasi yopadi; shu xonaga biriktirilgan boshqa o'qituvchi va boshqa xona o'qituvchisi `403` oladi |
+| Xabar va fayl | A dagi uch qurilma `succeeded`, material uch papkaga bir xil SHA-256 bilan tushadi, topshiriq A darsiga yoziladi. B o'qituvchisi A darsiga xabar va fayl yubora olmaydi |
+| Namoyish | Ruxsatni faqat A qurilmalari oladi |
+| Chegara va takror | Boshqa xonaga buyruq nishoni 0. Kvitansiyasi «yo'qolgan» xabar va fayl buyrug'i qayta berilganda qurilma ularni takrorlamaydi |
+
+Sinovning o'zi nuqsonni tutishi uch ataylab buzilgan nusxada tekshirildi (NestJS hubida): yordamni har o'qituvchi yopadigan hub, xabarni hamma qurilmaga yuboradigan hub va qayta berilgan xabarni qayta ko'rsatadigan agent. Uchalasida ham sinov yiqildi. Mahsulot kodida tuzatish kerak bo'lmadi; birinchi yurishdagi yiqilish sinovning o'z xatosi edi (hub `message.show` ni `acknowledged` holatida qayta bermaydi).
+
+Chegaralari: oynalar, ekran olish va video o'rnida `DeviceHost` qatorlari va sintetik kadrlar ishlaydi, LiveKit o'rnida soxta xona xizmati. Windows kodi va haqiqiy SFU bu sinovda yo'q. Bu Mac'dagi mashq: hech bir mezonni yopmaydi.
+
+**Topilgan, hal qilinmagan:** o'qituvchi yozuvli darsni muddatidan oldin tugatsa, dars tugashidan keyin tugaydigan bo'lakni hub `403` bilan rad etadi va qurilma uni o'chiradi (NestJS va Go bir xil; ADR 0030 «bo'lak boshidan oxirigacha dars ichida» qoidasi). Ishlab chiqarishda bo'lak 60 s, shuning uchun darsning oxiri shuncha qisqarishi mumkin. ADR 0030 «oxirgi to'liq bo'lmagan segment ham yuboriladi» deydi: yuboriladi, lekin qabul qilinmaydi. v1 hub xatti-harakati D bosqichida o'zgartirilmaydi, qaror egasida ([runbook](../../poc/migration-d-windows.md), 7.10).
+
+Fizik Windows tekshiruvlari [bitta runbook'ga](../../poc/migration-d-windows.md) yig'ildi. Hammasi ochiq.
+
 ## E. Reliz va migratsiya: S1 tayyorgarligi
 
 2026-12-23, `integration/migration` shoxi (push va merge qilinmagan). E01–E06 ning lokal qismi shu shoxda birlashgan. Haqiqiy uskunada hech narsa bajarilmadi: `node scripts/poc/criteria.mjs gate E07` kod 1 beradi, `B06.*` va `E07.*` ning hammasi `not_tested`.
@@ -702,7 +722,7 @@ Vaqtlar taxminiy, o‘lchanmagan. Tayyorgarlik, qadamlar va har birining dalili:
 | № | Qadam | Taxminiy vaqt |
 | --- | --- | --- |
 | 1 | B06 | 2 soat |
-| 2 | D bosqichining fizik sinovlari (`migration-d-windows.md` hali yozilmagan) | 4–6 soat |
+| 2 | D bosqichining fizik sinovlari ([`migration-d-windows.md`](../../poc/migration-d-windows.md), hammasi ochiq) | 4–6 soat |
 | 3 | E01 fizik bandlari | 4 soat |
 | 4 | E02 imzolarini Windows’da oflayn tekshirish | 1 soat |
 | 5 | E04 (Pro va Home) | 2–3 soat |
@@ -711,7 +731,7 @@ Vaqtlar taxminiy, o‘lchanmagan. Tayyorgarlik, qadamlar va har birining dalili:
 | 8 | E03 (parallel mumkin) | 1–2 soat |
 | 9 | Dalil va `gate E07` | 1 soat |
 
-Ochiq: `E07.p1` hozirgi matn bo‘yicha yopilmaydi, chunki 10 va 11-bandlarning fizik qadami `gate E07` dan keyingi S3 ga bog‘langan. Sessiyadan oldin imzolangan N va N−1 (tashkilot sertifikati hali yo‘q) va D runbook’i kerak.
+Ochiq: `E07.p1` hozirgi matn bo‘yicha yopilmaydi, chunki 10 va 11-bandlarning fizik qadami `gate E07` dan keyingi S3 ga bog‘langan. Sessiyadan oldin imzolangan N va N−1 (tashkilot sertifikati hali yo‘q) kerak.
 
 ## Navbatdagi qabul
 

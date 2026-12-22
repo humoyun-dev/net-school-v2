@@ -7,6 +7,7 @@
 # Migration loyihasi
 apps/api/test/migration/campus-report-scale.e2e.ts
 apps/api/test/migration/classroom.e2e.ts
+apps/api/test/migration/d09-classroom.e2e.ts
 apps/api/test/migration/device-agent.e2e.ts
 apps/api/test/migration/device-enroll.e2e.ts
 apps/api/test/migration/device-files.e2e.ts

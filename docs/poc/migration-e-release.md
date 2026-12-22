@@ -9,12 +9,12 @@ Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). B
 **S1 dan oldin (sessiyadan tashqari):**
 
 - Imzolangan N va N−1 (talaba va o'qituvchi): `sign --release`, `verify --release`, `bundle --release`. N−1 D18 yoki keyingi reliz. Tashkilot sertifikati hali olinmagan, usiz 1, 4, 5 va 6-qadam boshlanmaydi.
-- `migration-d-windows.md` (D bosqichining fizik runbook'i, D Task 20) **hali yozilmagan**. 2-qadam usiz o'tkazilmaydi.
+- [`migration-d-windows.md`](migration-d-windows.md) (D bosqichining fizik runbook'i) yozilgan, hamma qatori ochiq. Paneldan o'rnatish qatorlari imzolangan paket yoki laboratoriya sertifikatini talab qiladi.
 
 | № | Qadam | Qayerda | Taxminiy vaqt | Yopadi |
 | --- | --- | --- | --- | --- |
 | 1 | B06: video kechikishi, xizmatning 15 daqiqalik CPU/RAM sarfi (SYSTEM), imzolangan paketni oflayn o'rnatish va qaytarish | [Navbatdagi qabul](../superpowers/plans/2026-12-20-dotnet-go-migratsiya.md#navbatdagi-qabul), 3-band | 2 soat | `B06.video`, `B06.xizmat`, `B06.paket` |
-| 2 | D bosqichining fizik sinovlari | `migration-d-windows.md` (yo'q) | 4–6 soat | darvoza qatori yo'q |
+| 2 | D bosqichining fizik sinovlari | [`migration-d-windows.md`](migration-d-windows.md) | 4–6 soat (3-izoh) | darvoza qatori yo'q |
 | 3 | E01 fizik bandlari | [E01](#e01--funksiyalar-va-audit-kamchiliklari) | 4 soat | `E07.p1` (quyidagi 1-izoh) |
 | 4 | E02: imzolangan juftliklarni Windows'da oflayn tekshirish | [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) | 1 soat | `E07.imzo` |
 | 5 | E04: o'rnatish, yangilash, olib tashlash (Pro va Home) | [E04](#e04--platformalar-boyicha-reliz-sinovi) | 2–3 soat | bayonnoma |
@@ -29,6 +29,7 @@ Jami taxminan 3 ish kuni. `gate E07` kod 0 bermaguncha F bosqichi boshlanmaydi.
 
 1. `E07.p1` barcha 11 P1 `yopiq (dalil)` bo'lishini talab qiladi. 10 va 11 (ikkalasi P1) ning fizik qadami esa S3 va `prep/f07-rollout` ga bog'langan, S3 esa `gate E07` dan keyin: hozirgi matn bo'yicha E07 yopilmaydi. 13, 16, 23, 24 uchun S1 qadamlari hali taklif.
 2. Rejaning S1 qamrovida E03 yo'q, lekin `gate E07` `E07.migratsiya` ni talab qiladi. Shu sabab u 8-qadamga qo'shildi.
+3. 2-qadamning 4–6 soati runbook yozilishidan oldin qo'yilgan. Runbook'da 123 qator bor, 4 tasi 30 PC talab qiladi va S1 ning 1–3 PC'siga sig'maydi: vaqt va joyni qayta belgilash kerak.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 

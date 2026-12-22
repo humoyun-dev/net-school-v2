@@ -43,17 +43,19 @@ Egasining 2026-12-21 dagi qaroriga ko‘ra C bosqichi B06 qabulidan oldin boshla
 
 ## D. Yangi mijozlar · 11–15-haftalar
 
+[D bosqichining amalga oshirish rejasi](2026-12-21-d-bosqichi-dotnet-mijozlar.md). Lokal qism `integration/migration` shoxida; [fizik Windows tekshiruvlari](../../poc/migration-d-windows.md) o‘tkazilmagan, shuning uchun D qatorlari ochiq.
+
 | Kod | Hafta | Mas’ul | Oldingi vazifalar | Vazifa va qabul sharti |
 | --- | --- | --- | --- | --- |
-| D01 | 11–12 | .NET | C08, B03 | **Windows xizmatini tayyorlash.** C# xizmati qurilma holatini yetkazadi. Foydalanuvchi oynasi alohida sessiyada ishlaydi. |
-| D02 | 11–13 | .NET | C08, B01 | **Talaba uchun Win32 oynasi.** Talaba xabar, yordam va dars holatini ko‘radi. Ekranda ko‘rinish vaqti o‘lchanadi. |
-| D03 | 11–13 | .NET | C08 | **O‘qituvchi uchun WPF oynasi.** Xonalar, a’zolar va buyruq natijalari ishlaydi. Oyna ichida brauzer ishga tushmaydi. |
-| D04 | 11–14 | Media | C08, B02 | **Ekran namoyishini ulash.** O‘qituvchi tasdiqlagan namoyish to‘g‘ri xonaga yetadi. Eski oyna uni uzmaydi. |
-| D05 | 12–14 | .NET | D01, C05 | **Qayta ulanishda holatni tiklash.** Qayta urinishlar vaqt bo‘yicha tarqaladi. Eskirgan buyruqlar bajarilmaydi. |
-| D06 | 13–14 | Veb / ko‘chirish | D02, C06 | **Topshiriq va fayl sinovi.** Yarim qolgan uzatish tiklanadi. Dars almashsa, eski topshiriq boshqa xonaga ketmaydi. |
-| D07 | 12–15 | .NET | B05, C08 | **Unix mijozlarini moslashtirish.** Qo‘llab-quvvatlanadigan Linux va macOS tizimlarida mavjud vazifalar ro‘yxati tekshirildi. |
-| D08 | 14–15 | DevOps | D01, D05 | **Windows xizmatini almashtirish.** Vazifalar mosligi tasdiqlangach Go Helper o‘rnini .NET egallaydi. Ikkalasi birga ishlamaydi. |
-| D09 | 15 | QA | D02, D03, D04, D05, D06, D07, D08 | **Yangi ilovalarni birga sinash.** Darsga kirish, chiqish, ruxsatli yordam, xabar, fayl va namoyish sinovlari o‘tdi. |
+| D01 | 11–12 | .NET | C08, B03 | **Windows xizmatini tayyorlash.** C# xizmati qurilma holatini yetkazadi. Foydalanuvchi oynasi alohida sessiyada ishlaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#profil-xizmat-va-quvur-task-1-3) |
+| D02 | 11–13 | .NET | C08, B01 | **Talaba uchun Win32 oynasi.** Talaba xabar, yordam va dars holatini ko‘radi. Ekranda ko‘rinish vaqti o‘lchanadi. [Fizik qatorlar](../../poc/migration-d-windows.md#talaba-oynasi-task-4) |
+| D03 | 11–13 | .NET | C08 | **O‘qituvchi uchun WPF oynasi.** Xonalar, a’zolar va buyruq natijalari ishlaydi. Oyna ichida brauzer ishga tushmaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#oqituvchi-wpf-oynasi-task-8) |
+| D04 | 11–14 | Media | C08, B02 | **Ekran namoyishini ulash.** O‘qituvchi tasdiqlagan namoyish to‘g‘ri xonaga yetadi. Eski oyna uni uzmaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#ekran-namoyishi-task-9) |
+| D05 | 12–14 | .NET | D01, C05 | **Qayta ulanishda holatni tiklash.** Qayta urinishlar vaqt bo‘yicha tarqaladi. Eskirgan buyruqlar bajarilmaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#qayta-ulanish-task-10) |
+| D06 | 13–14 | Veb / ko‘chirish | D02, C06 | **Topshiriq va fayl sinovi.** Yarim qolgan uzatish tiklanadi. Dars almashsa, eski topshiriq boshqa xonaga ketmaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#dars-fayllari-va-topshiriqlar-task-11) |
+| D07 | 12–15 | .NET | B05, C08 | **Unix mijozlarini moslashtirish.** Qo‘llab-quvvatlanadigan Linux va macOS tizimlarida mavjud vazifalar ro‘yxati tekshirildi. [Windows qatori yo‘q; Linux va macOS E04 da](../../poc/migration-e-release.md#e04--platformalar-boyicha-reliz-sinovi) |
+| D08 | 14–15 | DevOps | D01, D05 | **Windows xizmatini almashtirish.** Vazifalar mosligi tasdiqlangach Go Helper o‘rnini .NET egallaydi. Ikkalasi birga ishlamaydi. [Fizik qatorlar](../../poc/migration-d-windows.md#kuchli-bloklash-task-12) · [o‘tish](../../poc/migration-d-windows.md#yangilash-va-go-helperdan-otish-task-18) |
+| D09 | 15 | QA | D02, D03, D04, D05, D06, D07, D08 | **Yangi ilovalarni birga sinash.** Darsga kirish, chiqish, ruxsatli yordam, xabar, fayl va namoyish sinovlari o‘tdi. [Lokal natija](2026-12-20-dotnet-go-migratsiya.md#d-yangi-mijozlar-birga-sinash-d09) · [Fizik qator](../../poc/migration-d-windows.md#birga-sinov-task-20-d09) |
 
 ## E. Reliz va migratsiya · 16–18-haftalar
 

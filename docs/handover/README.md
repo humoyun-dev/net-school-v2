@@ -31,7 +31,7 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 | --- | --- | --- |
 | .NET ro'yxatdan o'tkazish, yangilanish (`.nsu`), Go helper'dan o'tish va PC'ning o'zi N−1 ga qaytishi haqiqiy PC'da | Kod birlashgan (D Task 17 va 18), faqat Mac va Wine'da sinalgan | QA, IT mas'uli |
 | .NET talaba xizmatining `legacy:none` yoki `legacy:found` belgisi | Yuborilmaydi, shuning uchun M13 va `H01` yopilmaydi ([G runbook, 9-bo'lim](../poc/migration-g-rollout.md)) | D oqimi |
-| D bosqichining fizik runbook'i (`migration-d-windows.md`) | Yozilmagan (D Task 20), S1 dan oldin kerak | D oqimi |
+| D bosqichining fizik sinovlari ([runbook](../poc/migration-d-windows.md)) | Hech bir qatori o'tkazilmagan; egasi vaqtini aytadi | QA, IT mas'uli |
 | Hubni N−1 ga qaytarish haqiqiy hubda | [E05](../poc/migration-e-release.md) va lab sinovi bor, haqiqiy hubda yurgizilmagan | hub mas'uli |
 | Zaxira va tiklashni haqiqiy hubda (Windows, WSL2) mashq qilish | Buyruqlar [tiklash](tiklash.md) da, faqat Mac lab'ida yurgizilgan | IT mas'uli, hub mas'uli |
 | Rejali zaxira: davriylik va mas'ul | Repoda jadvalli zaxira vazifasi yo'q | egasi, hub mas'uli |
