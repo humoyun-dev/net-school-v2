@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -327,15 +328,58 @@ func TestPowerScheduledAndMissed(t *testing.T) {
 	eq(t, "audit", f.count(`SELECT 1 FROM audit_events WHERE action = 'power.missed' AND actor_user_id IS NULL`), 1)
 }
 
+// schedule tashkilot jadvali: 2026-11-02 — dushanba; 15:05 Toshkent = 10:05Z.
+func (f *pfixture) schedule() string {
+	f.t.Helper()
+	in := power.Request{Type: "shutdown", Scope: f.org(), Rule: &power.Rule{DaysOfWeek: []int{1, 2}, TimeOfDay: "15:05", Timezone: "Asia/Tashkent"}}
+	status, body, err := f.service().CreateSchedule(f.t.Context(), f.admin, "corr", uuid.New(), in)
+	if err != nil || status != 201 {
+		f.t.Fatal(status, err)
+	}
+	var out struct{ ID string }
+	if err := json.Unmarshal(body, &out); err != nil {
+		f.t.Fatal(err)
+	}
+	return out.ID
+}
+
+// power-schedules.test.ts "two ticks create one action per occurrence": bir vaqtda ikki nusxa.
+func TestPowerScheduleOncePerOccurrence(t *testing.T) {
+	f := newPower(t)
+	f.bound(true, f.Site)
+	f.schedule()
+	f.at = sec(5 * 60)
+	var wg sync.WaitGroup
+	for _, w := range []*Power{f.worker, f.newWorker()} {
+		wg.Go(func() {
+			if err := w.Tick(context.Background(), f.at); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	f.step(f.at.Add(time.Millisecond))
+	eq(t, "amal", f.count(`SELECT 1 FROM power_actions WHERE schedule_id IS NOT NULL`), 1)
+	eq(t, "yuborildi", f.sent(), 1)
+}
+
+// power-schedules.test.ts "one failing due schedule does not block the others".
+func TestPowerFailingScheduleDoesNotBlockOthers(t *testing.T) {
+	f := newPower(t)
+	f.bound(true, f.Site)
+	good, bad := f.schedule(), f.schedule()
+	// Buzilgan vaqt zonasi; navbatda birinchi bo‘lsin (next_run_at bir soniya oldin).
+	f.exec(`UPDATE power_schedules SET timezone = 'Mars/Base', next_run_at = next_run_at - interval '1 second' WHERE id = $1`, bad)
+	f.step(sec(5 * 60))
+	eq(t, "sog‘lom", f.count(`SELECT 1 FROM power_actions WHERE schedule_id = $1`, good), 1)
+	eq(t, "buzilgan", f.count(`SELECT 1 FROM power_actions WHERE schedule_id = $1`, bad), 0)
+}
+
 // Jadval: vaqtida bitta amal, keyingi vaqt suriladi; kechikkan — `missed`.
 func TestPowerScheduleRuns(t *testing.T) {
 	f := newPower(t)
 	f.bound(true, f.Site)
-	// 2026-11-02 — dushanba; 15:05 Toshkent = 10:05Z.
-	in := power.Request{Type: "shutdown", Scope: f.org(), Rule: &power.Rule{DaysOfWeek: []int{1, 2}, TimeOfDay: "15:05", Timezone: "Asia/Tashkent"}}
-	if status, _, err := f.service().CreateSchedule(t.Context(), f.admin, "corr", uuid.New(), in); err != nil || status != 201 {
-		t.Fatal(status, err)
-	}
+	f.schedule()
 	f.step(sec(5 * 60))
 	eq(t, "amal", f.count(`SELECT 1 FROM power_actions WHERE schedule_id IS NOT NULL AND status = 'running' AND requested_by IS NULL`), 1)
 	eq(t, "yuborildi", f.sent(), 1)

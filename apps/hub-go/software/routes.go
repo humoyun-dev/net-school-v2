@@ -10,8 +10,12 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 )
 
-// transferWindow katta paket yuklash va yuklab olish uchun server muddatlari.
-const transferWindow = 30 * time.Minute
+// Katta paket uchun server muddatlari. Yuklab olish helper’ning 2 soatlik budjetidan (native/helper downloadTimeout) qisqa
+// bo‘lmasin: Range bilan davom ettirish yo‘q, uzilgan paket boshidan yuklanadi.
+const (
+	uploadWindow   = 30 * time.Minute
+	downloadWindow = 2 * time.Hour
+)
 
 // Deps yo‘llar bog‘liqliklari.
 type Deps struct {
@@ -37,7 +41,7 @@ func Routes(d Deps) []httpx.Route {
 				httpx.Respond(c, httpx.Validation)
 				return
 			}
-			httpx.Stretch(c.W, transferWindow)
+			httpx.Stretch(c.W, uploadWindow)
 			ctx, cancel := httpx.Work(c)
 			defer cancel()
 			out, err := s.Upload(ctx, c.Actor, c.CorrelationID, meta, c.R.Body)
@@ -126,7 +130,7 @@ func Routes(d Deps) []httpx.Route {
 				return
 			}
 			defer file.Close()
-			httpx.Stretch(c.W, transferWindow)
+			httpx.Stretch(c.W, downloadWindow)
 			httpx.SendStream(c.W, c.R, file, meta)
 		}},
 		{Method: "PUT", Pattern: "/api/v1/device/helper/software-action/{id}/result", Device: true, Handle: func(c *httpx.Ctx) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
@@ -163,7 +164,12 @@ type Device struct {
 // Resolve `resolveScope`: joriy holat bo‘yicha qurilmalar (retired chiqariladi), id tartibida.
 func Resolve(ctx context.Context, q Queryer, organizationID string, scope Scope) ([]Device, error) {
 	where, args := "", []any{organizationID}
-	if column := map[string]string{"sites": "d.site_id", "rooms": "d.room_id", "devices": "d.id"}[scope.Kind]; column != "" {
+	// Noma’lum tur butun tashkilotga aylanmasin.
+	column, known := map[string]string{"organization": "", "sites": "d.site_id", "rooms": "d.room_id", "devices": "d.id"}[scope.Kind]
+	if !known {
+		return nil, fmt.Errorf("power: unknown scope kind %q", scope.Kind)
+	}
+	if column != "" {
 		where, args = " AND "+column+" = ANY($2::uuid[])", append(args, pq.Array(scope.IDs))
 	}
 	rows, err := q.QueryContext(ctx, `SELECT d.id, d.site_id, d.room_id, b.device_id IS NOT NULL FROM devices d

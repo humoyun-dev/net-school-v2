@@ -117,6 +117,42 @@ const LOCK_STATE = '/api/v1/device/helper/lock-state';
 const idem = (key: string) => ({ 'idempotency-key': key });
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 
+// Uchinchi tashkilot: uning haqiqiy id'lari boshqa tashkilotga yopiq bo'lishi va tegilmasligi shart.
+async function otherOrg(app: TestApp, software: boolean) {
+  const w = await world(app, 'z');
+  const scope = { kind: 'sites', siteIds: [w.siteId] };
+  const post = async (path: string, init: Parameters<TestApp['request']>[2], status: number) => {
+    const res = await app.request('POST', `/api/v1/${path}`, { cookie: w.cookies.admin, ...init });
+    expect(res.status, path).toBe(status);
+    return res.json;
+  };
+  const account = { type: 'demote', scope, accounts: ['student'] };
+  const counted = await post('account-actions/preview', { body: account }, 200);
+  const made = await post(
+    'account-actions',
+    { body: { ...account, confirmDeviceCount: counted.deviceCount }, headers: idem('other-account') },
+    202,
+  );
+  const ids = { orgId: w.orgId, siteId: w.siteId, deviceId: w.pcs.a.id, accountActionId: made.id as string };
+  if (!software) return { ...ids, packageId: '', packageSha: '', softwareActionId: '' };
+  const raw = Buffer.concat([MSI, Buffer.from('boshqa')]);
+  const pkg = await post('software/packages?name=Other&version=1.0&fileName=other.msi', { raw, headers: OCTET }, 201);
+  const input = { type: 'install', packageId: pkg.id, scope, batchSize: 5 };
+  const eligible = await post('software/actions/preview', { body: input }, 200);
+  const action = await post(
+    'software/actions',
+    { body: { ...input, confirmDeviceCount: eligible.deviceCount }, headers: idem('other-software') },
+    202,
+  );
+  return {
+    ...ids,
+    packageId: pkg.id as string,
+    packageSha: pkg.sha256 as string,
+    softwareActionId: action.id as string,
+  };
+}
+type Other = Awaited<ReturnType<typeof otherOrg>>;
+
 const powerSteps = async (r: Rec, w: World) => {
   const sitesScope = { kind: 'sites', siteIds: [w.siteId] };
   const org = { kind: 'organization' };
@@ -195,7 +231,7 @@ const powerSteps = async (r: Rec, w: World) => {
   await r.as('delete again', 'admin', 'DELETE', `/api/v1/power-schedules/${s.json.id}`);
 };
 
-const accountSteps = async (r: Rec, w: World) => {
+const accountSteps = async (r: Rec, w: World, other: Other) => {
   const { a, b, c } = w.pcs;
   const scope = { kind: 'sites', siteIds: [w.siteId] };
   const body = { type: 'demote', scope, accounts: [' student ', 'Ученик'] };
@@ -207,7 +243,8 @@ const accountSteps = async (r: Rec, w: World) => {
   await inv('inventory site', 'admin', `?siteId=${w.otherSiteId}`);
   await inv('inventory empty site', 'admin', '?siteId=');
   await inv('inventory bad site', 'admin', '?siteId=nope');
-  await inv('inventory other org site', 'admin', `?siteId=${randomUUID()}`);
+  await inv('inventory unknown site', 'admin', `?siteId=${randomUUID()}`);
+  await inv('inventory other org site', 'admin', `?siteId=${other.siteId}`);
   const preview = (label: string, b: unknown, who: keyof World['cookies'] = 'admin') =>
     r.as(label, who, 'POST', '/api/v1/account-actions/preview', { body: b });
   await preview('preview teacher', body, 'teacher');
@@ -224,6 +261,11 @@ const accountSteps = async (r: Rec, w: World) => {
   const made = await create('create', confirmed, 'account-key-01');
   await create('create replay', confirmed, 'account-key-01');
   await create('create conflict', { ...confirmed, accounts: ['student'] }, 'account-key-01');
+  const theirs = { kind: 'sites', siteIds: [other.siteId] };
+  await preview('preview other org site', { ...body, scope: theirs });
+  await preview('preview other org device', { ...body, scope: { kind: 'devices', deviceIds: [other.deviceId] } });
+  await create('create other org', { ...confirmed, scope: theirs }, 'account-key-02');
+  await r.as('get other org', 'admin', 'GET', `/api/v1/account-actions/${other.accountActionId}`);
   // Helper amalni lock-state ishorasi orqali biladi: nishon va nishon bo'lmagan qurilma.
   await r.dev('lock state target', a, 'GET', LOCK_STATE, { helper: true });
   await r.dev('lock state outside', w.pcs.d, 'GET', LOCK_STATE, { helper: true });
@@ -244,6 +286,9 @@ const accountSteps = async (r: Rec, w: World) => {
   const actionId = mine.json.action.id;
   await report('result invalid', a, actionId, { results: [{ account: 'student', outcome: 'maybe' }] });
   await report('result unknown', a, randomUUID(), results);
+  // Nishon bo'lmagan qurilma haqiqiy amal id'siga, nishon qurilma boshqa tashkilot amaliga natija yozolmaydi.
+  await report('result non-target', w.pcs.d, actionId, results);
+  await report('result other org', a, other.accountActionId, results);
   await report('result', a, actionId, results);
   await report('result again', a, actionId, results);
   await report('result failed', b, actionId, {
@@ -254,7 +299,7 @@ const accountSteps = async (r: Rec, w: World) => {
   await inv('inventory after', 'admin');
 };
 
-const softwareSteps = async (r: Rec, w: World) => {
+const softwareSteps = async (r: Rec, w: World, other: Other) => {
   const { a, b, c, d } = w.pcs;
   const sitesScope = { kind: 'sites', siteIds: [w.siteId] };
   const upload = (
@@ -300,6 +345,8 @@ const softwareSteps = async (r: Rec, w: World) => {
   await preview('preview update it', { ...input, type: 'update', packageId: nsu.json.id }, 'it');
   await preview('preview update', { ...input, type: 'update', packageId: nsu.json.id });
   await preview('preview org', { ...input, scope: { kind: 'organization' } });
+  await preview('preview other org package', { ...input, packageId: other.packageId });
+  await preview('preview other org site', { ...input, scope: { kind: 'sites', siteIds: [other.siteId] } });
   const p = await preview('preview', input);
   const confirmed = { ...input, confirmDeviceCount: p.json.deviceCount };
   const create = (label: string, body: unknown, key: string | null, who: keyof World['cookies'] = 'admin') =>
@@ -308,6 +355,7 @@ const softwareSteps = async (r: Rec, w: World) => {
   await create('create unconfirmed', input, 'soft-key-01');
   await create('create wrong count', { ...confirmed, confirmDeviceCount: 1 }, 'soft-key-01');
   await create('create no eligible', { ...confirmed, packageId: deb.json.id }, 'soft-key-02');
+  await create('create other org package', { ...confirmed, packageId: other.packageId }, 'soft-key-03');
   const made = await create('create', confirmed, 'soft-key-01');
   await create('create replay', confirmed, 'soft-key-01');
   await create('create conflict', { ...confirmed, batchSize: 2 }, 'soft-key-01');
@@ -324,6 +372,10 @@ const softwareSteps = async (r: Rec, w: World) => {
   await action('get', `/${id}`);
   await action('get unknown', `/${randomUUID()}`);
   await action('resume not paused', `/${id}/resume`, 'POST');
+  await action('get other org', `/${other.softwareActionId}`);
+  await action('resume other org', `/${other.softwareActionId}/resume`, 'POST');
+  await action('cancel other org', `/${other.softwareActionId}/cancel`, 'POST');
+  await r.as('retire other org', 'admin', 'DELETE', `/api/v1/software/packages/${other.packageId}`);
 
   const helper = '/api/v1/device/helper';
   const atA = await r.dev('helper action', a, 'GET', `${helper}/software-action`, { helper: true });
@@ -347,6 +399,9 @@ const softwareSteps = async (r: Rec, w: World) => {
   await report('result invalid', held, actionId, { outcome: 'ok' });
   await report('result unknown', held, randomUUID(), { outcome: 'done' });
   await report('result queued', waiting, actionId, { outcome: 'done' });
+  await r.dev('package other org', held, 'GET', `${helper}/packages/${other.packageSha}`, { helper: true });
+  await report('result non-target', d, actionId, { outcome: 'done' });
+  await report('result other org', held, other.softwareActionId, { outcome: 'done' });
   await report('result', held, actionId, { outcome: 'done', rebootRequired: true });
   await report('result again', held, actionId, { outcome: 'failed', code: 'msi_1603' });
   await action('get after result', `/${id}`);
@@ -393,14 +448,19 @@ async function trace(app: TestApp, orgId: string) {
 
 async function sideBySide(
   hub: { nest: TestApp; go: Parameters<typeof recorder>[0] },
-  steps: (r: Rec, w: World) => Promise<void>,
+  steps: (r: Rec, w: World, other: Other) => Promise<void>,
+  software = false,
 ) {
+  const other = await otherOrg(hub.nest, software);
+  const untouched = await trace(hub.nest, other.orgId);
   const worlds = [await world(hub.nest, 'n'), await world(hub.nest, 'g')] as const;
   const nest = recorder(hub.nest, worlds[0], hub.nest.db.db);
   const go = recorder(hub.go, worlds[1], hub.nest.db.db);
-  await steps(nest, worlds[0]);
-  await steps(go, worlds[1]);
+  await steps(nest, worlds[0], other);
+  await steps(go, worlds[1], other);
   compare(nest.steps, go.steps);
+  // Ikkala server ham boshqa tashkilotga hech narsa yozmagan.
+  expect(await trace(hub.nest, other.orgId)).toEqual(untouched);
   const [left, right] = [await trace(hub.nest, worlds[0].orgId), await trace(hub.nest, worlds[1].orgId)];
   for (const [table, rows] of Object.entries(left)) expect(right[table as keyof typeof right], table).toEqual(rows);
   return { steps: nest.steps, trace: left };
@@ -411,9 +471,9 @@ const statuses = (steps: Step[]) => Object.fromEntries(steps.map((s) => [s.label
 migration.skipIf(!binary)(
   'Go and Nest answer power actions, schedules and account actions with the same bytes and database trace',
   async ({ hub }) => {
-    const { steps, trace } = await sideBySide(hub, async (r, w) => {
+    const { steps, trace } = await sideBySide(hub, async (r, w, other) => {
       await powerSteps(r, w);
-      await accountSteps(r, w);
+      await accountSteps(r, w, other);
     });
     // Ikkala tomon ham bir xil xato bilan "teng" bo'lib qolmasligi uchun asosiy yo'l muvaffaqiyatli o'tgani tekshiriladi.
     expect(statuses(steps)).toMatchObject({
@@ -428,6 +488,12 @@ migration.skipIf(!binary)(
       delete: 204,
       result: 204,
       'pending companion key': 401,
+      'preview other org site': 403,
+      'preview other org device': 403,
+      'create other org': 403,
+      'get other org': 403,
+      'result non-target': 403,
+      'result other org': 403,
     });
     expect(trace.accountTargets.length).toBe(3);
     expect(steps.find((s) => s.label === 'lock state target')?.body).toContain('"accountAction":"<uuid>"');
@@ -438,7 +504,7 @@ migration.skipIf(!binary)(
 migration.extend({ software: PACKAGES }).skipIf(!binary)(
   'Go and Nest answer the software catalog, rollout and helper routes with the same bytes and database trace',
   async ({ hub }) => {
-    const { steps, trace } = await sideBySide(hub, softwareSteps);
+    const { steps, trace } = await sideBySide(hub, softwareSteps, true);
     expect(statuses(steps)).toMatchObject({
       'upload msi': 201,
       'upload deb': 201,
@@ -450,6 +516,16 @@ migration.extend({ software: PACKAGES }).skipIf(!binary)(
       result: 204,
       cancel: 200,
       retire: 204,
+      'preview other org package': 404,
+      'preview other org site': 403,
+      'create other org package': 404,
+      'get other org': 403,
+      'resume other org': 403,
+      'cancel other org': 403,
+      'retire other org': 404,
+      'package other org': 403,
+      'result non-target': 403,
+      'result other org': 403,
     });
     expect(trace.softwareTargets.length).toBeGreaterThan(0);
     expect(steps.find((s) => s.label === 'lock state target')?.body).toContain('"softwareAction":"<uuid>"');
