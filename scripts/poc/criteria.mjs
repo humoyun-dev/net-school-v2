@@ -339,6 +339,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       ok &&= closed;
     }
     process.exitCode = ok ? 0 : 1;
+  } else if (command !== undefined) {
+    console.error(`unknown command "${command}" (evidence | gate <ID>...)`);
+    process.exitCode = 1;
   } else {
     const closed = Object.keys(CRITERIA).filter((id) =>
       isClosed(cellMap(criteria, 'Mezon').get(id), id, CRITERIA[id], base),
