@@ -75,17 +75,29 @@ func (b *breaker) cut(d time.Duration) {
 	b.mu.Unlock()
 }
 
-// Nashriyotchiga test tugaguncha 15 kadr/s beradi. Kanal yopilsa (jarayon chiqdi) `gone` yopiladi.
-func feed(t *testing.T, publisher *sidecar) (gone chan struct{}) {
+// Nashriyotchiga test tugaguncha 15 kadr/s beradi. Kanal yopilsa (jarayon chiqdi) `gone` yopiladi; `keyframes` — tayanch
+// kadr so'rovlari kelgan vaqtlar.
+func feed(t *testing.T, publisher *sidecar) (gone chan struct{}, keyframes chan time.Time) {
 	t.Helper()
 	ack, err := readBlock(publisher.out, 16)
 	if err != nil || string(ack) != "published" {
 		t.Fatal("nashr tasdig‘i kelmadi")
 	}
-	gone = make(chan struct{})
+	gone, keyframes = make(chan struct{}), make(chan time.Time, 256)
 	go func() {
-		io.Copy(io.Discard, publisher.out)
-		close(gone)
+		defer close(gone)
+		for {
+			block, err := readBlock(publisher.out, 16)
+			if err != nil {
+				return
+			}
+			if string(block) == "keyframe" {
+				select {
+				case keyframes <- time.Now():
+				default:
+				}
+			}
+		}
 	}()
 	// Har AU to'liq tayanch kadr (SPS, PPS, IDR): SFU va oluvchi istalgan joydan davom eta oladi.
 	au := append([]byte{0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0x8c, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65},
@@ -104,7 +116,23 @@ func feed(t *testing.T, publisher *sidecar) (gone chan struct{}) {
 			}
 		}
 	}()
-	return gone
+	return gone, keyframes
+}
+
+// Qayta ulanishdan keyin ham PLI ota jarayonga yetishi shart: haqiqiy enkoder P-kadr yuboradi, IDR'siz tasvir ochilmaydi.
+func expectKeyframeRequest(t *testing.T, keyframes <-chan time.Time, after time.Time) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case at := <-keyframes:
+			if at.After(after) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("qayta ulanishdan keyin tayanch kadr so‘rovi kelmadi")
+		}
+	}
 }
 
 func watchFrames(viewer *sidecar) <-chan time.Time {
@@ -199,13 +227,15 @@ func TestReconnectLiveKit(t *testing.T) {
 			switch name {
 			case "nashriyotchi-qayta-ulanadi":
 				publish = side("publish", "https://"+line.listener.Addr().String())
+				publish.KeyframeFeedback = true
 			case "tomoshabin-qayta-ulanadi":
 				watch = side("watch", "https://"+line.listener.Addr().String())
+				publish.KeyframeFeedback = true
 			}
 			bin := os.Getenv("B02_TEST_BIN")
 			viewer := startChild(t, ctx, bin, ca, watch)
 			publisher := startChild(t, ctx, bin, ca, publish)
-			gone := feed(t, publisher)
+			gone, keyframes := feed(t, publisher)
 			frames := watchFrames(viewer)
 			expectFrames(t, frames, time.Time{}, 15*time.Second)
 
@@ -217,15 +247,17 @@ func TestReconnectLiveKit(t *testing.T) {
 				}
 				before := participantSID(t, ctx, admin, room, identity)
 				line.cut(2 * time.Second)
+				restored := time.Now()
 				// Qayta ulanish boshlanib ulgursin: undan oldin media hali eski ulanishdan kelishi mumkin.
 				expectFrames(t, frames, time.Now().Add(5*time.Second), 18*time.Second)
 				alive(t, gone)
+				expectKeyframeRequest(t, keyframes, restored)
 				if after := participantSID(t, ctx, admin, room, identity); after == "" || after == before {
 					t.Fatal("to‘liq qayta ulanish bo‘lmadi, sinov hech narsani tekshirmadi", before, after)
 				}
 			case "nashriyotchi-almashadi":
 				second := startChild(t, ctx, bin, ca, publish)
-				replaced := feed(t, second)
+				replaced, _ := feed(t, second)
 				expectExit(t, gone, "eski nashriyotchi")
 				expectFrames(t, frames, time.Now(), 15*time.Second)
 				alive(t, replaced)
