@@ -565,12 +565,12 @@ Skript avval 25 s sog‘lom holatni kuzatadi va `TAYYOR` chiqaradi. **`TAYYOR` c
 ```sh
 python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark enter --ca hub-ca.pem --timeout 60 --scope room \
   --probe ./classroom-probe --clock chrony.json --environment campus --protocol results/<sana>-f05-manual.md \
-  --conditions '{"server":{"cores":16,"ramGiB":32}}' --hub <versiya> --student <versiya> --teacher <versiya> \
+  --conditions '{"server":{"cores":16,"ramGiB":32},"outage":"switch-port"}' --hub <versiya> --student <versiya> --teacher <versiya> \
   --out docs/poc/results/<sana>-f05-k05.json < accounts.json
 ```
 
 1. `TAYYOR` dan keyin xonaning kommutator portini uzing va kamida 30 s kuting.
-2. Kabelni ulashdan **oldin** Enter bosing, so‘ng darhol ulang.
+2. Kabelni ulashdan **oldin** Enter bosing, so‘ng darhol ulang. Enter’dan ulashgacha va portning ko‘tarilishigacha (masalan STP kechikishi) o‘tgan vaqt ham natijaga kiradi.
 
 ### K06: hub qayta ishga tushirilishi
 
@@ -579,7 +579,7 @@ python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark ente
 ```sh
 python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark healthz:https://<hub> --ca hub-ca.pem --timeout 60 --scope campus \
   --probe ./classroom-probe --clock chrony.json --environment campus --protocol results/<sana>-f05-manual.md \
-  --conditions '{"server":{"cores":16,"ramGiB":32}}' --hub <versiya> --student <versiya> --teacher <versiya> \
+  --conditions '{"server":{"cores":16,"ramGiB":32},"outage":"hub-restart"}' --hub <versiya> --student <versiya> --teacher <versiya> \
   --out docs/poc/results/<sana>-f05-k06.json < accounts.json
 ```
 
@@ -587,12 +587,12 @@ python3 scripts/migration/reconnect_watch.py watch --rooms rooms.txt --mark heal
 
 ### Shlyuz va PG uzilishi
 
-K06 buyrug‘i (`--out` nomini almashtiring, masalan `-f05-gateway.json`, `-f05-db.json`), `TAYYOR` dan keyin:
+K06 buyrug‘i, `--out` nomi (`-f05-gateway.json`, `-f05-db.json`) va `"outage"` qiymati (`"gateway"`, `"db"`) almashtiriladi. Bu fayllardagi qadam ham `K06` deb yoziladi, lekin mezon indeksidagi **K06 katagiga faqat hub qayta ishga tushirilgan yurish (`-f05-k06.json`) qo‘yiladi** (K05 katagiga faqat `-f05-k05.json`). `TAYYOR` dan keyin:
 
 - **Shlyuz:** shlyuz jarayonini yoki quvvatini o‘chiring, 30 s dan keyin yoqing. `healthz` faqat butun xizmat yiqilsa ko‘rinadi: bir nechta shlyuzdan bittasi o‘chib qolgani ishlab tursa skript «uzilish ko‘rinmadi» bilan tugaydi — bu holat bu asbob bilan o‘lchanmaydi, bayonnomaga alohida yozing.
 - **PG:** PG xizmatini 30 s to‘xtating va qayta yoqing.
 
-`details.returnedBy5s` va `observed` — 5 s va 60 s ichida qaytganlar; qolgani `expected` dan ayirmasi.
+`details.returnedBy5s` va `observed` — 5 s va 60 s ichida qaytganlar; qolgani `expected` dan ayirmasi. Vaqt tiklash buyrug‘idan emas, belgidan (hub yana 200 bergan paytdan) sanaladi: labda HAProxy shlyuzni qaytarib qo‘shguncha belgi buyruqdan taxminan 2 s keyin tushdi. Tiklash buyrug‘i vaqtini ham bayonnomaga yozing.
 
 ### LiveKit tugunini to‘xtatish
 
@@ -604,7 +604,7 @@ K06 buyrug‘i (`--out` nomini almashtiring, masalan `-f05-gateway.json`, `-f05-
 
 Qaytganlar, qolganlar va o‘qituvchi nima qilgani bayonnomaga yoziladi.
 
-Lab mashqida tugun qayta ishga tushgach tomoshabinlar **o‘zi qaytmadi** (60 s da 0/30): xonalar tugun xotirasida edi va `room.auto_create: false`, hub esa ko‘rsatuvni faol deb turadi. Video faqat o‘qituvchi ko‘rsatuvni qayta boshlagach keldi (30/30). Fizik sinovda ham shunday bo‘lsa, o‘qituvchiga shu qadam aytiladi.
+Lab mashqida (brauzerdagi `livekit-client` tomoshabinlari SFU’ga to‘g‘ridan-to‘g‘ri ulangan; Companion va hubning `/rtc` proksisi emas) tugun qayta ishga tushgach 30 tadan **birortasi o‘zi qaytmadi** (60 s). Yangi ko‘rsatuv boshlangach 30/30 qaytdi. Fizik sinovda ham shunday bo‘lsa, o‘qituvchiga shu qadam aytiladi.
 
 ### Mashq (Mac, lab)
 
