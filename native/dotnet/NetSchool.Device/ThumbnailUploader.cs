@@ -33,6 +33,8 @@ public interface IThumbnailStream
 {
     void Start(ThumbnailDirective directive);
     void Stop();
+    // Tarmoq qaytdi: backoff kutayotgan oqim darhol qayta uriniladi.
+    void Poke() { }
 }
 
 public interface IThumbnailSocket : IAsyncDisposable
@@ -71,6 +73,9 @@ public sealed class ThumbnailUploader(ThumbnailSocketFactory connect, IFrameSour
     private readonly Lock _gate = new();
     private volatile ThumbnailDirective? _directive;
     private Run? _run;
+    private TaskCompletionSource _poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Poke() => Interlocked.Exchange(ref _poke, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
 
     private sealed class Run
     {
@@ -149,7 +154,14 @@ public sealed class ThumbnailUploader(ThumbnailSocketFactory connect, IFrameSour
                     catch (Exception) { }
                 if (exit) return;
                 // To'liq jitter 0 ga yaqin bo'lishi mumkin: pol qabul qilib-uzadigan hubga tez-tez urilishdan saqlaydi.
-                try { await Task.Delay(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.MinReconnect.Ticks)), ct); }
+                var poked = Volatile.Read(ref _poke).Task;
+                try
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var sleep = Task.Delay(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.MinReconnect.Ticks)), wait.Token);
+                    if (await Task.WhenAny(sleep, poked) == poked) backoff.Reset();
+                    await wait.CancelAsync();
+                }
                 catch (OperationCanceledException) { }
             }
         }
@@ -217,24 +229,48 @@ public static class ThumbnailSockets
 
 internal sealed class HubThumbnailSocket : IThumbnailSocket
 {
-    private readonly ClientWebSocket _ws = new();
+    private readonly HubClient _hub;
     private readonly Uri _uri;
+    private ClientWebSocket? _ws;
     private readonly TaskCompletionSource<int?> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public HubThumbnailSocket(HubClient hub)
     {
+        _hub = hub;
         _uri = new Uri($"wss://{hub.Origin.Authority}{ThumbnailLimits.Path}");
-        foreach (var (name, value) in hub.Sign(HttpMethod.Get, _uri.PathAndQuery, [])) _ws.Options.SetRequestHeader(name, value);
-        _ws.Options.Proxy = null;
-        _ws.Options.RemoteCertificateValidationCallback = (_, certificate, chain, errors) => hub.ValidateServer(certificate as X509Certificate2, chain, errors);
     }
 
     public Task<int?> Closed => _closed.Task;
 
+    // Imzo ulanish oldidan olinadi. Hub `ts` o'sishini talab qiladi: parallel so'rov (poll) imzosi keyin olinib oldin yetsa handshake 401 oladi
+    // (HTTP so'rovlari kabi) shuning uchun yangi imzo bilan bir marta darhol qayta uriniladi, backoff (1-30 s) kutilmaydi.
     public async Task ConnectAsync(CancellationToken ct)
     {
-        await _ws.ConnectAsync(_uri, ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            var ws = _ws = Prepare();
+            try
+            {
+                await ws.ConnectAsync(_uri, ct);
+                break;
+            }
+            // Yiqilgan oxirgi soketni `DisposeAsync` yopadi.
+            catch (Exception) when (attempt == 0 && ws.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized && !ct.IsCancellationRequested)
+            {
+                ws.Dispose();
+            }
+        }
         _ = ReceiveAsync();
+    }
+
+    private ClientWebSocket Prepare()
+    {
+        var ws = new ClientWebSocket();
+        foreach (var (name, value) in _hub.Sign(HttpMethod.Get, _uri.PathAndQuery, [])) ws.Options.SetRequestHeader(name, value);
+        ws.Options.Proxy = null;
+        ws.Options.CollectHttpResponseDetails = true;
+        ws.Options.RemoteCertificateValidationCallback = (_, certificate, chain, errors) => _hub.ValidateServer(certificate as X509Certificate2, chain, errors);
+        return ws;
     }
 
     // Hub kadr yubormaydi, lekin o'qish shart: faqat shu yopish kodini (4409/4000) va hub ping'iga pong'ni ushlaydi.
@@ -246,7 +282,7 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
             var buffer = new byte[256];
             while (true)
             {
-                var received = await _ws.ReceiveAsync(buffer, CancellationToken.None);
+                var received = await _ws!.ReceiveAsync(buffer, CancellationToken.None);
                 if (received.MessageType != WebSocketMessageType.Close) continue;
                 code = received.CloseStatus is { } status ? (int)status : null;
                 break;
@@ -257,10 +293,11 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
     }
 
     public Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) =>
-        _ws.SendAsync(frame, WebSocketMessageType.Binary, true, ct).AsTask();
+        _ws!.SendAsync(frame, WebSocketMessageType.Binary, true, ct).AsTask();
 
     public async ValueTask DisposeAsync()
     {
+        if (_ws == null) return;
         try
         {
             using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(1));

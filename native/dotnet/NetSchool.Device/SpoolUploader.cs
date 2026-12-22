@@ -45,6 +45,10 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
     // tozalanadi; Start'da butunlay tozalanadi.
     private readonly HashSet<string> _accepted = [];
     private readonly Lock _acceptedGate = new();
+    private TaskCompletionSource _poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Tarmoq qaytdi: backoff kutayotgan yuklovchi darhol qayta uriniladi.
+    public void Poke() => Interlocked.Exchange(ref _poke, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
 
     internal int AcceptedCount
     {
@@ -117,9 +121,24 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
                 // Kutilmagan xato (masalan, Win32Exception) siklni jim o'ldirmasin: sabab jurnalga, backoff bilan qayta uriniladi.
                 Note($"upload pass failed ({e.GetType().Name})");
                 _buffering = true;
-                await Sleep(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.BackoffMin.Ticks / 2)), ct);
+                await WaitBackoff(backoff, ct);
             }
         }
+    }
+
+    // Uzilish kutishi: `Poke` kutishni uzadi va backoff'ni qaytadan boshlaydi. To'liq jitter nolga yaqin kechikish berishi mumkin: ishlamayotgan hubga
+    // tez-tez urilmaslik uchun pol.
+    private async Task WaitBackoff(Backoff backoff, CancellationToken ct)
+    {
+        var poked = Volatile.Read(ref _poke).Task;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var sleep = Task.Delay(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.BackoffMin.Ticks / 2)), wait.Token);
+        try
+        {
+            if (await Task.WhenAny(sleep, poked) == poked) backoff.Reset();
+            await wait.CancelAsync();
+        }
+        catch (OperationCanceledException) { }
     }
 
     // Bitta o'tish (ro'yxat, yuborish, backoff). false: sikl to'xtatildi.
@@ -129,6 +148,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
         try { Evict(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Note($"spool evict failed ({e.GetType().Name})"); }
         IReadOnlyList<SpoolEntry>? entries;
+        var attachedBefore = store.Attached;
         try { entries = store.List(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -136,7 +156,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
             entries = null;
         }
         // Ajratilgan spool'ning bo'sh ro'yxati "bo'laklar yo'qoldi" degani emas: eslab qolingan bo'laklar qayta ulangach qayta yuklanmasin.
-        if (entries != null && (entries.Count > 0 || store.Attached))
+        if (entries != null && (entries.Count > 0 || (attachedBefore && store.Attached)))
         {
             var present = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
             lock (_acceptedGate) _accepted.RemoveWhere(key => !present.Contains(key));
@@ -164,8 +184,7 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
         if (failed)
         {
             _buffering = true;
-            // To'liq jitter nolga yaqin kechikish berishi mumkin: ishlamayotgan hubga tez-tez urilmaslik uchun pol.
-            await Sleep(TimeSpan.FromTicks(Math.Max(backoff.Next().Ticks, _opts.BackoffMin.Ticks / 2)), ct);
+            await WaitBackoff(backoff, ct);
         }
         return true;
     }

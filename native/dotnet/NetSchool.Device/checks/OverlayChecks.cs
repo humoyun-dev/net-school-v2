@@ -191,6 +191,28 @@ internal static class OverlayChecks
         File.WriteAllText(brokenPath, """{"locked":"yes"}""");
         broken.Restore();
         Check.True(!broken.View.Locked, "buzilgan overlay fayli lock bermaydi");
+
+        // Qalbaki fayl ijarani uzaytira olmaydi: qolgan vaqt 10 daqiqadan oshmaydi.
+        var inflated = new FakeClock();
+        var (forger, _, _, forgedPath) = Make(null, inflated);
+        Lock(forger, "10");
+        var saved = JsonSerializer.Deserialize(File.ReadAllText(forgedPath), DeviceJson.Default.OverlayFile)!;
+        File.WriteAllText(forgedPath, JsonSerializer.Serialize(new OverlayFile
+        {
+            LessonId = saved.LessonId, Locked = true, Sequence = saved.Sequence, Message = saved.Message,
+            BootTimeMs = saved.BootTimeMs, DeadlineUptimeMs = inflated.UptimeMs + 30L * 24 * 3_600_000,
+        }, DeviceJson.Default.OverlayFile));
+        var (clamped, _, _, _) = Make(Path.GetDirectoryName(forgedPath), new FakeClock { UptimeMs = inflated.UptimeMs, WallMs = inflated.WallMs });
+        clamped.Restore();
+        Check.True(clamped.View.Locked && clamped.RemainingMs <= OverlayLease.MaxRestoreMs, $"tiklanadigan ijara {OverlayLease.MaxRestoreMs} ms bilan cheklangan ({clamped.RemainingMs} ms)");
+
+        // Fayl o'qilmasa (ruxsat/IO xatosi): lock tiklanmaydi, jurnalga faqat sabab kodi.
+        var logs = new List<string>();
+        var unreadable = Directory.CreateTempSubdirectory("ns-overlay-").FullName;
+        Directory.CreateDirectory(Path.Combine(unreadable, "overlay.json"));
+        var guarded = new OverlayLease(new FakeClock(), Path.Combine(unreadable, "overlay.json"), _ => { }, logs.Add);
+        guarded.Restore();
+        Check.True(!guarded.View.Locked && logs.Count == 1 && logs[0].StartsWith("overlay state unreadable (", StringComparison.Ordinal), "o'qilmaydigan overlay fayli: lock yo'q, sabab kodi jurnalda");
     }
 
     // UI xatosi (onChange) ijara tugashiga xalaqit bermaydi.

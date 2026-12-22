@@ -190,7 +190,7 @@ internal static class StudentHost
         var clock = new DeviceClock();
         var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
         var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
-        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
+        var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { }, message => log.LogWarning("{Message}", message));
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
         var facts = new PlatformFacts(PlatformKind.Windows, RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).

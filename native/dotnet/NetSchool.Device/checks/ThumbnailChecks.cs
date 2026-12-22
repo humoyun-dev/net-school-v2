@@ -121,6 +121,7 @@ internal static class ThumbnailChecks
         await Reconnect();
         await Persistence();
         await Wire();
+        await WireRetry();
         await Carries();
     }
 
@@ -377,6 +378,39 @@ internal static class ThumbnailChecks
         Check.True(rig.Ui.Statuses.All(st => !st.ToString().Contains("NSMARK", StringComparison.Ordinal)), "kadr baytlari UI holatiga tushmaydi");
     }
 
+    // Handshake 401 olsa (parallel so'rov imzosi hubga oldin yetdi) backoff (5 s) kutilmaydi: yangi imzo bilan darhol qayta uriniladi.
+    // `Poke` backoff kutayotgan oqimni uyg'otadi.
+    private static async Task WireRetry()
+    {
+        var ca = TestCa.Create("Thumbnail CA");
+        await using var hub = new WsHub(ca.Issue("localhost")) { Reject401 = 1 };
+        var client = new HubClient(hub.Origin, ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        var slow = ThumbRig.Fast with { BackoffMin = TimeSpan.FromSeconds(5), BackoffMax = TimeSpan.FromSeconds(5), MinReconnect = TimeSpan.FromSeconds(5) };
+        var rig = new ThumbRigWire(client, slow);
+        rig.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => hub.Upgrades == 1 && hub.Frames.Count >= 1, "handshake 401: backoff kutilmay darhol qayta ulandi", 3_000);
+        var stamps = hub.Handshakes.Select(h => long.Parse(h["x-ns-timestamp"])).ToList();
+        Check.True(stamps.Count == 2 && stamps[1] > stamps[0], $"qayta urinish yangi imzo bilan (timestamp o'sdi: {string.Join(",", stamps)})");
+        hub.Drop();
+        await Checks.Eventually(() => !rig.Uploader.Streaming, "uzilish: oqim yopiq");
+        await Task.Delay(300);
+        Check.Eq(hub.Upgrades, 1, "MinReconnect (5 s) kutilmoqda");
+        rig.Uploader.Poke();
+        await Checks.Eventually(() => hub.Upgrades == 2, "Poke backoff kutayotgan oqimni darhol qayta ulaydi", 2_000);
+        rig.Uploader.Stop();
+
+        // Ikki marta 401: faqat bitta darhol qayta urinish, keyin backoff (tight loop yo'q).
+        await using var refusing = new WsHub(ca.Issue("localhost")) { Reject401 = 2 };
+        using var second = new HubClient(refusing.Origin, ca.Pem, new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        var refused = new ThumbRigWire(second, slow);
+        refused.Uploader.Start(ThumbRig.Directive);
+        await Checks.Eventually(() => refusing.Handshakes.Count == 2, "ikki marta 401: bitta qayta urinish", 3_000);
+        await Task.Delay(700);
+        Check.True(refusing.Handshakes.Count == 2 && refusing.Upgrades == 0, $"ikkinchi 401 dan keyin backoff kutiladi ({refusing.Handshakes.Count} handshake)");
+        refused.Uploader.Stop();
+        client.Dispose();
+    }
+
     // Haqiqiy ClientWebSocket: imzolangan handshake, biriktirilgan CA, yopish kodlari. Hub o'rnida `WsHub`.
     private static async Task Wire()
     {
@@ -449,6 +483,9 @@ internal sealed class WsHub : IAsyncDisposable
     private volatile WebSocket? _current;
     private volatile TcpClient? _tcp;
     private int _upgrades;
+    private int _reject401;
+    // Birinchi shuncha handshake 401 bilan rad etiladi (imzo tartibi buzilgan hub).
+    public int Reject401 { init => _reject401 = value; }
 
     public Uri Origin { get; }
     public int Upgrades => Volatile.Read(ref _upgrades);
@@ -494,6 +531,12 @@ internal sealed class WsHub : IAsyncDisposable
             headers["method"] = request[0];
             headers["path"] = request[1];
             Handshakes.Enqueue(headers);
+            if (Interlocked.Decrement(ref _reject401) >= 0)
+            {
+                await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"), _stop.Token);
+                await tls.FlushAsync(_stop.Token);
+                return;
+            }
             var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(headers["sec-websocket-key"] + Guid13)));
             await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n"), _stop.Token);
             await tls.FlushAsync(_stop.Token);

@@ -17,7 +17,8 @@ using NetSchool.Device;
 //       `{"type":"recording","event":"start"|"segment"|"stop"}` qatorlari yozuvchi hayotini ko'rsatadi (bo'lak baytlari hech qachon).
 //   run --agents N --profile <root> --state <root> [--heartbeat-ms N] [--poll-wait S] [--capability-ms N]
 //       bitta jarayonda N agent: profil va holat katalogi `<root>/<i>` (i = 0..N-1). Har qatorga `agent` (i) va `at` (unix ms) qo'shiladi,
-//       har poll so'rovi oldidan `{"type":"poll","event":"begin"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va poll'ni o'lchaydi).
+//       har poll uchun `{"type":"poll","event":"begin"|"ok"|"fail"}` chiqadi (qayta ulanish yuk sinovi uzilishdan keyin heartbeat va muvaffaqiyatli poll'ni o'lchaydi).
+//       Tarmoq hodisalari ulanmagan.
 //       stdin: faqat `quit`. Miniatura va yozuv bu rejimda yo'q.
 if (args is ["request", .. var requestArgs]) return await RequestAsync(requestArgs);
 if (args is ["run", .. var runArgs]) return await RunAsync(runArgs);
@@ -163,7 +164,7 @@ static async Task<int> RunFleetAsync(int count, string profileRoot, string state
 {
     var parts = new List<(Agent Agent, HubClient Hub, HostUi Ui)>();
     var facts = new PlatformFacts(PlatformKind.Windows, "x64");
-    using var network = new SystemNetworkSignal();
+    // Tarmoq hodisalari yo'q: yuk sinovi hub uzilishini o'lchaydi, mashina tarmog'idagi tasodifiy hodisalarni emas.
     for (var i = 0; i < count; i++)
     {
         var profile = DeviceProfile.Load(Path.Combine(profileRoot, i.ToString())) ?? throw new InvalidOperationException($"Profil yo'q: {i}");
@@ -176,7 +177,7 @@ static async Task<int> RunFleetAsync(int count, string profileRoot, string state
         var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { });
         var processor = new CommandProcessor(hub, new OutcomeStore(Path.Combine(state, "outcomes.json")), overlay, ui, null, signer.HubTimeMs);
         var source = new LoggedSource(new LongPollSource(hub, agentOptions.PollWaitSeconds), ui);
-        parts.Add((new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Source = source, Network = network, HubTime = signer.HubTimeMs }, agentOptions), hub, ui));
+        parts.Add((new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts)) { Clock = clock, Source = source, HubTime = signer.HubTimeMs }, agentOptions), hub, ui));
     }
     foreach (var part in parts) part.Agent.Start();
     _ = Task.Run(async () =>
@@ -196,13 +197,25 @@ static async Task<int> RunFleetAsync(int count, string profileRoot, string state
     return 0;
 }
 
-// `--agents` rejimida har poll so'rovi oldidan qator yozadi: uzilishdan keyin poll qachon tiklangani shundan o'lchanadi.
+// `--agents` rejimida har poll so'rovi oldidan `begin`, javobdan keyin `ok` (`began`: so'rov boshlangan vaqt, unix ms) yoki `fail` yozadi.
+// Uzilishdan keyin poll tiklangani "muvaffaqiyatli poll" (`ok`) bilan o'lchanadi, boshlanishi bilan emas.
 internal sealed class LoggedSource(ICommandSource inner, HostUi ui) : ICommandSource
 {
-    public Task<IReadOnlyList<JsonElement>> NextAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<JsonElement>> NextAsync(CancellationToken ct)
     {
+        var began = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "begin" });
-        return inner.NextAsync(ct);
+        try
+        {
+            var batch = await inner.NextAsync(ct);
+            ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "ok", ["began"] = began });
+            return batch;
+        }
+        catch (Exception)
+        {
+            ui.Write(new JsonObject { ["type"] = "poll", ["event"] = "fail", ["began"] = began });
+            throw;
+        }
     }
 }
 

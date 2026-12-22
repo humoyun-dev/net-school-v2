@@ -10,12 +10,13 @@ public sealed record OverlayView(bool Locked, string? Message, Guid? LessonId);
 // (jarayon ichida) va OS uptime (restart va uyqudan keyin ham); qaysi biri oldin tugasa overlay tushadi. Devor soatiga
 // bog'lanmaydi, shuning uchun OS soatini surib ijarani uzaytirib bo'lmaydi.
 // Ko'p oqimdan xavfsiz. `onChange` ichki qulfsiz chaqiriladi (undan agentga qaytish mumkin) va doim joriy ko'rinishni beradi.
-public sealed partial class OverlayLease(IClock clock, string statePath, Action<OverlayView> onChange)
+public sealed partial class OverlayLease(IClock clock, string statePath, Action<OverlayView> onChange, Action<string>? log = null)
 {
     // Buyruq bilan kelgan lock ham heartbeat ijarasi qadar turadi (hub OVERLAY_LEASE_MS = 120 s).
     public const long DefaultLeaseMs = 120_000;
     // Bir boot ekanini aniqlashda devor soati aniqligi.
     public const long BootToleranceMs = 2_000;
+    public const long MaxRestoreMs = 600_000;
     private static readonly BigInteger NoSequence = BigInteger.MinusOne;
 
     private sealed record State(bool Locked, string? Message, Guid? LessonId, BigInteger Sequence, long DeadlineMs, long DeadlineUptimeMs);
@@ -58,17 +59,25 @@ public sealed partial class OverlayLease(IClock clock, string statePath, Action<
     {
         lock (_gate)
         {
-            var saved = JsonFile.Read(statePath, DeviceJson.Default.OverlayFile);
+            OverlayFile? saved;
+            try { saved = JsonFile.Read(statePath, DeviceJson.Default.OverlayFile); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // O'qib bo'lmadi: xavfsiz tomon (lock tiklanmaydi), sabab kodi jurnalga (fayl mazmuni emas).
+                Log($"overlay state unreadable ({e.GetType().Name})");
+                return;
+            }
             if (saved == null) return;
             var sameBoot = Math.Abs(saved.BootTimeMs - clock.BootWallMs) <= BootToleranceMs;
-            var remaining = saved.DeadlineUptimeMs - clock.UptimeMs;
+            // Buzilgan/qalbaki fayl ijarani uzaytira olmasin: heartbeat ijarasi 120 s, hech qachon `MaxRestoreMs` dan ko'p tiklanmaydi.
+            var remaining = Math.Min(saved.DeadlineUptimeMs - clock.UptimeMs, MaxRestoreMs);
             if (!saved.Locked || !sameBoot || remaining <= 0)
             {
                 Persist(Idle);
                 return;
             }
             Commit(new State(true, saved.Message, saved.LessonId, ParseSequence(saved.Sequence) ?? NoSequence,
-                clock.MonotonicMs + remaining, saved.DeadlineUptimeMs));
+                clock.MonotonicMs + remaining, clock.UptimeMs + remaining));
         }
         Notify();
     }
@@ -160,6 +169,12 @@ public sealed partial class OverlayLease(IClock clock, string statePath, Action<
             else File.Delete(statePath);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void Log(string message)
+    {
+        try { log?.Invoke(message); }
+        catch (Exception) { }
     }
 
     // Ko'rinish o'zgargan bo'lsa bir marta xabar beradi; oqimlar o'rtasida tartib buzilmasligi uchun doim joriy holat olinadi.

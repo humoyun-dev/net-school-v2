@@ -1,7 +1,8 @@
 // D05 (Task 10): hub qayta ishga tushganda .NET agentlar holatni qancha vaqtda tiklaydi. Faqat mahalliy sinov:
 //   D05_AGENTS=30|300 MIGRATION_DEVICE_HOST=<device-host> TEST_DATABASE_URL=... pnpm exec vitest run --project load apps/api/load/device-reconnect.load.ts
 // Nest hub (haqiqiy HTTPS, haqiqiy DB) to'xtatiladi, `D05_OUTAGE_MS` (standart 4000) kutiladi va xuddi shu portda qayta ochiladi.
-// Har agent uchun: hub qaytgandan beri birinchi muvaffaqiyatli heartbeat va birinchi poll so'rovigacha vaqt (DeviceHost `--agents N`).
+// Har agent uchun: hub qaytgandan beri birinchi muvaffaqiyatli heartbeat va birinchi MUVAFFAQIYATLI poll gacha vaqt (DeviceHost `--agents N`).
+// Poll vaqti `ok` qatorining `began` i (muvaffaqiyatli so'rov boshlangan payt): bo'sh long-poll javobi `wait` (2 s) dan keyin keladi.
 // `D05_DUMP=<fayl>`: xost qatorlari va o'lchov xulosasi shu faylga yoziladi (vitest o'tgan testning console chiqishini ko'rsatmaydi).
 // Mezon: 30 qurilmali xona uchun p95 <= 2 s. Boshqa o'lchamlar faqat yoziladi (3000 qurilma F03 da).
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -22,6 +23,8 @@ import { startLesson } from '../test/support/lesson.ts';
 
 const requested = process.env.D05_AGENTS;
 const outageMs = Number(process.env.D05_OUTAGE_MS ?? 4000);
+// Standart 1 s (tez sinov). Ishlab chiqarishdagi 10 s bilan qisqa uzilishda poll yoyilishi (`PollFailureSpread`, 3 s) to'liq ko'rinadi.
+const heartbeatMs = process.env.D05_HEARTBEAT_MS ?? '1000';
 if (requested !== undefined && !/^[1-9][0-9]*$/.test(requested))
   throw new Error('D05_AGENTS musbat butun son bo‘lishi kerak');
 
@@ -33,6 +36,7 @@ type Line = {
   lastSeenAt?: number | null;
   lessonId?: string | null;
   event?: string;
+  began?: number;
 };
 
 function percentile(sorted: number[], p: number) {
@@ -65,7 +69,7 @@ test.skipIf(requested === undefined || !deviceHost)(
       expect(lesson.status).toBe(201);
       const lessonId: string = lesson.json.id;
 
-      // `--agents N`: profil va holat `<root>/<i>`; heartbeat 1 s (uzilish tez seziladi), poll 2 s.
+      // `--agents N`: profil va holat `<root>/<i>`; heartbeat `D05_HEARTBEAT_MS` (1 s: uzilish tez seziladi), poll 2 s.
       const child = spawn(
         deviceHost as string,
         [
@@ -77,7 +81,7 @@ test.skipIf(requested === undefined || !deviceHost)(
           '--state',
           join(root, 'state'),
           '--heartbeat-ms',
-          '1000',
+          heartbeatMs,
           '--poll-wait',
           '2',
           '--capability-ms',
@@ -118,7 +122,7 @@ test.skipIf(requested === undefined || !deviceHost)(
         'hamma agent online va darsda',
       );
       note('hamma online');
-      await until(() => every((l) => l.type === 'poll' && l.event === 'begin'), 'hamma agent poll qila boshladi');
+      await until(() => every((l) => l.type === 'poll' && l.event === 'ok'), 'hamma agent poll qila boshladi');
       note('hamma poll qiladi');
 
       // Uzilish: hub yopiladi (jarayon ichidagi Nest), keyin shu portda qayta ochiladi.
@@ -135,8 +139,8 @@ test.skipIf(requested === undefined || !deviceHost)(
         );
         const poll =
           heartbeat &&
-          lines.find((l) => l.agent === agent && l.type === 'poll' && l.event === 'begin' && l.at >= heartbeat.at);
-        return heartbeat && poll ? { heartbeat: heartbeat.at - up, poll: poll.at - up } : null;
+          lines.find((l) => l.agent === agent && l.type === 'poll' && l.event === 'ok' && (l.began ?? 0) >= up);
+        return heartbeat && poll ? { heartbeat: heartbeat.at - up, poll: (poll.began as number) - up } : null;
       };
       await until(
         () => Array.from({ length: size }, (_, i) => restored(i)).every(Boolean),
@@ -149,6 +153,7 @@ test.skipIf(requested === undefined || !deviceHost)(
       const summary = {
         agents: size,
         outageMs,
+        heartbeatMs: Number(heartbeatMs),
         heartbeatP95Ms: percentile(heartbeats, 0.95),
         heartbeatMaxMs: percentile(heartbeats, 1),
         heartbeatAndPollP50Ms: percentile(both, 0.5),
