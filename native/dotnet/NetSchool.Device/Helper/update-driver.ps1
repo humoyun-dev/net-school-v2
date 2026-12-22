@@ -110,7 +110,8 @@ if ($plan.phase -eq 'confirm') {
     $until = (Get-Date).AddSeconds($ConfirmSeconds)
     do {
         # `alive` yozilayotgan lahzada o'qish yiqilsa keyingi soniyada qayta o'qiladi.
-        $alive = try { [IO.File]::ReadAllText($aliveFile) } catch { $null }
+        $alive = $null
+        try { $alive = [IO.File]::ReadAllText($aliveFile) } catch { }
         if ($alive -eq "$($plan.sequence)") {
             Save-Phase 'done'
             Stop-Driver
