@@ -7,7 +7,7 @@ using NetSchool.Service;
 internal static class ShowPipeChecks
 {
     private static readonly Guid Id = Guid.Parse("a0000000-0000-4000-8000-00000000000a");
-    private static readonly ShowGrant Grant = new(Id, ShowRole.Watch, "https://hub.school.lan:8443", "wss://hub.school.lan:8443", "tok-123");
+    private static readonly ShowGrant Grant = new(Id, ShowRole.Watch, "https://hub.school.lan:8443", "wss://hub.school.lan:8443", "tok-123", 5_001);
 
     public static async Task RunAsync()
     {
@@ -15,7 +15,9 @@ internal static class ShowPipeChecks
         var failed = new List<Guid>();
         var logs = new List<string>();
         var lost = 0;
+        var resumed = new List<Guid>();
         ui.ShowFailed = failed.Add;
+        ui.ShowResume = resumed.Add;
         ui.ShowLog = logs.Add;
         ui.ViewerLost = () => Interlocked.Increment(ref lost);
         Check.True(!ui.Open(Grant), "UI ulanmagan: Open false (oyna ochilmaydi)");
@@ -28,7 +30,7 @@ internal static class ShowPipeChecks
         await PipeChecks.Connected(ui);
         Check.True(ui.Open(Grant), "UI ulangan: Open true");
         var open = await PipeChecks.Next<ShowOpenMessage>(client);
-        Check.True(open is { Role: ShowRole.Watch, Origin: "https://hub.school.lan:8443", Url: "wss://hub.school.lan:8443", Token: "tok-123" } && open.ShowId == Id,
+        Check.True(open is { Role: ShowRole.Watch, Origin: "https://hub.school.lan:8443", Url: "wss://hub.school.lan:8443", Token: "tok-123", ClockOffsetMs: 5_001 } && open.ShowId == Id,
             "show UI ga ruxsat maydonlari bilan boradi");
         ui.Confirm(Id);
         Check.True((await PipeChecks.Next<ShowConfirmMessage>(client)).ShowId == Id, "showConfirm UI ga boradi");
@@ -42,6 +44,11 @@ internal static class ShowPipeChecks
         await PipeChecks.Send(client, new ShowFailedMessage { ShowId = Id, Reason = "capture_unsupported" });
         for (var i = 0; i < 100 && failed.Count < 2; i++) await Task.Delay(20);
         Check.True(logs.Count == 2 && logs[1] == $"show {Id:D}: capture_unsupported", "qisqa sabab kodi o'zgarishsiz");
+
+        // Windows sessiyasi qulfi: muvaffaqiyatsizlik emas, controller yangi ruxsat bilan qayta ochadi (60 s taqiq yo'q).
+        await PipeChecks.Send(client, new ShowFailedMessage { ShowId = Id, Reason = "session" });
+        for (var i = 0; i < 100 && resumed.Count == 0; i++) await Task.Delay(20);
+        Check.True(resumed.SequenceEqual([Id]) && failed.Count == 2 && logs.Count == 2, "showFailed{session} resume yo'liga boradi, muvaffaqiyatsizlik emas");
 
         Check.Eq(Volatile.Read(ref lost), 0, "UI ulanib turganda ViewerLost chaqirilmaydi");
         await client.DisposeAsync();

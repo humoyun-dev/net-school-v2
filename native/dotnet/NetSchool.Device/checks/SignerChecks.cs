@@ -78,6 +78,19 @@ internal static class SignerChecks
         signer.SyncClock(now);
         var back = long.Parse(Header(signer.Sign("GET", "/x", []), "x-ns-timestamp"));
         Check.True(ahead == now + 60_000 && back <= now + 1, "offset qaytganda timestamp kelajakda qolib ketmaydi");
+
+        // Media token tekshiruvi (`hello.clockOffsetMs`): imzodagi 5 s o'lik zona yaramaydi, chunki hub 600 s token beradi.
+        signer = Fresh(() => now);
+        Check.Eq(signer.HubOffsetCeilingMs(), 0L, "hub `Date` hali ko'rilmagan: media offset 0");
+        foreach (var behind in new[] { 0L, 1_000L, 5_000L, 300_000L })
+        {
+            // `Date` soniyaga kesilgan: haqiqiy farqdan 999 ms gacha kam ko'rsatadi.
+            signer.SyncClock(now + behind - 999);
+            var offset = signer.HubOffsetCeilingMs();
+            Check.True(offset >= behind && offset <= behind + 1_000, $"kompyuter {behind} ms orqada: media offset {offset} farqdan kam emas, 1 s dan ortiq oshmaydi");
+        }
+        signer.SyncClock(now + 4_001);
+        Check.True(signer.HubTimeMs() == now && signer.HubOffsetCeilingMs() == 5_001, "5 s ichidagi farqda imzo soati tuzatilmaydi, media offset esa beriladi");
     }
 
     private static void HelperHeader()

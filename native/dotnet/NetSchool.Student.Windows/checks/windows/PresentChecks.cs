@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using NetSchool.Device;
 using NetSchool.Student.Windows;
@@ -85,6 +86,7 @@ internal static class PresentChecks
             var dir = Directory.CreateTempSubdirectory("ns-present-").FullName;
             await Publishing(dir);
             await Endings(dir);
+            Fallback();
             Console.WriteLine("Taqdimot: media jarayoni, belgi, olish va kalit kadr so'rovi tekshirildi.");
             return 0;
         }
@@ -114,6 +116,13 @@ internal static class PresentChecks
         await Assert.Cancelled(session, "token bekor qilindi: taqdimot to'xtadi");
         var child = LastPid;
         await CheckKit.Until(() => Gone(child), "token bekor qilingach media jarayoni to'xtatildi", 10);
+    }
+
+    // `IsSupported` true, lekin olish yaratilmadi (Windows 1809 da `CreateForMonitor` yo'q): GDI ga o'tiladi.
+    private static void Fallback()
+    {
+        using var grabber = PresentPorts.PrimaryGrabber(PresentSession.Profile, () => true, _ => throw new COMException("CreateForMonitor"));
+        CheckKit.Require(grabber is GdiFrameGrabber, "WGC yaratilmasa GDI olish ishlatiladi");
     }
 
     private static async Task Endings(string dir)

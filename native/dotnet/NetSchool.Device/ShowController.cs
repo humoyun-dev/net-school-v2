@@ -3,7 +3,8 @@ using NetSchool.Device.Ipc;
 namespace NetSchool.Device;
 
 // Hub ruxsati (`GET /device/show`): UI ga o'tadi. `Origin` profildagi hub manzili, `Url` shunga mos `wss` manzil.
-public sealed record ShowGrant(Guid ShowId, ShowRole Role, string Origin, string Url, string Token)
+// `ClockOffsetMs`: hub vaqti minus shu kompyuter vaqti; Media.exe token muddatini shu bo'yicha tekshiradi.
+public sealed record ShowGrant(Guid ShowId, ShowRole Role, string Origin, string Url, string Token, long ClockOffsetMs = 0)
 {
     // Token jurnalga yoki istisno matniga tushmasin.
     public override string ToString() => $"ShowGrant {ShowId:D} {Role}";
@@ -69,6 +70,7 @@ public sealed class ShowController
     private readonly Uri _origin;
     private readonly Func<bool> _locked;
     private readonly Func<long> _nowMs;
+    private readonly Func<long>? _clockOffsetMs;
     private readonly SemaphoreSlim _flow = new(1, 1);
     private readonly Lock _state = new();
     private Guid? _current;
@@ -76,9 +78,9 @@ public sealed class ShowController
     private long _nextConfirm;
     private (Guid Id, long At)? _failed;
 
-    public ShowController(IShowHub hub, IShowChannel channel, Uri hubOrigin, Func<bool> locked, Func<long> nowMs)
+    public ShowController(IShowHub hub, IShowChannel channel, Uri hubOrigin, Func<bool> locked, Func<long> nowMs, Func<long>? clockOffsetMs = null)
     {
-        (_hub, _channel, _origin, _locked, _nowMs) = (hub, channel, hubOrigin, locked, nowMs);
+        (_hub, _channel, _origin, _locked, _nowMs, _clockOffsetMs) = (hub, channel, hubOrigin, locked, nowMs, clockOffsetMs);
     }
 
     public Guid? Current
@@ -180,6 +182,18 @@ public sealed class ShowController
         lock (_state) _current = null;
     }
 
+    // UI: Windows sessiyasi qulfi oynani yopgan va ochildi (Win+L). Muvaffaqiyatsizlik emas; saqlangan token eskirgan bo'lishi mumkin,
+    // shuning uchun ruxsat qaytadan olinadi. Faqat joriy ko'rsatuv uchun.
+    public Task ResumeAsync(Guid showId, CancellationToken ct)
+    {
+        lock (_state)
+        {
+            if (_current != showId) return Task.CompletedTask;
+            _current = null;
+        }
+        return OnHeartbeatAsync(showId, ct);
+    }
+
     // Agent to'xtaydi: oyna qolmasin.
     public void Stop()
     {
@@ -223,7 +237,8 @@ public sealed class ShowController
         var role = access.Role switch { "watch" => ShowRole.Watch, "publish" => ShowRole.Publish, _ => (ShowRole?)null };
         if (role is not { } known || (required is { } only && known != only)) return null;
         if (!AllowedUrl(access.Url, _origin) || string.IsNullOrWhiteSpace(access.Token) || access.Token.Length > MaxToken) return null;
-        return new ShowGrant(showId, known, _origin.GetLeftPart(UriPartial.Authority), new Uri(access.Url).GetLeftPart(UriPartial.Authority), access.Token);
+        return new ShowGrant(showId, known, _origin.GetLeftPart(UriPartial.Authority), new Uri(access.Url).GetLeftPart(UriPartial.Authority), access.Token,
+            _clockOffsetMs?.Invoke() ?? 0);
     }
 
     // Signalizatsiya manzili hubning o'zi: `wss://<hub host>[:port]`, yo'l, so'rov, fragment va login yo'q. UI hubni o'zi bilmaydi, shuning uchun

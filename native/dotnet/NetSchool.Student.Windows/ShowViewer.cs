@@ -29,13 +29,16 @@ internal sealed record ShowPorts(
 // O'qituvchi ekrani va o'quvchi taqdimoti UI tomoni (ADR 0020). Bitta ko'rsatuv: yangi `show` eskisini yopadi. Oyna/uzatish quyidagi hollarda yopiladi:
 // xizmat `showClose` yubordi (lock, hub uzilishi, ko'rsatuv tugadi), `show` boshqa id bilan keldi, lock holati, quvur uzildi, 12 s `showConfirm`
 // kelmadi, 20 s dekodlangan kadr kelmadi (`WatchFrames`), Windows sessiyasi qulflandi/uzildi, media jarayoni tugadi yoki belgi yo'qoldi.
-// O'zi aniqlagan sabablarda (xizmat yopmagan) `showFailed{id}` yuboriladi: xizmat shu id ni 60 s qayta ochmaydi. Eski id ga kelgan `showClose`
-// yangi oynaga ta'sir qilmaydi. O'quvchidan hech nima so'ralmaydi.
+// O'zi aniqlagan sabablarda (xizmat yopmagan) `showFailed{id}` yuboriladi: xizmat shu id ni 60 s qayta ochmaydi. Dars qulfi va Windows sessiyasi
+// qulfi muvaffaqiyatsizlik emas: ko'rsatuv saqlanadi (`pending`) va qulf tushgach ochiladi; saqlangan ruxsat eskirgan bo'lsa xizmatdan yangisi
+// `showFailed{id, session}` bilan so'raladi (jazosiz). Taqdimot sessiya qulfida to'xtamaydi (kadr yuborilmaydi). Eski id ga kelgan `showClose` yangi oynaga ta'sir qilmaydi. O'quvchidan hech nima so'ralmaydi.
 internal sealed class ShowViewer : IShowHost
 {
     // `ShowController.ConfirmTimeout` (xizmat tomoni 5 s da yuboradi); sinov qisqartiradi.
     internal static TimeSpan ConfirmTimeout { get; set; } = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(500);
+    // Shundan eski saqlangan ruxsat ishlatilmaydi (token 10 daqiqalik). Sinov qisqartiradi.
+    internal static TimeSpan GrantFreshFor { get; set; } = TimeSpan.FromMinutes(5);
     internal const int MaxToken = 8192;
 
     private readonly Control ui;
@@ -43,6 +46,9 @@ internal sealed class ShowViewer : IShowHost
     private readonly TimeProvider clock;
     private Session? current;
     private bool locked;
+    // Qulf tufayli ochilmay turgan ko'rsatuv: xizmat uni ochiq deb hisoblaydi va qayta yubormaydi.
+    private (ShowOpenMessage Message, long Received)? pending;
+    private ITimer? resume;
 
     internal ShowViewer(Control ui, ShowPorts ports, TimeProvider? clock = null)
     {
@@ -52,10 +58,12 @@ internal sealed class ShowViewer : IShowHost
 
     internal Guid? CurrentId => current?.Id;
 
-    private sealed class Session(ShowOpenMessage message, long confirmed)
+    private sealed class Session(ShowOpenMessage message, long received, long confirmed)
     {
         public Guid Id { get; } = message.ShowId;
         public ShowRole Role { get; } = message.Role;
+        public ShowOpenMessage Message = message;
+        public long Received = received;
         public CancellationTokenSource Cancel { get; } = new();
         public long Confirmed = confirmed;
         public bool Ended;
@@ -66,23 +74,32 @@ internal sealed class ShowViewer : IShowHost
     }
 
     [SupportedOSPlatform("windows")]
-    public void Open(ShowOpenMessage message)
+    public void Open(ShowOpenMessage message) => Open(message, clock.GetTimestamp());
+
+    [SupportedOSPlatform("windows")]
+    private void Open(ShowOpenMessage message, long received)
     {
-        // Xizmat ko'rsatuvni bloklangan ekranda ochmaydi; yo'l-yo'lakay kelgan `show` ham overlay ustini qoplamasin.
-        if (locked) return;
         if (current is { } same && same.Id == message.ShowId && same.Role == message.Role)
         {
-            same.Confirmed = clock.GetTimestamp();
+            (same.Message, same.Received, same.Confirmed) = (message, received, clock.GetTimestamp());
             return;
         }
+        // Bloklangan yoki qulflangan ekranda oyna ochilmaydi va ekran uzatilmaydi.
+        if (locked || !SessionState.Usable())
+        {
+            End(current);
+            Keep(message, received);
+            return;
+        }
+        Forget();
         End(current);
         if (!Valid(message))
         {
             _ = ports.Send(new ShowFailedMessage { ShowId = message.ShowId, Reason = "bad_grant" }, null);
             return;
         }
-        var session = current = new Session(message, clock.GetTimestamp());
-        var grant = new MediaGrant(message.ShowId, message.Role == ShowRole.Publish ? "publish" : "watch", message.Origin, message.Url, message.Token);
+        var session = current = new Session(message, received, clock.GetTimestamp());
+        var grant = new MediaGrant(message.ShowId, message.Role == ShowRole.Publish ? "publish" : "watch", message.Origin, message.Url, message.Token, ClockOffsetMs: message.ClockOffsetMs);
         session.Watchdog = clock.CreateTimer(_ => Post(() => Check(session)), null, Tick, Tick);
         if (message.Role == ShowRole.Watch) StartWatch(session, grant);
         else _ = StartPresentAsync(session, grant);
@@ -90,6 +107,7 @@ internal sealed class ShowViewer : IShowHost
 
     public void Close(Guid showId)
     {
+        if (pending is { } held && held.Message.ShowId == showId) Forget();
         if (current is { } session && session.Id == showId) End(session);
     }
 
@@ -98,16 +116,58 @@ internal sealed class ShowViewer : IShowHost
         if (current is { } session && session.Id == showId) session.Confirmed = clock.GetTimestamp();
     }
 
+    [SupportedOSPlatform("windows")]
     public void Locked()
     {
         locked = true;
+        Hold(current);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal void Unlocked()
+    {
+        locked = false;
+        Resume();
+    }
+
+    public void Abort()
+    {
+        Forget();
         End(current);
     }
 
-    // Lock tushdi: xizmat ko'rsatuvni qayta ochishi mumkin.
-    internal void Unlocked() => locked = false;
+    // Qulf: oyna va uzatish to'xtaydi, xizmatga hech narsa yuborilmaydi, ko'rsatuv saqlanadi.
+    [SupportedOSPlatform("windows")]
+    private void Hold(Session? session)
+    {
+        if (session == null || session.Ended) return;
+        End(session);
+        Keep(session.Message, session.Received);
+    }
 
-    public void Abort() => End(current);
+    [SupportedOSPlatform("windows")]
+    private void Keep(ShowOpenMessage message, long received)
+    {
+        pending = (message, received);
+        // Windows sessiyasi ochilganini aytadigan oyna yopilgan: holat so'rab turiladi.
+        resume ??= clock.CreateTimer(_ => Post(Resume), null, Tick, Tick);
+    }
+
+    private void Forget()
+    {
+        pending = null;
+        resume?.Dispose();
+        resume = null;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void Resume()
+    {
+        if (pending is not { } held || locked || !SessionState.Usable()) return;
+        Forget();
+        if (clock.GetElapsedTime(held.Received) < GrantFreshFor) Open(held.Message, held.Received);
+        else _ = ports.Send(new ShowFailedMessage { ShowId = held.Message.ShowId, Reason = "session" }, null);
+    }
 
     // UI hubni bilmaydi: xizmat bergan manzillar shakli bu yerda ham qat'iy tekshiriladi (begona hostga token ketmasin).
     internal static bool Valid(ShowOpenMessage m) =>
@@ -149,18 +209,28 @@ internal sealed class ShowViewer : IShowHost
         }
     }
 
-    // UI oqimi, har 0,5 s: tasdiq muddati va oynaning eng ustki holati.
+    // UI oqimi, har 0,5 s: sessiya qulfi, tasdiq muddati va oynaning eng ustki holati. Qulf xabarsiz kelsa ham o'qituvchi ekrani (oynali)
+    // yopiladi; taqdimot qulfda davom etadi (kadr yuborilmaydi), faqat shu paytdagi uzilish jazolanmaydi (`Fail`).
+    [SupportedOSPlatform("windows")]
     private void Check(Session session)
     {
         if (session.Ended) return;
-        if (clock.GetElapsedTime(session.Confirmed) >= ConfirmTimeout) Fail(session, "confirm_timeout");
+        if (session.Window != null && !SessionState.Usable()) Hold(session);
+        else if (clock.GetElapsedTime(session.Confirmed) >= ConfirmTimeout) Fail(session, "confirm_timeout");
         else session.Window?.Reassert();
     }
 
     // O'zimiz aniqlagan to'xtash: oyna yopiladi va xizmat xabardor qilinadi (u shu id ni 60 s qayta ochmaydi).
+    [SupportedOSPlatform("windows")]
     private void Fail(Session session, string reason)
     {
         if (session.Ended) return;
+        // Qulflangan/uzilgan sessiyada to'xtash (oyna yopildi, ekran olinmadi) muvaffaqiyatsizlik emas.
+        if (!SessionState.Usable())
+        {
+            Hold(session);
+            return;
+        }
         End(session);
         _ = ports.Send(new ShowFailedMessage { ShowId = session.Id, Reason = reason }, null);
     }

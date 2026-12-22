@@ -151,7 +151,7 @@ internal static class StudentHost
         public void Dispose()
         {
             // Quvur agentdan uzoq yashaydi: to'xtagan agentning controller'iga chaqiruv ketmasin.
-            (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (null, null, null);
+            (pipe.ShowFailed, pipe.ShowResume, pipe.ViewerLost, pipe.ShowLog) = (null, null, null, null);
             thumbnails.Dispose();
             hub.Dispose();
         }
@@ -198,8 +198,9 @@ internal static class StudentHost
         var pipe = (PipeStudentUi)ui;
         var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource(pipe), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
         // O'qituvchi ekrani va o'quvchi taqdimoti: ruxsatni xizmat oladi va UI ga beradi; UI hubga ulanmaydi. Bloklangan ekranda oyna ochilmaydi.
-        var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs);
+        var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs, signer.HubOffsetCeilingMs);
         (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (show.ViewerFailed, show.ViewerGone, message => log.LogWarning("{Message}", message));
+        pipe.ShowResume = id => _ = show.ResumeAsync(id, CancellationToken.None);
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
         // (faqat hubning `recordingLease` ruxsati bilan). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
         Recorder? recorder = null;

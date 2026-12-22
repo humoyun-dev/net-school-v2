@@ -4,14 +4,17 @@ using NetSchool.Device.Ipc;
 using NetSchool.Student.Windows;
 
 // `--show`: xizmat `show` yuboradi, UI haqiqiy oyna (ko'ruvchi, belgi) ochadi; media va kodlash o'rniga soxta portlar. Tekshiruvlar: oyna butun ekranda va
-// yopib bo'lmaydi, 12 s o'rniga qisqa muddat bilan tasdiq, eski id xabari yangi oynani yopmaydi, lock, quvur uzilishi, kadr kelmasligi, yaroqsiz
-// ruxsat, media xatosi `showFailed`, taqdimotda belgi chizilgandan keyingina uzatish. Haqiqiy Go jarayoni va H.264: WatchPipeCheck, `--present`.
+// yopib bo'lmaydi, 12 s o'rniga qisqa muddat bilan tasdiq, eski id xabari yangi oynani yopmaydi, dars qulfi va Windows sessiyasi qulfi (jazosiz,
+// keyin qaytadi), quvur uzilishi, kadr kelmasligi, yaroqsiz ruxsat, media xatosi `showFailed`, taqdimotda belgi chizilgandan keyingina uzatish,
+// "yozib olinmoqda" va "sinfga ko'rsatilmoqda" belgilari bir-birini yopmasligi. Haqiqiy Go jarayoni va H.264: WatchPipeCheck, `--present`.
 internal static class ShowChecks
 {
     private static readonly Guid A = Guid.Parse("a0000000-0000-4000-8000-00000000000a");
     private static readonly Guid B = Guid.Parse("b0000000-0000-4000-8000-00000000000b");
     private static readonly Guid Lesson = Guid.Parse("951703e5-9b47-454c-b41f-01a5a1d0551b");
     private const string Origin = "https://hub.school.lan:8443", Url = "wss://hub.school.lan:8443";
+    // Windows sessiyasi holati o'rnida (Wine'da qulf yo'q): `SessionState.Usable` shundan o'qiydi.
+    private static volatile bool usable = true;
 
     private sealed class Probe
     {
@@ -19,6 +22,8 @@ internal static class ShowChecks
         private readonly List<(MediaGrant Grant, CancellationToken Token)> watches = [], presents = [];
         public PresentIndicator? Indicator;
         public volatile bool FailWatch, SilentWatch, FailPresent;
+        // Ketayotgan uzatishni sinov istalgan paytda uzadi.
+        public volatile TaskCompletionSource PresentBroken = new();
 
         // Portlar pool oqimlaridan yoziladi: o'qish nusxadan.
         public List<(MediaGrant Grant, CancellationToken Token)> Watches { get { lock (events) return [.. watches]; } }
@@ -75,7 +80,8 @@ internal static class ShowChecks
                 probe.Add(indicator.IsShownNow() ? "present:badge-visible" : "present:badge-missing");
                 probe.AddPresent(grant, token);
                 if (probe.FailPresent) throw new IOException("kodlovchi xato");
-                try { await Task.Delay(Timeout.Infinite, token); }
+                var broken = probe.PresentBroken = new TaskCompletionSource();
+                try { await await Task.WhenAny(Task.Delay(Timeout.Infinite, token), broken.Task); }
                 catch (OperationCanceledException) { }
             },
             link.SendCurrentAsync));
@@ -86,6 +92,7 @@ internal static class ShowChecks
                 await service.NextAsync<HelloMessage>("UI hello yubordi");
                 await Watching(service, probe);
                 await Lock(service, probe);
+                await SessionLock(service, probe);
                 await Failures(service, probe);
                 await Presenting(service, probe);
                 await Disconnect(service, probe);
@@ -166,11 +173,103 @@ internal static class ShowChecks
         await service.SendAsync(Open(A));
         await Task.Delay(500);
         CheckKit.Require(Viewer() == null && probe.Watches.Count == before, "qulflangan ekranda `show` oyna ochmaydi");
+        // Xizmat ko'rsatuvni ochiq deb hisoblaydi va qayta yubormaydi: UI saqlab qo'yganini o'zi ochadi.
         await service.SendAsync(Status(locked: false));
-        await Task.Delay(300);
-        await Opened(service, probe, Open(A), "lock tushgach ko'rsatuv oynasi ochiladi");
+        await CheckKit.Until(() => Viewer() != null && probe.Watches.Count > before, "lock tushgach saqlangan ko'rsatuv qayta yuborilmasdan ochiladi");
         await service.SendAsync(new ShowCloseMessage { ShowId = A });
+        await CheckKit.Until(() => Viewer() == null, "ochilgan saqlangan ko'rsatuv showClose bilan yopiladi");
+
+        service.Drain();
+        before = probe.Watches.Count;
+        await service.SendAsync(Status(locked: true));
+        await service.SendAsync(Open(A));
+        await service.SendAsync(new ShowCloseMessage { ShowId = A });
+        await service.SendAsync(Status(locked: false));
+        await Task.Delay(1200);
+        CheckKit.Require(Viewer() == null && probe.Watches.Count == before && !service.HasQueued, "showClose saqlangan ko'rsatuvni ham bekor qiladi");
+        await service.SendAsync(Status(locked: true));
+        await service.SendAsync(Open(A));
+        await service.SendAsync(Open(B));
+        await service.SendAsync(Status(locked: false));
+        await CheckKit.Until(() => probe.Watches.Count > before, "saqlangan eng yangi ko'rsatuv ochiladi");
+        await Task.Delay(300);
+        CheckKit.Require(probe.Watches.Count == before + 1 && probe.Watches[^1].Grant.ShowId == B, "faqat eng yangi saqlangan ko'rsatuv ochiladi");
+        await service.SendAsync(new ShowCloseMessage { ShowId = B });
         await CheckKit.Until(() => Viewer() == null, "lock sinovi tugadi");
+    }
+
+    // Windows sessiyasi (Win+L): muvaffaqiyatsizlik emas (60 s taqiq yo'q), ochilgach ko'rsatuv qaytadi. Xabarga ishonilmaydi.
+    private static async Task SessionLock(FakeService service, Probe probe)
+    {
+        var real = SessionState.Usable;
+        SessionState.Usable = () => usable;
+        try
+        {
+            await Opened(service, probe, Open(A), "sessiya sinovi: oyna ochildi");
+            var window = Viewer()!;
+            SendMessageW(window.Handle, 0x02B1, 7, 0);
+            await Task.Delay(800);
+            CheckKit.Require(!window.IsDisposed && window.Visible && !probe.Watches[^1].Token.IsCancellationRequested,
+                "soxta WM_WTSSESSION_CHANGE (sessiya aslida qulflanmagan) oynani yopmaydi");
+
+            service.Drain();
+            var before = probe.Watches.Count;
+            usable = false;
+            SendMessageW(window.Handle, 0x02B1, 7, 0);
+            await CheckKit.Until(() => Viewer() == null && probe.Watches[^1].Token.IsCancellationRequested, "sessiya qulfi: oyna va media to'xtaydi");
+            await Task.Delay(1200);
+            CheckKit.Require(!service.HasQueued && Viewer() == null && probe.Watches.Count == before, "qulf paytida showFailed yo'q va oyna qayta ochilmaydi");
+            usable = true;
+            await CheckKit.Until(() => Viewer() != null && probe.Watches.Count > before, "sessiya ochildi: ko'rsatuv xizmatsiz qaytadi");
+
+            // Qulf xabari kelmasa ham holat so'rovi to'xtatadi; qulf paytida kelgan `show` saqlanadi.
+            usable = false;
+            await CheckKit.Until(() => Viewer() == null, "xabarsiz qulf ham oynani to'xtatadi");
+            before = probe.Watches.Count;
+            await service.SendAsync(Open(A));
+            await Task.Delay(800);
+            CheckKit.Require(Viewer() == null && probe.Watches.Count == before && !service.HasQueued, "qulflangan sessiyada `show` oyna ochmaydi");
+            usable = true;
+            await CheckKit.Until(() => Viewer() != null && probe.Watches.Count > before, "qulflangan paytda kelgan `show` ochilgach ko'rsatiladi");
+
+            // Uzoq qulf: saqlangan token eskirgan bo'lishi mumkin, xizmatdan yangisi so'raladi (jazosiz).
+            ShowViewer.GrantFreshFor = TimeSpan.FromSeconds(1);
+            usable = false;
+            await CheckKit.Until(() => Viewer() == null, "uzoq qulf: oyna yopildi");
+            await Task.Delay(1500);
+            before = probe.Watches.Count;
+            service.Drain();
+            usable = true;
+            var again = await service.NextAsync<ShowFailedMessage>("uzoq qulfdan keyin yangi ruxsat so'raladi", 8);
+            CheckKit.Require(again is { Reason: "session" } && again.ShowId == A && Viewer() == null && probe.Watches.Count == before,
+                "eskirgan token ishlatilmaydi: showFailed{A, session}");
+            await Opened(service, probe, Open(A), "xizmat qayta yuborgach ko'rsatuv ochiladi");
+            ShowViewer.GrantFreshFor = TimeSpan.FromMinutes(5);
+            await service.SendAsync(new ShowCloseMessage { ShowId = A });
+            await CheckKit.Until(() => Viewer() == null, "sessiya sinovi: ko'rsatuv yopildi");
+
+            // Taqdimot (oynasiz): sessiya qulfida davom etadi (kadr yuborilmaydi); shu paytda uzilsa jazolanmaydi va ochilgach qayta boshlanadi.
+            var presents = probe.Presents.Count;
+            await Opened(service, probe, Open(A, ShowRole.Publish), "sessiya sinovi: taqdimot boshlandi");
+            service.Drain();
+            usable = false;
+            await Task.Delay(1200);
+            CheckKit.Require(Badge() != null && !probe.Presents[^1].Token.IsCancellationRequested, "sessiya qulfi taqdimotni to'xtatmaydi");
+            probe.PresentBroken.SetException(new IOException("media uzildi"));
+            await CheckKit.Until(() => Badge() == null, "qulfda uzilgan taqdimot yopiladi");
+            await Task.Delay(800);
+            CheckKit.Require(!service.HasQueued && probe.Presents.Count == presents + 1, "qulfda uzilish showFailed yubormaydi va qayta boshlamaydi");
+            usable = true;
+            await CheckKit.Until(() => probe.Presents.Count == presents + 2 && Badge() != null, "sessiya ochildi: taqdimot qaytadi");
+            await service.SendAsync(new ShowCloseMessage { ShowId = A });
+            await CheckKit.Until(() => Badge() == null, "sessiya sinovi tugadi");
+        }
+        finally
+        {
+            SessionState.Usable = real;
+            usable = true;
+            ShowViewer.GrantFreshFor = TimeSpan.FromMinutes(5);
+        }
     }
 
     private static async Task Failures(FakeService service, Probe probe)
@@ -224,29 +323,35 @@ internal static class ShowChecks
     private static async Task Presenting(FakeService service, Probe probe)
     {
         service.Drain();
+        var first = probe.Presents.Count;
         probe.Add("start");
         await Opened(service, probe, Open(A, ShowRole.Publish), "taqdimot: belgi ochildi");
-        await CheckKit.Until(() => probe.Presents.Count == 1, "taqdimot: uzatish boshlandi");
         var badge = Badge()!;
-        var events = probe.Events;
+        var all = probe.Events;
+        var events = all.Skip(all.LastIndexOf("start")).ToList();
         CheckKit.Require(events.IndexOf("paint") > events.IndexOf("start") && events.IndexOf("present:badge-visible") > events.IndexOf("paint"),
             $"belgi chizildi (Paint), shundan keyingina uzatish boshlandi va u paytda belgi ko'rinib turardi ({string.Join(',', events)})");
-        CheckKit.Require(probe.Presents[0].Grant is { Role: "publish", Token: "tok-a" }, "taqdimotchi ruxsati (publish) uzatishga beriladi");
+        CheckKit.Require(probe.Presents[first].Grant is { Role: "publish", Token: "tok-a" }, "taqdimotchi ruxsati (publish) uzatishga beriladi");
         CheckKit.Require(Viewer() == null, "taqdimotda tomosha oynasi ochilmaydi");
         var style = (CreateParams)typeof(Control).GetProperty("CreateParams", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(badge)!;
         CheckKit.Require((style.ExStyle & 0x20) != 0 && (style.ExStyle & 0x0800_0000) != 0 && (style.ExStyle & 0x80) != 0,
             "belgi bosishga xalaqit bermaydi (WS_EX_TRANSPARENT), fokus olmaydi va vazifalar panelida yo'q");
+        var recording = new RecordingIndicator(Strings.Uzbek);
+        try
+        {
+            CheckKit.Require(await recording.ShowAsync(default) && recording.Visible && !recording.Bounds.IntersectsWith(badge.Bounds),
+                $"yozuv va taqdimot belgilari bir-birini yopmaydi ({recording.Bounds} / {badge.Bounds})");
+        }
+        finally { ((IRecordingIndicator)recording).Close(); }
         var work = Screen.PrimaryScreen!.WorkingArea;
-        CheckKit.Require(badge.Right == work.Right && badge.Top == work.Top && badge.TopMost && badge.Controls.OfType<Label>().Single().Text.Contains(Strings.Uzbek["showPresenting"]),
-            "belgi yuqori o'ng burchakda, eng ustda va «Ekraningiz sinfga ko'rsatilmoqda»");
+        CheckKit.Require(badge.Right == work.Right && badge.Top == work.Top + badge.Height && badge.TopMost && badge.Controls.OfType<Label>().Single().Text.Contains(Strings.Uzbek["showPresenting"]),
+            "belgi yuqori o'ng burchakda, yozuv belgisining ostida, eng ustda va «Ekraningiz sinfga ko'rsatilmoqda»");
 
         // Lock, quvur uzilishi yoki xizmat yopsa uzatish va belgi to'xtaydi.
         await service.SendAsync(Status(locked: true));
         await CheckKit.Until(() => Badge() == null && probe.Presents[^1].Token.IsCancellationRequested, "lock: taqdimot to'xtadi, belgi yopildi");
         await service.SendAsync(Status(locked: false));
-        await Task.Delay(300);
-        await Opened(service, probe, Open(A, ShowRole.Publish), "taqdimot qayta boshlandi");
-        await CheckKit.Until(() => probe.Presents.Count == 2, "ikkinchi uzatish boshlandi");
+        await CheckKit.Until(() => probe.Presents.Count == first + 2 && Badge() != null, "lock tushgach taqdimot qayta yuborilmasdan boshlanadi");
         await service.SendAsync(new ShowCloseMessage { ShowId = B });
         await Task.Delay(300);
         CheckKit.Require(Badge() != null && !probe.Presents[^1].Token.IsCancellationRequested, "boshqa id ning showClose i taqdimotni to'xtatmaydi");
@@ -289,7 +394,7 @@ internal static class ShowChecks
         await service.NextAsync<HelloMessage>("UI qayta ulandi");
         service.Drain();
         await Opened(service, probe, Open(A, ShowRole.Publish), "uzilish sinovi: taqdimot ochildi");
-        await CheckKit.Until(() => probe.Presents.Count >= 3, "uzatish boshlandi");
+        await CheckKit.Until(() => probe.Presents[^1].Grant.Role == "publish" && !probe.Presents[^1].Token.IsCancellationRequested, "uzatish boshlandi");
         service.Drop();
         await CheckKit.Until(() => Badge() == null && probe.Presents[^1].Token.IsCancellationRequested, "quvur uzildi: taqdimot to'xtadi, belgi yopildi");
     }

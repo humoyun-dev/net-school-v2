@@ -185,6 +185,8 @@ public sealed record ShowOpenMessage : PipeMessage
     public required string Origin { get; init; }
     public required string Url { get; init; }
     public required string Token { get; init; }
+    // Hub vaqti minus kompyuter vaqti (ms): `NetSchool.Media.exe` token muddatini shu bo'yicha tekshiradi.
+    public long ClockOffsetMs { get; init; }
 
     // Jurnalga yoki istisno matniga token tushmasin.
     public override string ToString() => $"ShowOpenMessage {ShowId:D} {Role}";

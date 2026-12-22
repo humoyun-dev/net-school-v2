@@ -48,6 +48,8 @@ internal static class Program
         }
         using (var json = JsonDocument.Parse(StudentWatchSession.Hello(Grant with { Role = "publish" }, keyframeFeedback: true)))
             if (!json.RootElement.GetProperty("keyframeFeedback").GetBoolean()) throw new InvalidDataException("keyframeFeedback yuborilmadi.");
+        using (var json = JsonDocument.Parse(StudentWatchSession.Hello(Grant with { ClockOffsetMs = 5_001 })))
+            if (json.RootElement.GetProperty("clockOffsetMs").GetInt64() != 5_001) throw new InvalidDataException("clockOffsetMs yuborilmadi.");
         if (Grant.ToString().Contains("pipe-token")) throw new InvalidDataException("MediaGrant.ToString tokenni chiqardi.");
         await Reject<InvalidDataException>(() => Task.Run(() => StudentWatchSession.Hello(Grant with { Token = new string('x', 17_000) })));
         if (OperatingSystem.IsWindows()) await RejectPublish();

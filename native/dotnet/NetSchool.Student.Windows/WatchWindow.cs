@@ -4,7 +4,7 @@ namespace NetSchool.Student.Windows;
 
 // O'qituvchi ekrani oynasi (ADR 0020): asosiy displeyni to'liq qoplaydi, eng ustda va o'quvchi yopa olmaydi (tugma, Esc, Alt+F4, WM_CLOSE,
 // tizim menyusi va kichraytirish e'tiborsiz). Faqat `Release` (xizmat yopdi, ijara tugadi, quvur uzildi) yoki Windows sessiyasi qulflanishi/uzilishi
-// uni yopadi. Ko'rsatadigan narsa bo'lmasa (aloqa yo'q, video kelmadi, bloklangan) oyna o'zi yopiladi, shuning uchun o'quvchini to'sib qolmaydi.
+// (haqiqiy holat bo'yicha, `SessionState`) uni yopadi. Ko'rsatadigan narsa bo'lmasa (aloqa yo'q, video kelmadi, bloklangan) oyna o'zi yopiladi, shuning uchun o'quvchini to'sib qolmaydi.
 // Hubdan kelgan hech narsa chizilmaydi: faqat dekodlangan BGRA kadr (`VideoSurface`).
 internal sealed partial class WatchWindow : Form
 {
@@ -94,8 +94,9 @@ internal sealed partial class WatchWindow : Form
 
     protected override void WndProc(ref Message m)
     {
-        // WM_WTSSESSION_CHANGE: mahalliy/RDP uzilishi, logoff yoki qulf. Qayta kirish oynani ochmaydi.
-        if (m.Msg == WmWtsSessionChange && m.WParam.ToInt64() is 0x2 or 0x4 or 0x6 or 0x7)
+        // WM_WTSSESSION_CHANGE: mahalliy/RDP uzilishi, logoff yoki qulf. Xabarning o'ziga ishonilmaydi (soxtalashtirish mumkin). Qayta ochilish
+        // `ShowViewer` da: sessiya ochilgach ko'rsatuv yangi oyna bilan qaytadi.
+        if (m.Msg == WmWtsSessionChange && m.WParam.ToInt64() is 0x2 or 0x4 or 0x6 or 0x7 && !SessionState.Usable())
         {
             frames.Stop("Windows sessiyasi qulflandi yoki uzildi.");
             Release();

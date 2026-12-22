@@ -17,10 +17,19 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     private readonly Lock _gate = new();
     private long _offsetMs;
     private long _last;
+    // Oxirgi `Date` dagi hub minus mahalliy (o'lik zonasiz).
+    private long? _skewMs;
 
     public long HubTimeMs()
     {
         lock (_gate) return wallMs() + _offsetMs;
+    }
+
+    // Media token muddatini tekshirish uchun hub farqi: imzodagi 5 s o'lik zona bu yerga yaramaydi (hub 600 s token beradi,
+    // Media.exe 600 s dan uzunini rad etadi), `Date` esa soniyaga kesiladi, shuning uchun ustiga 1 s. `Date` hali yo'q: 0.
+    public long HubOffsetCeilingMs()
+    {
+        lock (_gate) return _skewMs is { } skew ? skew + 1_000 : 0;
     }
 
     public IReadOnlyList<KeyValuePair<string, string>> Sign(string method, string pathWithQuery, ReadOnlySpan<byte> body)
@@ -53,6 +62,7 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
         {
             var now = wallMs();
             var skew = hubMs - now;
+            _skewMs = skew;
             var offset = Math.Abs(skew) > ClockSkewToleranceMs ? skew : 0;
             if (offset == _offsetMs) return;
             _offsetMs = offset;

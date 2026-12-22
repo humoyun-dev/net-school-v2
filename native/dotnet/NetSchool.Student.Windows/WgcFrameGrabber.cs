@@ -27,7 +27,12 @@ internal sealed class WgcFrameGrabber : IFrameGrabber
     {
         this.profile = profile;
         bitmap = new Bitmap(profile.Width, profile.Height, PixelFormat.Format32bppRgb);
-        frames = new GraphicsFrames(GraphicsFrames.ForPrimaryMonitor(), (w, h) => w is > 0 and <= 8192 && h is > 0 and <= 8192 && (long)w * h <= 7680L * 4320);
+        try { frames = new GraphicsFrames(GraphicsFrames.ForPrimaryMonitor(), (w, h) => w is > 0 and <= 8192 && h is > 0 and <= 8192 && (long)w * h <= 7680L * 4320); }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
         // Ikki baravar tez so'raladi: WGC pool kadrni kechiktirmasin; kodlash tezligini `Grab` chaqiruvlari belgilaydi.
         run = Task.Run(() => frames.RunAsync(OnFrame, () => profile.NominalFps * 2, stop.Token));
     }

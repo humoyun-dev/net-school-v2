@@ -54,6 +54,7 @@ internal static class ShowChecks
         public readonly FakeHub Hub = new();
         public readonly FakeChannel Channel = new();
         public long Now = 1_000;
+        public long ClockOffset;
         public bool Locked;
         public readonly ShowController Controller;
 
@@ -61,7 +62,7 @@ internal static class ShowChecks
         {
             Hub.Status = () => new WatchStatusReply { LessonId = Guid.NewGuid(), ShowId = Show ?? A };
             Hub.Grant = _ => new ShowAccessReply { Url = Wss, Token = "tok", Role = "watch" };
-            Controller = new ShowController(Hub, Channel, origin ?? ShowChecks.Hub, () => Locked, () => Now);
+            Controller = new ShowController(Hub, Channel, origin ?? ShowChecks.Hub, () => Locked, () => Now, () => ClockOffset);
         }
 
         public Guid? Show;
@@ -71,6 +72,7 @@ internal static class ShowChecks
     {
         await Lifecycle();
         await Failures();
+        await Resume();
         await Paths();
         await Confirmations();
         Urls();
@@ -183,14 +185,46 @@ internal static class ShowChecks
         Check.True(down.Channel.Events[^1] == "close:a" && down.Controller.Current == null, "agent to'xtaganda oyna yopiladi");
     }
 
+    // UI: Windows sessiyasi qulfi (Win+L) oynani yopgan va ochildi: jazolanmaydi va yangi ruxsat bilan darhol qayta ochiladi.
+    private static async Task Resume()
+    {
+        var rig = new Rig { Show = A };
+        await rig.Controller.OnHeartbeatAsync(A, default);
+        rig.Hub.Calls.Clear();
+        await rig.Controller.ResumeAsync(A, default);
+        Check.True(rig.Channel.Count("open") == 2 && rig.Hub.Calls.SequenceEqual(["status", "grant:a"]), "resume: yangi ruxsat olinib oyna qayta ochiladi (60 s taqiqsiz)");
+        await rig.Controller.ResumeAsync(B, default);
+        Check.Eq(rig.Channel.Count("open"), 2, "begona id ning resume i hech narsa qilmaydi");
+        rig.Controller.ViewerFailed(A);
+        await rig.Controller.ResumeAsync(A, default);
+        Check.Eq(rig.Channel.Count("open"), 2, "yopilgan (muvaffaqiyatsiz) ko'rsatuv resume bilan ochilmaydi");
+
+        var ended = new Rig { Show = A };
+        await ended.Controller.OnHeartbeatAsync(A, default);
+        ended.Hub.Status = () => null;
+        ended.Hub.Grant = _ => null;
+        await ended.Controller.ResumeAsync(A, default);
+        Check.True(ended.Channel.Count("open") == 1 && ended.Controller.Current == null, "ko'rsatuv tugagan (hub 409): resume ochmaydi");
+
+        var locked = new Rig { Show = A };
+        await locked.Controller.OnHeartbeatAsync(A, default);
+        locked.Locked = true;
+        await locked.Controller.ResumeAsync(A, default);
+        Check.Eq(locked.Channel.Count("open"), 1, "dars qulflangan: resume ochmaydi");
+        locked.Locked = false;
+        await locked.Controller.OnHeartbeatAsync(A, default);
+        Check.Eq(locked.Channel.Count("open"), 2, "lock tushgach heartbeat ochadi (taqiq yo'q)");
+    }
+
     // Ruxsat yo'llari: o'qituvchi ko'rsatuvi (status, so'ng `?showId=`) va taqdimot/sinfdosh (parametrsiz).
     private static async Task Paths()
     {
-        var teacher = new Rig { Show = A };
+        var teacher = new Rig { Show = A, ClockOffset = 5_001 };
         await teacher.Controller.OnHeartbeatAsync(A, default);
         Check.True(teacher.Hub.Calls.SequenceEqual(["status", "grant:a"]), "o'qituvchi ko'rsatuvi: avval holat, so'ng aynan shu id ga ruxsat");
         var grant = teacher.Channel.Opened.Single();
         Check.True(grant.Url == Wss && grant.Origin == "https://hub.school.lan:8443" && grant.Token == "tok" && grant.ShowId == A, "UI ga hub origin, wss manzil, token va ko'rsatuv id beriladi");
+        Check.Eq(grant.ClockOffsetMs, 5_001L, "UI ga hub vaqti farqi ham beriladi (media token tekshiruvi)");
         Check.True(!grant.ToString().Contains("tok") && !new ShowOpenMessage { ShowId = A, Role = ShowRole.Watch, Origin = "o", Url = "u", Token = "tok" }.ToString().Contains("tok"),
             "ToString tokenni chiqarmaydi");
 
@@ -299,14 +333,14 @@ internal static class ShowChecks
     // Quvur xabarlari: qat'iy sarlavha, token faqat `show` da, UI faqat `showFailed` yubora oladi.
     private static async Task Pipe()
     {
-        var open = new ShowOpenMessage { ShowId = A, Role = ShowRole.Publish, Origin = "https://h", Url = "wss://h", Token = "t" };
+        var open = new ShowOpenMessage { ShowId = A, Role = ShowRole.Publish, Origin = "https://h", Url = "wss://h", Token = "t", ClockOffsetMs = 5_001 };
         var wire = new MemoryStream();
         await PipeFrame.WriteAsync(wire, open, ReadOnlyMemory<byte>.Empty);
         var json = System.Text.Encoding.UTF8.GetString(wire.ToArray(), 4, (int)wire.Length - 4);
         Check.True(json.Contains("\"type\":\"show\"") && json.Contains("\"role\":\"publish\""), "show xabari: tur va rol matn");
         wire.Position = 0;
         var (back, _) = await PipeFrame.ReadAsync(wire);
-        Check.True(back is ShowOpenMessage { Role: ShowRole.Publish, Token: "t" } m && m.ShowId == A, "show xabari qaytib o'qiladi");
+        Check.True(back is ShowOpenMessage { Role: ShowRole.Publish, Token: "t", ClockOffsetMs: 5_001 } m && m.ShowId == A, "show xabari qaytib o'qiladi");
         foreach (var bad in new[]
                  {
                      json.Replace("\"publish\"", "1"),

@@ -44,6 +44,8 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
 
     // Ko'rsatuv oynasi: UI `showFailed` yuborsa (xizmat sababini filtrlaydi) yoki quvur uzilsa (UI yo'q) `ShowController` xabardor qilinadi.
     public Action<Guid>? ShowFailed { get; set; }
+    // `showFailed{session}`: oyna Windows sessiyasi qulfi tufayli yopilgan va endi ochildi.
+    public Action<Guid>? ShowResume { get; set; }
     public Action? ViewerLost { get; set; }
     public Action<string>? ShowLog { get; set; }
 
@@ -208,7 +210,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
         lock (_gate)
         {
             if (_out == null) return false;
-            return _out.Writer.TryWrite(new ShowOpenMessage { ShowId = grant.ShowId, Role = grant.Role, Origin = grant.Origin, Url = grant.Url, Token = grant.Token });
+            return _out.Writer.TryWrite(new ShowOpenMessage { ShowId = grant.ShowId, Role = grant.Role, Origin = grant.Origin, Url = grant.Url, Token = grant.Token, ClockOffsetMs = grant.ClockOffsetMs });
         }
     }
 
@@ -289,6 +291,9 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel
                         lock (_recGate) if (_rec is { } done && done.Gen == stopped.Gen) done.Stopped.TrySetResult();
                         break;
                     // Sabab faqat qisqa kod (matn, yo'l yoki token emas); eski id ni `ShowController` o'zi e'tiborsiz qoldiradi.
+                    case ShowFailedMessage { Reason: "session" } resume:
+                        ShowResume?.Invoke(resume.ShowId);
+                        break;
                     case ShowFailedMessage showFailed:
                         ShowLog?.Invoke($"show {showFailed.ShowId:D}: {Recorder.FailureCode(showFailed.Reason)}");
                         ShowFailed?.Invoke(showFailed.ShowId);

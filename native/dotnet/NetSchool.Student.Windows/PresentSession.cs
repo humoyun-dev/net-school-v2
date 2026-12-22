@@ -16,8 +16,21 @@ internal sealed record PresentPorts(
     // Asosiy displey: WGC (Windows 10 1903+), bo'lmasa GDI.
     [SupportedOSPlatform("windows")]
     internal static PresentPorts Production { get; } = new(
-        profile => WgcSupported() ? new WgcFrameGrabber(profile) : new GdiFrameGrabber(profile),
+        profile => PrimaryGrabber(profile, WgcSupported, p => new WgcFrameGrabber(p)),
         profile => new H264VideoEncoder(profile));
+
+    // `IsSupported` true bo'lsa ham asosiy displeyni olish (`CreateForMonitor`) Windows 1903 dan oldin yo'q (minimal versiya 1809):
+    // WGC yaratilmasa GDI.
+    [SupportedOSPlatform("windows")]
+    internal static IFrameGrabber PrimaryGrabber(RecordingProfile profile, Func<bool> wgcSupported, Func<RecordingProfile, IFrameGrabber> wgc)
+    {
+        if (wgcSupported())
+        {
+            try { return wgc(profile); }
+            catch (Exception) { }
+        }
+        return new GdiFrameGrabber(profile);
+    }
 
     // Eski Windows'da WinRT sinfi yo'q (istisno): GDI ga o'tiladi.
     [SupportedOSPlatform("windows")]

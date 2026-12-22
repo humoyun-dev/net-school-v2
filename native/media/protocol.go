@@ -28,6 +28,8 @@ type hello struct {
 	Token            string         `json:"token"`
 	FPS              int            `json:"fps"`
 	KeyframeFeedback keyframeOption `json:"keyframeFeedback,omitempty"`
+	// Hub vaqti minus shu kompyuter vaqti (ms). Orqada qolgan soat hub bergan tokenni "juda uzoq" deb rad etmasin; yubormaydiganlarda 0.
+	ClockOffsetMs int64 `json:"clockOffsetMs,omitempty"`
 }
 
 // Maydon faqat nashrda true bo‘lishi mumkin. Eski mijoz uni yubormaydi.
@@ -75,6 +77,7 @@ func decode(data []byte, v any) bool {
 }
 
 func (h hello) valid(now time.Time) bool {
+	now = now.Add(time.Duration(h.ClockOffsetMs) * time.Millisecond)
 	u, err := url.Parse(h.Origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
 		h.Origin != "https://"+u.Host || h.URL != "wss://"+u.Host {

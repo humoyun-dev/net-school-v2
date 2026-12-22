@@ -1,6 +1,6 @@
 # B04 · Windows x64 talaba paketi
 
-`NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, tomosha brokeri, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
+`NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
 
 `Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan LocalService hisobiga qayd etiladi. B04 sinovida xizmat qo‘lda ishga tushiriladi. Hozir u B03 o‘lchov ishchisini bajaradi. Amaldagi Go helper orqali darsga xizmat ko‘rsatish davom etadi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
 

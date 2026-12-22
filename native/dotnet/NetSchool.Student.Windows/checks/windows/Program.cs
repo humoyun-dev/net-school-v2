@@ -33,7 +33,7 @@ internal static class WindowCheck
     }
 
     // Ko'ruvchi oynasi (D04): kadr chiziladi, o'quvchi uni yopa olmaydi (Close, WM_CLOSE, SC_CLOSE/Alt+F4, kichraytirish, Esc), faqat Windows sessiyasining
-    // qulfi, RDP/konsol uzilishi yoki `Release` yopadi.
+    // qulfi, RDP/konsol uzilishi yoki `Release` yopadi. Xabarning o'ziga ishonilmaydi: haqiqiy sessiya holati so'raladi (`SessionState`).
     private static int WatchCheck()
     {
         using var form = new Form { ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000) };
@@ -42,8 +42,10 @@ internal static class WindowCheck
         {
             try
             {
-                foreach (var why in new[] { "yopish urinishlari", "Escape", "qulf", "RDP", "konsol", "Release" })
+                foreach (var why in new[] { "yopish urinishlari", "Escape", "soxta xabar", "qulf", "RDP", "konsol", "Release" })
                 {
+                    var locked = why is "qulf" or "RDP" or "konsol";
+                    SessionState.Usable = () => !locked;
                     await using var frames = new WatchFrames();
                     using var viewer = new WatchWindow(frames);
                     viewer.Show(form);
@@ -84,6 +86,14 @@ internal static class WindowCheck
                         viewer.PreProcessMessage(ref key);
                         await Task.Delay(200);
                         CheckKit.Require(!viewer.IsDisposed && viewer.Visible && !frames.Token.IsCancellationRequested, "Esc oynani yopmaydi");
+                        viewer.Release();
+                    }
+                    else if (why == "soxta xabar")
+                    {
+                        SendMessageW(viewer.Handle, 0x02B1, 7, 0);
+                        await Task.Delay(200);
+                        CheckKit.Require(!viewer.IsDisposed && viewer.Visible && !frames.Token.IsCancellationRequested,
+                            "sessiya aslida qulflanmagan: soxta WM_WTSSESSION_CHANGE oynani yopmaydi");
                         viewer.Release();
                     }
                     else if (why == "Release") viewer.Release();
