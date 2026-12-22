@@ -26,6 +26,13 @@ switch (args)
         return 0;
     case ["--cutover"]:
         await CutoverChecks.RunAsync();
+        if (OperatingSystem.IsWindows()) await CutoverChecks.RunWindowsAsync();
+        return 0;
+    case ["--tighten-link", var root] when OperatingSystem.IsWindows():
+        CutoverChecks.TightenLink(root);
+        return 0;
+    case ["--probe-msi", var msi, var number] when OperatingSystem.IsWindows():
+        CutoverChecks.Probe(msi, long.Parse(number));
         return 0;
     case ["--setup"]:
         SetupServiceChecks.RunPortable();
@@ -62,6 +69,8 @@ switch (args)
         await DutyServiceChecks.RunWindowsAsync();
         SetupServiceChecks.RunPortable();
         SetupServiceChecks.RunWindows();
+        await CutoverChecks.RunAsync();
+        await CutoverChecks.RunWindowsAsync();
         // Oxirida: skaner ishlayotganda ochilgan har qanday yangi jarayonni o'ldiradi.
         await LockdownChecks.RunWindowsAsync();
         return 0;

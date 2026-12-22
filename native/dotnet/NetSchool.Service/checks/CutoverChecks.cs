@@ -1,3 +1,10 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.ServiceProcess;
+using Microsoft.Win32;
 using NetSchool.Device;
 using NetSchool.Device.Helper;
 using NetSchool.Device.Ipc;
@@ -197,23 +204,283 @@ internal static class CutoverChecks
             }
         }
         var dirty = false;
-        for (var i = 0; i < 2_000 && host.Registered == true; i++)
+        for (var i = 0; i < 2_000 && host.Electron; i++)
         {
             await Tick(1);
-            if (host.Registered == true) dirty |= rig.Host.Active || agents > 0 || sessions.Launches > 0 || sessions.Opens > 0 || web.Last != null || rig.PolicyHub.Fetches > 0;
+            if (host.Electron) dirty |= rig.Host.Active || agents > 0 || sessions.Launches > 0 || sessions.Opens > 0 || web.Last != null || rig.PolicyHub.Fetches > 0;
         }
-        Check.True(!dirty, "NetSchoolHelper qayd etilgan paytda agent, UI, bloklash, web quvuri va hub so'rovi yo'q");
+        Check.True(!dirty, "o'tish tugamaguncha (qayd va qoldiqlar) agent, UI, bloklash, web quvuri va hub so'rovi yo'q");
         Check.True(host.Registered == false && host.Disabled && !host.Running, "Go helper disabled, to'xtatildi va o'chirildi");
-        await Tick(40);
+        // 10 s: UI watchdog muddatidan (15 s) qisqa, aks holda ulanmagan soxta UI qayta ochiladi.
+        await Tick(20);
         Check.True(rig.Host.Active && agents > 0 && sessions.Launches == 1, "shundan keyin agent, UI va bloklash ishga tushadi");
         Check.True(!rig.Journal && rig.Registry.Values.Count == 0, "Go jurnalidagi qoldiq siyosat tiklandi");
         await service.ShutdownAsync();
     }
 
-    // `LegacyStack` shu soxta kompyuterni ko'radi.
+    // Wine/Windows: haqiqiy SCM, mutex, jarayon va fayl ACL API'lari. Xizmat nomi sinovniki, kataloglar vaqtinchalik.
+    [SupportedOSPlatform("windows")]
+    public static async Task RunWindowsAsync()
+    {
+        Scm();
+        Installer();
+        Rules();
+        Tighten();
+        // Tozalash HKLM Run, brauzer manifesti va foydalanuvchi hive'lariga yozadi: faqat bir martalik Wine prefiksida.
+        if (PipeChecks.IsWine) Cleanup();
+        await Task.CompletedTask;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static CutoverHost Host(string service, string data, string legacy) => new(service, data, legacy, new FakeClock(), Console.WriteLine);
+
+    // Sinov xizmati SCM API bilan (Wine'ning `sc.exe create` i hech narsa yaratmay 0 qaytaradi). Ishga tushirilmaydi.
+    [SupportedOSPlatform("windows")]
+    private static void CreateService(string name)
+    {
+        var manager = OpenSCManagerW(null, null, 0x0002 /* SC_MANAGER_CREATE_SERVICE */);
+        Check.True(manager != 0, "SCM ochildi");
+        var service = CreateServiceW(manager, name, name, 0x000f_01ff, 0x10 /* OWN_PROCESS */, 2 /* AUTO */, 1, @"C:\windows\system32\cmd.exe",
+            null, 0, null, null, null);
+        Check.True(service != 0, "sinov xizmati yaratildi");
+        CloseServiceHandle(service);
+        CloseServiceHandle(manager);
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint OpenSCManagerW(string? machine, string? database, uint access);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateServiceW(nint manager, string name, string display, uint access, uint type, uint start, uint error, string path,
+        string? group, nint tag, string? dependencies, string? account, string? password);
+    [DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(nint handle);
+
+    // P/Invoke qilingan SCM qadamlari: disabled, to'xtatish, qaydni olib tashlash.
+    [SupportedOSPlatform("windows")]
+    private static void Scm()
+    {
+        const string name = "NetSchoolCheckHelper";
+        var host = Host(name, Path.GetTempPath(), Path.Combine(Path.GetTempPath(), "netschool-yoq"));
+        Check.True(host.HelperRegistered() == false, "qayd yo'q");
+        CreateService(name);
+        try
+        {
+            Check.True(host.HelperRegistered() == true && !host.HelperDisabled(), "sinov xizmati qayd etildi (auto)");
+            host.DisableHelper();
+            host.DisableHelper();
+            Check.True(host.HelperDisabled(), "disabled: qayta chaqirish ham xavfsiz");
+            Check.True(host.StopHelper(), "ishlamayotgan xizmat: to'xtagan");
+            host.DeleteHelper();
+            for (var i = 0; i < 40 && host.HelperRegistered() != false; i++) Thread.Sleep(250);
+            Check.True(host.HelperRegistered() == false, "qayd SCM'dan olib tashlandi");
+        }
+        finally
+        {
+            if (host.HelperRegistered() == true) host.DeleteHelper();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void Installer()
+    {
+        var host = Host("NetSchoolCheckYoq", Path.GetTempPath(), Path.Combine(Path.GetTempPath(), "netschool-yoq"));
+        Check.True(!host.InstallerBusy(), "o'rnatish yo'q: band emas");
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            using var mutex = new Mutex(false, @"Global\_MSIExecute");
+            mutex.WaitOne();
+            held.Set();
+            release.Wait();
+            mutex.ReleaseMutex();
+        });
+        holder.Start();
+        held.Wait();
+        Check.True(host.InstallerBusy(), "`_MSIExecute` egallangan: band");
+        release.Set();
+        holder.Join();
+        Check.True(!host.InstallerBusy(), "qo'yib yuborilgach band emas");
+
+        // `%ProgramFiles%\NetSchool` o'rnidagi vaqtinchalik katalogdan ishlayotgan jarayon tugatiladi.
+        var legacy = Directory.CreateTempSubdirectory("netschool-legacy-").FullName;
+        var exe = Path.Combine(legacy, "netschool-check.exe");
+        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), exe);
+        using var running = Process.Start(new ProcessStartInfo(exe, "/c ping -n 60 127.0.0.1") { CreateNoWindow = true })!;
+        try
+        {
+            Host("NetSchoolCheckYoq", Path.GetTempPath(), legacy).KillLegacyProcesses();
+            Check.True(running.WaitForExit(10_000), "eski katalogdagi jarayon tugatildi");
+        }
+        finally
+        {
+            if (!running.HasExited) running.Kill(true);
+            for (var i = 0; i < 20; i++)
+                try
+                {
+                    Directory.Delete(legacy, true);
+                    break;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
+        }
+    }
+
+    private static readonly string[] ProfileFiles = ["device.json", "device.key", "hub-ca.pem"];
+
+    [SupportedOSPlatform("windows")]
+    private static string Profile(string sddl)
+    {
+        var dir = Path.Combine(Directory.CreateTempSubdirectory("netschool-tighten-").FullName, "companion");
+        Directory.CreateDirectory(dir);
+        foreach (var name in ProfileFiles) File.WriteAllText(Path.Combine(dir, name), "sinov " + name);
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(sddl);
+        new DirectoryInfo(dir).SetAccessControl(security);
+        return dir;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static string Sddl(string path) => (Directory.Exists(path) ? (FileSystemSecurity)new DirectoryInfo(path).GetAccessControl()
+        : new FileInfo(path).GetAccessControl()).GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner);
+
+    private static bool Unchanged(string dir) => ProfileFiles.All(n => File.ReadAllText(Path.Combine(dir, n)) == "sinov " + n);
+
+    // Qaysi egasi/DACL "o'quvchi faqat o'qiydi" deb olinadi: haqiqiy deskriptorlar (Go `fsacl` Readable, meros olgan, Private,
+    // ProgramData standarti va boshqalar).
+    [SupportedOSPlatform("windows")]
+    private static void Rules()
+    {
+        foreach (var (name, sddl, expected) in new[]
+        {
+            ("Go Readable katalog", DataDir.ReadableDir, true),
+            ("Go Readable fayl", "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)", true),
+            ("himoyalangan ota ostida meros olgan", "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;0x1200a9;;;BU)", true),
+            ("Private", DataDir.PrivateDir, true),
+            ("generic o'qish", "O:SYD:P(A;;FA;;;SY)(A;;GRGX;;;BU)", true),
+            ("o'quvchiga to'liq", "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BU)", false),
+            ("ProgramData standarti: Users fayl yarata oladi", "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;CIID;0x100116;;;BU)", false),
+            ("CREATOR OWNER merosi", "O:BAD:P(A;OICI;FA;;;SY)(A;OICIIO;GA;;;CO)", false),
+            ("Everyone yozadi", "O:BAD:P(A;;FA;;;SY)(A;;GW;;;WD)", false),
+            ("DACL o'zgartirish", "O:BAD:P(A;;FA;;;SY)(A;;0x40000;;;BU)", false),
+            ("egasi o'quvchi", "O:S-1-5-21-1-2-3-1001D:P(A;;FA;;;SY)(A;;0x1200a9;;;BU)", false),
+        })
+            Check.Eq(DataDir.ReadOnlyForUsers(new RawSecurityDescriptor(sddl)), expected, $"profil qoidasi: {name}");
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        Check.True(!DataDir.ReadOnlyForUsers(new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, administrators, administrators, null, null)),
+            "profil qoidasi: DACL yo'q (hammaga hammasi)");
+    }
+
+    // Brief: profil fayllarining baytlari o'zgarmaydi, ko'p nomli fayl yoki havola bo'lsa hech narsa o'zgartirilmaydi.
+    // Wine fayl egasi/DACL'ni saqlamaydi: natijaviy Private DACL fizik Windows'da. Qoida o'rniga `true` beriladi.
+    [SupportedOSPlatform("windows")]
+    private static void Tighten()
+    {
+        var made = new List<string>();
+        string New()
+        {
+            var dir = Profile(DataDir.ReadableDir);
+            made.Add(Path.GetDirectoryName(dir)!);
+            return dir;
+        }
+        try
+        {
+            var readable = New();
+            var real = DataDir.TightenInPlace(readable);
+            Check.True(Unchanged(readable), "profil baytlari o'zgarmadi");
+            if (real)
+            {
+                Check.True(!Sddl(readable).Contains(";;;BU)") && ProfileFiles.All(n => !Sddl(Path.Combine(readable, n)).Contains(";;;BU)")) &&
+                           DataDir.IsTrusted(readable), "katalog va fayllar Private va ishonchli");
+                Check.True(DataDir.TightenInPlace(readable), "takror chaqirish xavfsiz");
+                var writable = Profile("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;BU)");
+                made.Add(Path.GetDirectoryName(writable)!);
+                Check.True(!DataDir.TightenInPlace(writable) && Sddl(writable).Contains(";;;BU)") && Unchanged(writable),
+                    "o'quvchi yoza oladigan profil o'zgartirilmaydi");
+            }
+            else if (PipeChecks.IsWine) Console.WriteLine("SKIP TightenInPlace natijaviy DACL: Wine fayl egasi/DACL'ni saqlamaydi (Fizik Windows)");
+            else Check.True(false, "Readable profil Private'ga o'tmadi");
+
+            var plain = New();
+            Check.True(DataDir.TightenInPlace(plain, _ => true) && Unchanged(plain), "qoida o'tsa hamma dastakka yoziladi, baytlar o'zgarmaydi");
+            var linked = New();
+            Check.True(CreateHardLinkW(Path.Combine(Path.GetDirectoryName(linked)!, "boshqa"), Path.Combine(linked, "device.key"), 0), "hard link yaratildi");
+            Check.True(!DataDir.TightenInPlace(linked, _ => true), "ko'p nomli fayl: false");
+            Check.True(!DataDir.TightenInPlace(Path.Combine(Path.GetTempPath(), "netschool-yoq-" + Guid.NewGuid()), _ => true), "yo'q katalog: false");
+        }
+        finally
+        {
+            foreach (var dir in made)
+                try { Directory.Delete(dir, true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // `--tighten-link <katalog>`: `<katalog>\real` profil, `<katalog>\link` va `<katalog>\outer\inner` unga havola
+    // (Windows'da `mklink /J`, Wine'da `ln -s`). Havola yoki ichida havola bor katalogga tegilmaydi.
+    [SupportedOSPlatform("windows")]
+    public static void TightenLink(string root)
+    {
+        var (real, link, outer) = (Path.Combine(root, "real"), Path.Combine(root, "link"), Path.Combine(root, "outer"));
+        Check.True(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint) && File.GetAttributes(Path.Combine(outer, "inner")).HasFlag(FileAttributes.ReparsePoint),
+            "havolalar reparse point");
+        Check.True(!DataDir.TightenInPlace(link, _ => true), "havola qilingan katalogga tegilmaydi");
+        Check.True(!DataDir.TightenInPlace(outer, _ => true), "ichida havola bor katalogga tegilmaydi");
+        Check.True(DataDir.TightenInPlace(real, _ => true), "havolasiz nishonning o'zi (nazorat)");
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string name, string existing, nint security);
+
+    // Go helper ketgach haqiqiy tozalash ro'yxati: autostart, eski fayllar va shaxs fayllari.
+    [SupportedOSPlatform("windows")]
+    private static void Cleanup()
+    {
+        var data = Directory.CreateTempSubdirectory("netschool-data-").FullName;
+        var legacy = Path.Combine(Directory.CreateTempSubdirectory("netschool-pf-").FullName, "NetSchool");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(legacy, "companion"));
+            File.WriteAllText(Path.Combine(legacy, "companion", "NetSchool Companion.exe"), "electron");
+            var helper = Directory.CreateDirectory(Path.Combine(data, "helper")).FullName;
+            foreach (var name in new[] { "helper.key", "device.json", "hub-ca.pem", "baseline.json" }) File.WriteAllText(Path.Combine(helper, name), "sinov " + name);
+            var run = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+            using (var key = Registry.LocalMachine.CreateSubKey(run)) key.SetValue("NetSchool Companion", "x");
+            var host = Host("NetSchoolCheckYoq", data, legacy);
+            Check.True(host.Leftovers(), "Electron autostart va fayllar: qoldiq bor");
+            // Shaxs tekshiruvi Go helper hali ishlayotganda yuradi: katalog ishonchsiz bo'lsa ham (Wine'da har doim) tegilmaydi.
+            File.WriteAllText(Path.Combine(helper, "device.json"), "buzuq");
+            Check.True(!host.HasIdentity() && Directory.GetDirectories(data).SequenceEqual([helper]) && File.ReadAllText(Path.Combine(helper, "helper.key")) == "sinov helper.key",
+                "shaxs tekshiruvi helper katalogini o'zgartirmaydi va chetga olmaydi");
+            File.WriteAllText(Path.Combine(helper, "device.json"), "sinov device.json");
+            var failed = new List<string>();
+            foreach (var (name, step) in host.Cleanup())
+                try { step(); }
+                catch (Exception e) { failed.Add($"{name}: {e.Message}"); }
+            Check.Eq(string.Join("; ", failed), "", "hamma tozalash qadami o'tdi");
+            Check.True(!host.Leftovers() && !Directory.Exists(legacy), "autostart va Go/Electron fayllari yo'q");
+            Check.True(new[] { "helper.key", "device.json", "hub-ca.pem", "baseline.json" }.All(n => File.ReadAllText(Path.Combine(helper, n)) == "sinov " + n),
+                "helper shaxs fayllari va keshi baytma-bayt joyida");
+        }
+        finally
+        {
+            Directory.Delete(data, true);
+            Directory.Delete(Path.GetDirectoryName(legacy)!, true);
+        }
+    }
+
+    // `--probe-msi <msi> <raqam>`: xizmat yangilanishdan oldin o'qiydigan qiymatlar haqiqiy talaba MSI sidan.
+    [SupportedOSPlatform("windows")]
+    public static void Probe(string msi, long sequence)
+    {
+        var facts = new UpdateHost(Path.GetTempPath()).Probe(msi);
+        Check.Eq(facts, new PackageFacts(SelfUpdate.Family, true, sequence), "MSI oilasi, mashina doirasi va tartib raqami");
+    }
+
+    // `LegacyStack` shu soxta kompyuterni ko'radi. Go `install` Run qiymatini o'chirgan va Electron ishlamayapti: qayd
+    // o'chishi bilan u "yo'q" deydi, fayllar hali turgan bo'lsa ham.
     private sealed class CutoverLegacy(FakeCutover host) : ILegacyStack
     {
-        public bool? Present() => host.Registered == true || host.Electron;
+        public bool? Present() => host.Registered == true;
         public bool? HelperRegistered() => host.Registered;
     }
 }

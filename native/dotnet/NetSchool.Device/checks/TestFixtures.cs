@@ -164,6 +164,8 @@ internal sealed class TestHub : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
+        // Yopilish ikki qabul orasiga to'g'ri kelsa: to'xtatilgan listener "Not listening" beradi.
+        catch (InvalidOperationException) when (_stop.IsCancellationRequested) { }
     }
 
     private async Task ServeAsync(TcpClient tcp)

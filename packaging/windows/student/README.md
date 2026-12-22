@@ -1,8 +1,15 @@
 # B04 · Windows x64 talaba paketi
 
-`NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, tomosha brokeri, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
+`NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
 
-`Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan LocalService hisobiga qayd etiladi. B04 sinovida xizmat qo‘lda ishga tushiriladi. Hozir u B03 o‘lchov ishchisini bajaradi. Amaldagi Go helper orqali darsga xizmat ko‘rsatish davom etadi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
+`Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan `LocalSystem`, avtomatik start, DACL va 1/1/5 s recovery bilan qayd etiladi va o‘rnatishda ishga tushadi. Go helper turgan kompyuterda xizmat o‘zi o‘tishni bajaradi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md#go-helperdan-otish-va-ozini-yangilash-task-18) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
+
+### O‘zini yangilash uchun reliz
+
+1. `sequence` publish DAN OLDIN tanlanadi (har relizda oshadi).
+2. `NETSCHOOL_UPDATE_PUBLIC_KEY` (xom 32 bayt, base64) va `NETSCHOOL_UPDATE_SEQUENCE` bilan `publish-student.sh`.
+3. MSI versiyasi ham har relizda oshishi shart: yangilash va qaytish shunga tayanadi.
+4. MSI imzolanadi, zip ichiga faqat shu `NetSchool-Student.msi` qo‘yiladi va `.nsu` o‘sha `sequence`, `arch: amd64`, `os: windows` bilan yig‘iladi (`apps/companion/scripts/bundle.mjs`).
 
 ### Sinalgan mahalliy fayllar
 
@@ -31,7 +38,7 @@ Administrator terminalida yoki GPO startup skriptida (SYSTEM):
 NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hub-ca.pem
 ```
 
-`--hub` berilsa oyna ochilmaydi: Setup MSI ni o‘rnatadi (shu reliz o‘rnatilgan bo‘lsa o‘tkazadi), so‘ng o‘rnatilgan `NetSchool.Service.exe setup` ni chaqiradi. Token unga faqat stdin orqali beriladi, `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Qo‘shimcha bayroqlar: `--force`, `--no-meshagent`, `--quiet`. Nisbiy `--ca` avval Setup.exe turgan papkadan qidiriladi. Chiqish kodlari: 0 tayyor, 1 bog‘lash qo‘lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, 5 MeshAgent, 6 NetSchool o‘rnatilmadi, 3010 qayta yuklash kerak. Go helper turgan kompyuterda hech narsa o‘rnatilmaydi (6). Faqat Electron Companion bo‘lsa, MSI o‘rnatiladi, lekin ro‘yxatdan o‘tilmaydi va xizmat sozlanmaydi (6).
+`--hub` berilsa oyna ochilmaydi: Setup MSI ni o‘rnatadi (shu reliz o‘rnatilgan bo‘lsa o‘tkazadi), so‘ng o‘rnatilgan `NetSchool.Service.exe setup` ni chaqiradi. Token unga faqat stdin orqali beriladi, `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Qo‘shimcha bayroqlar: `--force`, `--no-meshagent`, `--quiet`. Nisbiy `--ca` avval Setup.exe turgan papkadan qidiriladi. Chiqish kodlari: 0 tayyor, 1 bog‘lash qo‘lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, 5 MeshAgent, 6 NetSchool o‘rnatilmadi, 3010 qayta yuklash kerak. Go helper turgan kompyuterda bir qadamli o‘rnatish hech narsa o‘zgartirmaydi (6): u yerda MSI panelning P2g amali bilan o‘rnatiladi. Faqat Electron Companion bo‘lsa, MSI o‘rnatiladi, lekin ro‘yxatdan o‘tilmaydi va xizmat sozlanmaydi (6).
 
 `--token` Setup.exe buyruq satrida ko‘rinadi (jarayon auditi yoqilgan bo‘lsa jurnalga ham tushadi). Qisqa muddatli, `maxDevices` chegarali xona tokenidan foydalaning.
 
@@ -78,6 +85,8 @@ docker run --rm --init --platform linux/amd64 --network none --cap-drop ALL --se
   netschool-student-b04-wine timeout 150s xvfb-run -a sh /check.sh /packages /payload
 ```
 
+`check-build.sh` `lab/wine/` ga xizmatni ishga tushirmaydigan nusxalar ham yozadi: Wine 10 .NET xizmatini ishga tushira olmaydi va o‘rnatish bekor bo‘lardi. Tarqatiladigan MSI o‘zgarmaydi.
+
 Ikkita haqiqiy laboratoriya versiyasini solishtirishda `check-wine.sh PAKETLAR JORIY_PAYLOAD OLDINGI_PAYLOAD` shaklidan foydalaning. Har ikkala payload katalogining ildizida `NetSchool.Student.exe` va `Service/` bo‘ladi. Sinov N−1 ning har bir faylini o‘rnatilgach va tiklangach tekshiradi. N olib tashlanganda SCM qaydi o‘chishi, profil va qo‘shni fayl saqlanishi kerak.
 
 Hub bilan birga tekshirish uchun macOS yoki Linux’da lokal Docker va yuqoridagi Wine obrazidan foydalaning. `$lab` ichida `previous/` va `current/` tegishli MSI kataloglariga, `bootstrap/` joriy Setup katalogiga, `previous-payload/` va `current-payload/` o‘sha versiyalarning tekshirilgan to‘liq fayllariga ishora qilsin. Repo ildizidan bajaring.
@@ -88,7 +97,7 @@ NETSCHOOL_B04_RECOVERY_LAB="$lab" pnpm exec vitest run --project companion-e2e a
 
 Sinov mahalliy HTTPS hubda bitta vaqtinchalik Companion qurilmasini ro‘yxatdan o‘tkazadi. Tiklashdan keyin `ProgramData` dan qaytgan profil bilan keyingi dars xabarini oladi. O‘qituvchi so‘rovida ayni qurilma uchun `acknowledged` ko‘rinishi kerak. Har bir sinov o‘z kaliti va CA sertifikatini yaratadi.
 
-Windows qabuli uchun bir martalik, domenga ulanmagan Windows x64 VM nusxasida PowerShell 7.2+ va mahalliy administrator bilan quyidagi sinov bajariladi. `$packages` ichiga ayni `lab` katalogi ko‘chiriladi. Sinov toza o‘rnatish, LocalService jarayoni, xato tranzaksiyasidan qaytish, yangilash, quyi versiyani rad etish hamda N ni olib tashlab asl N−1 paketini qayta o‘rnatishni tekshiradi.
+Windows qabuli uchun bir martalik, domenga ulanmagan Windows x64 VM nusxasida PowerShell 7.2+ va mahalliy administrator bilan quyidagi sinov bajariladi. `$packages` ichiga ayni `lab` katalogi ko‘chiriladi. Sinov toza o‘rnatish, SYSTEM xizmati, xato tranzaksiyasidan qaytish, yangilash, quyi versiyani rad etish hamda N ni olib tashlab asl N−1 paketini qayta o‘rnatishni tekshiradi.
 
 ```powershell
 ./packaging/windows/teacher/check-unsigned.ps1 -Role Student -Packages $packages

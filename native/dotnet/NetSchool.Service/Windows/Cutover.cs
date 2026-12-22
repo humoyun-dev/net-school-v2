@@ -114,7 +114,7 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class CutoverHost(string helperService, string dataRoot, string legacyRoot, Func<bool> dirReady, IClock clock, Action<string> log)
+internal sealed partial class CutoverHost(string helperService, string dataRoot, string legacyRoot, IClock clock, Action<string> log)
     : ICutoverHost
 {
     private const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
@@ -123,7 +123,8 @@ internal sealed partial class CutoverHost(string helperService, string dataRoot,
 
     private string Helper => Path.Combine(dataRoot, "helper");
 
-    private HelperHub Hub() => new(Helper, dirReady, clock);
+    // Go helper hali shu katalogda ishlayotgan bo'lishi mumkin: faqat tekshiriladi, ACL qo'yilmaydi va chetga olinmaydi.
+    private HelperHub Hub() => new(Helper, () => DataDir.IsTrusted(dataRoot) && DataDir.IsTrusted(Helper), clock);
 
     public bool? HelperRegistered()
     {
@@ -250,6 +251,7 @@ internal sealed partial class CutoverHost(string helperService, string dataRoot,
         }),
         ("eski fayllar", () =>
         {
+            KillLegacyProcesses();
             if (Directory.Exists(legacyRoot)) Directory.Delete(legacyRoot, recursive: true);
         }),
     ];

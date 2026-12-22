@@ -152,7 +152,12 @@ internal static class UpdateChecks
         public readonly FakeClock Clock = new();
         public int Prepared;
         public SelfUpdate Update(long own = Own, byte[]? key = null) =>
-            new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () => Prepared++);
+            new(Dir, key ?? PublicKey, own, "amd64", Host, Clock, () =>
+            {
+                // Xizmatdagi kabi: himoyalangan kataloglar (`msi` bilan) yozishdan oldin yaratiladi.
+                Prepared++;
+                Directory.CreateDirectory(Path.Combine(Dir, "msi"));
+            });
         public string BundleFile(byte[]? bytes = null)
         {
             var path = Path.Combine(Dir, "in.nsu");

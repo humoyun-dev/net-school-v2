@@ -152,8 +152,8 @@ internal static class StudentHost
             var launcher = new SessionLauncher(uiExe);
             var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, log);
             var cutover = new Cutover(new CutoverHost("NetSchoolHelper", Path.Combine(programData, "NetSchool"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), HelperDir(Path.Combine(programData, "NetSchool", "helper"), log),
-                new DeviceClock(), message => log.LogWarning("{Message}", message)), new DeviceClock(), message => log.LogWarning("{Message}", message));
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), new DeviceClock(),
+                message => log.LogWarning("{Message}", message)), new DeviceClock(), message => log.LogWarning("{Message}", message));
             var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
             // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
             var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");

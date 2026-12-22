@@ -105,8 +105,10 @@ internal static partial class DataDir
     // Companion profili (Go `fsacl` Readable: ega Administrators/SYSTEM, boshqalar faqat o'qiydi) o'chirilmasdan va baytlari
     // o'zgarmasdan Private'ga o'tkaziladi. Boshqa holat (yozish huquqi, begona ega, reparse point, ko'p nomli fayl) da hech
     // narsa o'zgartirilmaydi va false (ADR 0014 §7: ishonchsiz, qayta ro'yxatdan o'tiladi).
-    public static bool TightenInPlace(string path)
+    // `readOnly` — sinov uchun (Wine fayl DACL'ini saqlamaydi); ishlab chiqarishda `ReadOnlyForUsers`.
+    public static bool TightenInPlace(string path, Func<RawSecurityDescriptor?, bool>? readOnly = null)
     {
+        readOnly ??= ReadOnlyForUsers;
         path = Path.GetFullPath(path);
         // Avval hammasi ochilib tekshiriladi, keyin o'sha dastaklarga yoziladi: tekshirilgan obyektning o'zi o'zgaradi.
         var held = new List<(KernelHandle Handle, bool Directory, string Path)>();
@@ -120,8 +122,9 @@ internal static partial class DataDir
                 if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastPInvokeError(), item);
                 var directory = (info.Attributes & AttributeDirectory) != 0;
                 held[^1] = (handle, directory, item);
-                if ((info.Attributes & AttributeReparsePoint) != 0 || (!directory && info.Links > 1) || (held.Count == 1 && !directory) ||
-                    !ReadOnlyForUsers(handle)) return false;
+                // Havola yo'l bo'yicha ham so'raladi: Wine dastakni havola nishoniga ochadi (Windows'da ikkalasi bir xil javob).
+                if ((info.Attributes & AttributeReparsePoint) != 0 || File.GetAttributes(item).HasFlag(FileAttributes.ReparsePoint) ||
+                    (!directory && info.Links > 1) || (held.Count == 1 && !directory) || !readOnly(Security(handle))) return false;
                 if (directory)
                     foreach (var child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
             }
@@ -136,11 +139,11 @@ internal static partial class DataDir
     }
 
     // Ega Administrators/SYSTEM va ulardan boshqaga faqat o'qish/ishga tushirish ruxsati bor.
-    private static bool ReadOnlyForUsers(KernelHandle handle)
+    internal static bool ReadOnlyForUsers(RawSecurityDescriptor? security)
     {
         // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, GENERIC_READ, GENERIC_EXECUTE.
         const uint read = 0x0012_00a9 | 0x8000_0000 | 0x2000_0000;
-        if (Security(handle) is not { Owner: { } owner, DiscretionaryAcl: { } dacl } || !Administrative(owner)) return false;
+        if (security is not { Owner: { } owner, DiscretionaryAcl: { } dacl } || !Administrative(owner)) return false;
         foreach (var ace in dacl)
         {
             if (ace is not CommonAce common) return false;

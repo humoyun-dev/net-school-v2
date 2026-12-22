@@ -119,34 +119,40 @@ internal sealed class StudentService : BackgroundService
         if (now >= _nextLegacyCheck)
         {
             _nextLegacyCheck = now + (long)Options.LegacyCheck.TotalMilliseconds;
+            var moving = false;
             if (_cutover != null && !_cutoverDone)
             {
                 var state = await _cutover.StepAsync();
                 _cutoverDone = state == CutoverState.Done;
-                if (state == CutoverState.Waiting) _nextLegacyCheck = now + 5_000;
+                // O'tish davom etmoqda (Go helper to'xtayapti yoki qoldiqlar tozalanmagan): eski stek tekshirilmaydi va
+                // hech narsa boshlanmaydi. Aks holda qayd o'chgan zahoti bloklash yurib, tozalash uning qiymatlarini o'chirardi.
+                if (moving = state == CutoverState.Waiting) _nextLegacyCheck = now + 5_000;
             }
-            var present = _legacy.Present();
-            var registered = present == true ? _legacy.HelperRegistered() : false;
-            if (present is { } found && registered is { } helper)
+            if (!moving)
             {
-                if (found != _legacyPresent)
-                    _log.LogWarning(found ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
-                _legacyPresent = found;
-                if (found) _helper?.Suspend(helper);
-            }
-            // So'rov xato berdi: oxirgi javob qoladi, hech narsa to'xtatilmaydi. Javob hali bo'lmasa hech narsa boshlanmaydi
-            // (Go helper turgan bo'lishi mumkin) va har qadamda qayta so'raladi; saqlangan qulf javobdan keyin tiklanadi.
-            else if (_legacyPresent == null) _nextLegacyCheck = now;
-            var absent = _legacyPresent == false;
-            // Saqlash muddati tozalagichi agentdan oldin va undan mustaqil: profil buzilgan bo'lsa ham ishlaydi, eski stek turganda esa yo'q
-            // (eski Companion o'z spool'ini o'zi yuboradi, xizmat uni olib qo'ymaydi). Papkalar tayyorlanmasa har tekshiruvda qayta uriniladi.
-            if (absent) _maintenance ??= StartMaintenance();
-            if (absent && _agent == null)
-            {
-                _agent = _createAgent(_ui);
-                _agent?.Agent.Start();
-                _agent?.Agent.ReportUi(UiDown);
-                _helpTarget = _agent?.Agent;
+                var present = _legacy.Present();
+                var registered = present == true ? _legacy.HelperRegistered() : false;
+                if (present is { } found && registered is { } helper)
+                {
+                    if (found != _legacyPresent)
+                        _log.LogWarning(found ? "Eski stek (NetSchoolHelper yoki Electron) topildi: xizmat kutadi" : "Eski stek yo'q: agent va UI ishga tushadi");
+                    _legacyPresent = found;
+                    if (found) _helper?.Suspend(helper);
+                }
+                // So'rov xato berdi: oxirgi javob qoladi, hech narsa to'xtatilmaydi. Javob hali bo'lmasa hech narsa boshlanmaydi
+                // (Go helper turgan bo'lishi mumkin) va har qadamda qayta so'raladi; saqlangan qulf javobdan keyin tiklanadi.
+                else if (_legacyPresent == null) _nextLegacyCheck = now;
+                var absent = _legacyPresent == false;
+                // Saqlash muddati tozalagichi agentdan oldin va undan mustaqil: profil buzilgan bo'lsa ham ishlaydi, eski stek turganda esa yo'q
+                // (eski Companion o'z spool'ini o'zi yuboradi, xizmat uni olib qo'ymaydi). Papkalar tayyorlanmasa har tekshiruvda qayta uriniladi.
+                if (absent) _maintenance ??= StartMaintenance();
+                if (absent && _agent == null)
+                {
+                    _agent = _createAgent(_ui);
+                    _agent?.Agent.Start();
+                    _agent?.Agent.ReportUi(UiDown);
+                    _helpTarget = _agent?.Agent;
+                }
             }
         }
         if (_legacyPresent != false)
