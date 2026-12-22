@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, test } from 'vitest';
-import { lessons, outbox } from '../src/db/schema.ts';
+import { centralLink, lessons, outbox } from '../src/db/schema.ts';
 import { RECONCILER_ENABLED } from '../src/modules/remote-sessions/reconciler.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
+import { createTestDb } from './support/db.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
 let app: TestApp | undefined;
@@ -96,5 +98,33 @@ describe('HUB_WORKERS_OWNER remote reconciler', () => {
   test('go owner leaves the reconciler to the Go hub', async () => {
     app = await startTestApp({ workers: true, workersOwner: 'go' });
     expect(app.get(RECONCILER_ENABLED)).toBe(false);
+  });
+});
+
+// Kampus sinxronlashi ham ishchi: nest egasida NestJS uni bootstrap’da boshlaydi, go egasida hech qachon (Go hub bajaradi).
+describe('HUB_WORKERS_OWNER campus sync', () => {
+  test.each(['nest', 'go'] as const)('%s owner', async (workersOwner) => {
+    const db = await createTestDb();
+    try {
+      await db.db.insert(centralLink).values({ id: 1, hubId: randomUUID(), joinedAt: new Date() });
+      // Kalit fayli yo‘q: tick boshlanishi bilan last_error yoziladi, tarmoqqa chiqilmaydi.
+      app = await startTestApp({
+        db,
+        workers: true,
+        workersOwner,
+        campus: { centralUrl: 'https://localhost:9', centralCa: '', keyFile: '/nonexistent/campus.key' },
+      });
+      const lastError = async () => (await db.db.select().from(centralLink))[0]?.lastError;
+      if (workersOwner === 'nest') {
+        await expect.poll(lastError, { timeout: 3_000, interval: 50 }).toContain('ENOENT');
+      } else {
+        await new Promise((r) => setTimeout(r, 1_200));
+        expect(await lastError()).toBeNull();
+      }
+    } finally {
+      await app?.close();
+      app = undefined;
+      await db.close();
+    }
   });
 });

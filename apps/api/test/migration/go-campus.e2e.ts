@@ -222,6 +222,7 @@ run('a Go school hub joins a NestJS central hub', { timeout: 90_000 }, async ({ 
   // Faqat seed va taqqoslash uchun: ishchisiz va kampus sozlamasisiz.
   const seeder = await startTestApp({ db: schoolDb });
   let go: Awaited<ReturnType<typeof hub.startGateway>> | undefined;
+  let second: typeof go;
   try {
     const keyFile = join(root, 'hub.key');
     const caFile = join(root, 'central-ca.pem');
@@ -230,23 +231,39 @@ run('a Go school hub joins a NestJS central hub', { timeout: 90_000 }, async ({ 
     const cookie = await loginAs(hub.nest, 'org1');
     const ids = await seedSchool(seeder);
     const hubId = await joinCampus(hub.nest, cookie, schoolDb.db, keyFile);
-    go = await hub.startGateway({
+    const env = {
       DATABASE_URL: schoolDb.databaseUrl as string,
-      HUB_WORKERS_OWNER: 'go',
       CENTRAL_URL: hub.nest.origin,
       CENTRAL_CA_FILE: caFile,
       CAMPUS_KEY_FILE: keyFile,
-      HUB_CAMPUS_SYNC_MS: '300',
+      HUB_CAMPUS_SYNC_MS: '100',
       PACKAGES_DIR: join(root, 'packages'),
-    });
+    };
+    // Ishchilar egasi nest (gibrid) — Go sinxronlamaydi (buni NestJS qiladi), healthz esa markaz holatini ko‘rsatadi.
+    const passive = await hub.startGateway({ ...env, HUB_WORKERS_OWNER: 'nest' });
+    await delay(600);
+    expect((await passive.request('GET', '/api/v1/healthz')).json.central).toBe('stale');
+    expect((await schoolDb.db.select().from(centralLink))[0]).toMatchObject({ lastSyncAt: null, lastError: null });
+    await passive.kill();
+    // Ikkita nusxa: sinxronlashni "campus" qulfi ostidagi bittasi qiladi.
+    go = await hub.startGateway({ ...env, HUB_WORKERS_OWNER: 'go' });
+    second = await hub.startGateway({ ...env, HUB_WORKERS_OWNER: 'go' });
     await roundTrip({ central: hub.nest, cookie, school: schoolDb.db, hubId, sync: () => delay(200), ids });
     expect((await go.request('GET', '/api/v1/healthz')).json.central).toBe('ok');
+    const [holders] = await rowsOf<{ n: number }>(
+      schoolDb.db,
+      sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+        and database = (select oid from pg_database where datname = current_database())
+        and objid::bigint = (hashtext('netschool.worker.campus')::bigint & 4294967295)`,
+    );
+    expect(holders?.n).toBe(1);
     const [link] = await schoolDb.db.select().from(centralLink);
     expect(link).toMatchObject({ lastError: null });
     expect(link?.serviceUserId).toBeTruthy();
   } finally {
     // Go hub maktab bazasidan uzilgandan keyingina baza tashlanadi.
     await go?.kill();
+    await second?.kill();
     await seeder.close();
     await schoolDb.close();
     await rm(root, { recursive: true, force: true });
