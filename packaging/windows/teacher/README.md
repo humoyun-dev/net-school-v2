@@ -74,6 +74,8 @@ $r verify --role teacher --dir "$d" --release --publisher-sha256 "$publisher_sha
 
 `prepare` ref ni emas, uning commit SHA sini yozadi. Toza daraxtda ham `git archive` shu commitidan yig‘iladi. Toza emas daraxt `+dirty` bilan belgilanadi va reliz bo‘lmaydi.
 
+`.nsu` faqat talaba relizida: `prepare` ga `--update-pubkey <hubdagi UPDATE_PUBLIC_KEY>` beriladi, tartib raqami (`sequence`) shunda tanlanib `prepare.json` ga yoziladi va `bundle` aynan shuni ishlatadi.
+
 `bundle --release` manifestga ishonmaydi: `verify --release` bilan bir xil argumentlarni talab qiladi, to‘liq tekshiruvni qayta bajaradi, zip qilinadigan baytlar xeshini manifest bilan solishtiradi va flot kalitini faqat shundan keyin o‘qiydi. Lab rejimi `~/.netschool/update-signing.key` ni (symlink va hardlink orqali ham) rad etadi.
 
 Laboratoriya mashqi (Mac, Docker, vaqtinchalik «NetSchool LAB — not for release» CA): `sh packaging/windows/check-signing-lab.sh`. U ikkala rolni ham imzolab tekshiradi, Setup dagi bitta bayt o‘zgarganda `verify` yiqilishini, Wine’da `--verify-only` ichki MSI xeshini chiqarishini ko‘rsatadi va kalitlarni o‘chiradi. Bu fizik Windows qabuli o‘rnini bosmaydi (E07.imzo).

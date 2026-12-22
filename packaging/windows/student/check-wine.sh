@@ -1,25 +1,34 @@
 #!/bin/sh
 # Faqat bir martalik Linux konteynerida. Wine o‘zining alohida registri va diskidan foydalanadi.
 # `release` rejimi (E04): scripts/release-dotnet.mjs ning ikki reliz katalogi, N−1 o‘rnatish, N ga yangilash, olib tashlash.
+# `rollback` rejimi (E05): o‘sha yurish va keyin N−1 qayta o‘rnatiladi (operator yo‘li), Electron qaytmaganini tekshiradi.
+# Xizmatni ishga tushiradigan paket Wine’da o‘rnatilmaydi: 4-argument `check-build.sh wine` yasagan nusxalar katalogi.
 set -eu
 test -f /.dockerenv && test "$(id -u)" -ne 0 || exit 2
 usage() {
     echo "Foydalanish: sh check-wine.sh PAKETLAR JORIY_PAYLOAD [OLDINGI_PAYLOAD]" >&2
-    echo "             sh check-wine.sh release N−1_RELIZ_KATALOGI N_RELIZ_KATALOGI" >&2
+    echo "             sh check-wine.sh release|rollback N−1_RELIZ_KATALOGI N_RELIZ_KATALOGI [WINE_NUSXALAR]" >&2
     exit 2
 }
 die() { printf 'check-wine: %s\n' "$*" >&2; exit 1; }
 release=0
-if [ "${1:-}" = release ]; then
-    [ "$#" -eq 3 ] || usage
+rollback=0
+case "${1:-}" in
+release|rollback)
+    case $# in 3|4) ;; *) usage ;; esac
     release=1
+    if [ "$1" = rollback ]; then rollback=1; fi
     n1=$(realpath "$2")
     n=$(realpath "$3")
-else
+    wine_copies=
+    if [ "$#" -eq 4 ]; then wine_copies=$(realpath "$4"); fi
+    ;;
+*)
     case $# in 2|3) ;; *) usage ;; esac
     packages=$(realpath "$1")
     payload=$(realpath "$2")
-fi
+    ;;
+esac
 work=$(mktemp -d)
 export WINEPREFIX="$work/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES=mscoree,mshtml=
 wine=/usr/lib/wine/wine64
@@ -57,6 +66,7 @@ if [ "$release" = 1 ]; then
     mkdir "$work/packages"
     ln -s "$n1/staged" "$work/packages/previous"
     ln -s "$n/staged" "$work/packages/current"
+    if [ -n "$wine_copies" ]; then ln -s "$wine_copies" "$work/packages/wine"; fi
     packages="$work/packages"
     payload="$n/payload"
 fi
@@ -295,6 +305,20 @@ check_removed() {
     echo "$1: ilovadan faqat qo‘shni fayl qoldi, SCM qaydi o‘chdi (so‘rov: $attempt), profil va kalit saqlandi."
 }
 
+# Qaytish Electron’ni qaytarmaydi: na uninstall qaydi, na fayli. .NET paketining o‘z qaydi ko‘rinishi so‘rov haqiqatan
+# ro‘yxatni o‘qiganini tasdiqlaydi.
+no_electron() {
+    : > "$work/arp.all"
+    for key in "$uninstall" 'HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall' \
+        'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall'; do
+        timeout 10 "$wine" reg query "$key" /s >> "$work/arp.all" 2> /dev/null || true
+    done
+    grep -aq 'NetSchool Student' "$work/arp.all" || die 'uninstall qaydlari o‘qilmadi.'
+    if grep -ai 'NetSchool Companion' "$work/arp.all" >&2; then die 'NetSchool Companion uninstall qaydi bor.'; fi
+    found=$(find "$drive" \( -iname 'electron*.exe' -o -iname 'NetSchool Companion*.exe' -o -iname app.asar \) -print)
+    [ -z "$found" ] || die "Electron qoldig‘i: $found"
+}
+
 reference "$previous" previous
 reference "$payload" current
 if [ "$release" = 1 ]; then
@@ -328,7 +352,7 @@ no_action
 msi /x current remove-current
 grep -aq 'RestoreRestrictions' "$drive/remove-current.log"
 check_removed 'N olib tashlandi'
-if [ "$release" = 1 ]; then
+if [ "$release" = 1 ] && [ "$rollback" = 0 ]; then
     echo "check-wine release: $old o‘rnatildi, $new ga yangilandi va olib tashlandi (Wine mashqi, fizik qabul emas)."
     exit 0
 fi
@@ -339,6 +363,11 @@ if [ "$enrolled" = 1 ]; then
     copy_enrollment "$profile" /b04-restored
     (cd /b04-restored && sha256sum -c --quiet "$work/profile.sha256")
     echo 'Qayta o‘rnatilgan N−1 profilidan uchta sinov fayli xesh bo‘yicha tekshirildi.'
+fi
+if [ "$rollback" = 1 ]; then
+    no_electron
+    echo "check-wine rollback: $old → $new → olib tashlandi → $old; profil va helper.key baytma-bayt, SCM da faqat NetSchoolStudent, Electron yo‘q (Wine mashqi, fizik qabul emas)."
+    exit 0
 fi
 no_action
 msi /x previous remove-previous

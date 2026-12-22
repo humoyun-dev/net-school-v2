@@ -9,7 +9,7 @@
 1. `sequence` publish DAN OLDIN tanlanadi (har relizda oshadi).
 2. `NETSCHOOL_UPDATE_PUBLIC_KEY` (xom 32 bayt, base64) va `NETSCHOOL_UPDATE_SEQUENCE` bilan `publish-student.sh`.
 3. MSI versiyasi ham har relizda oshishi shart: yangilash va qaytish shunga tayanadi.
-4. MSI imzolanadi, zip ichiga faqat shu `NetSchool-Student.msi` qo‘yiladi va `.nsu` o‘sha `sequence`, `arch: amd64`, `os: windows` bilan yig‘iladi (`apps/companion/scripts/bundle.mjs`).
+4. MSI imzolanadi, zip ichiga faqat shu `NetSchool-Student.msi` qo‘yiladi va `.nsu` o‘sha `sequence`, `arch: amd64`, `os: windows` bilan yig‘iladi. Bu qadamlarning hammasini `scripts/release-dotnet.mjs` (`prepare --update-pubkey`, `bundle`) bajaradi: `sequence` ni `prepare` tanlaydi.
 
 ### Sinalgan mahalliy fayllar
 
@@ -76,9 +76,9 @@ python3 packaging/windows/teacher/check-bundle.py --role student "$out/lab/curre
 
 ## Imzolangan reliz (E02)
 
-Talaba juftligi ham o‘qituvchinikidek `scripts/release-dotnet.mjs --role student` bilan tayyorlanadi, imzolanadi va tekshiriladi. Qadamlar va imzolash muhiti [o‘qituvchi README](../teacher/README.md#skript-bilan-e02) da. `prepare` shu katalogdagi `publish-student.sh` ni ishlatadi. `--source-rev <rev>` shu revdagi commitning `git archive` daraxtidan yig‘adi (qaytaruvchi reliz). `--update-pubkey` Ed25519 ochiq kalitini (base64, 32 bayt) publish konteyneriga `NETSCHOOL_UPDATE_PUBLIC_KEY` sifatida beradi. Uni xizmatga kiritish D18 ning ishi.
+Talaba juftligi ham o‘qituvchinikidek `scripts/release-dotnet.mjs --role student` bilan tayyorlanadi, imzolanadi va tekshiriladi. Qadamlar va imzolash muhiti [o‘qituvchi README](../teacher/README.md#skript-bilan-e02) da. `prepare` shu katalogdagi `publish-student.sh` ni ishlatadi. `--source-rev <rev>` shu revdagi commitning `git archive` daraxtidan yig‘adi (qaytaruvchi reliz). `--update-pubkey` Ed25519 ochiq kalitini (base64, 32 bayt) va `prepare` tanlagan tartib raqamini publish konteyneriga beradi (`NETSCHOOL_UPDATE_PUBLIC_KEY`, `NETSCHOOL_UPDATE_SEQUENCE`). Usiz yig‘ilgan relizdan `bundle` `.nsu` yasamaydi.
 
-`verify` oxirida `scripts/migration/package-scan.sh` ishlaydi. D18 dan oldin talaba MSI da `NetSchool.Watch.exe` bor, shuning uchun skan 1 qaytaradi. Lab mashqi uchun `verify --scan-allow NetSchool.Watch.exe` ishlatiladi. `--release` bu bayroqni rad etadi. Imzolangan MSI dan `.nsu` (`bundle`): `NETSCHOOL_UPDATE_LAB_KEY` (vaqtinchalik kalit) yoki `--release` bilan `~/.netschool/update-signing.key`. `bundle --release` uchun `verify --release` argumentlari (`--publisher-sha256`, `--ca`, `--tsa-ca`, kerak bo‘lsa `--crl`, `--tsa-crl`) qayta beriladi. Zip ichidagi a’zo nomi `NetSchool-Student.msi`. D18 qabul qiluvchisi bilan mosligi shu yerda tekshirilmagan.
+`verify` oxirida `scripts/migration/package-scan.sh` ishlaydi. Imzolangan MSI dan `.nsu` (`bundle`): `NETSCHOOL_UPDATE_LAB_KEY` (vaqtinchalik kalit) yoki `--release` bilan `~/.netschool/update-signing.key`. `bundle --release` uchun `verify --release` argumentlari (`--publisher-sha256`, `--ca`, `--tsa-ca`, kerak bo‘lsa `--crl`, `--tsa-crl`) qayta beriladi. Zip ichidagi a’zo nomi `NetSchool-Student.msi`.
 
 ## Mahalliy tekshiruv
 
