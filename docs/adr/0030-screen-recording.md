@@ -43,7 +43,9 @@ Arxitektura spesifikatsiyasi avval yozuv uchun "ko'rinadigan holat" talab qilgan
 
 ## Cheklovlar / Qoldiq risklar
 
-- Diskka yozadigan bufer bilan hal qilindi (pastdagi qo'shimchaga qarang): dars tugashi, logoff (profil saqlanib qolsa) va qayta ishga tushish yozuvni yo'qotmaydi, oxirgi to'liq bo'lmagan segment ham yuboriladi. Qoldiq: PC'dagi 1 GiB spool chegarasidan oshadigan juda uzoq oflayn davrda eng eski segmentlar baribir tashlanadi.
+- Diskka yozadigan bufer bilan hal qilindi (pastdagi qo'shimchaga qarang): logoff (profil saqlanib qolsa) va qayta ishga tushish spool'dagi tugallangan segmentlarni yo'qotmaydi, ular dars tugagandan keyin ham yuklanadi.
+- **Dars muddatidan oldin tugatilsa yozuvning oxiri yo'qoladi.** Tugash paytida hali ochiq bo'lgan segment ichida tugashdan keyin olingan kadrlar bor, shuning uchun hub uni maxfiylik qoidasiga ko'ra qabul qilmaydi (`403`) va u PC'dan ham o'chadi (lab D09 da sintetik yozuvchi bilan ko'rilgan). Ishlab chiqarishda segment 60 s, ya'ni kod bo'yicha darsning oxirgi ~60 s gacha qismi yo'qoladi (o'lchanmagan). Chorani egasi hali tanlamagan: qisqaroq segmentlar, mijozda kesish, tugash vaqtini qurilmaga yuborish yoki chegaralangan ortiqcha (overrun).
+- Spool qoldig'i: PC'dagi 1 GiB spool chegarasidan oshadigan juda uzoq oflayn davrda eng eski segmentlar baribir tashlanadi.
 - Spool o'quvchining foydalanuvchi profili ostida (`app.getPath('userData')`, har OS-foydalanuvchiga alohida). Logoff'da foydalanuvchi papkasini o'chiradigan profil (mandatory/temporary/roaming profil, ba'zi lab PC'lar) yuborilmagan yozuvni yo'qotadi: bunday PC'larda logoff'dan omon qolish kafolatlanmaydi. Rejalashtirilgan davomi: spool'ni kompyuter bo'yicha umumiy / SYSTEM egalik joyga (helper orqali) ko'chirish.
 - Ekranni olish dars o'rtasida o'lsa (ekran qulfi, secure desktop, ekran o'lchami o'zgarishi, monitor uyqusi), yozuv to'xtaydi; Companion shu darsda har 30 s da qayta urinadi (pastdagi 2026-12-20 qo'shimchasi). Uzilish davri yozilmaydi.
 - `seq` — epoch-soniya (int32): 2038 gacha yaroqli.
