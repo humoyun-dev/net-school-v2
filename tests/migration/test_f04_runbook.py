@@ -112,12 +112,13 @@ exec bash -c "$2"
         out = self.dir / "f04"
         out.mkdir()
         for n in range(31):
-            (out / f"netprobe-PC-{n:02d}.json").write_text(json.dumps(netprobe_run(f"PC-{n:02d}")))
+            run = netprobe_run(f"PC-{n:02d}", startedAt=iso(200), finishedAt=iso(801))
+            (out / f"netprobe-PC-{n:02d}.json").write_text(json.dumps(run))
         for host in ("hub-1", "load-1"):
             samples(out / f"f04-{host}.csv", host, "proc",
-                    lambda t: [("cpu_pct", 20), ("mem_used_pct", 40), ("busy_cores", 3), ("nic_rx_bytes", t), ("nic_tx_bytes", t)])
+                    lambda t: [("cpu_pct", 20), ("mem_used_pct", 40), ("busy_cores", 3), ("nic_rx_bytes", t), ("nic_tx_bytes", t)], until=1400)
         script, = blocks(6)
-        done = self.bash(script, FROM=iso(110), TO=iso(300))
+        done = self.bash(script, FROM=iso(110), TO=iso(1310))
         self.assertIn("kod=0", done.stdout, done.stdout + done.stderr)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         for name in ("net", "host"):

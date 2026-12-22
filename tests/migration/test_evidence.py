@@ -245,7 +245,7 @@ class FromNetprobeTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.dir = Path(scratch.name)
 
-    def report(self, runs, *, expect=None, environment="campus", extra=()):
+    def report(self, runs, *, expect=None, environment="campus", extra=(), window=("2026-12-20T00:00:00Z", "2026-12-23T00:00:00Z")):
         files = []
         for n, run in enumerate(runs):
             path = self.dir / f"netprobe-{n}-{len(list(self.dir.iterdir()))}.json"
@@ -255,7 +255,8 @@ class FromNetprobeTest(unittest.TestCase):
         done = subprocess.run(
             [sys.executable, str(ROOT / "scripts/migration/evidence.py"), "from-netprobe", *files,
              "--expect-pcs", str(len(runs) if expect is None else expect), "--environment", environment,
-             "--protocol", PROTOCOL, "--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0", "--out", str(out), *extra],
+             "--protocol", PROTOCOL, "--hub", "1.0.0", "--student", "1.0.0", "--teacher", "1.0.0", "--out", str(out), *extra,
+             *(("--from", window[0], "--to", window[1]) if window else ())],
             capture_output=True, text=True, env={**os.environ, "NETSCHOOL_LAB_EVIDENCE": str(self.dir)})
         data = json.loads(out.read_text()) if out.exists() else None
         return done, data, {s["id"]: s for s in data["steps"]} if data else {}
@@ -319,9 +320,20 @@ class FromNetprobeTest(unittest.TestCase):
             with self.subTest(name):
                 self.refused(runs, **options)
 
+    def test_a_run_outside_the_video_window_writes_nothing(self):
+        run = netprobe_run("PC-01")  # 05:00:00 .. 05:10:01
+        for name, window in (("video oldin tugagan", ("2026-12-21T05:00:00Z", "2026-12-21T05:09:00Z")),
+                             ("video keyin boshlangan", ("2026-12-21T05:01:00Z", "2026-12-21T05:20:00Z")),
+                             ("mintaqasiz vaqt", ("2026-12-21T05:00:00", "2026-12-21T05:20:00")),
+                             ("oyna berilmagan", None)):
+            with self.subTest(name):
+                self.refused([run], window=window)
+        done, _, _ = self.report([run], window=("2026-12-21T05:00:20Z", "2026-12-21T05:09:50Z"))  # soat farqi 30 s gacha
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_lab_rehearsal_may_be_short_and_stays_partial(self):
         run = {**netprobe_run("PC-01", sent=500), "seconds": 10}
-        done, data, steps = self.report([run], environment="lab")
+        done, data, steps = self.report([run], environment="lab", window=None)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({s["status"] for s in steps.values()}, {"partial"})
 

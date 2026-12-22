@@ -66,11 +66,11 @@ def phase(directory, name, rooms, window, frames):
     write_csv(directory / f"sends-{name}.csv", ["command_id", "room_id", "sent_at_ms", "http202_ms"], sends)
 
 
-def samples(path, host, source, metrics):
+def samples(path, host, source, metrics, until=320):
     meta = json.dumps({"host": host, "interval": 1, "cores": 16, "memTotalKiB": 32 * 1024 * 1024 - 4096})
     rows = [[iso(100), source, "#start", meta]]
-    rows += [[iso(t), source, metric, value] for t in range(101, 321) for metric, value in metrics(t)]
-    write_csv(path, ["at", "source", "metric", "value"], [*rows, [iso(320), source, "#end", ""]])
+    rows += [[iso(t), source, metric, value] for t in range(101, until + 1) for metric, value in metrics(t)]
+    write_csv(path, ["at", "source", "metric", "value"], [*rows, [iso(until), source, "#end", ""]])
 
 
 class Step7Test(unittest.TestCase):

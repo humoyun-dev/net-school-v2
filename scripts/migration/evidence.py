@@ -214,7 +214,18 @@ def _netprobe_run(path):
     return run
 
 
-def netprobe_steps(paths, *, expect_pcs, lab):
+# PC soati bilan FROM/TO yozilgan terminal soati orasidagi ruxsat etilgan farq.
+CLOCK_SKEW = timedelta(seconds=30)
+
+
+def _instant(text):
+    moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        raise ValueError(f"{text}: vaqt mintaqa bilan berilsin (masalan 2027-01-15T10:00:00Z)")
+    return moment
+
+
+def netprobe_steps(paths, *, expect_pcs, lab, window):
     """K01 (eng yomon PC p95 i, xona p95 idan hech qachon yaxshi emas) va K07 (eng yomon xona yo'qotishi, %).
 
     (qadamlar, anomaliyalar, PC nomlari, o'lchov sanasi). Yetishmagan, takror, eski yoki chala fayl ValueError."""
@@ -224,6 +235,13 @@ def netprobe_steps(paths, *, expect_pcs, lab):
     pcs = sorted(run["pc"] for run in runs)
     if len({pc.lower() for pc in pcs}) != len(pcs):
         raise ValueError("bitta PC ikki marta berilgan")
+    if window:
+        begin, end = (_instant(text) for text in window)
+        outside = sorted(run["pc"] for run in runs if run["start"] < begin - CLOCK_SKEW or run["end"] > end + CLOCK_SKEW)
+        if outside:  # video yo'q paytdagi o'lchov chegaraga «sig'ib» qolmasin
+            raise ValueError(f"video oynasidan tashqarida o'lchangan PC: {', '.join(outside)}")
+    elif not lab:
+        raise ValueError("--from va --to majburiy: yurishlar video faol oynada o'tganini ko'rsatadi")
     if not lab and any(run["seconds"] < 600 or run["rate"] < 50 for run in runs):
         raise ValueError("har yurish kamida 600 s va 50 paket/s bo'lishi shart (video davomida 10 daqiqa)")
     rooms = {}
@@ -273,6 +291,8 @@ def main(argv=None):
     cmd = sub.add_parser("from-netprobe", parents=[common], help="K01/K07: NetProbe fayllari (har PC bittadan)")
     cmd.add_argument("files", nargs="+")
     cmd.add_argument("--expect-pcs", type=int, required=True, help="o'lchanishi shart bo'lgan PC soni")
+    cmd.add_argument("--from", dest="window_from", help="video faol oynasi boshi (ISO, mintaqa bilan)")
+    cmd.add_argument("--to", dest="window_to", help="video faol oynasi oxiri")
     cmd.add_argument("--stage", help="to'lqin yorlig'i (masalan G04): qadamlar `partial` qoladi, mezon qatorini yopmaydi")
     args = parser.parse_args(argv)
     conditions = json.loads(args.conditions)
@@ -283,8 +303,11 @@ def main(argv=None):
         steps = [{"id": "M17", "stat": "count", "value": value, "limit": 0, "unit": "ta",
                   "expected": listed, "observed": found}]
     else:
-        steps, anomalies, pcs, day = netprobe_steps(args.files, expect_pcs=args.expect_pcs,
-                                                    lab=args.environment == "lab")
+        if bool(args.window_from) != bool(args.window_to):
+            raise ValueError("--from va --to birga beriladi")
+        steps, anomalies, pcs, day = netprobe_steps(
+            args.files, expect_pcs=args.expect_pcs, lab=args.environment == "lab",
+            window=(args.window_from, args.window_to) if args.window_from else None)
         if not isinstance(conditions, dict):
             raise ValueError("conditions must be an object")
         conditions = {**conditions, "devices": pcs}  # qo'lda yozilmaydi: fayllardan

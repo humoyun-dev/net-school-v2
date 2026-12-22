@@ -430,14 +430,14 @@ Avval bitta mashinada qisqa sinov yurishi; u `kod=0` bo‘lmasa davom etmang:
   --admin-url http://127.0.0.1:7880 --lab-hub; echo "kod=$?"
 ```
 
-Yuk (15 daqiqa):
+Yuk (20 daqiqa):
 
 ```sh
-./native/media/test-interop.sh --classroom --rooms "$ROOMS" --seconds 900 --url "wss://$HUB" --ca hub-ca.pem \
+./native/media/test-interop.sh --classroom --rooms "$ROOMS" --seconds 1200 --url "wss://$HUB" --ca hub-ca.pem \
   --admin-url http://127.0.0.1:7880 --lab-hub 2>&1 | tee f04-load.log; echo "kod=${PIPESTATUS[0]}"
 ```
 
-- Har mashinada `barcha N xona yuklandi` qatori chiqqach 4- va 5-qadamlarni boshlang.
+- Har mashinada `barcha N xona yuklandi` qatori chiqqach 4- va 5-qadamlarni boshlang. NetProbe hamma PC’da shu paytdan 8 daqiqa ichida boshlanishi shart: 10 daqiqalik o‘lchov yuk va namoyish tugashidan oldin yakunlansin.
 - `kod=0`: hamma tomoshabin kadr oldi, boshlanishdan keyin yo‘qotish yo‘q, nashr 15 kadr/s ni ushladi. `kod=1`: log’da sababi (xona va tomoshabin ID si); `kod=2`: argument yoki muhit xatosi. `JAMI` qatorini (birinchi kadr p95, kanal p95, yo‘qotish — eng yomon xona) bayonnomaga yozing.
 - Tugagach tunnelni yoping: `ssh -S ~/.ssh/f04 -O exit "$HUB_SSH"`.
 
@@ -474,7 +474,7 @@ python3 scripts/migration/sample_host.py record --source proc --interval 1 --hos
 python3 scripts/migration/sample_host.py record --source proc --interval 1 --host load-1 --out f04-load-1.csv
 ```
 
-To‘liq yuk boshlanganda `FROM=$(date -u +%FT%TZ)`, yuk tugashidan oldin `TO=$(date -u +%FT%TZ)`.
+`FROM=$(date -u +%FT%TZ)` ni to‘liq yuk va haqiqiy namoyish boshlanganda (NetProbe’dan oldin), `TO=$(date -u +%FT%TZ)` ni hamma NetProbe tugagach, yuk va namoyish hali ishlab turganda yozing.
 
 ### 6. Hisobot
 
@@ -484,13 +484,13 @@ Hamma `netprobe-*.json` va `f04-*.csv` fayllarni repo ildizidagi bitta katalogga
 export DAY=2027-01-15 OUT=f04
 REL=(--hub 1.0.0 --student 1.0.0 --teacher 1.0.0)
 python3 scripts/migration/evidence.py from-netprobe "$OUT"/netprobe-*.json --expect-pcs 31 --stage F04 --environment staging \
-  --protocol "results/$DAY-f04-manual.md" "${REL[@]}" --out "$OUT/$DAY-f04-net.json"; echo "kod=$?"
+  --from "$FROM" --to "$TO" --protocol "results/$DAY-f04-manual.md" "${REL[@]}" --out "$OUT/$DAY-f04-net.json"; echo "kod=$?"
 python3 scripts/migration/sample_host.py summarize "$OUT/f04-hub-1.csv" "$OUT/f04-load-1.csv" --server hub-1 --central \
   --from "$FROM" --to "$TO" --stage F04 --environment staging --protocol "results/$DAY-f04-manual.md" \
   --conditions '{"hosts":["hub-1","load-1"]}' "${REL[@]}" --out "$OUT/$DAY-f04-host.json"
 ```
 
-- `from-netprobe`: K01 — eng yomon PC’ning RTT p95 i, K07 — eng yomon xonaning yo‘qotishi. `kod=1`: chegaradan oshgan yoki bitta PC yomon (qadam `passed` bo‘lmaydi). `kod=2`: fayl yetishmaydi, takror, chala (600 s dan qisqa) yoki boshqa vaqtdagi fayl aralashgan — hech narsa yozilmaydi.
+- `from-netprobe`: K01 — eng yomon PC’ning RTT p95 i, K07 — eng yomon xonaning yo‘qotishi. `kod=1`: chegaradan oshgan yoki bitta PC yomon (qadam `passed` bo‘lmaydi). `kod=2`: fayl yetishmaydi, takror, chala (600 s dan qisqa) yoki boshqa vaqtdagi fayl aralashgan, yoki PC `FROM`–`TO` (video faol) oynasidan tashqarida o‘lchagan (soat farqi 30 s gacha kechiriladi) — hech narsa yozilmaydi.
 - `…-f04-host.json` dagi `details.servers[]` da `load-1` ning CPU si 80 % dan yuqori bo‘lsa, «kanal p95» ni SFU natijasi deb yozmang.
 - `--server` markaziy hub xostining `--host` nomi. LiveKit alohida tugunda bo‘lsa uning CSV sini ham qo‘shing (u `central: false` bo‘lib turadi).
 
