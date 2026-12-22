@@ -108,11 +108,12 @@ async function world(app: TestApp, tag: string) {
     meshNodeId: `node-${tag}`,
     boundBy: adminId,
   });
-  return { orgId, siteId, otherSiteId, room, otherRoom, cookies, pcs };
+  return { db, orgId, siteId, otherSiteId, room, otherRoom, cookies, pcs };
 }
 type World = Awaited<ReturnType<typeof world>>;
 type Rec = ReturnType<typeof recorder<World>>;
 
+const LOCK_STATE = '/api/v1/device/helper/lock-state';
 const idem = (key: string) => ({ 'idempotency-key': key });
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 
@@ -223,6 +224,9 @@ const accountSteps = async (r: Rec, w: World) => {
   const made = await create('create', confirmed, 'account-key-01');
   await create('create replay', confirmed, 'account-key-01');
   await create('create conflict', { ...confirmed, accounts: ['student'] }, 'account-key-01');
+  // Helper amalni lock-state ishorasi orqali biladi: nishon va nishon bo'lmagan qurilma.
+  await r.dev('lock state target', a, 'GET', LOCK_STATE, { helper: true });
+  await r.dev('lock state outside', w.pcs.d, 'GET', LOCK_STATE, { helper: true });
   await r.as('list', 'admin', 'GET', '/api/v1/account-actions');
   await r.as('list it', 'it', 'GET', '/api/v1/account-actions?limit=1');
   await r.as('list teacher', 'teacher', 'GET', '/api/v1/account-actions');
@@ -308,6 +312,11 @@ const softwareSteps = async (r: Rec, w: World) => {
   await create('create replay', confirmed, 'soft-key-01');
   await create('create conflict', { ...confirmed, batchSize: 2 }, 'soft-key-01');
   const id: string = made.json.id;
+  // Kampusdan kelgan amal: kech natija hisobotni qayta yuborishga belgilaydi (campus_action_receipts).
+  await w.db.execute(
+    sql`insert into campus_action_receipts (id, organization_id, received_at, status, summary, needs_refresh, local_ref)
+      values (gen_random_uuid(), ${w.orgId}, now(), 'running', '{}', false, ${id})`,
+  );
   const action = (label: string, path = '', method = 'GET', who: keyof World['cookies'] = 'admin') =>
     r.as(label, who, method, `/api/v1/software/actions${path}`);
   await action('list');
@@ -323,6 +332,9 @@ const softwareSteps = async (r: Rec, w: World) => {
   const [held, waiting] = atA.json.action ? [a, b] : [b, a];
   const actionId: string = (atA.json.action ?? atB.json.action).id;
   await r.dev('helper action d', d, 'GET', `${helper}/software-action`, { helper: true });
+  await r.dev('lock state target', held, 'GET', LOCK_STATE, { helper: true });
+  await r.dev('lock state queued', waiting, 'GET', LOCK_STATE, { helper: true });
+  await r.dev('lock state outside', d, 'GET', LOCK_STATE, { helper: true });
   await r.dev('helper action c', c, 'GET', `${helper}/software-action`, { helper: true });
   const sha = createHash('sha256').update(MSI).digest('hex');
   await r.dev('package', held, 'GET', `${helper}/packages/${sha}`, { helper: true });
@@ -375,6 +387,7 @@ async function trace(app: TestApp, orgId: string) {
     packages: await rows('software_packages'),
     softwareActions: await rows('software_actions'),
     softwareTargets: await targets('software_action_targets'),
+    campusReceipts: await rows('campus_action_receipts'),
   };
 }
 
@@ -417,6 +430,7 @@ migration.skipIf(!binary)(
       'pending companion key': 401,
     });
     expect(trace.accountTargets.length).toBe(3);
+    expect(steps.find((s) => s.label === 'lock state target')?.body).toContain('"accountAction":"<uuid>"');
     expect(trace.powerTargets.length).toBeGreaterThan(0);
   },
 );
@@ -438,6 +452,8 @@ migration.extend({ software: PACKAGES }).skipIf(!binary)(
       retire: 204,
     });
     expect(trace.softwareTargets.length).toBeGreaterThan(0);
+    expect(steps.find((s) => s.label === 'lock state target')?.body).toContain('"softwareAction":"<uuid>"');
+    expect(trace.campusReceipts.join()).toContain('"result_version":2');
   },
 );
 

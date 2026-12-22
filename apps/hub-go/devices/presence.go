@@ -287,7 +287,8 @@ type LockState struct {
 
 // LockStateOf GET /device/helper/lock-state: faol dars overlay’ining ko‘zgusi, dars yo‘q bo‘lsa ochiq. Holat yaratmaydi va
 // presence’ni yangilamaydi.
-// shortcut: hisob va dastur amali yo‘llari Task 13 da; bu yerda faqat ularning eng eski kutilayotgan id’si.
+// Hisob va dastur amalidan faqat eng eski kutilayotgan id: so‘rovlar accounts.Pending va software.Fetch bilan bir xil shartli
+// (software `devices` paketini import qiladi, shuning uchun ularni bu yerdan chaqirib bo‘lmaydi).
 func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*LockState, error) {
 	now := p.now()
 	active, _, err := p.activeLock(ctx, device.ID, now)
