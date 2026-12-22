@@ -221,6 +221,14 @@ func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.
 	return m
 }
 
+// warnUnsyncedCampus join qilingan hub’da CENTRAL_URL berilmasa: `go` egasida NestJS ham sinxronlamaydi.
+func warnUnsyncedCampus(ctx context.Context, db *sql.DB) {
+	var joined bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM central_link)`).Scan(&joined); err == nil && joined {
+		log.Print("WARNING: this hub is joined to a central hub but CENTRAL_URL is not set: nothing syncs with it while Go owns the workers")
+	}
+}
+
 // newSchool kampus tomoni: markaz amallari panel yo‘llari bilan bir xil sozlamali xizmatlarda bajariladi.
 func newSchool(db *sql.DB, cfg settings, svc *services) (*campus.School, error) {
 	return campus.NewSchool(campus.SchoolDeps{
@@ -373,6 +381,8 @@ func run(ctx context.Context) error {
 			}
 			defer school.Close()
 			running.Go(func() { workers.Campus(workerCtx, db, cfg.CampusSync, school.Tick) })
+		} else {
+			warnUnsyncedCampus(ctx, db)
 		}
 	}
 	go func() {

@@ -1,6 +1,6 @@
 # Mustaqil Go hub
 
-Standart rejimda hub HTTPS orqali `/api/v1/healthz` va `/api/v1/me` marshrutlariga xizmat qiladi. `/me` NestJS yaratgan `__Host-ns_sid` sessiyasini o‘qiydi, uni NestJS kabi yangilaydi yoki o‘chiradi va javobni `Cache-Control: no-store` bilan qaytaradi. Har bir `GET` va `HEAD` so‘rovida PostgreSQL bazasida `SELECT 1` bajariladi. Baza javob bersa HTTP 200, ulanish yoki so‘rov xatosida HTTP 503 qaytadi. `mesh` MeshCentral control ulanishi holati (`ok`/`down`, `MESHCENTRAL_URL` berilmasa `disabled`), `central` doim `disabled`: `CENTRAL_URL` berilsa hub ishga tushmaydi (kampus rejimi Task 14 da).
+Standart rejimda hub HTTPS orqali `/api/v1/healthz` va `/api/v1/me` marshrutlariga xizmat qiladi. `/me` NestJS yaratgan `__Host-ns_sid` sessiyasini o‘qiydi, uni NestJS kabi yangilaydi yoki o‘chiradi va javobni `Cache-Control: no-store` bilan qaytaradi. Har bir `GET` va `HEAD` so‘rovida PostgreSQL bazasida `SELECT 1` bajariladi. Baza javob bersa HTTP 200, ulanish yoki so‘rov xatosida HTTP 503 qaytadi. `mesh` MeshCentral control ulanishi holati (`ok`/`down`, `MESHCENTRAL_URL` berilmasa `disabled`), `central` — `CENTRAL_URL` berilmasa `disabled`, aks holda oxirgi muvaffaqiyatli sinxronlash 180 s ichida bo‘lsa `ok`, bo‘lmasa `stale` (pastda, «Kampus»).
 
 Go 1.26 bilan `apps/hub-go` katalogidan ishga tushiring. Quyidagi yo‘llarni mahalliy test bazasi, sertifikat va kalitga moslang. Sertifikatning SAN maydonida `127.0.0.1` IP manzili bo‘lishi kerak.
 
@@ -45,7 +45,7 @@ Mijoz IP manzili: Go mijozning `X-Forwarded-For` sarlavhasini olib tashlaydi va 
 
 Login cheklovi (IP bo‘yicha 60 soniyada 30 urinish) jarayon xotirasida, Nest’dagi kabi: ikki Go nusxasi alohida sanaydi. Hub oldida PROXY protokolisiz L4 balansirovshchik tursa, hamma mijoz bitta kalitga tushadi. Hisob qulfi (10 xato, 15 daqiqa) bazada, shuning uchun nusxalar orasida umumiy. Bir vaqtda scrypt’lar soni 4 ta bilan cheklangan (Node libuv havzasi kabi, har biri 32 MiB). Login va parol amallari mijoz uzilsa ham tugaydi, aks holda uzib yuborilgan urinish xatolar hisoblagichiga tushmay qolardi.
 
-Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i ham shu bayroqqa bo‘ysunadi: `go` bo‘lsa NestJS uni ishga tushirmaydi va Go yuritadi (pastda, «MeshCentral va masofaviy sessiyalar»). Go ayni o‘zgaruvchini o‘qiydi: `go` bo‘lsa Go nusxalari outbox, maintenance va quvvat ishchilarini yuritadi (pastda, «Buyruqlar va outbox», «Maintenance», «Quvvat, dasturlar va hisoblar»). Go outbox’da `notify.*`, `media.close` va (MeshCentral sozlangan bo‘lsa) `remote.revoke` ni, maintenance’ni to‘liq bajaradi (pastda, «Maintenance»). MeshCentral’li Go hub faqat `HUB_WORKERS_OWNER=go` bilan ishga tushadi (pastda, «MeshCentral va masofaviy sessiyalar»; kampus sinxronlash ishchisi Task 14 gacha NestJS’da) (`/events` endi Go’da va `nest` rejimida ham kechikmaydi, pastdagi «Hodisalar»).
+Fon ishchilari: NestJS’da `HUB_WORKERS_OWNER=go` bo‘lsa outbox, maintenance, quvvat va kampus sinxronlash ishchilari ishga tushmaydi (standart `nest`). MeshCentral principal reconciler’i ham shu bayroqqa bo‘ysunadi: `go` bo‘lsa NestJS uni ishga tushirmaydi va Go yuritadi (pastda, «MeshCentral va masofaviy sessiyalar»). Go ayni o‘zgaruvchini o‘qiydi: `go` bo‘lsa Go nusxalari outbox, maintenance, quvvat va kampus sinxronlash ishchilarini yuritadi (pastda, «Buyruqlar va outbox», «Maintenance», «Quvvat, dasturlar va hisoblar», «Kampus»). Go outbox’da `notify.*`, `media.close` va (MeshCentral sozlangan bo‘lsa) `remote.revoke` ni, maintenance’ni to‘liq bajaradi (pastda, «Maintenance»). MeshCentral’li Go hub faqat `HUB_WORKERS_OWNER=go` bilan ishga tushadi (pastda, «MeshCentral va masofaviy sessiyalar») (`/events` endi Go’da va `nest` rejimida ham kechikmaydi, pastdagi «Hodisalar»).
 
 ## Tashkilot, saytlar, xonalar va audit jurnali
 
@@ -169,7 +169,7 @@ Sozlamalar (`config.ts` bilan bir xil nom, qoida va standart): `FILES_DIR` (bo�
 
 Dastur taqiqi istisnosi tugashi (`policy.ExpireSuspensions`), dars fayllari (`lessonfiles.Store.Purge`) va yozuvlar (`recordings.Store.Purge`) tozalashi o‘z paketlarida; ishchi faqat ularni tick tartibida chaqiradi (`workers/maintenance_pg_test.go` bilan Nest tengligi saqlanadi).
 
-Hisob amali muddati `accounts.ExpireDue`, rollout `software.AdvanceAll` da. shortcut: kampus qadamining SQL’i hozircha `workers/maintenance_admin.go` da (modul paketi Task 14 da keladi). Kampus sinxronlash ishchisi Task 14 da.
+Hisob amali muddati `accounts.ExpireDue`, rollout `software.AdvanceAll` da. Markaz amalining muddati `campus.ExpireDue` da.
 
 ### Siyosat, fayllar, yordam va yozuvlar (Task 12)
 
@@ -201,6 +201,21 @@ Egasini `go` ga o‘tkazishdan oldin Go hubga shu to‘rt qiymat NestJS’dagide
 
 shortcut: vaqt zonalari Go `time` bazasidan (NestJS’da ICU): eski tarixiy sanalar va IANA taxalluslarining ayrimlari farq qilishi mumkin; nomlar tartibidagi `x/text` CLDR eski (masalan `ў`).
 
+## Kampus (markaz va maktab hub’lari)
+
+`campus` paketi (`modules/campus` nusxasi). Markaz tomoni: `POST /campus-hubs/pairings` (bir martalik token, 24 soat), `GET /campus-hubs`, `GET /campus-hubs/:id`, `/audit`, `GET|POST /campus-hubs/:id/actions`, `/actions/:actionId/cancel`, `/revoke`; kampus hub’lari uchun sessiyasiz `POST /campus/claim`, imzoli `POST /campus/sync` va `GET /campus/packages/:sha256`. Imzo — hub’ning Ed25519 kaliti va qurilma imzosi qoidasi (`NSDEV1`, ±30 s, har hub uchun qat’iy o‘suvchi vaqt; hisoblagich faqat imzo to‘g‘ri bo‘lsa siljiydi). Sync tanasi 8 MiB gacha, faqat jonli hub ID’si va oynadagi vaqt bilan (aks holda umumiy 64 KiB, `413`). Gibrid rejimda paket yuklab olish NestJS’ga uzatiladi (ombor o‘sha yerda).
+
+Maktab tomoni (`config.ts` bilan bir xil, uchalasi birga): `CENTRAL_URL` (yo‘lsiz https origin), `CENTRAL_CA` yoki `CENTRAL_CA_FILE` (markaz CA’si — faqat shu ildizga ishoniladi, TLS tekshiruvi o‘chirilmaydi, proxy va redirect yo‘q) va `CAMPUS_KEY_FILE`. Kalit va `central_link` qatorini `netschool-admin campus-join` yozadi (Go CLI Task 17 da). Markaz amallari (siyosat, quvvat, dastur) panel chaqiradigan xizmatlarning o‘zi orqali `_central` xizmat foydalanuvchisi nomidan bajariladi (audit `details.centralActor`); bitta amal bir marta (`campus_action_receipts`).
+
+Sinxronlashni har sozlamada bitta jarayon bajaradi:
+
+| Sozlama | Kim |
+| --- | --- |
+| `HUB_WORKERS_OWNER=go` | Go (`workers.Campus`, `hashtext('netschool.worker.campus')` qulfi: bir nechta nusxada ham bitta), darhol va har 60 s; NestJS ishga tushirmaydi |
+| `nest` (standart, gibrid rejim ham) | NestJS `CampusSyncWorker`; Go faqat healthz `central` holatini ko‘rsatadi |
+
+`go` egasiga o‘tishda `CENTRAL_URL`, `CENTRAL_CA`, `CAMPUS_KEY_FILE` va paket ombori (`PACKAGES_DIR`, `SOFTWARE_*`, `UPDATE_PUBLIC_KEY`) Go hubiga ham berilishi shart: aks holda sinxronlashni hech kim bajarmaydi (join qilingan bo‘lsa Go startda ogohlantiradi). `HUB_CAMPUS_SYNC_MS` — sinov uchun oraliq (standart 60000).
+
 ## MeshCentral va masofaviy sessiyalar
 
 `meshcentral` paketi MeshCentral protokolida gaplashadigan yagona Go kodi (`packages/meshcentral-adapter` nusxasi): `control.ashx` ulanishi (`x-meshauth`, `responseid`/`tag` bo‘yicha javob, 30 s heartbeat, eksponensial qayta ulanish va `resync`), `Port` (Nest `DeviceManagementPort`: inventar, enrollment tekshiruvi, guruh qidiruvi, hodisalar, quvvat va qat’iy majburiy buyruq), sessiya principal’lari (`ns-sess-<id>`, faqat bitta node va desktop huquqi), viewer siyosati (ruxsat ro‘yxati), principal login va MeshAgent o‘rnatuvchisi. TLS faqat `MESHCENTRAL_CA` bilan tekshiriladi, `InsecureSkipVerify` yo‘q. `meshcentral.Fake` sinovlar va keyingi modullar (quvvat, dasturlar) uchun.
@@ -216,7 +231,7 @@ Egasi qoidasi: shlyuz registry’si Go xotirasida, shuning uchun uning sessiyala
 
 Gibrid rejim: `HUB_NEST_UPSTREAM` berilgan, `MESHCENTRAL_URL` yo‘q va egasi `nest` bo‘lsa, Go MeshCentral va masofaviy sessiya yo‘llarini (`/device/mesh-agent`, `mesh-binding`, `mesh-domain`, `mesh-nodes`, `remote-sessions`), quvvat (`power-actions`, `power-schedules`) va dastur (`software/*`, helper `software-action` va `packages/:sha256`) yo‘llarini ro‘yxatga olmaydi va NestJS’ga uzatadi: MeshCentral, shlyuz, `remote.revoke`, quvvat ishchisi, paket fayllari va reliz sozlamalari o‘sha yerda. Hisob amallari (`account-actions`, helper `account-action`) har rejimda Go’da: ular faqat bazaga tayanadi, muddatini maintenance egasi tugatadi. `go` egasida uzatilmaydi (`409`), chunki uzatilgan sessiyaning `remote.revoke` qatorini hech kim bajarmasdi.
 
-**Ishlab chiqarish holati:** Task 14 (kampus sinxronlash) Go’ga ko‘chmaguncha `HUB_WORKERS_OWNER=go` uni hech kim bajarmaydigan holatda qoldiradi (quvvat ishchisi Go’da), `nest` esa MeshCentral’li Go hubini rad etadi. Shuning uchun kampusga ulangan o‘rnatishda MeshCentral’li Go hubining xavfsiz ishlab chiqarish sozlamasi hali yo‘q.
+**Kampusga ulangan o‘rnatish:** MeshCentral’li Go hub `HUB_WORKERS_OWNER=go` bilan kampus sinxronlashini ham o‘zi bajaradi («Kampus»).
 
 Yo‘llar: `PUT|DELETE /devices/:deviceId/mesh-binding`, `POST /device/mesh-binding/auto`, `PUT /sites/:siteId/mesh-domain`, `GET /sites/:siteId/mesh-nodes` (`devices`), `POST /lessons/:lessonId/remote-sessions`, `POST /devices/:deviceId/remote-sessions`, `GET|DELETE /remote-sessions/:sessionId`, `POST /remote-sessions/:sessionId/renew|ticket` (`remotesessions`). Darvoza tartibi, `control_busy` (lease tranzaksiyasi rollback bo‘ladi, MeshCentral’ga murojaat yo‘q), `device_offline`, idempotency va auditlar Nest bilan bir xil.
 
