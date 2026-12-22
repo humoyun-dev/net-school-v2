@@ -567,8 +567,15 @@ internal static class HelperChecks
         Check.True(mesh.Restarts == 1 && mesh.Checks > 10 && rig.Hub.Sent[^1].MeshAgent == "restarted", "4 daqiqa oflayn: MeshAgent bir marta qayta ishga tushirildi");
         mesh.Fail = true;
         rig.Hub.State = null;
+        var logged = rig.Log.Count;
+        List<string> MeshLines() => rig.Log.Skip(logged).Where(l => l.StartsWith("MeshAgent", StringComparison.Ordinal)).ToList();
         await Steps(40, 60_000);
         Check.True(mesh.Restarts == 1 && rig.Hub.Sent[^1].MeshAgent == "stopped", "hub bilan aloqa yo'q: tegilmaydi; tekshiruv yiqilsa `stopped`");
+        Check.True(mesh.Checks > 40 && MeshLines() is [var once] && once.EndsWith("SCM", StringComparison.Ordinal),
+            $"takrorlanayotgan MeshAgent xatosi bir marta yoziladi ({MeshLines().Count} qator)");
+        mesh.Fail = false;
+        await Steps(3, 15_000);
+        Check.True(MeshLines() is [_, var cleared] && cleared.EndsWith("bartaraf bo'ldi", StringComparison.Ordinal), "tiklanish ham bir marta yoziladi");
 
         rig.Loop!.Stop();
         Check.True(released == 1, "to'xtashda uyqu taqiqi bekor");
@@ -589,6 +596,20 @@ internal static class HelperChecks
         }
         rig.Loop.Stop(restore: false);
         Check.True(agent.Running is { IsCompletedSuccessfully: true } && !File.Exists(handOver), "Go'ga topshirishda jurnalga tegilmaydi");
+
+        // Buzilgan dastur jurnali: amallar to'xtaydi va `software` e'lon qilinmaydi (aks holda target'lar javobsiz kutardi).
+        rig = new Rig();
+        var broken = Path.Combine(Temp(), "software-journal.json");
+        File.WriteAllText(broken, "{buzuq");
+        var (fetches, runs) = (hub.Fetches, installer.Runs.Count);
+        rig.Software = () => new SoftwareAgent(hub, installer, () => Path.GetDirectoryName(broken)!, broken);
+        rig.Hub.State = new HelperLockState { Locked = false, Sequence = null, LeaseSeconds = 120, SoftwareAction = action };
+        rig.Start();
+        await Steps(10, 30_000);
+        Check.True(rig.Hub.Sent[^1].Features == null && hub.Fetches == fetches && installer.Runs.Count == runs, "buzilgan jurnal: features'da `software` yo'q");
+        File.Delete(broken);
+        await Steps(3, 30_000);
+        Check.True(rig.Hub.Sent[^1].Features is ["software"], "jurnal ochilgach `software` qayta e'lon qilinadi");
     }
 
     private sealed class Released(Action release) : IDisposable
@@ -829,6 +850,7 @@ internal static class HelperChecks
         public Func<AccountAgent>? Accounts { get; set; }
         public IMeshService? Mesh { get; set; }
         public Func<IDisposable>? KeepAwake { get; set; }
+        public List<string> Log { get; } = [];
 
         // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
         public void Start()
@@ -836,7 +858,7 @@ internal static class HelperChecks
             Guard = new FakeGuard();
             Processes = new FakeProcesses(this);
             Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
-                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, os: Os, software: Software?.Invoke(), accounts: Accounts?.Invoke(),
+                new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, log: Log.Add, os: Os, software: Software?.Invoke(), accounts: Accounts?.Invoke(),
                 mesh: Mesh, keepAwake: KeepAwake);
             Loop.Start();
         }

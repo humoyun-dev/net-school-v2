@@ -209,7 +209,8 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         {
             _meshCheck = null;
             _meshState = check.IsCompletedSuccessfully ? check.Result : "stopped";
-            Note("MeshAgent", Failure(check));
+            // `StepDuties` dagi "MeshAgent" kalitidan alohida: aks holda u shu qadamda xatoni "bartaraf" qilib, har 15 s da qayta yozilardi.
+            Note("MeshAgent holati", Failure(check));
         }
         if (_meshStop != null || _meshCheck != null) return;
         if (_meshRestart)
@@ -436,7 +437,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             Cad = cad.State,
             Companion = _session == null ? "no_session" : companionRunning ? "running" : "restarting",
             MeshAgent = _meshState,
-            Features = software == null ? null : SoftwareFeatures,
+            Features = software is { Ready: true } ? SoftwareFeatures : null,
             Inventory = accounts?.Inventory,
         };
         var text = JsonSerializer.Serialize(status, JsonSerializerOptions.Web);

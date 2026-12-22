@@ -201,6 +201,8 @@ public sealed class SoftwareAgent(ISoftwareHub hub, IInstaller installer, Func<s
     private (string Id, Task Task)? _report;
     private long _openAt, _fetchAt, _reportAt;
 
+    // Jurnal ochilgan, ya'ni amal bajarila oladi: shundagina hub'ga `software` e'lon qilinadi (aks holda target'lar javobsiz kutardi).
+    public bool Ready => _journal != null;
     internal bool Busy => _fetch != null || _job != null || _report != null;
     internal Task? Running => _job?.Task;
 
