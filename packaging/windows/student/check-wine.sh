@@ -1,13 +1,25 @@
 #!/bin/sh
 # Faqat bir martalik Linux konteynerida. Wine o‘zining alohida registri va diskidan foydalanadi.
+# `release` rejimi (E04): scripts/release-dotnet.mjs ning ikki reliz katalogi, N−1 o‘rnatish, N ga yangilash, olib tashlash.
 set -eu
 test -f /.dockerenv && test "$(id -u)" -ne 0 || exit 2
-case $# in
-    2|3) ;;
-    *) echo "Foydalanish: sh check-wine.sh PAKETLAR JORIY_PAYLOAD [OLDINGI_PAYLOAD]" >&2; exit 2 ;;
-esac
-packages=$(realpath "$1")
-payload=$(realpath "$2")
+usage() {
+    echo "Foydalanish: sh check-wine.sh PAKETLAR JORIY_PAYLOAD [OLDINGI_PAYLOAD]" >&2
+    echo "             sh check-wine.sh release N−1_RELIZ_KATALOGI N_RELIZ_KATALOGI" >&2
+    exit 2
+}
+die() { printf 'check-wine: %s\n' "$*" >&2; exit 1; }
+release=0
+if [ "${1:-}" = release ]; then
+    [ "$#" -eq 3 ] || usage
+    release=1
+    n1=$(realpath "$2")
+    n=$(realpath "$3")
+else
+    case $# in 2|3) ;; *) usage ;; esac
+    packages=$(realpath "$1")
+    payload=$(realpath "$2")
+fi
 work=$(mktemp -d)
 export WINEPREFIX="$work/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES=mscoree,mshtml=
 wine=/usr/lib/wine/wine64
@@ -17,6 +29,36 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+# Faqat release-dotnet.mjs yozadigan ikki fazoli JSON ning yuqori darajadagi qiymati.
+field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$2"; }
+# release-manifest.json faqat verify (package-scan bilan) o‘tganda yoziladi; baytlar undan beri o‘zgarmagan bo‘lsin.
+check_release() {
+    m="$1/release-manifest.json"
+    test -f "$m" || die "$1: release-manifest.json yo‘q (verify o‘tmagan)"
+    [ "$(field role "$m")" = student ] || die "$1: talaba relizi emas"
+    for pair in staged/NetSchool-Student.msi:msiSha256 setup/NetSchool-Student-Setup.exe:setupSha256; do
+        [ "$(sha256sum "$1/${pair%:*}" | cut -d ' ' -f 1)" = "$(field "${pair#*:}" "$m")" ] ||
+            die "$1: ${pair%:*} verify dan keyin o‘zgargan"
+    done
+    # payload/ Setup ichidagi manifest bilan bir xil bo‘lsin: o‘rnatilgan fayllar u bilan solishtiriladi.
+    sed -n '/^  "files": {$/,/^  }/s/^    "\(.*\)": "\([0-9a-f]\{64\}\)",\{0,1\}$/\2  .\/\1/p' "$1/staged/manifest.json" |
+        LC_ALL=C sort > "$work/manifest.sha256"
+    (cd "$1/payload" && find . -type f -exec sha256sum {} +) | LC_ALL=C sort | cmp -s - "$work/manifest.sha256" ||
+        die "$1: payload/ staged/manifest.json ga mos emas"
+}
+if [ "$release" = 1 ]; then
+    check_release "$n1"
+    check_release "$n"
+    old=$(field version "$n1/release-manifest.json")
+    new=$(field version "$n/release-manifest.json")
+    [ "$old" != "$new" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | head -n 1)" = "$old" ] ||
+        die "N−1 versiyasi ($old) N versiyasidan ($new) kichik bo‘lishi kerak"
+    mkdir "$work/packages"
+    ln -s "$n1/staged" "$work/packages/previous"
+    ln -s "$n/staged" "$work/packages/current"
+    packages="$work/packages"
+    payload="$n/payload"
+fi
 # Yangi prefiksni birinchi Wine buyrug‘i o‘zi yaratadi. Ikkinchi wineboot ikki SCM nusxasini ishga tushirishi mumkin.
 "$wine" cmd.exe /d /c ver > /dev/null
 # Xvfb sessiyasi davomida bitta SCM ishlashi uchun oddiy Wine oynasi ochiq turadi.
@@ -24,16 +66,30 @@ trap cleanup EXIT
 desktop=$!
 drive="$WINEPREFIX/drive_c"
 app="$drive/Program Files/NetSchool Student"
-profile="$drive/ProgramData/NetSchool/companion"
+data="$drive/ProgramData/NetSchool"
+profile="$data/companion"
 test ! -e "$app" && test ! -e "$profile" || exit 1
-result=0
-"$wine" "$packages/bootstrap/NetSchool-Student-Setup.exe" --verify-only > "$work/out" 2> "$work/err" || result=$?
-cat "$work/out" "$work/err"
-test "$result" = 3
-hash=$(sha256sum "$packages/current/NetSchool-Student.msi" | cut -d ' ' -f 1)
-grep -Fiq "MSI SHA-256: $hash" "$work/out"
-grep -Fq 'Setup Authenticode: WinVerifyTrust 0x800B0100' "$work/err"
-grep -Fq 'MSI Authenticode: WinVerifyTrust 0x800B0100' "$work/err"
+verify_only() {
+    result=0
+    "$wine" "$1" --verify-only > "$work/out" 2> "$work/err" || result=$?
+    cat "$work/out" "$work/err"
+}
+if [ "$release" = 1 ]; then
+    # Wine’da imzo zanjiri isbot bo‘lmaydi (B04), shuning uchun 0 yoki 3. Setup ochilishi va ichki MSI xeshi tekshiriladi.
+    for dir in "$n1" "$n"; do
+        verify_only "$dir/setup/NetSchool-Student-Setup.exe"
+        case $result in 0|3) ;; *) die "$dir: Setup --verify-only kodi $result" ;; esac
+        grep -Fiq "MSI SHA-256: $(field msiSha256 "$dir/release-manifest.json")" "$work/out" ||
+            die "$dir: Setup ichidagi MSI reliznikiga mos emas"
+    done
+else
+    verify_only "$packages/bootstrap/NetSchool-Student-Setup.exe"
+    test "$result" = 3
+    hash=$(sha256sum "$packages/current/NetSchool-Student.msi" | cut -d ' ' -f 1)
+    grep -Fiq "MSI SHA-256: $hash" "$work/out"
+    grep -Fq 'Setup Authenticode: WinVerifyTrust 0x800B0100' "$work/err"
+    grep -Fq 'MSI Authenticode: WinVerifyTrust 0x800B0100' "$work/err"
+fi
 test ! -e "$app" && test ! -e "$profile" || exit 1
 test -z "$(find "$drive/ProgramData" -maxdepth 1 -name 'NetSchool-Setup-*' -print)"
 mkdir -p "$profile"
@@ -66,6 +122,16 @@ printf 'b04-key-fixture\n' > "$profile/device.key"
     ;;
 *) echo 'B04_ENROLLED_FIXTURE qiymati 0 yoki 1 bo‘lishi kerak.' >&2; exit 2 ;;
 esac
+# ProgramData\NetSchool ning to‘liq holati: qo‘shilgan, o‘chgan va o‘zgargan fayl ham ko‘rinadi.
+snapshot() {
+    (cd "$data" && find . -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
+}
+if [ "$release" = 1 ]; then
+    # Go helper kaliti Companion profili yonida turadi (native/helper/internal/layout).
+    mkdir "$data/helper"
+    printf 'e04-helper-key-fixture\n' > "$data/helper/helper.key"
+    snapshot > "$work/data.before"
+fi
 
 msi() {
     mode=$1
@@ -75,7 +141,9 @@ msi() {
     "$wine" msiexec "$mode" "$path" /qn /norestart '/L*v' "C:\\$log.log"
 }
 # Ikki argumentli eski sinovda N−1 tarkibi check-build.sh dagi ikki o‘zgarishdan hosil bo‘ladi.
-if [ "$#" -eq 3 ]; then
+if [ "$release" = 1 ]; then
+    previous="$n1/payload"
+elif [ "$#" -eq 3 ]; then
     previous=$(realpath "$3")
 else
     previous="$work/previous"
@@ -101,12 +169,38 @@ check_sentinels() {
     (cd "$profile" && sha256sum -c --quiet "$work/profile.sha256")
     test -f "$app/$neighbor" && test ! -L "$app/$neighbor" || exit 1
     cmp "$work/neighbor" "$app/$neighbor"
+    if [ "$release" = 1 ]; then
+        snapshot | diff "$work/data.before" - >&2 || die 'ProgramData\NetSchool o‘zgardi.'
+    fi
 }
 # Mavjud Winsock2 qatori so‘rov haqiqatan SCM kalitlarini sanaganini tasdiqlaydi.
 list_services() {
     timeout 3 "$wine" reg query "$services" > "$work/services.raw" || return 1
     tr -d '\r' < "$work/services.raw" > "$work/services.list" || return 1
     grep -Fxiq "$services\Winsock2" "$work/services.list"
+}
+# O‘rnatishdan oldingi ro‘yxatdan NetSchoolStudent dan boshqa har qanday farq (qo‘shilgan yoki o‘chgan).
+other_services() {
+    LC_ALL=C sort "$work/services.list" | LC_ALL=C comm -3 "$work/services.base" - | tr -d '\t' |
+        grep -Fxiv -- "$svc" || true
+}
+# Ikki reliz payload i bir xil bo‘lishi mumkin: yangilanish faqat mahsulot qaydidan aniq ko‘rinadi.
+uninstall='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+check_products() { # qaydda qolishi kerak bo‘lgan yagona paket: previous, current yoki none
+    timeout 6 "$wine" reg query "$uninstall" > "$work/arp.raw" || die 'MSI mahsulot qaydlari o‘qilmadi.'
+    tr -d '\r' < "$work/arp.raw" > "$work/arp.list"
+    for package in previous current; do
+        code=$(field productCode "$packages/$package/manifest.json")
+        test -n "$code" || die "$package: manifestda productCode yo‘q"
+        if grep -Fxiq -- "$uninstall\\$code" "$work/arp.list"; then found=1; else found=0; fi
+        if [ "$package" = "$1" ]; then want=1; else want=0; fi
+        [ "$found" = "$want" ] || die "MSI qaydi noto‘g‘ri: $package paketi $found, kutilgani $want"
+        [ "$want" = 1 ] || continue
+        version=$(field version "$packages/$package/manifest.json")
+        timeout 6 "$wine" reg query "$uninstall\\$code" /v DisplayVersion | tr -d '\r' |
+            grep -Eq "REG_SZ[[:blank:]]+$version\$" || die "MSI qaydidagi versiya $version emas"
+        echo "MSI qaydi: faqat $version."
+    done
 }
 # cmd xato kodini Unix chiqish kodiga qisqartirilishidan oldin yozadi (1060 = xizmat yo‘q).
 printf '%s\r\n' '@echo off' 'sc.exe query NetSchoolStudent' 'echo B04-SCM=%errorlevel%' 'exit /b 0' > "$drive/b04-query.cmd"
@@ -138,6 +232,11 @@ check_installed() {
         "$exe --student-service"|\""$exe"\"' --student-service') ;;
         *) echo 'SCM xizmat yo‘li yoki argumenti noto‘g‘ri.' >&2; exit 1 ;;
     esac
+    if [ "$release" = 1 ]; then
+        extra=$(other_services)
+        [ -z "$extra" ] || die "SCM da NetSchoolStudent dan boshqa o‘zgarish: $extra"
+        check_products "$1"
+    fi
     echo "$2: $(wc -l < "$work/$1.sha256") ta fayl xeshi, tarkib, SCM va sinov fayllari mos."
 }
 check_removed() {
@@ -155,11 +254,20 @@ check_removed() {
         sleep 0.25
     done
     check_sentinels
+    if [ "$release" = 1 ]; then
+        extra=$(other_services)
+        [ -z "$extra" ] || die "SCM da olib tashlashdan keyin o‘zgarish qoldi: $extra"
+        check_products none
+    fi
     echo "$1: ilovadan faqat qo‘shni fayl qoldi, SCM qaydi o‘chdi (so‘rov: $attempt), profil va kalit saqlandi."
 }
 
 reference "$previous" previous
 reference "$payload" current
+if [ "$release" = 1 ]; then
+    list_services
+    LC_ALL=C sort "$work/services.list" > "$work/services.base"
+fi
 msi /i previous previous
 test ! -e "$app/$neighbor" && test ! -L "$app/$neighbor" || exit 1
 cp "$work/neighbor" "$app/$neighbor"
@@ -173,6 +281,10 @@ grep -Eq '^Property\([CS]\): NEWERSTUDENT = \{[[:xdigit:]-]+\}' "$drive/downgrad
 check_installed current 'Bevosita quyi versiya rad etildi'
 msi /x current remove-current
 check_removed 'N olib tashlandi'
+if [ "$release" = 1 ]; then
+    echo "check-wine release: $old o‘rnatildi, $new ga yangilandi va olib tashlandi (Wine mashqi, fizik qabul emas)."
+    exit 0
+fi
 msi /i previous recover
 check_installed previous 'N−1 qayta o‘rnatildi'
 if [ "$enrolled" = 1 ]; then

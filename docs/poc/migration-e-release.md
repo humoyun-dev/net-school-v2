@@ -1,6 +1,6 @@
 # E bosqichi runbook: reliz va ko'chirish
 
-Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir faqat **E01** bo'limi bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
+Reja: [E–H bosqichlari](../superpowers/plans/2026-12-21-e-h-bosqichlari.md). Bu hujjat E bosqichining qo'shma fizik sessiyalari (S1) uchun. Hozir **E01** va **E04** bo'limlari bor. Keyingi vazifalar o'z bo'limini shu faylga qo'shadi.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 
@@ -99,3 +99,82 @@ Quyidagilar **tavsiya**, egasi tasdiqlamagan. `cheklangan (qaror)` faqat tasdiqd
 - **Yozilmagan ssenariylar** (probe): 02, 03, 05, 06, 11, 13, 14 va 10 ning Compose qismi. Ular `E01_PROBE=1` da (yig'uvchi o'rnatadi) ro'yxatga kiradi va yiqiladi, oddiy `vitest run --project migration` ularni ko'rmaydi (CI qizarmasin). Go yo'llari paydo bo'lgach ssenariylar yozilishi kerak: 13 va 14 uchun avval NestJS'ga qarshi (`apps/api/test/self-update.test.ts` sozlamasi) sinab ko'rish tavsiya etiladi.
 - **Band 20** mavjud `native/helper/internal/software` testi linux/arm64 `golang` konteynerida yurdi va o'tdi. E01 qo'shimchasi (`packaging/linux/student` konteynerlarida uch xil natija) bajarilmagan.
 - **Band 18** lab `DeviceHost` binari manbasi (D commiti) noma'lum: dalilda `sourceCommit: noma'lum` yozilgan. S1 da D relizi bilan qayta yuriting.
+
+## E04 · Platformalar bo'yicha reliz sinovi
+
+Ikki reliz nomzodi (N−1 va N) o'rnatiladi, yangilanadi va olib tashlanadi. Mac'dagi Wine yurishi **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
+
+### Lokal mashq (Mac)
+
+Kirish: [`release-dotnet.mjs`](../../packaging/windows/teacher/README.md) bilan yasalgan, `verify` dan o'tgan reliz kataloglari. N−1 ning versiyasi N nikidan kichik (N−1 ni eski commitdan `prepare --source-rev` bilan yig'ish mumkin). Lab kalitlari va kataloglar repodan tashqarida. `$n1` va `$n` talaba, `$t` o'qituvchi reliz katalogi.
+
+**1. Talaba: Electron/WebView2 skani** (host):
+
+```sh
+sh scripts/migration/package-scan.sh \
+  "$n1/setup/NetSchool-Student-Setup.exe" "$n1/staged/NetSchool-Student.msi" \
+  "$n/setup/NetSchool-Student-Setup.exe" "$n/staged/NetSchool-Student.msi"
+```
+
+Kutilgani 0. **Bu daraxtda 1 chiqadi**: talaba paketida `NetSchool.Watch.exe` bor va D18 gacha qoladi. Lab relizi `verify --scan-allow NetSchool.Watch.exe` bilan o'tadi, `verify --release` esa rad etadi. Demak tashkilot relizi (S1) uchun D18 paketi kerak.
+
+**2. Talaba: o'rnatish, yangilash, olib tashlash** (tarmoqsiz x64 Wine):
+
+```sh
+docker run --rm --init --pull never --platform linux/amd64 --network none --cap-drop ALL --security-opt=no-new-privileges \
+  -v "$n1:/n1:ro" -v "$n:/n:ro" -v "$PWD/packaging/windows/student/check-wine.sh:/check.sh:ro" \
+  netschool-student-b04-wine timeout 600s xvfb-run -a sh /check.sh release /n1 /n
+```
+
+Kod 0 bo'lishi kerak. Skript tekshiradi:
+
+- reliz katalogi: `release-manifest.json` bor, MSI va Setup `verify` dan keyin o'zgarmagan, `payload/` manifestga mos, N−1 < N;
+- ikkala Setup `--verify-only` da ochiladi va ichidagi MSI xeshi relizniki;
+- N−1 o'rnatiladi, N ga yangilanadi, N−1 ni ustidan o'rnatish rad etiladi, N olib tashlanadi;
+- har o'rnatishdan keyin fayllar soni va SHA-256 mos;
+- SCM da o'rnatishdan oldingi ro'yxatga nisbatan faqat `NetSchoolStudent` qo'shiladi (LocalService); olib tashlangach `sc query` 1060 va boshqa farq yo'q;
+- MSI mahsulot qaydida faqat kutilgan versiya (yangilangach N−1 yo'q, olib tashlangach ikkalasi ham yo'q);
+- `ProgramData\NetSchool` (Companion profili va `helper\helper.key`, sinov baytlari) har bosqichda bayt va fayl ro'yxati bo'yicha o'zgarmaydi.
+
+**Wine'da sinalmaydi** (S1 da):
+
+- Setup.exe orqali o'rnatish: tasdiq oynasi va imzo zanjiri;
+- xizmatni ishga tushirish va to'xtatish, haqiqiy SCM xatti-harakati;
+- x64 self-contained ilova va xizmatning ishga tushishi (D qarori 7: fayllar faqat xesh bilan tekshiriladi);
+- D18 o'tishi: `NetSchoolHelper`, `Mesh Agent` va Electron'ning olib tashlanishi. Sinov ularni o'rnatmaydi, bu daraxt MSI si ham o'chirmaydi;
+- SYSTEM hisobi: bu daraxt MSI si `LocalService` qayd etadi. D18 paketida hisob SYSTEM bo'ladi; o'shanda `check-wine.sh`, `verify.py` va Setup dagi kutilgan qiymat o'zgaradi.
+
+**3. O'qituvchi** (`check-build.sh` payload'dan sinov juftligini qayta yig'adi):
+
+```sh
+docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/packaging/windows/teacher:/recipe:ro" -v "$t:/r:ro" netschool-teacher-pack:b04 sh -ec '
+    python3 /recipe/verify.py /r/payload /r/unsigned
+    python3 /recipe/verify.py /r/payload /r/staged
+    python3 /recipe/check-bundle.py /r/staged /r/setup
+    sh /recipe/check-build.sh /r/payload /tmp/build'
+sh scripts/migration/package-scan.sh "$t/setup/NetSchool-Teacher-Setup.exe" "$t/staged/NetSchool-Teacher.msi"
+```
+
+Skan 0 bo'lishi kerak. O'qituvchining o'rnatish sikli Mac'da sinalmaydi.
+
+**Unix:** reliz kataloglarida Unix paketi yo'q, shuning uchun `packaging/linux/student` va `packaging/macos/student` tekshiruvlari qayta yurgizilmadi.
+
+### Fizik qadamlar (S1)
+
+Toza Windows 10/11 **Pro** va **Home** x64. Avval har bir juftlikni [`check-signed.ps1`](../../packaging/windows/teacher/README.md#windowsda-oflayn-tekshiruv) bilan tekshiring. Har bir qadamda chiqish kodi va davomiylikni yozing.
+
+Talaba (administrator):
+
+1. N−1 `NetSchool-Student-Setup.exe` ni ishga tushiring, «Ha» ni bosing. `sc qc NetSchoolStudent` natijasini (D18 paketida hisob SYSTEM; bu daraxt paketida LocalService) va `Program Files\NetSchool Student` dagi fayllar sonini yozing.
+2. Qurilmani hubga ulang, qurilma ID sini yozing. Self-contained x64 ilova va xizmat ishga tushishini belgilang (D qarori 7).
+3. N Setup'ini ishga tushiring. 1-qadamdagi yozuvlarni takrorlang. Qurilma ID si o'zgarmaydi.
+4. Panelda shu qurilmaga «Xabar yuborish». Birinchi xabar tasdiqlanganini yozing.
+5. Windows dasturlar ro'yxatidan «NetSchool Student» ni olib tashlang. `sc query NetSchoolStudent` 1060 qaytaradi, `ProgramData\NetSchool` profili qoladi.
+
+O'qituvchi (joriy foydalanuvchi, administratorsiz):
+
+1. N−1 Setup, so'ng N Setup. Fayllar soni va `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` dagi qaydni (versiya) yozing. Ilova ochilishini belgilang.
+2. Olib tashlang: qayd va ilova fayllari qolmaydi.
+
+Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `staged/` kataloglarini `$packages\previous` va `$packages\current` ga nusxalang, so'ng `check-windows.ps1 -Packages $packages -DisposableVM`. U `LocalService` va `NetSchool.Watch.exe` ni kutadi, D18 paketiga moslanishi kerak.
