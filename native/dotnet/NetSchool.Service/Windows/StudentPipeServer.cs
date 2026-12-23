@@ -84,10 +84,11 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
     // Xato sabablari uchun (bayt va yo'lsiz qisqa kod); xizmat jurnaliga boradi.
     public Action<string>? RecordingLog { get; set; }
 
-    private sealed class RecordingRun(long gen, Guid lesson, int segmentSeconds, long startedWall)
+    private sealed class RecordingRun(long gen, Guid? lesson, int segmentSeconds, long startedWall)
     {
         public long Gen { get; } = gen;
-        public Guid Lesson { get; } = lesson;
+        // null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi.
+        public Guid? Lesson { get; } = lesson;
         public int SegmentSeconds { get; } = segmentSeconds;
         public long StartedWall { get; } = startedWall;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

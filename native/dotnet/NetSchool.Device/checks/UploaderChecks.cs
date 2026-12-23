@@ -375,9 +375,16 @@ internal static class UploaderChecks
         Check.True(put != null && put.AsSpan().SequenceEqual(content), "baytlar o'zgarishsiz PUT qilindi");
         Check.Eq(body.EnumerateObject().Count(), 7, "e'londa ortiqcha maydon yo'q (hub strict)");
 
-        // Darssiz bo'lak hech qachon qabul qilinmaydi.
-        await Check.ThrowsAsync<PermanentUploadException>(() => uploader.UploadAsync(entry with { LessonId = null }, new MemoryStream(content), CancellationToken.None), "darssiz bo'lak: doimiy rad");
-        Check.Eq(declared.Count, 1, "darssiz bo'lak hubga e'lon qilinmadi");
+        // Darssiz (imtihon) bo'lak: declare lessonId'siz, captureMode=exam (kalit null emas, umuman yuborilmaydi — hub strict).
+        await uploader.UploadAsync(entry with { LessonId = null }, new MemoryStream(content), CancellationToken.None);
+        var exam = declared[^1].RootElement;
+        Check.True(!exam.TryGetProperty("lessonId", out _) && exam.GetProperty("captureMode").GetString() == "exam", "imtihon e'loni: lessonId yo'q, captureMode=exam");
+        Check.True(exam.GetProperty("seq").GetInt64() == 1_800_000_000 && exam.GetProperty("size").GetInt32() == content.Length && exam.EnumerateObject().Count() == 6, "imtihon e'loni: seq/size bor, lessonId'siz 6 maydon");
+        Check.Eq(declared.Count, 2, "imtihon bo'lagi ham hubga e'lon qilindi");
+
+        // Eski Companion darssiz `.webm` bo'lagi (imtihon emas): doimiy rad, hubga e'lon qilinmaydi.
+        await Check.ThrowsAsync<PermanentUploadException>(() => uploader.UploadAsync(new SpoolEntry("100_1_500_none.webm", null, 1, 1_800_000_000_000, 500, content.Length), new MemoryStream(content), CancellationToken.None), "eski darssiz .webm: doimiy rad");
+        Check.Eq(declared.Count, 2, "eski .webm hubga e'lon qilinmadi");
 
         // Hub yozuvni o'chirgan: 409 (HubException), bo'lak saqlanadi.
         declareStatus = 409;

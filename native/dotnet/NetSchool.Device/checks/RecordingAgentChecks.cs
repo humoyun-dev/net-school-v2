@@ -11,11 +11,20 @@ internal static class RecordingAgentChecks
     {
         var json = HubSim.LessonJson(false, null).Replace(Checks.Lesson.ToString(), id.ToString(), StringComparison.Ordinal);
         if (lease is not { } l) return json;
-        var expires = DateTimeOffset.FromUnixTimeMilliseconds(Now + l.ExpiresInMs).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
         return json.Replace("\"helpRequest\"", $$"""
-            "recordingLease":{"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600,"expiresAt":"{{expires}}","leaseMs":{{l.LeaseMs}}},"helpRequest"
+            "recordingLease":{{LeaseJson(l.ExpiresInMs, l.LeaseMs)}},"helpRequest"
             """.Trim(), StringComparison.Ordinal);
     }
+
+    private static string LeaseJson(long expiresInMs, int leaseMs)
+    {
+        var expires = DateTimeOffset.FromUnixTimeMilliseconds(Now + expiresInMs).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+        return $$"""{"segmentSeconds":60,"fps":2,"maxWidth":1920,"bitrateKbps":600,"expiresAt":"{{expires}}","leaseMs":{{leaseMs}}}""";
+    }
+
+    // Top-level (darssiz imtihon) `recordingLease` ni heartbeat ildiziga qo'shadi (oxirgi `}` o'rniga).
+    private static string WithExamLease(string root, long expiresInMs, int leaseMs) =>
+        root[..^1] + $$""","recordingLease":{{LeaseJson(expiresInMs, leaseMs)}}}""";
 
     public static async Task RunAsync()
     {
@@ -23,6 +32,93 @@ internal static class RecordingAgentChecks
         await Expiry();
         await Interruptions();
         await Reporting();
+        await Exam();
+        await StartupCache();
+    }
+
+    // Darssiz (imtihon) yozuvi top-level `recordingLease` dan boshlanadi; dars ijarasi undan ustun.
+    private static async Task Exam()
+    {
+        // Imtihon ijarasi, dars yo'q: yozuv lessonId'siz boshlanadi (declare `captureMode: exam`).
+        var sink = new FakeSink();
+        await using var rig = AgentRig.Create(recorder: new Recorder(sink));
+        rig.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
+        rig.Agent.Start();
+        await Checks.Eventually(() => sink.Starts == 1, "imtihon ijarasi: darssiz yozuv boshlandi");
+        Check.True(sink.Last is { LessonId: null, SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600 } && sink.Events[0] == "start exam", "imtihon yozuvi: RecordingStart lessonId'siz (captureMode exam)");
+        await Checks.Eventually(() => rig.Ui.Statuses.LastOrDefault()?.Recording == "on", "imtihon: holat on");
+        await Checks.Eventually(() => sink.Renews.Count >= 2, "imtihon: har heartbeat ruxsatni yangilaydi");
+        Check.Eq(sink.Starts, 1, "ishlab turgan imtihon yozuvi qayta boshlanmaydi");
+
+        // Dars ijarasi imtihon ijarasidan ustun: ikkalasi kelsa yozuv dars bilan (lessonId bor).
+        var both = new FakeSink();
+        await using var pref = AgentRig.Create(recorder: new Recorder(both));
+        pref.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(Lesson(Checks.Lesson, (19_000, 19_000)), 19_000, 19_000));
+        pref.Agent.Start();
+        await Checks.Eventually(() => both.Starts == 1, "ikkala ijara: yozuv boshlandi");
+        Check.True(both.Last?.LessonId == Checks.Lesson, "dars ijarasi imtihon ijarasidan ustun (lessonId dars)");
+
+        // Dars bor, lekin dars ijarasi yo'q + top-level imtihon ijarasi: imtihon rejimi (lessonId yo'q).
+        var mixed = new FakeSink();
+        await using var m = AgentRig.Create(recorder: new Recorder(mixed));
+        m.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(Lesson(Checks.Lesson, null), 19_000, 19_000));
+        m.Agent.Start();
+        await Checks.Eventually(() => mixed.Starts == 1, "dars ijarasiz + imtihon ijarasi: yozuv boshlandi");
+        Check.True(mixed.Last?.LessonId == null && mixed.Events[0] == "start exam", "dars ijarasiz: imtihon ijarasi bilan lessonId'siz yoziladi");
+
+        // Ikkala ijara ham yo'q (dars bor): yozuv boshlanmaydi.
+        var neither = new FakeSink();
+        await using var n = AgentRig.Create(recorder: new Recorder(neither));
+        n.Sim.Heartbeat = () => TestReply.Json(200, Lesson(Checks.Lesson, null));
+        n.Agent.Start();
+        await Checks.Eventually(() => n.Last == HubState.Online, "ijarasiz dars: online");
+        await Task.Delay(200);
+        Check.Eq(neither.Starts, 0, "dars/imtihon ijarasi yo'q: yozuv boshlanmaydi");
+    }
+
+    // PC yonishi bilan: oxirgi yo'riqnoma boot keshiga yoziladi, qayta ishga tushganda birinchi heartbeat'dan oldin tiklanadi; hub (200) ijara bermasa tozalanadi.
+    private static async Task StartupCache()
+    {
+        var dir = Directory.CreateTempSubdirectory("ns-rec-cache-").FullName;
+        var cacheFile = Path.Combine(dir, "recording.json");
+        try
+        {
+            // Birinchi ishga tushish: imtihon ijarasi keladi, yo'riqnoma keshga yoziladi.
+            var sink = new FakeSink();
+            var first = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(sink));
+            var down = false;
+            first.Sim.Heartbeat = () => down ? TestReply.Json(503, """{"error":{"code":"upstream_unavailable","message":"x"}}""") : TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
+            first.Agent.Start();
+            await Checks.Eventually(() => sink.Starts == 1, "birinchi ishga tushish: imtihon yozuvi boshlandi");
+            await Checks.Eventually(() => File.Exists(cacheFile), "yo'riqnoma boot keshiga yozildi");
+            // Hub uzildi (503): yozuv to'xtaydi, lekin kesh tozalanmaydi (tarmoq xatosi "yozma" degani emas — faqat 200 ijarasiz tozalaydi).
+            down = true;
+            await Checks.Eventually(() => sink.Stops >= 1, "hub uzildi: yozuv to'xtadi");
+            await Task.Delay(100);
+            Check.True(File.Exists(cacheFile), "hub uzilishi (503) boot keshini tozalamaydi");
+            await first.DisposeAsync(); // katalog saqlanadi (qayta yonish taqlidi)
+
+            // Qayta ishga tushish: hub javobi kechikadi (ijara bermaydi), lekin kesh yozuvni birinchi heartbeat'dan oldin tiklaydi.
+            var restored = new FakeSink();
+            var second = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(restored));
+            second.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson) with { DelayMs = 300 };
+            second.Agent.Start();
+            await Checks.Eventually(() => restored.Starts == 1 && restored.Events[0] == "start exam", "boot: kesh yozuvni hub ijarasisiz tikladi (imtihon)");
+            // Hub (200) ijara bermaydi: yozuv to'xtaydi va kesh tozalanadi.
+            await Checks.Eventually(() => restored.Events.Contains("stop"), "hub ijara bermadi: tiklangan yozuv to'xtadi", 3_000);
+            await Checks.Eventually(() => !File.Exists(cacheFile), "hub 'yozma' dedi (200, ijara yo'q): boot keshi tozalandi");
+            await second.DisposeAsync();
+
+            // Kesh tozalangach qayta ishga tushish yozuvni tiklamaydi.
+            var cold = new FakeSink();
+            await using var third = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(cold));
+            third.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
+            third.Agent.Start();
+            await Checks.Eventually(() => third.Last == HubState.Online, "kesh tozalangan: online");
+            await Task.Delay(200);
+            Check.Eq(cold.Starts, 0, "kesh tozalangach boot yozuvni tiklamaydi");
+        }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static async Task Start()

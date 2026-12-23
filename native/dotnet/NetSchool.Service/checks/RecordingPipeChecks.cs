@@ -19,6 +19,7 @@ internal static class RecordingPipeChecks
     public static async Task RunAsync()
     {
         await Lifecycle();
+        await Exam();
         await Rejections();
         await Endings();
         await DirsAsync();
@@ -313,6 +314,31 @@ internal static class RecordingPipeChecks
         Check.Eq(spool.List().Count, 2, "to'xtagan sessiyaga bo'lak qabul qilinmaydi");
         Check.Eq(logs.Count, 0, "oddiy yozuvda jurnal yo'q (bayt va yo'l yozilmaydi)");
 
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // Imtihon (darssiz) sessiyasi: start lessonId'siz keladi, xizmat bo'lakni spool'ga `none` bilan yozadi (declare `captureMode: exam`, lessonId yo'q).
+    private static async Task Exam()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+        var starting = ui.StartRecordingAsync(Start() with { LessonId = null }, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+        var t0 = Now;
+        await Segment(client, ask.Gen, t0, 1_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "imtihon: darssiz bo'lak spool'ga yozildi");
+        var entry = spool.List()[0];
+        Check.True(entry.LessonId == null && entry.Key.Contains("_none.", StringComparison.Ordinal) && entry.Key.EndsWith(".mp4", StringComparison.Ordinal),
+            "imtihon bo'lagi lessonId'siz (nom `..._none.mp4`): uploader uni captureMode=exam, lessonId'siz e'lon qiladi");
         await client.DisposeAsync();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         await server.DisposeAsync();

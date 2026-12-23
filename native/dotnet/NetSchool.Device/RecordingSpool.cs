@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace NetSchool.Device;
 
-// Diskdagi bo'lak: `Seq` hubdagi (dars, qurilma, seq) kaliti, `LessonId` null bo'lsa (eski darssiz `none` bo'lak) yuborilmaydi.
+// Diskdagi bo'lak: `Seq` hubdagi (dars/qurilma/seq) kaliti, `LessonId` null bo'lsa darssiz (imtihon) bo'lak — declare `captureMode: exam`, lessonId yo'q.
 public sealed record SpoolEntry(string Key, Guid? LessonId, long Seq, long StartedAt, long DurationMs, long Size);
 
 // Spool porti: tugallangan fayllar ro'yxati (eng eskidan), oqim bilan o'qish, o'chirish, arxivlash. `Remove`/`Archive` yo'q kalitda xato bermaydi
@@ -48,9 +48,11 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     public static bool IsVideo(ReadOnlySpan<byte> head) =>
         head.Length >= 12 && (head.Slice(4, 4).SequenceEqual("ftyp"u8) || (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3));
 
-    // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa +1.
+    // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa +1. Shuning uchun
+    // imtihon (darssiz) bo'lak ham reboot'dan keyin yagona seq oladi: hub takroriy e'lonni idempotent (`onConflictDoNothing`) qabul qiladi.
     // shortcut: seq int32 (hub ustuni), 2038-yilgacha.
-    public SpoolEntry Add(Guid lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes)
+    // `lessonId` null: darssiz (imtihon) bo'lak, nom `..._none.mp4` (TryParse uni null sifatida o'qiydi).
+    public SpoolEntry Add(Guid? lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes)
     {
         Verify();
         if (bytes.Length is 0 or > RecordingLimits.MaxSegmentBytes) throw new InvalidDataException("bo'lak hajmi yaroqsiz");
@@ -59,7 +61,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         long seq;
         lock (_gate) seq = _lastSeq = Math.Max(startedAt / 1000, _lastSeq + 1);
         if (seq > int.MaxValue) throw new InvalidDataException("seq int32 dan oshdi");
-        var key = $"{startedAt}_{seq}_{durationMs}_{lessonId}.mp4";
+        var key = $"{startedAt}_{seq}_{durationMs}_{(lessonId is { } id ? id.ToString() : "none")}.mp4";
         Directory.CreateDirectory(SpoolDir);
         Directory.CreateDirectory(tmpDir);
         var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");

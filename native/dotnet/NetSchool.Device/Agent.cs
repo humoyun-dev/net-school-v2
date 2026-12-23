@@ -75,6 +75,8 @@ public sealed record AgentDeps(
     public Recorder? Recorder { get; init; }
     // Spool'ni hubga bo'shatadi (agent umri davomida, darsdan mustaqil).
     public SpoolUploader? RecordingUpload { get; init; }
+    // PC yonishi bilan yozuvni tiklash uchun oxirgi yo'riqnoma keshi; berilmasa boot'da yozuv tiklanmaydi.
+    public RecordingCache? RecordingCache { get; init; }
     // Topshiriqlar navbati: agent umri davomida, qayta ulanish va qayta ishga tushishda davom etadi.
     public SubmissionQueue? Submissions { get; init; }
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
@@ -160,6 +162,7 @@ public sealed class Agent
         if (deps.Network != null) deps.Network.Changed += OnNetworkChanged;
         deps.Overlay.Restore();
         deps.RecordingUpload?.Start();
+        RestoreRecording();
         deps.Submissions?.Start();
         Emit(s => s);
         _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token), Run(ShowLoopAsync, stop.Token)];
@@ -306,7 +309,7 @@ public sealed class Agent
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
                 if (ct.IsCancellationRequested) return;
-                if (deps.Recorder is { } recorder) await ApplyRecordingAsync(recorder, hb.Lesson, requested, disconnects);
+                if (deps.Recorder is { } recorder) await ApplyRecordingAsync(recorder, hb, requested, disconnects);
                 var help = hb.Lesson?.HelpRequest;
                 var wasOnline = HubState == HubState.Online;
                 Emit(s =>
@@ -524,17 +527,30 @@ public sealed class Agent
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi (qurilma soati noto'g'ri bo'lsa ham RequestSigner tuzatgan vaqt).
     private long HubNow => deps.HubTime?.Invoke() ?? _clock.WallMs;
 
-    // Faqat `recordingLease` va dars birga kelganda yozuv boshlanadi. To'xtash vaqti `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms`:
-    // treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi.
-    private async Task ApplyRecordingAsync(Recorder recorder, HeartbeatLesson? lesson, long requested, int disconnects)
+    // Yozuv ijara bilan boshlanadi: darsli ijara (`lesson.recordingLease`, lessonId bor) imtihon ijarasidan (`recordingLease`, darssiz, lessonId yo'q)
+    // ustun. To'xtash vaqti `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms`: treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa
+    // vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi. Hub (200) ijara bermasa kesh tozalanadi: keyingi boot'da yozuv boshlanmaydi.
+    private async Task ApplyRecordingAsync(Recorder recorder, HeartbeatResponse hb, long requested, int disconnects)
     {
-        var lease = lesson?.RecordingLease;
+        var lessonLease = hb.Lesson?.RecordingLease;
+        var lease = lessonLease ?? hb.RecordingLease;
+        // Darsli ijara: lessonId dars; imtihon ijarasi: lessonId yo'q (null).
+        Guid? lessonId = lessonLease != null ? hb.Lesson!.Id : null;
+        if (lease == null)
+        {
+            // Hub aniq javob berdi (dars ham, imtihon ham ijarasiz): yozuv to'xtaydi va boot keshi tozalanadi.
+            deps.RecordingCache?.Clear();
+            await StopRecordingAsync();
+            return;
+        }
         var remaining = 0L;
-        if (lease != null && DateTimeOffset.TryParse(lease.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires))
+        if (DateTimeOffset.TryParse(lease.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires))
             remaining = Math.Min(expires.ToUnixTimeMilliseconds() - HubNow, lease.LeaseMs - (long)Stopwatch.GetElapsedTime(requested).TotalMilliseconds);
         var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
-        if (lesson is { Id: var lessonId } && lease != null && stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
+        if (stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
         {
+            // Yo'riqnomani boot keshiga yozamiz (faqat o'zgarganda): PC qayta yonsa birinchi heartbeat'dan oldin shu bilan tiklanadi.
+            deps.RecordingCache?.Save(lessonId, lease);
             ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn));
             var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining);
             _ = Task.Run(async () =>
@@ -543,7 +559,23 @@ public sealed class Agent
                 catch (Exception) { }
             });
         }
+        // Ijara bor, lekin hozir boshlamaymiz (muddat tugagan yoki uzilish bo'ldi): to'xtatamiz, lekin keshni tozalamaymiz (vaqtinchalik holat).
         else await StopRecordingAsync();
+    }
+
+    // PC yonishi bilan: boot keshida "yoz" yo'riqnomasi bo'lsa, birinchi heartbeat'dan oldin yozuvni boshlaymiz (imtihon kuzatuvi uzilmasin).
+    // Hub javobigacha oyna sifatida saqlangan `leaseMs` ishlatiladi; birinchi heartbeat ijarani yangilaydi yoki to'xtatib keshni tozalaydi.
+    // Eng yaxshi harakat: student UI hali ulanmagan bo'lsa start xato beradi va yozuv keyingi heartbeat (yoki Recorder qayta urinishi) bilan boshlanadi.
+    private void RestoreRecording()
+    {
+        if (deps.Recorder is not { } recorder || deps.RecordingCache is not { } cache) return;
+        if (cache.Restore() is not { } start) return;
+        ArmRecordingStop(TimeSpan.FromMilliseconds(Math.Max(start.LeaseMs - (long)RecordingLimits.StopMargin.TotalMilliseconds, 0)));
+        _ = Task.Run(async () =>
+        {
+            try { await recorder.StartAsync(start); }
+            catch (Exception) { }
+        });
     }
 
     // Ko'rsatuv xatosi heartbeat holatini (hub online/offline) buzmaydi: controller o'z xatolarini o'zi ushlaydi.

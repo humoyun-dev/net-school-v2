@@ -33,9 +33,9 @@ public sealed record RecordingLease
     public required int LeaseMs { get; init; }
 }
 
-// Sink'ga beriladigan sozlama. `LeaseMs`: ruxsatning qolgan muddati; UI uni o'z monoton soatida sanaydi va xizmat yolg'iz
-// qolsa (quvur uzilsa) ham o'zi to'xtaydi (overlay ijarasi kabi).
-public sealed record RecordingStart(Guid LessonId, int SegmentSeconds, int Fps, int MaxWidth, int BitrateKbps, int LeaseMs);
+// Sink'ga beriladigan sozlama. `LessonId` null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi (declare `captureMode: exam`).
+// `LeaseMs`: ruxsatning qolgan muddati; UI uni o'z monoton soatida sanaydi va xizmat yolg'iz qolsa (quvur uzilsa) ham o'zi to'xtaydi (overlay ijarasi kabi).
+public sealed record RecordingStart(Guid? LessonId, int SegmentSeconds, int Fps, int MaxWidth, int BitrateKbps, int LeaseMs);
 
 // Ekran olish chegarasi. `StartAsync` belgi chizilib tasdiqlangandan keyin tugaydi (undan oldin kadr olinmaydi) yoki sabab kodi
 // bilan istisno beradi; `ct` bekor qilinsa (to'xtatildi) OperationCanceledException. `OnFailed` bir marta ulanadi: start muvaffaqiyatli

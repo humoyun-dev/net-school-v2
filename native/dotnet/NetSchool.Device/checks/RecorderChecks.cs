@@ -25,7 +25,7 @@ internal sealed class FakeSink : IRecordingSink
     {
         lock (_gate)
         {
-            _events.Add($"start {start.LessonId.ToString()[..4]}");
+            _events.Add($"start {(start.LessonId is { } id ? id.ToString()[..4] : "exam")}");
             Last = start;
         }
         if (_startGate is { } gate) await gate.Task.WaitAsync(ct);

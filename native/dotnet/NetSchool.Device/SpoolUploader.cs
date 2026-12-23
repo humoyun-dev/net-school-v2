@@ -294,20 +294,20 @@ public sealed class HubRecordingUploader(HubClient hub) : IRecordingUploader
 {
     public async Task UploadAsync(SpoolEntry entry, Stream bytes, CancellationToken ct)
     {
-        if (entry.LessonId is not { } lesson) throw new PermanentUploadException("lesson required");
+        // Darssiz (lessonId yo'q) eski Companion `.webm` bo'lagi: imtihon emas, yuborilmaydi (doimiy rad — spool'dan tashlanadi). Imtihon bo'laklari `.mp4`.
+        if (entry.LessonId is null && entry.Key.EndsWith(".webm", StringComparison.Ordinal)) throw new PermanentUploadException("legacy lessonless segment");
         var size = bytes.Length;
         var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(bytes, ct));
         bytes.Position = 0;
-        var body = new JsonObject
-        {
-            ["lessonId"] = lesson.ToString(),
-            ["captureMode"] = "visible-lesson",
-            ["seq"] = entry.Seq,
-            ["startedAt"] = DateTimeOffset.FromUnixTimeMilliseconds(entry.StartedAt).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
-            ["durationMs"] = entry.DurationMs,
-            ["size"] = size,
-            ["sha256"] = sha256,
-        };
+        // Darsli bo'lak: lessonId + `visible-lesson`. Darssiz (imtihon) bo'lak: `exam`, lessonId yo'q (null emas, kalit umuman yuborilmaydi — hub strict).
+        var body = new JsonObject();
+        if (entry.LessonId is { } lesson) body["lessonId"] = lesson.ToString();
+        body["captureMode"] = entry.LessonId is { } ? "visible-lesson" : "exam";
+        body["seq"] = entry.Seq;
+        body["startedAt"] = DateTimeOffset.FromUnixTimeMilliseconds(entry.StartedAt).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+        body["durationMs"] = entry.DurationMs;
+        body["size"] = size;
+        body["sha256"] = sha256;
         var declared = await hub.SendJsonAsync(HttpMethod.Post, "/api/v1/device/recordings", body, DeviceJson.Default.DeclareRecordingReply, HubCall.Default, ct)
             ?? throw new HubException(HubErrorKind.Http, 200, "invalid_response", null, "hub answered with an empty body");
         await hub.UploadAsync($"/api/v1/device/recordings/{declared.Id}/content", bytes, size, ct);

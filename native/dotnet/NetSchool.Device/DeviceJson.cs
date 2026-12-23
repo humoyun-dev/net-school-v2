@@ -14,6 +14,9 @@ public sealed record HeartbeatResponse
     public required HeartbeatLesson? Lesson { get; init; }
     // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi, shartnomada ixtiyoriy).
     public ThumbnailDirective? Thumbnails { get; init; }
+    // Darssiz doimiy (imtihon) yozuvi: hubda yoqilgan bo'lsa dars bo'lmasa ham ekran yoziladi (`captureMode: exam`).
+    // Dars ijarasidan past: `lesson.recordingLease` bor bo'lsa darsli yozuv ustunlik qiladi. Eski hub yubormaydi.
+    public RecordingLease? RecordingLease { get; init; }
     // Veb siyosati versiyasi (eski hub yubormaydi).
     public PolicyHint? Policy { get; init; }
 }
@@ -130,6 +133,17 @@ public sealed record OverlayFile
     public required long DeadlineUptimeMs { get; init; }
 }
 
+// `recording.json`: PC yonishi bilan yozuvni tiklash uchun oxirgi "yoz" yo'riqnomasi (bayt emas). `LessonId` null: imtihon (darssiz) yozuvi.
+public sealed record RecordingDirectiveFile
+{
+    public required Guid? LessonId { get; init; }
+    public required int SegmentSeconds { get; init; }
+    public required int Fps { get; init; }
+    public required int MaxWidth { get; init; }
+    public required int BitrateKbps { get; init; }
+    public required int LeaseMs { get; init; }
+}
+
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(HelperLockState))]
@@ -145,6 +159,7 @@ public sealed record OverlayFile
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]
 [JsonSerializable(typeof(OverlayFile))]
+[JsonSerializable(typeof(RecordingDirectiveFile))]
 [JsonSerializable(typeof(SoftwareResult))]
 [JsonSerializable(typeof(List<SoftwareEntry>))]
 [JsonSerializable(typeof(AccountsFile))]
