@@ -1,30 +1,22 @@
 import type { Device } from '@netschool/contracts';
-import { Hand, MonitorOff } from 'lucide-react';
+import { Check, Hand, MonitorOff, TriangleAlert } from 'lucide-react';
 import { useT } from '../i18n/i18n.tsx';
 import { type StringKey, strings } from '../i18n/strings.ts';
 import { hhmm } from '../policies/hhmm.ts';
+import { isOn } from '../rooms/seat-map.tsx';
+import { StatusDot } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import { cn } from '../ui/cn.ts';
+import { Tooltip } from '../ui/tooltip.tsx';
 
 export interface TileResult {
   type: 'message.show' | 'overlay.lock' | 'overlay.unlock' | 'file.deliver';
   status: string;
 }
 
-const PRESENCE_DOT: Record<Device['companion']['presence'], string> = {
-  online: 'bg-success',
-  stale: 'bg-warning',
-  never: 'bg-stage-muted/60',
-};
+const FAILED = new Set(['failed', 'expired']);
 
-const RESULT_TONE: Record<string, string> = {
-  succeeded: 'text-success',
-  failed: 'text-destructive',
-  expired: 'text-destructive',
-  cancelled: 'text-stage-muted',
-};
-
-// Mission Control oynasi: katta ekran rasmi, ostida nom va holat. Yordam — to'q sariq halqa, tanlov — ko'k halqa.
+// O'quvchi ekrani: rasm, ostida nom va amallar. Hammasi joyida bo'lsa boshqa yozuv yo'q — faqat muammo yoziladi.
 export function DeviceTile(props: {
   device: Device;
   frameUrl: string | null;
@@ -35,13 +27,19 @@ export function DeviceTile(props: {
   onToggle: () => void;
   onClearHelp: (helpId: string) => void;
   actions?: React.ReactNode;
+  // Rasmsiz ko'rinish: dars yo'q va jonli oqim ham yo'q (o'qituvchi darsdan oldin).
+  compact?: boolean;
   // Siyosat holati (applied bo'lsa ko'rsatilmaydi); reasons — qo'llanmagan qoidalar kodlari.
   policy?: { status: 'pending' | 'partial' | 'failed' | 'suspended'; reasons: string[]; until?: string } | null;
 }) {
   const t = useT();
-  const { device, help, result } = props;
+  const { device, help, result, policy } = props;
+  const on = isOn(device);
+  // Rasmsiz plitkada o'chiqlik faqat nuqta rangi bilan qolmasin.
+  const offlineText = props.compact && !on;
   // Ekran yozuvi uzilgan (Win+L, UAC, ekran o'zgarishi): Companion shu darsda qayta urinadi, panel buni ko'rsatadi.
   const recordingStopped = device.capabilities?.capabilities?.['classroom.recording']?.state === 'degraded';
+  const chromeos = device.capabilities?.os === 'chromeos';
   // Receipt kodi matnga; noma'lum kod (yoki kodsiz qoida kaliti) o'zicha qoladi.
   const reasonText = (code: string) => {
     const key = `policy.code.${code}`;
@@ -50,118 +48,113 @@ export function DeviceTile(props: {
   return (
     <article
       className={cn(
-        'tile group/tile flex min-w-0 flex-col gap-2',
-        help && 'tile-help',
-        props.selected && 'tile-selected',
+        'tile flex min-w-0 flex-col rounded-[var(--radius-group)] border border-separator bg-card p-2',
+        props.selected && 'tile-selected border-primary bg-selection ring-1 ring-primary',
+        help && 'tile-help border-hand ring-2 ring-hand',
       )}
     >
-      <div
-        className={cn(
-          'relative aspect-video overflow-hidden rounded-[8px] bg-stage-raised ring-1 ring-white/8 transition-shadow',
-          props.selected && 'ring-[3px] ring-primary',
-          help && 'ring-[3px] ring-warning',
-        )}
-      >
-        {props.frameUrl ? (
-          <img src={props.frameUrl} alt={device.hostname} className="size-full object-cover" />
-        ) : (
-          <div className="grid size-full place-items-center text-stage-muted">
-            <div className="flex flex-col items-center gap-1.5">
-              <MonitorOff className="size-6 opacity-70" />
-              <span className="text-[12px]">{t('tile.noFrame')}</span>
+      {!props.compact && (
+        <div className="relative aspect-video overflow-hidden rounded-[8px] bg-hover">
+          {props.frameUrl ? (
+            <img src={props.frameUrl} alt={device.hostname} className="size-full object-cover" />
+          ) : (
+            <div className="grid size-full place-items-center text-muted-foreground">
+              <div className="flex flex-col items-center gap-1.5 text-sm">
+                <MonitorOff aria-hidden className="size-6 opacity-60" />
+                {on ? t('tile.noFrame') : t(`presence.${device.companion.presence}`)}
+              </div>
             </div>
-          </div>
-        )}
-        {props.canCommand && (
-          <label
-            className={cn(
-              'absolute top-2 left-2 grid size-6 place-items-center rounded-[6px] bg-black/45 backdrop-blur transition-opacity',
-              !props.selected &&
-                'opacity-0 group-hover/tile:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100',
-            )}
-          >
-            <input
-              type="checkbox"
-              aria-label={t('grid.select', { name: device.hostname })}
-              checked={props.selected}
-              onChange={props.onToggle}
-            />
-          </label>
-        )}
-        {help && (
-          <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-[8px] bg-warning px-2.5 py-1.5 text-[12px] font-semibold text-black/85 shadow-control">
-            <Hand className="size-4" />
-            <span className="flex-1">{t('help.raised')}</span>
-            {props.canCommand && (
-              <button
-                type="button"
-                className="rounded-[5px] bg-black/12 px-2 py-0.5 text-[11px] hover:bg-black/20"
-                onClick={() => props.onClearHelp(help.id)}
-              >
-                {t('help.clear')}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="flex min-w-0 items-start gap-2 px-0.5">
-        <span
-          className={cn('mt-[5px] size-2 shrink-0 rounded-full', PRESENCE_DOT[device.companion.presence])}
-          title={t(`presence.${device.companion.presence}`)}
-        />
-        <div className="min-w-0 flex-1">
-          <strong className="block truncate text-[13px] font-semibold text-stage-foreground">{device.hostname}</strong>
-          <ul className="badges flex flex-wrap gap-x-2 text-[11px] text-stage-muted">
-            <li className="sr-only">{t(`presence.${device.companion.presence}`)}</li>
-            {/* Chromebook'da MeshAgent yo'q va blok faqat yumshoq (kengaytma) — o'qituvchi buni plitkadan biladi. */}
-            <li>{device.capabilities?.os === 'chromeos' ? t('tile.chromeos') : t(`agent.${device.agent}`)}</li>
-            {recordingStopped && (
-              <li className="text-warning" title={t('tile.recordingStoppedHint')}>
-                {t('tile.recordingStopped')}
-              </li>
-            )}
-            {props.policy && (
-              <li
-                className={props.policy.status === 'pending' ? 'text-stage-muted' : 'text-warning'}
-                title={props.policy.reasons.map(reasonText).join('; ')}
-              >
-                {t(`policy.status.${props.policy.status}`, {
-                  time: props.policy.until ? hhmm(props.policy.until) : '',
-                })}
-              </li>
-            )}
-          </ul>
-          {result && (
-            <p className={cn('result text-[11px]', RESULT_TONE[result.status] ?? 'text-stage-muted')}>
-              {t(`cmd.type.${result.type}` as StringKey)}: {t(`target.${result.status}` as StringKey)}
-            </p>
+          )}
+          {props.canCommand && (
+            <label className="absolute top-2 left-2 grid size-8 place-items-center rounded-[8px] bg-white/92 shadow-control">
+              <input
+                type="checkbox"
+                aria-label={t('grid.select', { name: device.hostname })}
+                checked={props.selected}
+                onChange={props.onToggle}
+              />
+            </label>
+          )}
+          {help && (
+            <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-hand py-1 pr-1 pl-2.5 text-sm font-semibold text-[#2b1a00]">
+              <Hand aria-hidden className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t('help.raised')}</span>
+              {props.canCommand && (
+                <button
+                  type="button"
+                  aria-label={t('help.clear')}
+                  title={t('help.clear')}
+                  className="grid size-7 shrink-0 place-items-center rounded-[6px] bg-white/45 hover:bg-white/75"
+                  onClick={() => props.onClearHelp(help.id)}
+                >
+                  <Check aria-hidden className="size-4" />
+                </button>
+              )}
+            </div>
           )}
         </div>
+      )}
+      <div className={cn('flex min-h-9 min-w-0 items-center gap-2 pl-1.5', !props.compact && 'mt-1')}>
+        <StatusDot tone={on ? 'success' : 'neutral'} />
+        {/* Kesilmaydi: DESKTOP-XXXXXXX nomlar bir-biridan faqat oxiri bilan farq qiladi. */}
+        <strong className="min-w-0 flex-1 wrap-anywhere font-semibold">{device.hostname}</strong>
+        {!offlineText && <span className="sr-only">{t(`presence.${device.companion.presence}`)}</span>}
+        {props.actions}
       </div>
-      {props.actions}
+      <ul className="badges flex flex-col gap-0.5 px-1.5 text-sm text-muted-foreground empty:hidden [&>li:last-child]:pb-1">
+        {/* Chromebook'da MeshAgent yo'q va blok faqat yumshoq (kengaytma) — o'qituvchi buni plitkadan biladi. */}
+        {chromeos && <li>{t('tile.chromeos')}</li>}
+        {offlineText && <li>{t(`presence.${device.companion.presence}`)}</li>}
+        {!chromeos && on && device.agent !== 'online' && <li>{t(`agent.${device.agent}`)}</li>}
+        {recordingStopped && (
+          <li className="text-warning" title={t('tile.recordingStoppedHint')}>
+            {t('tile.recordingStopped')}
+          </li>
+        )}
+        {/* Darsdan oldin kutilayotgan cheklov o'qituvchiga hech narsa demaydi. */}
+        {policy && !(props.compact && policy.status === 'pending') && (
+          <li
+            className={policy.status === 'pending' ? undefined : 'text-warning'}
+            title={policy.reasons.map(reasonText).join('; ')}
+          >
+            {t(`policy.status.${policy.status}`, { time: policy.until ? hhmm(policy.until) : '' })}
+          </li>
+        )}
+        {result && (
+          <li
+            className={cn(
+              'result flex items-center gap-1.5',
+              result.status === 'succeeded' && 'text-success',
+              FAILED.has(result.status) && 'font-medium text-destructive',
+            )}
+          >
+            {result.status === 'succeeded' && <Check aria-hidden className="size-4" />}
+            {FAILED.has(result.status) && <TriangleAlert aria-hidden className="size-4" />}
+            {t(`cmd.type.${result.type}` as StringKey)}: {t(`target.${result.status}` as StringKey)}
+          </li>
+        )}
+      </ul>
     </article>
   );
 }
 
-// Plitka ostidagi kichik tugmalar (Ko'rish / Boshqarish).
+// Plitka va ro'yxat qatoridagi kichik tugmalar (Ko'rish / Boshqarish): belgi, nomi — izoh va ekran o'quvchida.
 export function TileActions(props: { children: React.ReactNode }) {
-  return (
-    <div className="tile-actions flex gap-1.5 px-0.5 opacity-80 transition-opacity group-hover/tile:opacity-100 focus-within:opacity-100">
-      {props.children}
-    </div>
-  );
+  return <div className="tile-actions flex shrink-0">{props.children}</div>;
 }
 
 export function TileButton(props: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={props.onClick}
-      className="bg-white/8 text-stage-foreground ring-[0.5px] ring-white/10 hover:bg-white/16"
-    >
-      {props.icon}
-      {props.label}
-    </Button>
+    <Tooltip label={props.label}>
+      <Button
+        size="iconSm"
+        variant="ghost"
+        aria-label={props.label}
+        onClick={props.onClick}
+        className="text-muted-foreground hover:text-foreground"
+      >
+        {props.icon}
+      </Button>
+    </Tooltip>
   );
 }

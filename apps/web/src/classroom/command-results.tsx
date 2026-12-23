@@ -33,17 +33,16 @@ export function CommandResults(props: { commands: Command[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="secondary">
+        <Button variant="ghost" size="icon" aria-label={t('cmd.results')} title={t('cmd.results')}>
           <History />
-          {t('cmd.results')}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="w-96">
         <DropdownMenuLabel>{t('cmd.results')}</DropdownMenuLabel>
         <ul className="results flex flex-col">
           {recent.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-1.5 rounded-[5px] px-2 py-1.5">
-              <strong className="mr-auto text-[13px] font-medium">{t(`cmd.type.${c.type}` as StringKey)}</strong>
+            <li key={c.id} className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+              <strong className="mr-auto text-base font-medium">{t(`cmd.type.${c.type}` as StringKey)}</strong>
               {SHOWN.filter((s) => (c.summary[s] ?? 0) > 0).map((s) => (
                 <Badge key={s} tone={TONE[s] ?? 'neutral'} className={`count result-${s} tabular`}>
                   {t(`target.${s}` as StringKey)}: {c.summary[s]}

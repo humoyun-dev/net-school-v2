@@ -1,12 +1,14 @@
 import { type PowerAction, powerActionSchema } from '@netschool/contracts';
-import { ChevronRight, Moon, Power, RotateCcw, Sunrise } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
-import { useT } from '../i18n/i18n.tsx';
+import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Notice } from '../layout/toolbar.tsx';
-import { Badge } from '../ui/badge.tsx';
-import { ACTION_TONE } from './tones.ts';
+import { cn } from '../ui/cn.ts';
+import { When } from '../ui/when.tsx';
+import { useScopeText } from './scope-text.ts';
+import { TYPE_ICON } from './type-picker.tsx';
 
 const listSchema = z.object({ actions: z.array(powerActionSchema) });
 const REFRESH_MS = 5_000;
@@ -15,15 +17,19 @@ const REFRESH_MS = 5_000;
 export function ActionList(props: { onOpen: (id: string) => void }) {
   const api = useApi();
   const t = useT();
+  const errorText = useErrorText();
+  const where = useScopeText();
   const [actions, setActions] = useState<PowerAction[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
         setActions((await api.get('/api/v1/power-actions?limit=50', listSchema, abort.signal)).actions);
-      } catch {
-        // keyingi so'rovda qayta urinadi
+      } catch (err) {
+        // Ro'yxat bor bo'lsa oxirgi holat qoladi, keyingi so'rovda qayta urinadi.
+        if (!abort.signal.aborted) setError(err);
       }
       if (!abort.signal.aborted) timer = setTimeout(load, REFRESH_MS);
     };
@@ -33,54 +39,66 @@ export function ActionList(props: { onOpen: (id: string) => void }) {
       clearTimeout(timer);
     };
   }, [api]);
-  if (!actions) return <Notice>{t('common.loading')}</Notice>;
-  if (actions.length === 0)
-    return (
-      <div className="group-box">
-        <Notice>{t('power.actions.empty')}</Notice>
-      </div>
-    );
   return (
-    <ul className="action-list group-box overflow-hidden">
-      {actions.map((a) => {
-        const Icon = TYPE_ICON[a.type];
-        return (
-          <li key={a.id} className="group-row p-0">
-            <button
-              type="button"
-              className="row-button flex min-h-12 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 text-left hover:bg-hover"
-              onClick={() => props.onOpen(a.id)}
-            >
-              <span className="grid size-7 place-items-center rounded-[7px] bg-primary/12 text-primary">
-                <Icon className="size-4" />
-              </span>
-              <span className="flex min-w-[140px] flex-1 flex-col">
-                <strong className="text-[13px] font-medium">{t(`power.type.${a.type}`)}</strong>
-                <span className="tabular text-[11px] text-muted-foreground">{new Date(a.runAt).toLocaleString()}</span>
-              </span>
-              <span className="tabular flex gap-1">
-                <Badge tone="success">
-                  {t('power.target.succeeded')}: {a.summary.succeeded ?? 0}
-                </Badge>
-                {(a.summary.failed ?? 0) > 0 && (
-                  <Badge tone="danger">
-                    {t('power.target.failed')}: {a.summary.failed}
-                  </Badge>
-                )}
-                {(a.summary.unknown ?? 0) > 0 && (
-                  <Badge tone="warning">
-                    {t('power.target.unknown')}: {a.summary.unknown}
-                  </Badge>
-                )}
-              </span>
-              <Badge tone={ACTION_TONE[a.status]}>{t(`power.status.${a.status}`)}</Badge>
-              <ChevronRight aria-hidden className="size-4 text-muted-foreground/70" />
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <section className="flex flex-col gap-2.5">
+      <h2 className="text-lg font-semibold">{t('power.recent')}</h2>
+      <div className="group-box overflow-hidden">
+        {!actions ? (
+          <Notice tone={error ? 'error' : 'muted'}>{error ? errorText(error) : t('common.loading')}</Notice>
+        ) : actions.length === 0 ? (
+          <Notice>{t('power.recent.empty')}</Notice>
+        ) : (
+          <ul>
+            {actions.map((a) => {
+              const Icon = TYPE_ICON[a.type];
+              return (
+                <li key={a.id} className="group-row p-0">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-offset-[-2px] hover:bg-hover"
+                    onClick={() => props.onOpen(a.id)}
+                  >
+                    <Icon aria-hidden className="size-5 shrink-0 text-primary" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span>
+                        <strong className="font-semibold">{t(`power.type.${a.type}`)}</strong>
+                        <span className="ml-2">{where(a.scope)}</span>
+                      </span>
+                      <span className="flex flex-wrap gap-x-4 text-sm">
+                        <When at={a.runAt} />
+                        <Result action={a} />
+                      </span>
+                    </span>
+                    <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground/70" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 
-export const TYPE_ICON = { shutdown: Power, reboot: RotateCcw, sleep: Moon, wake: Sunrise } as const;
+// Natija bitta jumlada: "Bajarilmoqda, 5 tasida bajarildi, 1 tasida bajarilmadi". Nol sonlar aytilmaydi.
+export function Result({ action }: { action: PowerAction }) {
+  const t = useT();
+  const counts = (['succeeded', 'failed', 'unknown'] as const)
+    .filter((s) => (action.summary[s] ?? 0) > 0)
+    .map((s) => ({ text: t(`power.result.${s}`, { n: action.summary[s] ?? 0 }), color: COLOR[s] }));
+  const status = { text: t(`power.status.${action.status}`), color: action.status === 'missed' && 'text-warning' };
+  const parts = action.status === 'completed' && counts.length > 0 ? counts : [status, ...counts];
+  return (
+    <span className="tabular text-sm text-muted-foreground">
+      {parts.map((p, i) => (
+        <span key={p.text}>
+          {i > 0 && ', '}
+          <span className={cn('inline-block', p.color)}>{p.text}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const COLOR = { succeeded: '', failed: 'text-destructive', unknown: 'text-warning' };

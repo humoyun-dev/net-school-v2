@@ -17,6 +17,7 @@ import { SessionProvider, useSession } from './auth/session.tsx';
 import { ClassroomRoute } from './classroom/classroom-route.tsx';
 import { LocaleProvider, useT } from './i18n/i18n.tsx';
 import { Shell } from './layout/shell.tsx';
+import { Notice } from './layout/toolbar.tsx';
 import { PoliciesPage } from './policies/policies-page.tsx';
 import { PowerPage } from './power/power-page.tsx';
 import { RoomsPage } from './rooms/rooms-page.tsx';
@@ -27,7 +28,7 @@ function Protected() {
   const { me, loading } = useSession();
   const location = useLocation();
   const t = useT();
-  if (loading) return <p className="notice">{t('common.loading')}</p>;
+  if (loading) return <Notice>{t('common.loading')}</Notice>;
   if (!me) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   if (me.user.mustChangePassword) return <Navigate to="/password" replace />;
   return <Outlet />;

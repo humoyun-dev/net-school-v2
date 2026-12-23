@@ -216,6 +216,19 @@ describe('room page', () => {
     expect(screen.queryByRole('button', { name: 'Faqat tugatish' })).toBeNull();
   });
 
+  test('ending a lesson starts on Cancel, and closing the dialog returns to its button', async () => {
+    const { api, sent } = fakeApi({ activeLesson: lesson });
+    renderRoom(api);
+    const end = await screen.findByRole('button', { name: 'Darsni tugatish' });
+    end.focus();
+    fireEvent.click(end);
+    // Ikki marta bosilgan Enter xonani qayta yuklab yubormasin.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Bekor qilish'));
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(end));
+    expect(sent.some((s) => s.path.endsWith('/end'))).toBe(false);
+  });
+
   test('without a selection the command goes to the whole lesson', async () => {
     const { api, sent } = fakeApi({ activeLesson: lesson });
     renderRoom(api);
@@ -271,7 +284,7 @@ describe('admin live room', () => {
       return { close() {} };
     },
   });
-  const dimmed = () => document.querySelector('.opacity-55');
+  const compact = () => document.querySelector('.room-idle');
 
   test('an admin sees live tiles and remote buttons without a lesson', async () => {
     const { api } = fakeApi({ activeLesson: null });
@@ -287,7 +300,7 @@ describe('admin live room', () => {
     await screen.findByText('pc-01');
     expect(feeds.map((f) => f.url)).toEqual([`/api/v1/rooms/${ROOM}/thumbnails/stream`]);
     expect(feeds[0]?.accept(id(10))).toBe(true);
-    expect(dimmed()).toBeNull();
+    expect(compact()).toBeNull();
     expect(actions).toContainEqual([id(10), null, 'pc-01']);
     expect(screen.getByRole('button', { name: 'Darsni boshlash' })).toBeTruthy();
   });
@@ -347,13 +360,13 @@ describe('admin live room', () => {
     expect(screen.queryByText('pc-02')).toBeNull();
   });
 
-  test('a teacher without a lesson sees dimmed tiles and no feed', async () => {
+  test('a teacher without a lesson sees a plain computer list and no feed', async () => {
     const { api } = fakeApi({ activeLesson: null });
     const feeds: Feed[] = [];
     renderRoom(api, me, { ...streamOf(feeds), renderActions: () => <span>act</span> });
     await screen.findByText('pc-01');
     expect(feeds).toEqual([]);
-    expect(dimmed()).not.toBeNull();
+    expect(compact()).not.toBeNull();
     expect(screen.queryByText('act')).toBeNull();
   });
 

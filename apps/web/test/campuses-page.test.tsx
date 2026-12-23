@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CampusesPage } from '../src/admin/campuses-page.tsx';
+import { strings } from '../src/i18n/strings.ts';
 import { Shell } from '../src/layout/shell.tsx';
 import { type Fake, id, orgAdmin, renderPage, siteAdmin, siteIt } from './support/admin.tsx';
 
@@ -82,16 +83,23 @@ const fake = (over: Partial<Fake> = {}): Fake => ({
   ...over,
 });
 
+async function openRevoke() {
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Boshqa amallar: Shimoliy kampus' }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Kampusni uzish' }));
+}
+
 describe('campuses page', () => {
-  test('lists campuses with last sync time, stale badge and device counts', async () => {
+  test('lists campuses with last contact, the problem in words and computer counts', async () => {
     renderPage(<CampusesPage />, orgAdmin, fake());
-    const row = (await screen.findByText('Shimoliy kampus')).closest('tr') as HTMLElement;
-    expect(within(row).getByText('9 / 12')).toBeTruthy();
-    expect(within(row).getByText('3')).toBeTruthy();
-    expect(within(row).queryByText('Eskirgan')).toBeNull();
-    const stale = screen.getByText('Janubiy kampus').closest('tr') as HTMLElement;
-    expect(within(stale).getByText('Eskirgan')).toBeTruthy();
-    expect(within(row).getByText(new Date('2026-12-09T09:30:00.000Z').toLocaleString('uz'))).toBeTruthy();
+    const row = (await screen.findByText('Shimoliy kampus')).closest('li') as HTMLElement;
+    expect(within(row).getByText('12 tadan 9 tasi yoniq')).toBeTruthy();
+    expect(within(row).getByText("3 ta cheklov qo'llanmadi")).toBeTruthy();
+    expect(within(row).queryByText("Aloqa yo'q")).toBeNull();
+    expect(row.querySelector('time')?.dateTime).toBe('2026-12-09T09:30:00.000Z');
+    // Aloqa yo'q kampusning oxirgi "yoniq" soni hozirgidek ko'rsatilmaydi.
+    const stale = screen.getByText('Janubiy kampus').closest('li') as HTMLElement;
+    expect(within(stale).getByText("Aloqa yo'q")).toBeTruthy();
+    expect(within(stale).getByText('12 ta kompyuter')).toBeTruthy();
   });
 
   test('creating a pairing shows the token once', async () => {
@@ -104,41 +112,49 @@ describe('campuses page', () => {
     fireEvent.click(screen.getByRole('button', { name: "Kampus qo'shish" }));
     const form = await screen.findByRole('dialog');
     fireEvent.change(within(form).getByLabelText('Kampus nomi'), { target: { value: 'Yangi kampus' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Saqlash' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Token olish' }));
     await waitFor(() =>
       expect(sent).toEqual([{ method: 'POST', path: '/api/v1/campus-hubs/pairings', body: { name: 'Yangi kampus' } }]),
     );
     const secret = await screen.findByRole('dialog');
     expect(within(secret).getByText(token)).toBeTruthy();
-    expect(within(secret).getByText("Faqat hozir ko'rinadi. Saqlab oling.")).toBeTruthy();
+    expect(within(secret).getByText(strings.uz['secret.once'])).toBeTruthy();
     fireEvent.click(within(secret).getByRole('button', { name: 'Yopish' }));
     await waitFor(() => expect(screen.queryByText(token)).toBeNull());
   });
 
   test('campus detail shows sites, rooms and devices read-only', async () => {
     const { sent } = renderPage(<CampusesPage />, orgAdmin, fake());
-    fireEvent.click(await screen.findByRole('button', { name: 'Shimoliy kampus' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Shimoliy kampus' }));
     expect(await screen.findByRole('heading', { name: 'Shimoliy bino' })).toBeTruthy();
-    expect(screen.getByRole('table', { name: '201-xona' })).toBeTruthy();
-    expect(screen.getByText('PC-201-01')).toBeTruthy();
-    expect(screen.getByText('PC-LOOSE')).toBeTruthy();
-    expect(screen.getByText('Xonasiz')).toBeTruthy();
+    // Xona yopiq turadi: ro'yxat DOM'da, lekin ko'rinmaydi (hidden).
+    const rooms = screen.getAllByRole('list', { hidden: true });
+    expect(rooms.map((l) => l.getAttribute('aria-label'))).toEqual(['201-xona', 'Xonasiz']);
+    const [room, loose] = rooms as [HTMLElement, HTMLElement];
+    expect(within(room).getByText('PC-201-01')).toBeTruthy();
+    expect(within(room).getByText('Yoniq')).toBeTruthy();
+    expect(within(room).getByText("1 ta cheklov qo'llanmadi")).toBeTruthy();
+    expect(within(room).getByText('2 ta cheklov navbatda')).toBeTruthy();
+    expect(within(loose).getByText('PC-LOOSE')).toBeTruthy();
+    expect(within(loose).getByText('Hali ulanmagan')).toBeTruthy();
     expect(screen.getByText('1.4.0')).toBeTruthy();
-    expect(screen.getByText('Onlayn')).toBeTruthy();
-    expect(screen.getByText('Oflayn')).toBeTruthy();
-    // Kompyuter/xona jadvallarida hech qanday amal tugmasi yo'q (amallar alohida "Amallar" bo'limida).
-    for (const table of screen.getAllByRole('table')) expect(within(table).queryAllByRole('button')).toEqual([]);
+    expect(screen.getByText('2 ta dars ketyapti')).toBeTruthy();
+    // Kompyuter/xona ro'yxatlarida hech qanday amal tugmasi yo'q (amallar alohida "Amallar" bo'limida).
+    for (const list of rooms) expect(within(list).queryAllByRole('button', { hidden: true })).toEqual([]);
     expect(sent).toEqual([]);
   });
 
   test('a stale campus shows the date and time of its state and no live online badge', async () => {
     renderPage(<CampusesPage />, orgAdmin, fake());
-    fireEvent.click(await screen.findByRole('button', { name: 'Janubiy kampus' }));
-    const asOf = `holat ${new Date(snapshot.takenAt).toLocaleString('uz')} dagi`;
-    expect(await screen.findByText(asOf)).toBeTruthy();
-    expect(screen.queryByText('Onlayn')).toBeNull();
-    expect(screen.queryByText('Oflayn')).toBeNull();
-    expect(screen.getAllByText("noma'lum")).toHaveLength(2);
+    fireEvent.click(await screen.findByRole('link', { name: 'Janubiy kampus' }));
+    // Ogohlantirishda holat vaqti (HH:MM) bor.
+    const at = new Date(snapshot.takenAt);
+    const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+    expect((await screen.findByText(/Quyida oxirgi kelgan ma'lumot/)).textContent).toContain(time);
+    const lists = screen.getAllByRole('list', { hidden: true });
+    expect(lists.flatMap((l) => within(l).getAllByText("Holati noma'lum"))).toHaveLength(2);
+    expect(screen.queryByText(/yoniq/i)).toBeNull();
+    expect(screen.queryByText(/dars ketyapti/)).toBeNull();
   });
 
   test('campus audit pages to older entries', async () => {
@@ -147,7 +163,12 @@ describe('campuses page', () => {
       get: (p) => {
         if (p === `/api/v1/campus-hubs/${HUB}/audit?limit=50`)
           return {
-            events: [event(2, { details: { actorName: 'A. Karimov' } }), event(1)],
+            events: [
+              event(2, { details: { actorName: 'A. Karimov' } }),
+              event(1, { action: 'lesson.start' }),
+              event(3, { action: 'power.request', details: { type: 'reboot' }, actorUserId: null }),
+              event(4, { action: 'room.create', result: 'denied', actorUserId: null }),
+            ],
             next: cursor,
           };
         if (p === `/api/v1/campus-hubs/${HUB}/audit?limit=50&before=2026-12-09T08%3A01%3A00.000000Z,${id(101)}`)
@@ -155,10 +176,17 @@ describe('campuses page', () => {
         return fake().get(p);
       },
     });
-    fireEvent.click(await screen.findByRole('button', { name: 'Shimoliy kampus' }));
-    expect(await screen.findByText('kampus foydalanuvchisi (A. Karimov)')).toBeTruthy();
-    expect(screen.getAllByText('kampus foydalanuvchisi')).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('link', { name: 'Shimoliy kampus' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tarixi' }));
+    expect(await screen.findByText('A. Karimov')).toBeTruthy();
+    expect(screen.getAllByText('Kampus foydalanuvchisi')).toHaveLength(1);
+    // Ma'lum amal so'z bilan, markaz bilmaydigan yangi amal kodi bilan; rad etilgani bajarilgandek yozilmaydi.
+    expect(screen.getByText(strings.uz['audit.a.lesson.start'])).toBeTruthy();
     expect(screen.getByText('room.action2')).toBeTruthy();
+    expect(
+      screen.getByText(strings.uz['audit.a.power.request'].replace('{type}', strings.uz['power.type.reboot'])),
+    ).toBeTruthy();
+    expect(screen.queryByText(strings.uz['audit.a.room.create'])).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: "Ko'proq yuklash" }));
     expect(await screen.findByText('room.action0')).toBeTruthy();
     expect(screen.queryByRole('button', { name: "Ko'proq yuklash" })).toBeNull();
@@ -174,14 +202,14 @@ describe('campuses page', () => {
       fake({ send: () => hub(HUB, 'Shimoliy kampus', { revokedAt: '2026-12-09T10:00:00.000Z' }) }),
     );
     await screen.findByText('Shimoliy kampus');
-    fireEvent.click(screen.getByRole('button', { name: 'Shimoliy kampus kampusini uzish' }));
+    await openRevoke();
     const confirm = await screen.findByRole('dialog');
     expect(sent).toEqual([]);
     fireEvent.click(within(confirm).getByRole('button', { name: 'Bekor qilish' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(sent).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Shimoliy kampus kampusini uzish' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Uzish' }));
+    await openRevoke();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Kampusni uzish' }));
     await waitFor(() =>
       expect(sent).toEqual([{ method: 'POST', path: `/api/v1/campus-hubs/${HUB}/revoke`, body: undefined }]),
     );
@@ -189,10 +217,10 @@ describe('campuses page', () => {
 
   test('the page is hidden for site IT admins', async () => {
     const { gets } = renderPage(<CampusesPage />, siteIt, fake());
-    expect(await screen.findByText("Bu sahifaga ruxsatingiz yo'q")).toBeTruthy();
+    expect(await screen.findByText(strings.uz['common.forbidden'])).toBeTruthy();
     cleanup();
     renderPage(<CampusesPage />, siteAdmin, fake());
-    expect(await screen.findByText("Bu sahifaga ruxsatingiz yo'q")).toBeTruthy();
+    expect(await screen.findByText(strings.uz['common.forbidden'])).toBeTruthy();
     expect(gets).toEqual([]);
   });
 

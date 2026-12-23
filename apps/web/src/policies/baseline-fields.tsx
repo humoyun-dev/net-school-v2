@@ -1,4 +1,6 @@
 import type { WallpaperImage } from '@netschool/contracts';
+import { Check, TriangleAlert } from 'lucide-react';
+import { useId } from 'react';
 import { useT } from '../i18n/i18n.tsx';
 import { Field, inputClass } from '../ui/input.tsx';
 import { Section } from '../ui/section.tsx';
@@ -74,60 +76,155 @@ export function documentOf(form: BaselineForm) {
   };
 }
 
-// Bazaviy siyosat maydonlari: siyosat sahifasi va kampus amallari dialogi uchun umumiy.
-// `wallpaper` berilsa (maktab hub'ining siyosat sahifasi) oboi rasmi boshqaruvi ko'rinadi; kampus dialogida yo'q:
-// rasm baytlari maktab hub'iga yuklanadi.
+// Binoda amal qiladigan, lekin binoning o'z hujjatida yo'q (ya'ni tashkilotdan kelgan) cheklovlar.
+export function inheritedOf(effective: unknown, own: unknown): BaselineForm {
+  const all = formOf(effective);
+  const mine = formOf(own);
+  const sites = mine.blocked.split('\n');
+  return {
+    blocked: all.blocked
+      .split('\n')
+      .filter((s) => !sites.includes(s))
+      .join('\n'),
+    managed: all.managed && !mine.managed,
+    incognito: all.incognito && !mine.incognito,
+    devTools: all.devTools && !mine.devTools,
+    standardUser: all.standardUser && !mine.standardUser,
+    blockAppInstall: all.blockAppInstall && !mine.blockAppInstall,
+    lockWallpaper: all.lockWallpaper && !mine.lockWallpaper,
+    allowedApps: [],
+    wallpaperImage: mine.wallpaperImage ? null : all.wallpaperImage,
+  };
+}
+
+// Bitta cheklov — bitta qator: nomi, o'quvchi nimani sezishi, o'ngda yoqib-o'chirgich.
+function Setting(props: {
+  name: string;
+  hint: string;
+  warning?: string;
+  inherited: boolean | undefined;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const t = useT();
+  const id = useId();
+  return (
+    <label className="group-row items-start gap-6 py-3.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span id={id} className="font-medium">
+          {props.name}
+        </span>
+        <span id={`${id}-hint`} className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+          {props.hint}
+          {props.warning && (
+            <span className="flex items-start gap-1.5 text-warning">
+              <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {props.warning}
+            </span>
+          )}
+          {props.inherited && (
+            <span className="flex items-start gap-1.5 font-medium text-success">
+              <Check aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {t('policy.inherited')}
+            </span>
+          )}
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        aria-labelledby={id}
+        aria-describedby={`${id}-hint`}
+        className="relative h-6 w-11 cursor-pointer appearance-none rounded-full bg-control-border transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-5 before:rounded-full before:bg-card before:transition-transform checked:bg-primary checked:before:translate-x-5"
+        checked={props.checked}
+        onChange={(e) => props.onChange(e.target.checked)}
+      />
+    </label>
+  );
+}
+
+const SITES_EXAMPLE = '*.tiktok.com\n*.instagram.com\n*.youtube.com/shorts';
+
+// Cheklov maydonlari: Cheklovlar sahifasi va kampus amallari formasi uchun umumiy.
+// `hub` berilsa (maktab hub'ining o'z sahifasi) tashkilotdan kelgan cheklovlar va fon rasmi ham ko'rinadi; kampus
+// formasida yo'q: rasm baytlari maktab hub'iga yuklanadi, tashkilot qatlami esa markazga ma'lum emas.
 export function BaselineFields(props: {
   form: BaselineForm;
   onChange: (form: BaselineForm) => void;
-  wallpaper?: { siteId: string | null };
+  hub?: { siteId: string | null; inherited: BaselineForm };
 }) {
   const t = useT();
-  const { form, onChange } = props;
-  const check = (key: Exclude<keyof BaselineForm, 'blocked' | 'allowedApps' | 'wallpaperImage'>, label: string) => (
-    <label className="flex items-center gap-2 text-[13px]">
-      <input type="checkbox" checked={form[key]} onChange={(e) => onChange({ ...form, [key]: e.target.checked })} />
-      {label}
-    </label>
-  );
+  const { form, onChange, hub } = props;
+  const setting = (key: Exclude<keyof BaselineForm, 'blocked' | 'allowedApps' | 'wallpaperImage'>) => ({
+    inherited: hub?.inherited[key],
+    checked: form[key],
+    onChange: (on: boolean) => onChange({ ...form, [key]: on }),
+  });
+  const blocking = form.blockAppInstall || hub?.inherited.blockAppInstall === true;
   return (
     <>
       <Section title={t('policy.web')}>
-        <Field label={t('policy.blocked')}>
-          <textarea
-            className={`${inputClass} h-32 py-1.5 font-mono`}
-            value={form.blocked}
-            onChange={(e) => onChange({ ...form, blocked: e.target.value })}
-          />
-        </Field>
-        <p className="mt-1 text-[11px] text-muted-foreground">{t('policy.blockedHint')}</p>
-      </Section>
-      <Section title={t('policy.browser')}>
-        <div className="flex flex-col gap-2">
-          {check('managed', t('policy.managed'))}
-          {check('incognito', t('policy.incognito'))}
-          {check('devTools', t('policy.devTools'))}
-        </div>
-      </Section>
-      <Section title={t('policy.os')}>
-        <p className="mb-2 text-[11px] text-muted-foreground">{t('policy.osHint')}</p>
-        <div className="flex flex-col gap-2">
-          {check('standardUser', t('policy.os.standardUser'))}
-          {check('blockAppInstall', t('policy.os.blockAppInstall'))}
-          <AllowedAppsEditor
-            rows={form.allowedApps}
-            invalid={parseAllowedApps(form.allowedApps).invalid}
-            onChange={(allowedApps) => onChange({ ...form, allowedApps })}
-          />
-          {check('lockWallpaper', t('policy.os.lockWallpaper'))}
-          {props.wallpaper && (
-            <WallpaperImageField
-              value={form.wallpaperImage}
-              siteId={props.wallpaper.siteId}
-              onChange={(wallpaperImage) => onChange({ ...form, wallpaperImage })}
+        <div className="flex flex-col gap-2 p-4">
+          <Field label={t('policy.blocked')}>
+            <textarea
+              className={`${inputClass} h-32 py-2`}
+              placeholder={SITES_EXAMPLE}
+              spellCheck={false}
+              value={form.blocked}
+              onChange={(e) => onChange({ ...form, blocked: e.target.value })}
             />
+          </Field>
+          <p className="text-sm text-muted-foreground">{t('policy.sitesHint')}</p>
+          {hub?.inherited.blocked && (
+            <p className="text-sm break-words text-muted-foreground">
+              {t('policy.inheritedSites')}{' '}
+              <span className="text-foreground">{hub.inherited.blocked.split('\n').join(', ')}</span>
+            </p>
           )}
         </div>
+      </Section>
+      <Section title={t('policy.browser')}>
+        <Setting name={t('policy.incognito')} hint={t('policy.incognito.hint')} {...setting('incognito')} />
+        <Setting name={t('policy.managed')} hint={t('policy.managed.hint')} {...setting('managed')} />
+        <Setting name={t('policy.devTools')} hint={t('policy.devTools.hint')} {...setting('devTools')} />
+      </Section>
+      <Section title={t('policy.os')}>
+        <Setting
+          name={t('policy.os.standardUser')}
+          hint={t('policy.os.standardUser.hint')}
+          {...setting('standardUser')}
+        />
+        <Setting
+          name={t('policy.os.blockAppInstall')}
+          hint={t('policy.os.blockAppInstall.hint')}
+          warning={t('policy.os.blockAppInstall.warning')}
+          {...setting('blockAppInstall')}
+        />
+        {/* Taqiq o'chiq bo'lsa ham yozilgan ro'yxat yashirilmaydi; kampus formasi tashkilot taqiqini bilmaydi. */}
+        {(blocking || form.allowedApps.length > 0 || !hub) && (
+          <div className="mx-4 mb-4 border-l-2 border-separator pl-4">
+            <AllowedAppsEditor
+              rows={form.allowedApps}
+              invalid={parseAllowedApps(form.allowedApps).invalid}
+              active={blocking || !hub}
+              onChange={(allowedApps) => onChange({ ...form, allowedApps })}
+            />
+          </div>
+        )}
+      </Section>
+      <Section title={t('policy.desktop')} footer={t('policy.osHint')}>
+        {hub && (
+          <WallpaperImageField
+            value={form.wallpaperImage}
+            inherited={hub.inherited.wallpaperImage}
+            siteId={hub.siteId}
+            onChange={(wallpaperImage) => onChange({ ...form, wallpaperImage })}
+          />
+        )}
+        <Setting
+          name={t('policy.os.lockWallpaper')}
+          hint={t('policy.os.lockWallpaper.hint')}
+          {...setting('lockWallpaper')}
+        />
       </Section>
     </>
   );

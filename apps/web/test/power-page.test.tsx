@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { MeResponse, PowerAction } from '@netschool/contracts';
+import type { MeResponse, PowerAction, PowerSchedule } from '@netschool/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -52,7 +52,19 @@ interface Handlers {
   create?: (body: unknown) => unknown;
   detail?: () => unknown;
   actions?: PowerAction[];
+  schedules?: PowerSchedule[];
 }
+const schedule: PowerSchedule = {
+  id: id(60),
+  type: 'shutdown',
+  scope: { kind: 'rooms', roomIds: [id(3), id(5)] },
+  // UTC brauzer ro'yxatida yo'q: tahrirlashda jimgina boshqa mintaqaga almashib qolmasin.
+  rule: { daysOfWeek: [1, 2, 3, 4, 5], timeOfDay: '19:00', timezone: 'UTC' },
+  enabled: true,
+  nextRunAt: AT,
+  createdBy: id(4),
+  createdAt: AT,
+};
 
 function setup(me: MeResponse, h: Handlers = {}) {
   const sent: { method: string; path: string; body: unknown }[] = [];
@@ -68,7 +80,7 @@ function setup(me: MeResponse, h: Handlers = {}) {
         };
       if (path.startsWith('/api/v1/power-actions?')) return { actions: h.actions ?? [] };
       if (path.startsWith('/api/v1/power-actions/')) return h.detail?.() ?? action();
-      if (path === '/api/v1/power-schedules') return { schedules: [] };
+      if (path === '/api/v1/power-schedules') return { schedules: h.schedules ?? [] };
       throw new Error(`unexpected GET ${path}`);
     }),
     send: vi.fn(async (method: string, path: string, body: unknown) => {
@@ -76,7 +88,7 @@ function setup(me: MeResponse, h: Handlers = {}) {
       if (path === '/api/v1/power-actions/preview')
         return h.preview?.() ?? { previewToken: id(30), deviceCount: 12, unbound: 1, agentOnline: 9, agentOffline: 2 };
       if (path === '/api/v1/power-actions') return h.create?.(body) ?? action();
-      if (path === '/api/v1/power-schedules') return body;
+      if (path.startsWith('/api/v1/power-schedules')) return body;
       return null;
     }),
   } as unknown as Api;
@@ -93,6 +105,11 @@ function setup(me: MeResponse, h: Handlers = {}) {
   return { sent };
 }
 
+const openScheduleForm = async () => {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Jadvallar' }));
+  fireEvent.click(await screen.findByRole('button', { name: "Jadval qo'shish" }));
+};
+
 async function chooseSite() {
   fireEvent.click(await screen.findByLabelText('Binolar'));
   fireEvent.click(await screen.findByLabelText('Bosh bino'));
@@ -102,14 +119,14 @@ describe('power page', () => {
   test('confirm is enabled only when the typed count matches the preview', async () => {
     const { sent } = setup(orgAdmin);
     await chooseSite();
-    fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
+    fireEvent.click(screen.getByRole('button', { name: "Kompyuterlarni o'chirish" }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/12/)).toBeTruthy();
     const confirm = within(dialog).getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '11' } });
+    fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '11' } });
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '12' } });
+    fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '12' } });
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() => expect(sent.some((s) => s.path === '/api/v1/power-actions')).toBe(true));
@@ -121,14 +138,14 @@ describe('power page', () => {
     });
   });
 
-  test.each(['action', 'room', 'runAt', 'days', 'time', 'timezone'])(
+  test.each(['action', 'room', 'allRooms', 'runAt', 'days', 'workdays', 'time', 'timezone'])(
     'changing %s discards a delayed preview',
     async (field) => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const schedule = ['days', 'time', 'timezone'].includes(field);
+      const schedule = ['days', 'workdays', 'time', 'timezone'].includes(field);
       const preview = { deviceCount: 1, unbound: 0, agentOnline: 1, agentOffline: 0 };
       const { sent } = setup(orgAdmin, {
         preview: vi
@@ -140,26 +157,28 @@ describe('power page', () => {
           .mockResolvedValue({ ...preview, previewToken: id(32) }),
       });
       if (schedule) {
-        fireEvent.click(await screen.findByRole('tab', { name: 'Jadvallar' }));
+        await openScheduleForm();
         fireEvent.click(screen.getByLabelText('Du'));
       }
       fireEvent.click(await screen.findByLabelText('Xonalar'));
       fireEvent.click(await screen.findByLabelText('101'));
       fireEvent.click(screen.getByLabelText('Yoqish'));
-      const next = screen.getByRole('button', { name: 'Davom etish' });
+      const next = screen.getByRole('button', { name: schedule ? 'Jadvalni saqlash' : 'Kompyuterlarni yoqish' });
       fireEvent.click(next);
       if (field === 'action') fireEvent.click(screen.getByLabelText("O'chirish"));
       if (field === 'room') {
         fireEvent.click(screen.getByLabelText('101'));
         fireEvent.click(screen.getByLabelText('102'));
       }
+      if (field === 'allRooms') fireEvent.click(screen.getByRole('button', { name: 'Hammasini tanlash' }));
       if (field === 'runAt') {
-        fireEvent.click(screen.getByLabelText('Belgilangan vaqtda'));
+        fireEvent.click(screen.getByLabelText('Keyinroq'));
         const input = document.querySelector('input[type="datetime-local"]');
         if (!input) throw new Error('missing scheduled time input');
-        fireEvent.change(input, { target: { value: '2026-12-25T19:30' } });
+        fireEvent.change(input, { target: { value: '2099-12-25T19:30' } });
       }
       if (field === 'days') fireEvent.click(screen.getByLabelText('Se'));
+      if (field === 'workdays') fireEvent.click(screen.getByRole('button', { name: 'Ish kunlarini tanlash' }));
       if (field === 'time') fireEvent.change(screen.getByLabelText('Vaqt'), { target: { value: '07:30' } });
       if (field === 'timezone')
         fireEvent.change(screen.getByLabelText('Vaqt mintaqasi'), { target: { value: 'Asia/Tokyo' } });
@@ -196,7 +215,7 @@ describe('power page', () => {
         .mockResolvedValue({ ...preview, previewToken: id(32) }),
     });
     await chooseSite();
-    const next = screen.getByRole('button', { name: 'Davom etish' });
+    const next = screen.getByRole('button', { name: "Kompyuterlarni o'chirish" });
     fireEvent.click(next);
     fireEvent.click(screen.getByLabelText('Yoqish'));
     fireEvent.click(next);
@@ -219,14 +238,14 @@ describe('power page', () => {
       },
     });
     await chooseSite();
-    fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
+    fireEvent.click(screen.getByRole('button', { name: "Kompyuterlarni o'chirish" }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '12' } });
+    fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '12' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tasdiqlash' }));
     await waitFor(() => expect(sent.filter((s) => s.path === '/api/v1/power-actions/preview')).toHaveLength(2));
     expect(await within(dialog).findByText(/13/)).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dialog).getByText('MeshCentral javob bermadi')).toBeTruthy();
+    expect(within(dialog).getByText("Kompyuterlar hozir aloqadami, bilib bo'lmadi")).toBeTruthy();
   });
 
   test('organization scope is offered only to an org admin', async () => {
@@ -278,9 +297,12 @@ describe('power page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /O'chirish/ }));
     expect(await screen.findByText('pc-02')).toBeTruthy();
     await waitFor(() => expect(screen.getByText('Kompyuter tarmoqda emas edi')).toBeTruthy(), { timeout: 4_000 });
-    // Yumshoq o'chirish to'silib, majburan bajarilgan kompyuter alohida belgilanadi.
-    expect(screen.getAllByText('Majburan')).toHaveLength(1);
-    expect(screen.getByText("Dastur to'sdi, 60 s dan keyin majburan bajarildi")).toBeTruthy();
+    // Muammoli guruh birinchi; yumshoq o'chirish to'silib, majburlangan kompyuterning sababi aytiladi.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Bajarilmadi: 1',
+      'Bajarildi: 1',
+    ]);
+    expect(screen.getByText(/^60 soniyada bajarilmagani uchun majburiy buyruq yuborildi/)).toBeTruthy();
     const after = calls;
     await act(() => new Promise((r) => setTimeout(r, 2_500)));
     expect(calls).toBe(after);
@@ -288,13 +310,13 @@ describe('power page', () => {
 
   test('creating a schedule sends days, time and the browser timezone', async () => {
     const { sent } = setup(orgAdmin);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Jadvallar' }));
+    await openScheduleForm();
     await chooseSite();
     for (const day of ['Du', 'Se', 'Ch']) fireEvent.click(screen.getByLabelText(day));
     fireEvent.change(screen.getByLabelText('Vaqt'), { target: { value: '19:30' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jadvalni saqlash' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '12' } });
+    fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '12' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tasdiqlash' }));
     await waitFor(() => expect(sent.some((s) => s.path === '/api/v1/power-schedules')).toBe(true));
     expect(sent.find((s) => s.path === '/api/v1/power-schedules')?.body).toEqual({
@@ -304,5 +326,65 @@ describe('power page', () => {
       confirmDeviceCount: 12,
       previewToken: id(30),
     });
+  });
+
+  test('the button says what is missing and a past time is refused', async () => {
+    const { sent } = setup(orgAdmin);
+    const button = (await screen.findByRole('button', { name: "Kompyuterlarni o'chirish" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText('Avval qayerda ekanini tanlang')).toBeTruthy();
+    await chooseSite();
+    expect(button.disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText('Keyinroq'));
+    expect(screen.getByText('Kun va vaqtni tanlang')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Vaqt'), { target: { value: '2020-01-01T08:00' } });
+    expect(screen.getByText("Bu vaqt o'tib ketgan, keyingi vaqtni tanlang")).toBeTruthy();
+    expect(button.disabled).toBe(true);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('recent actions say the result in words, without zero counts', async () => {
+    setup(orgAdmin, {
+      actions: [
+        action({ id: id(51), status: 'completed', summary: summary({ succeeded: 12, failed: 3 }) }),
+        action({ id: id(52), type: 'wake', status: 'missed', summary: summary() }),
+      ],
+    });
+    const row = await screen.findByRole('button', { name: /^O'chirish/ });
+    expect(row.textContent).toContain('12 tasida bajarildi, 3 tasida bajarilmadi');
+    expect(row.textContent).not.toContain("noma'lum");
+    expect(screen.getByRole('button', { name: /^Yoqish/ }).textContent).toContain("O'tkazib yuborildi");
+  });
+
+  test('a schedule can be paused, changed and deleted only after confirming', async () => {
+    const { sent } = setup(orgAdmin, { schedules: [schedule] });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Jadvallar' }));
+    const name = "Har ish kuni 19:00 da o'chirish";
+    const path = `/api/v1/power-schedules/${schedule.id}`;
+    fireEvent.click(await screen.findByRole('switch', { name }));
+    await waitFor(() => expect(sent).toEqual([{ method: 'PATCH', path, body: { enabled: false } }]));
+
+    const menu = async (item: string) => {
+      fireEvent.keyDown(await screen.findByRole('button', { name: `Boshqa amallar: ${name}` }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+      return within(await screen.findByRole('dialog'));
+    };
+    const edit = await menu("Kun va vaqtni o'zgartirish");
+    expect((edit.getByLabelText('Vaqt mintaqasi') as HTMLSelectElement).value).toBe('UTC');
+    fireEvent.click(edit.getByLabelText('Sh'));
+    fireEvent.change(edit.getByLabelText('Vaqt'), { target: { value: '20:15' } });
+    fireEvent.click(edit.getByRole('button', { name: 'Saqlash' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      method: 'PATCH',
+      path,
+      body: { rule: { daysOfWeek: [1, 2, 3, 4, 5, 6], timeOfDay: '20:15', timezone: 'UTC' } },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const confirm = await menu("O'chirish");
+    expect(sent).toHaveLength(2);
+    fireEvent.click(confirm.getByRole('button', { name: "O'chirish" }));
+    await waitFor(() => expect(sent[2]).toMatchObject({ method: 'DELETE', path }));
   });
 });

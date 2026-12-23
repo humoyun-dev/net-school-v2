@@ -93,4 +93,74 @@ describe('audit page', () => {
     const siteSelect = screen.getByLabelText('Bino') as HTMLSelectElement;
     expect([...siteSelect.options].map((o) => o.value)).toEqual([SITE]);
   });
+
+  test('groups by day, takes names from details and marks only refused or failed rows', async () => {
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 9, 5);
+    const events = [
+      event(1, {
+        at: now.toISOString(),
+        action: 'power.manage',
+        targetType: 'power_scope',
+        targetId: 'rooms',
+        result: 'denied',
+      }),
+      event(2, {
+        at: now.toISOString(),
+        action: 'power.completed',
+        targetType: 'power_action',
+        targetId: id(70),
+        actorName: null,
+        details: { type: 'shutdown', succeeded: 1 },
+      }),
+      event(3, {
+        at: now.toISOString(),
+        action: 'power.request',
+        targetType: 'power_action',
+        targetId: id(70),
+        details: { type: 'shutdown', scope: { kind: 'rooms', count: 1, ids: [ROOM] } },
+      }),
+      event(4, {
+        at: yesterday.toISOString(),
+        action: 'device.claim',
+        targetType: null,
+        targetId: null,
+        result: 'failed',
+      }),
+      event(5, {
+        at: yesterday.toISOString(),
+        action: 'auth.login',
+        targetType: 'user',
+        targetId: id(4),
+        siteId: null,
+      }),
+    ];
+    renderPage(<AuditPage />, orgAdmin, {
+      get: (p) => (p.startsWith('/api/v1/audit-events') ? { events, nextCursor: null } : fake.get(p)),
+    });
+    const row = async (name: RegExp) => (await screen.findByRole('button', { name })).textContent;
+    expect(await row(/Ruxsatsiz urinish: Yoqish va o'chirish/)).toContain('Rad etildi');
+    // Yakun yozuvida ko'lam yo'q: xona nomi shu amalning so'rov yozuvidan olinadi.
+    await waitFor(async () => expect(await row(/O'chirish yakunlandi/)).toMatch(/O'chirish yakunlandi101-xona$/));
+    expect(await row(/O'chirish buyurildi/)).toMatch(/O'chirish buyurildi101-xona$/);
+    expect(await row(/Kompyuter ro'yxatdan o'ta olmadi/)).toMatch(/^09:05/);
+    // O'zi ustidagi amalda nom ikki marta yozilmaydi, muvaffaqiyat belgisi yo'q.
+    expect(await row(/Tizimga kirdi/)).toBe('09:05BossTizimga kirdi');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Bugun', 'Kecha']);
+    // Xom id faqat tafsilotda.
+    expect(screen.queryByText(new RegExp(id(70)))).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /O'chirish yakunlandi/ }));
+    expect(screen.getByText(`power_action ${id(70)}`)).toBeTruthy();
+  });
+
+  test('filters can be cleared when nothing matches', async () => {
+    renderPage(<AuditPage />, orgAdmin, {
+      get: (p) => (p.includes('action=power') ? { events: [], nextCursor: null } : fake.get(p)),
+    });
+    await screen.findByText('Xona yaratildi');
+    fireEvent.change(screen.getByLabelText('Amal turi'), { target: { value: 'power' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Filtrlarni tozalash' }));
+    expect(await screen.findByText('Xona yaratildi')).toBeTruthy();
+    expect((screen.getByLabelText('Amal turi') as HTMLSelectElement).value).toBe('');
+  });
 });

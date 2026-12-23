@@ -1,5 +1,5 @@
 import { lessonSchema, mediaInfoSchema } from '@netschool/contracts';
-import { ChevronLeft, Clock, Monitor, Play, ScreenShare } from 'lucide-react';
+import { ChevronLeft, Clock, MonitorX, Play, RotateCw, ScreenShare } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { useLoad } from '../admin/common.tsx';
@@ -7,17 +7,19 @@ import { useApi } from '../api/api-context.tsx';
 import { useIntent } from '../api/intent.ts';
 import { useMe } from '../auth/session.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
-import { Toolbar } from '../layout/toolbar.tsx';
+import { Notice, Toolbar } from '../layout/toolbar.tsx';
+import { isOn } from '../rooms/seat-map.tsx';
 import { useRooms } from '../rooms/use-rooms.ts';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import { cn } from '../ui/cn.ts';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.tsx';
 import { Field, Input } from '../ui/input.tsx';
 import { CommandBar } from './command-bar.tsx';
 import { CommandResults } from './command-results.tsx';
 import { DeviceTile } from './device-tile.tsx';
 import { LessonFilesPanel } from './lesson-files-panel.tsx';
-import { type LessonState, latestResultFor } from './lesson-state.ts';
+import { type LessonState, latestResultFor, minutesLeft } from './lesson-state.ts';
 import { useRemoteViewer } from './remote-panel.tsx';
 import { RestartBanner } from './restart-banner.tsx';
 import { ShowControl } from './show-control.tsx';
@@ -39,6 +41,9 @@ const defaultFeed: FeedFactory = (streamPath, onFrame, accept) =>
     accept,
     onUnauthenticated: () => location.assign(`/login?next=${encodeURIComponent(location.pathname)}`),
   });
+
+// Odatdagi dars, juftlik va qo'sh dars.
+const DURATIONS = [45, 80, 90];
 
 interface RoomProps {
   createFeed?: FeedFactory;
@@ -171,155 +176,201 @@ function LessonView(props: {
   const helpByDevice = new Map([...state.help.values()].map((h) => [h.deviceId, h]));
   const name = roomName ?? rooms.data?.flatMap((s) => s.rooms).find((r) => r.id === roomId)?.name ?? t('room.title');
 
+  const on = shown.filter(isOn).length;
+
   return (
     <div className="room flex min-h-full flex-col">
       {viewer.panel}
       <Toolbar
         title={name}
-        subtitle={lesson ? <span className="lesson-title">{lesson.title}</span> : undefined}
+        className="border-b border-separator bg-card pt-4"
+        subtitle={
+          <>
+            {lesson && (
+              <>
+                <span className="lesson-title font-medium text-foreground">{lesson.title}</span>
+                {lesson.title ? ', ' : ''}
+              </>
+            )}
+            {shown.length > 0 ? t('rooms.on', { on, total: shown.length }) : t('rooms.noDevices')}
+          </>
+        }
         leading={
-          <Button asChild variant="ghost" size="icon" aria-label={t('nav.rooms')}>
+          <Button asChild variant="ghost" size="icon" aria-label={t('nav.rooms')} className="-ml-2">
             <Link to="/rooms">
               <ChevronLeft />
             </Link>
           </Button>
         }
+        below={
+          lesson && canCommand ? (
+            <CommandBar lessonId={lesson.id} selected={selected} onClearSelection={() => setSelected([])} />
+          ) : undefined
+        }
       >
         {lesson && <Remaining endsAt={lesson.scheduledEndAt} />}
-        {lesson && (
-          <Badge className="tabular">
-            <Monitor className="size-3" />
-            {t('grid.count', { n: shown.length })}
-          </Badge>
-        )}
         {lesson && canCommand && <CommandResults commands={[...state.commands.values()]} />}
         {lesson && canCommand && <WebPolicyControl lessonId={lesson.id} />}
         {lesson && canCommand && !presenting && (
           <ShowControl key={lesson.id} lessonId={lesson.id} onActive={setShowingMine} />
         )}
-        {lesson && canCommand && !confirmEnd && (
-          <Button variant="secondary" onClick={() => setConfirmEnd(true)}>
+        {lesson && canCommand && (
+          <Button variant="danger" onClick={() => setConfirmEnd(true)}>
             {t('lesson.end')}
           </Button>
         )}
-        {lesson && confirmEnd && (
-          <>
-            <Button variant="destructive" disabled={ending} onClick={() => void endAndRestart.run()}>
-              {t('lesson.endRestart')}
-            </Button>
-            <Button variant="secondary" disabled={ending} onClick={() => void endOnly.run()}>
-              {t('lesson.endOnly')}
-            </Button>
-            <Button variant="ghost" onClick={() => setConfirmEnd(false)}>
-              {t('common.cancel')}
-            </Button>
-          </>
-        )}
       </Toolbar>
 
-      <div className="flex flex-1 flex-col bg-stage px-5 pt-6 pb-4 text-stage-foreground">
-        <RestartBanner roomId={roomId} lessonStatus={state.lesson?.status} />
+      {confirmEnd && (
+        <Dialog open onOpenChange={setConfirmEnd}>
+          <DialogContent>
+            <DialogTitle>{t('lesson.end')}</DialogTitle>
+            <DialogDescription className="mt-2">{t('lesson.endHint')}</DialogDescription>
+            {endError ? (
+              <p className="mt-4 text-destructive" role="alert">
+                {errorText(endError)}
+              </p>
+            ) : null}
+            <div className="mt-6 flex flex-col gap-2">
+              <Button variant="destructive" size="lg" disabled={ending} onClick={() => void endAndRestart.run()}>
+                <RotateCw />
+                {t('lesson.endRestart')}
+              </Button>
+              <Button variant="secondary" size="lg" disabled={ending} onClick={() => void endOnly.run()}>
+                {t('lesson.endOnly')}
+              </Button>
+              {/* Fokus xavfsiz tugmada: ikki marta bosilgan Enter xonani qayta yuklab yubormasin. */}
+              <Button variant="ghost" size="lg" autoFocus onClick={() => setConfirmEnd(false)}>
+                {t('common.cancel')}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      <div
+        className={cn(
+          'flex flex-1 flex-col gap-6 px-4 py-6 md:px-8',
+          !lesson && 'xl:grid xl:grid-cols-[360px_minmax(0,1fr)] xl:content-start xl:items-start xl:gap-8',
+        )}
+      >
         {!lesson && (
-          <form
-            key={roomId}
-            className="start-lesson mx-auto mb-8 w-full max-w-[440px] rounded-[var(--radius-window)] bg-card p-5 text-foreground shadow-window"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void start.run(JSON.stringify([roomId, title.trim(), duration, recordingChoice.current?.checked]));
-            }}
-          >
-            <h2 className="font-display text-[15px] font-semibold">
-              {state.lesson?.status === 'ended' ? t('lesson.ended') : t('lesson.none')}
-            </h2>
-            <p className="mt-0.5 text-[12px] text-muted-foreground">{t('lesson.startHint')}</p>
-            <div className="mt-4 grid grid-cols-[1fr_120px] gap-3">
+          <div className="flex flex-col gap-4 xl:sticky xl:top-28">
+            <RestartBanner roomId={roomId} lessonStatus={state.lesson?.status} />
+            <form
+              key={roomId}
+              className="start-lesson group-box flex flex-col gap-5 p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void start.run(JSON.stringify([roomId, title.trim(), duration, recordingChoice.current?.checked]));
+              }}
+            >
+              <div>
+                <h2 className="font-display text-xl font-semibold">
+                  {state.lesson?.status === 'ended' ? t('lesson.ended') : t('lesson.none')}
+                </h2>
+                <p className="mt-1 text-muted-foreground">{t('lesson.startHint')}</p>
+              </div>
               <Field label={t('lesson.titleLabel')}>
                 <Input value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />
               </Field>
-              <Field label={t('lesson.duration')}>
-                <Input
-                  type="number"
-                  min={5}
-                  max={480}
-                  value={duration}
-                  className="tabular"
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                />
-              </Field>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-sm">
-              <input ref={recordingChoice} type="checkbox" disabled={start.pending} />
-              {t('lesson.authorizeRecording')}
-            </label>
-            {start.error ? (
-              <p className="mt-3 text-[12px] text-destructive" role="alert">
-                {errorText(start.error)}
-              </p>
-            ) : null}
-            <Button type="submit" size="lg" className="mt-4 w-full" disabled={start.pending}>
-              <Play />
-              {t('lesson.start')}
-            </Button>
-          </form>
+              <div className="flex items-end gap-2">
+                <Field label={t('lesson.duration')} className="flex-1">
+                  <Input
+                    type="number"
+                    min={5}
+                    max={480}
+                    value={duration}
+                    className="tabular"
+                    onChange={(e) => setDuration(Number(e.target.value))}
+                  />
+                </Field>
+                {DURATIONS.map((n) => (
+                  <Button
+                    key={n}
+                    variant="secondary"
+                    aria-pressed={duration === n}
+                    onClick={() => setDuration(n)}
+                    className="tabular px-3 aria-pressed:border-primary aria-pressed:bg-selection aria-pressed:text-primary"
+                  >
+                    {n}
+                  </Button>
+                ))}
+              </div>
+              <label className="flex items-center gap-3">
+                <input ref={recordingChoice} type="checkbox" disabled={start.pending} />
+                {t('lesson.authorizeRecording')}
+              </label>
+              {start.error ? (
+                <p className="text-destructive" role="alert">
+                  {errorText(start.error)}
+                </p>
+              ) : null}
+              <Button type="submit" size="lg" disabled={start.pending}>
+                <Play />
+                {t('lesson.start')}
+              </Button>
+            </form>
+          </div>
         )}
 
-        {lesson && !canCommand && (
-          <p className="mb-4 text-center text-[13px] text-stage-muted">{t('lesson.otherTeacher')}</p>
-        )}
-        {endError ? (
-          <p className="mb-4 text-center text-[13px] text-destructive" role="alert">
-            {errorText(endError)}
-          </p>
-        ) : null}
-        {lesson && shown.length === 0 && (
-          <p className="py-16 text-center text-[13px] text-stage-muted">{t('grid.empty')}</p>
-        )}
-
-        <div
-          className={cn(
-            'grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-x-5 gap-y-7',
-            !lesson && !isAdmin && 'opacity-55',
+        <div className="flex min-w-0 flex-1 flex-col gap-6">
+          {lesson && !canCommand && (
+            <p className="rounded-[var(--radius-control)] bg-hover px-4 py-3">{t('lesson.otherTeacher')}</p>
           )}
-        >
-          {shown.map((d) => {
-            const result = latestResultFor(state, d.id);
-            const commandable = canCommand && (!lesson || members.has(d.id));
-            return (
-              <DeviceTile
-                key={d.id}
-                device={d}
-                frameUrl={frames[d.id] ?? null}
-                help={lesson ? (helpByDevice.get(d.id) ?? null) : null}
-                result={result ? { type: result.type, status: result.status } : null}
-                selected={selected.includes(d.id)}
-                canCommand={commandable}
-                onToggle={() => setSelected((s) => (s.includes(d.id) ? s.filter((x) => x !== d.id) : [...s, d.id]))}
-                onClearHelp={clearHelp}
-                policy={policyStatus.get(d.id) ?? null}
-                actions={
-                  lesson && commandable ? (
-                    <>
-                      {/* MeshAgent'siz (bog'lanmagan) kompyuterni ko'rib/boshqarib bo'lmaydi: tugma ko'rsatilmaydi. */}
-                      {d.agent !== 'unbound' && renderActions(d.id, isAdmin ? null : lesson.id, d.hostname)}
-                      {media.data?.enabled && !showingMine && !presenting && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`${t('show.student.start')}: ${d.hostname}`}
-                          title={t('show.student.start')}
-                          onClick={() => setPresenting({ id: d.id, hostname: d.hostname })}
-                        >
-                          <ScreenShare />
-                        </Button>
-                      )}
-                    </>
-                  ) : isAdmin && d.agent !== 'unbound' ? (
-                    renderActions(d.id, null, d.hostname)
-                  ) : null
-                }
-              />
-            );
-          })}
+          {lesson && shown.length === 0 && <Notice icon={<MonitorX />}>{t('grid.empty')}</Notice>}
+          <div
+            className={cn(
+              'grid gap-4',
+              // Darsdan oldin o'qituvchida jonli rasm yo'q: faqat kompyuterlar ro'yxati.
+              !lesson && !isAdmin
+                ? 'room-idle grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3'
+                : 'grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))]',
+            )}
+          >
+            {shown.map((d) => {
+              const result = latestResultFor(state, d.id);
+              const commandable = canCommand && (!lesson || members.has(d.id));
+              return (
+                <DeviceTile
+                  key={d.id}
+                  device={d}
+                  compact={!lesson && !isAdmin}
+                  frameUrl={frames[d.id] ?? null}
+                  help={lesson ? (helpByDevice.get(d.id) ?? null) : null}
+                  result={result ? { type: result.type, status: result.status } : null}
+                  selected={selected.includes(d.id)}
+                  canCommand={commandable}
+                  onToggle={() => setSelected((s) => (s.includes(d.id) ? s.filter((x) => x !== d.id) : [...s, d.id]))}
+                  onClearHelp={clearHelp}
+                  policy={policyStatus.get(d.id) ?? null}
+                  actions={
+                    lesson && commandable ? (
+                      <>
+                        {/* MeshAgent'siz (bog'lanmagan) kompyuterni ko'rib/boshqarib bo'lmaydi: tugma ko'rsatilmaydi. */}
+                        {d.agent !== 'unbound' && renderActions(d.id, isAdmin ? null : lesson.id, d.hostname)}
+                        {media.data?.enabled && !showingMine && !presenting && (
+                          <Button
+                            variant="ghost"
+                            size="iconSm"
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={`${t('show.student.start')}: ${d.hostname}`}
+                            title={t('show.student.start')}
+                            onClick={() => setPresenting({ id: d.id, hostname: d.hostname })}
+                          >
+                            <ScreenShare />
+                          </Button>
+                        )}
+                      </>
+                    ) : isAdmin && d.agent !== 'unbound' ? (
+                      renderActions(d.id, null, d.hostname)
+                    ) : null
+                  }
+                />
+              );
+            })}
+          </div>
+          <LessonFilesPanel roomId={roomId} lessonId={lesson?.id ?? null} canShare={canCommand} />
         </div>
 
         {lesson && canCommand && presenting && (
@@ -330,11 +381,6 @@ function LessonView(props: {
             hostname={presenting.hostname}
             onClose={() => setPresenting(null)}
           />
-        )}
-        <div className="flex-1" />
-        <LessonFilesPanel roomId={roomId} lessonId={lesson?.id ?? null} canShare={canCommand} />
-        {lesson && canCommand && (
-          <CommandBar lessonId={lesson.id} selected={selected} onClearSelection={() => setSelected([])} />
         )}
       </div>
     </div>
@@ -349,11 +395,14 @@ function Remaining(props: { endsAt: string | null }) {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
-  if (!props.endsAt) return null;
-  const minutes = Math.ceil((Date.parse(props.endsAt) - now) / 60_000);
+  const minutes = minutesLeft(props.endsAt, now);
+  if (minutes === null) return null;
   return (
-    <Badge tone={minutes <= 5 ? 'warning' : 'info'} className="tabular">
-      <Clock className="size-3" />
+    <Badge
+      tone={minutes <= 5 ? 'warning' : 'neutral'}
+      className="tabular h-10 gap-2 rounded-[var(--radius-control)] px-3.5 text-base"
+    >
+      <Clock aria-hidden className="size-[18px]" />
       {minutes > 0 ? t('lesson.remaining', { n: minutes }) : t('lesson.overtime')}
     </Badge>
   );

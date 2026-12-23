@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CampusesPage } from '../src/admin/campuses-page.tsx';
+import { strings } from '../src/i18n/strings.ts';
 import { type Fake, id, orgAdmin, renderPage } from './support/admin.tsx';
 
 afterEach(cleanup);
@@ -96,28 +97,30 @@ const fake = (over: { hub?: object; actions?: object[] } & Partial<Fake> = {}): 
 
 async function openCampus(over: Parameters<typeof fake>[0] = {}) {
   const view = renderPage(<CampusesPage />, orgAdmin, fake(over));
-  fireEvent.click(await screen.findByRole('button', { name: 'Shimoliy kampus' }));
-  await screen.findByRole('heading', { name: 'Amallar' });
+  fireEvent.click(await screen.findByRole('link', { name: 'Shimoliy kampus' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Amallar' }));
+  await screen.findByRole('heading', { name: 'Yuborilgan amallar' });
   return view;
 }
 
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+const chooseKind = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }));
+
 describe('campus actions', () => {
   test('power action picks scope from the campus snapshot and confirms the device count', async () => {
-    const { sent } = await openCampus({ send: () => action(1) });
-    fireEvent.click(screen.getByRole('button', { name: 'Quvvat amali' }));
-    const form = await screen.findByRole('dialog');
-    fireEvent.click(within(form).getByLabelText('Qayta yuklash'));
-    fireEvent.click(within(form).getByLabelText('Binolar'));
-    const next = within(form).getByRole('button', { name: 'Davom etish' }) as HTMLButtonElement;
+    const { sent, gets } = await openCampus({ send: () => action(1) });
+    fireEvent.click(screen.getByLabelText('Qayta yuklash'));
+    const next = button('Kompyuterlarni qayta yuklash');
     expect(next.disabled).toBe(true);
-    fireEvent.click(within(form).getByLabelText('Shimoliy bino'));
+    fireEvent.click(await screen.findByLabelText('Shimoliy bino'));
     fireEvent.click(next);
     // Shimoliy binoda 2 ta kompyuter (snapshot'dan): son qo'lda yoziladi.
-    const confirm = await screen.findByRole('dialog', { name: 'Tasdiqlang: Qayta yuklash' });
+    const confirm = await screen.findByRole('dialog', { name: 'Tasdiqlang: Kompyuterlarni qayta yuklash' });
     expect(within(confirm).getByText('2 ta kompyuter')).toBeTruthy();
+    expect(within(confirm).getByText('Shimoliy kampus: Shimoliy bino')).toBeTruthy();
     const ok = within(confirm).getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement;
     expect(ok.disabled).toBe(true);
-    fireEvent.change(within(confirm).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '2' } });
+    fireEvent.change(within(confirm).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '2' } });
     fireEvent.click(ok);
     await waitFor(() =>
       expect(sent).toEqual([
@@ -131,16 +134,33 @@ describe('campus actions', () => {
         },
       ]),
     );
+    // Forma boshidan boshlanadi: o'sha amal bilmasdan ikkinchi marta yuborilmaydi.
+    await waitFor(() => expect(button("Kompyuterlarni o'chirish").disabled).toBe(true));
+    expect(gets.filter((p) => p.includes('/actions?'))).toHaveLength(2);
+    // Joylar kampus snapshot'idan: markazning o'z binolari so'ralmaydi.
+    expect(gets.some((p) => p.startsWith('/api/v1/sites'))).toBe(false);
+  });
+
+  test('rooms and computers of the campus can be chosen too', async () => {
+    const { sent } = await openCampus({ send: () => action(1) });
+    fireEvent.click(screen.getByLabelText('Kompyuterlar'));
+    fireEvent.change(await screen.findByLabelText('Bino'), { target: { value: SITE2 } });
+    fireEvent.click(await screen.findByLabelText('PC-3'));
+    fireEvent.click(button("Kompyuterlarni o'chirish"));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Tasdiqlash' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toMatchObject({
+      payload: { type: 'shutdown', scope: { kind: 'devices', deviceIds: [id(73)] }, confirmDeviceCount: 1 },
+    });
   });
 
   test('baseline editor starts from the campus site document and sends expectedVersion', async () => {
     const { sent } = await openCampus({ send: () => action(2, { kind: 'baseline' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Shimoliy bino: bazaviy siyosat' }));
-    const form = await screen.findByRole('dialog');
-    const blocked = within(form).getByLabelText('Bloklangan saytlar') as HTMLTextAreaElement;
+    chooseKind(/^Cheklovlar/);
+    const blocked = screen.getByLabelText('Bloklangan saytlar') as HTMLTextAreaElement;
     expect(blocked.value).toBe('games.example');
     fireEvent.change(blocked, { target: { value: 'games.example\nvideo.example' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Yuborish' }));
+    fireEvent.click(button('Yuborish'));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       method: 'POST',
@@ -164,21 +184,23 @@ describe('campus actions', () => {
 
   test('enabling the app install block asks for the site device count and a site without a policy sends null', async () => {
     const { sent } = await openCampus({ send: () => action(2, { kind: 'baseline' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Shimoliy bino: bazaviy siyosat' }));
-    const form = await screen.findByRole('dialog');
-    fireEvent.click(within(form).getByLabelText("Dastur o'rnatish va o'chirishni taqiqlash"));
-    fireEvent.click(within(form).getByRole('button', { name: 'Yuborish' }));
+    chooseKind(/^Cheklovlar/);
+    fireEvent.click(screen.getByLabelText("Dastur o'rnatish va o'chirishni taqiqlash"));
+    fireEvent.click(button('Yuborish'));
     const confirm = await screen.findByRole('dialog', { name: "Tasdiqlang: dastur o'rnatish taqiqi" });
     expect(sent).toEqual([]);
-    fireEvent.change(within(confirm).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '2' } });
+    fireEvent.change(within(confirm).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '2' } });
     fireEvent.click(within(confirm).getByRole('button', { name: 'Tasdiqlash' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]?.body).toMatchObject({ payload: { expectedVersion: 3, confirmDeviceCount: 2 } });
 
     cleanup();
     const second = await openCampus({ send: () => action(3, { kind: 'baseline' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Janubiy bino: bazaviy siyosat' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Yuborish' }));
+    chooseKind(/^Cheklovlar/);
+    fireEvent.change(screen.getByLabelText('Bino'), { target: { value: SITE2 } });
+    // Boshqa bino tanlansa forma ham o'sha binonikiga almashadi.
+    expect((screen.getByLabelText('Bloklangan saytlar') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.click(button('Yuborish'));
     await waitFor(() => expect(second.sent).toHaveLength(1));
     expect(second.sent[0]?.body).toMatchObject({ payload: { siteId: SITE2, expectedVersion: null } });
   });
@@ -201,16 +223,22 @@ describe('campus actions', () => {
       actions: [pending, running, done, noAnswer, notDelivered],
       send: () => ({ ...pending, status: 'cancelled' }),
     });
-    const list = await screen.findByRole('list', { name: "Amallar ro'yxati" });
+    const list = await screen.findByRole('list', { name: 'Yuborilgan amallar' });
     const rows = within(list).getAllByRole('listitem');
-    expect(within(rows[0] as HTMLElement).getByText('Kutilmoqda')).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByText('Yetkazildi')).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByText("jami 5, bajarildi 2, xato 1, noma'lum 0")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText("Kompyuterlarni o'chirish")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText('Shimoliy bino')).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText('Navbatda')).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText('Bajarilmoqda')).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText('5 tadan 2 tasida bajarildi, 1 tasida bajarilmadi')).toBeTruthy();
     expect(within(rows[2] as HTMLElement).getByText('Bajarildi')).toBeTruthy();
     expect(
-      within(rows[3] as HTMLElement).getByText("kampus javob bermadi; amal bajarilgan bo'lishi mumkin"),
+      within(rows[3] as HTMLElement).getByText(
+        "Kampus javob bermadi. Amal bajarilgan bo'lishi mumkin, kompyuterlarni tekshiring.",
+      ),
     ).toBeTruthy();
-    expect(within(rows[4] as HTMLElement).getByText('kampusga yetib bormadi')).toBeTruthy();
+    expect(
+      within(rows[4] as HTMLElement).getByText('Kampusga yetib bormadi. Aloqa tiklangach qayta yuboring.'),
+    ).toBeTruthy();
     // Faqat kutilayotgan amalni bekor qilish mumkin.
     expect(within(list).getAllByRole('button', { name: /^Bekor qilish/ })).toHaveLength(1);
     fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: /^Bekor qilish: / }));
@@ -221,37 +249,40 @@ describe('campus actions', () => {
     );
   });
 
-  test('actions are disabled for a stale or revoked campus with the reason shown', async () => {
+  test('a stale or revoked campus shows the reason instead of the form, and the list stays', async () => {
+    const noForm = () => {
+      expect(screen.queryAllByRole('radio')).toEqual([]);
+      expect(document.querySelector('form')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Yuborilgan amallar' })).toBeTruthy();
+    };
     await openCampus({ hub: { stale: true } });
-    expect(screen.getByText("Kampus eskirgan: amal yuborib bo'lmaydi")).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Quvvat amali' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Shimoliy bino: bazaviy siyosat' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(screen.getByRole('status').textContent).toMatch(/^Kampus bilan aloqa yo'q/);
+    noForm();
     cleanup();
     await openCampus({ hub: { revokedAt: '2026-12-09T10:00:00.000Z' } });
-    expect(screen.getByText("Kampus uzilgan: amal yuborib bo'lmaydi")).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Quvvat amali' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe("Kampus uzilgan: unga amal yuborib bo'lmaydi.");
+    noForm();
   });
 
   test('software action picks a central catalog package, type, scope and batch size and confirms the count', async () => {
     const { sent } = await openCampus({ send: () => action(6, { kind: 'software' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Dastur' }));
-    const form = await screen.findByRole('dialog');
-    await within(form).findByRole('option', { name: 'Chrome 1.0' });
-    const next = within(form).getByRole('button', { name: 'Davom etish' }) as HTMLButtonElement;
+    chooseKind(/^Dasturlar/);
+    await screen.findByRole('option', { name: 'Chrome 1.0' });
+    const next = button('Davom etish');
     expect(next.disabled).toBe(true);
-    fireEvent.change(within(form).getByLabelText('Dastur', { selector: 'select' }), {
-      target: { value: packages[0]?.id },
+    fireEvent.change(screen.getByLabelText('Dastur'), { target: { value: packages[0]?.id } });
+    fireEvent.change(screen.getByLabelText('Nima qilinsin', { selector: 'select' }), {
+      target: { value: 'uninstall' },
     });
-    fireEvent.change(within(form).getByLabelText('Tarqatish'), { target: { value: 'uninstall' } });
-    fireEvent.click(within(form).getByLabelText('Binolar'));
-    fireEvent.click(within(form).getByLabelText('Shimoliy bino'));
-    fireEvent.change(within(form).getByLabelText('Bir partiyada nechta kompyuter'), { target: { value: '7' } });
+    fireEvent.click(await screen.findByLabelText('Shimoliy bino'));
+    const batch = screen.getByLabelText('Bir vaqtda nechta kompyuter');
+    fireEvent.change(batch, { target: { value: '0' } });
+    expect(next.disabled).toBe(true);
+    fireEvent.change(batch, { target: { value: '7' } });
     fireEvent.click(next);
     const confirm = await screen.findByRole('dialog', { name: "O'chirish: Chrome 1.0" });
     expect(within(confirm).getByText('2 ta kompyuter')).toBeTruthy();
-    fireEvent.change(within(confirm).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '2' } });
+    fireEvent.change(within(confirm).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '2' } });
     fireEvent.click(within(confirm).getByRole('button', { name: 'Tasdiqlash' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
@@ -272,18 +303,13 @@ describe('campus actions', () => {
 
   test('netschool bundle offers only update', async () => {
     await openCampus();
-    fireEvent.click(screen.getByRole('button', { name: 'Dastur' }));
-    const form = await screen.findByRole('dialog');
-    await within(form).findByRole('option', { name: 'NetSchool 1.0' });
-    expect(within(form).getAllByRole('option', { name: /O'rnatish yoki yangilash|O'chirish/ })).toHaveLength(2);
-    fireEvent.change(within(form).getByLabelText('Dastur', { selector: 'select' }), {
-      target: { value: packages[1]?.id },
-    });
-    const types = within(form)
-      .getAllByRole('option')
-      .filter((o) => o.textContent?.includes('yangilash'));
+    chooseKind(/^Dasturlar/);
+    await screen.findByRole('option', { name: 'NetSchool 1.0' });
+    expect(screen.getAllByRole('option', { name: /O'rnatish yoki yangilash|O'chirish/ })).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Dastur'), { target: { value: packages[1]?.id } });
+    const types = screen.getAllByRole('option').filter((o) => o.textContent?.includes('yangilash'));
     expect(types.map((o) => o.textContent)).toEqual(["NetSchool'ni yangilash"]);
-    expect(within(form).queryByRole('option', { name: "O'chirish" })).toBeNull();
+    expect(screen.queryByRole('option', { name: "O'chirish" })).toBeNull();
   });
 
   test('software result shows stage and counts', async () => {
@@ -303,12 +329,12 @@ describe('campus actions', () => {
         }),
       ],
     });
-    const rows = within(await screen.findByRole('list', { name: "Amallar ro'yxati" })).getAllByRole('listitem');
-    expect(within(rows[0] as HTMLElement).getByText('Dastur: Chrome 1.0')).toBeTruthy();
+    const rows = within(await screen.findByRole('list', { name: 'Yuborilgan amallar' })).getAllByRole('listitem');
+    expect(within(rows[0] as HTMLElement).getByText("O'rnatish yoki yangilash: Chrome 1.0")).toBeTruthy();
     expect(
-      within(rows[0] as HTMLElement).getByText('Tarqatilmoqda: jami 10, bajarildi 4, xato 1, kutilmoqda 5'),
+      within(rows[0] as HTMLElement).getByText('10 tadan 4 tasida bajarildi, 1 tasida bajarilmadi, 5 tasi navbatda'),
     ).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByText('paket fayli markazdagi nusxaga mos kelmadi')).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText('Kampus olgan fayl buzilgan. Qayta yuboring.')).toBeTruthy();
   });
 
   test('a downloading action shows only its stage and campus result codes read in plain words', async () => {
@@ -320,23 +346,26 @@ describe('campus actions', () => {
         result: { code, summary },
       });
     const cases: [object, string][] = [
-      [sw(10, 'delivered', null, { stage: 'downloading' }), 'Paket yuklanmoqda'],
-      [sw(11, 'failed', 'download_failed'), "paketni markazdan 24 soat ichida yuklab bo'lmadi"],
+      [sw(10, 'delivered', null, { stage: 'downloading' }), 'Kampus dastur faylini yuklab olyapti'],
+      [sw(11, 'failed', 'download_failed'), 'Kampus faylni 24 soat ichida yuklab ololmadi.'],
       [
         sw(12, 'rejected', 'publishers_not_configured'),
-        "kampus hub'ida ruxsat berilgan noshirlar sozlanmagan (SOFTWARE_PUBLISHERS)",
+        'Kampus serverida ruxsat berilgan ishlab chiqaruvchilar sozlanmagan (SOFTWARE_PUBLISHERS).',
       ],
-      [sw(13, 'rejected', 'package_kind'), "bu paketni shu amal bilan tarqatib bo'lmaydi"],
-      [sw(14, 'rejected', 'package_exists'), 'bu fayl kampus katalogida allaqachon bor; amalni qayta yuboring'],
-      [sw(15, 'rejected', 'confirmation_required'), 'kampusdagi kompyuterlar soni tasdiqlangan sondan farq qiladi'],
-      [sw(16, 'rejected', 'capability_unavailable'), "kampus hub'ida dastur katalogi sozlanmagan (PACKAGES_DIR)"],
-      [sw(20, 'rejected', 'no_eligible_devices'), 'Tanlangan qurilmalarning hech biri bu paketga mos kelmaydi.'],
-      [sw(17, 'failed', 'conflict'), "kampusda bu ko'lamda kompyuter yo'q"],
+      [sw(13, 'rejected', 'package_kind'), "Bu fayl turini shu amal bilan o'rnatib bo'lmaydi."],
+      [sw(14, 'rejected', 'package_exists'), 'Bu fayl kampus katalogida allaqachon bor. Amalni qayta yuboring.'],
+      [
+        sw(15, 'rejected', 'confirmation_required'),
+        'Kampusdagi kompyuterlar soni siz tasdiqlagan sondan farq qiladi. Qayta yuboring.',
+      ],
+      [sw(16, 'rejected', 'capability_unavailable'), 'Kampus serverida dasturlar katalogi sozlanmagan (PACKAGES_DIR).'],
+      [sw(20, 'rejected', 'no_eligible_devices'), strings.uz['error.conflict.no_eligible_devices']],
+      [sw(17, 'failed', 'conflict'), "Tanlangan joyda kompyuter yo'q."],
       [
         action(19, { status: 'failed', result: { code: 'capability_unavailable', summary: {} } }),
-        "kampus hub'ida bu binoda MeshCentral sozlanmagan",
+        'Kampusning bu binosida masofaviy boshqaruv sozlanmagan (MeshCentral).',
       ],
-      // Bazaviy siyosatda conflict — versiya o'zgargan: umumiy matn qoladi.
+      // Cheklovlarda conflict — versiya o'zgargan.
       [
         action(18, {
           kind: 'baseline',
@@ -344,11 +373,11 @@ describe('campus actions', () => {
           status: 'rejected',
           result: { code: 'conflict', summary: {} },
         }),
-        "Holat o'zgargan, sahifani yangilang",
+        "Bu binoning cheklovlari kampusda o'zgargan. Yangi holat kelgach qayta yuboring.",
       ],
     ];
     await openCampus({ actions: cases.map(([a]) => a) });
-    const rows = within(await screen.findByRole('list', { name: "Amallar ro'yxati" })).getAllByRole('listitem');
+    const rows = within(await screen.findByRole('list', { name: 'Yuborilgan amallar' })).getAllByRole('listitem');
     cases.forEach(([, text], i) => {
       expect(within(rows[i] as HTMLElement).getByText(text)).toBeTruthy();
     });

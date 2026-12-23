@@ -4,26 +4,26 @@ import {
   policyImpactSchema,
   policyVersionSchema,
   policyVersionsResponseSchema,
-  siteSchema,
 } from '@netschool/contracts';
 import { useCallback, useEffect, useState } from 'react';
-import { z } from 'zod';
+import type { z } from 'zod';
+import { useAdminSites } from '../admin/common.tsx';
 import { useApi } from '../api/api-context.tsx';
 import { ApiFailure } from '../api/client.ts';
 import { RequireRole } from '../auth/require-role.tsx';
-import { isOrgAdmin, useMe } from '../auth/session.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
-import { Toolbar } from '../layout/toolbar.tsx';
+import { Notice, Toolbar } from '../layout/toolbar.tsx';
 import { useConfirmedFlow } from '../power/use-confirmed-request.tsx';
+import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import { Select } from '../ui/input.tsx';
 import { Section } from '../ui/section.tsx';
-import { BaselineFields, type BaselineForm, blocksApps, documentOf, formOf } from './baseline-fields.tsx';
+import { toast } from '../ui/toast.tsx';
+import { useWhen, When } from '../ui/when.tsx';
+import { BaselineFields, type BaselineForm, blocksApps, documentOf, formOf, inheritedOf } from './baseline-fields.tsx';
 import { SuspensionsSection } from './suspensions.tsx';
 
-const sitesSchema = z.object({ sites: z.array(siteSchema) });
-
-type Effective = z.infer<typeof baselinePolicyResponseSchema>['effective'];
+type Loaded = z.infer<typeof baselinePolicyResponseSchema> & { versions: PolicyVersion[] };
 // Yozish so'rovi (saqlash yoki tiklash); `confirmDeviceCount` tasdiqdan keyin qo'shiladi.
 interface Req {
   method: 'PUT' | 'POST';
@@ -42,54 +42,53 @@ export function PoliciesPage() {
 function PoliciesPanel() {
   const api = useApi();
   const t = useT();
+  const when = useWhen();
   const errorText = useErrorText();
-  const me = useMe();
-  const orgWide = isOrgAdmin(me);
-  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [siteId, setSiteId] = useState<string | null>(null);
-  const [current, setCurrent] = useState<PolicyVersion | null>(null);
-  const [effective, setEffective] = useState<Effective | null>(null);
-  const [versions, setVersions] = useState<PolicyVersion[]>([]);
+  const { sites, orgWide, error: sitesError, reload: reloadSites } = useAdminSites(['school_admin', 'it_support']);
+  // null — butun tashkilot (faqat org admin); bino admini birinchi binosidan boshlaydi.
+  const [picked, setPicked] = useState<string | null>(null);
+  const siteId = picked ?? (orgWide ? null : (sites?.[0]?.id ?? null));
+  const [data, setData] = useState<Loaded | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [form, setForm] = useState<BaselineForm>(formOf(null));
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const query = siteId ? `?siteId=${siteId}` : '';
-
-  useEffect(() => {
-    const abort = new AbortController();
-    api
-      .get('/api/v1/sites', sitesSchema, abort.signal)
-      .then((r) => {
-        setSites(r.sites);
-        if (!orgWide) setSiteId((s) => s ?? r.sites[0]?.id ?? null);
-      })
-      .catch(() => undefined);
-    return () => abort.abort();
-  }, [api, orgWide]);
+  const current = data?.current ?? null;
+  const dirty = JSON.stringify(form) !== JSON.stringify(formOf(current?.document));
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      if (!orgWide && siteId === null) return;
       const [base, list] = await Promise.all([
         api.get(`/api/v1/policies/baseline${query}`, baselinePolicyResponseSchema, signal),
         api.get(`/api/v1/policies/baseline/versions${query}`, policyVersionsResponseSchema, signal),
       ]);
-      setCurrent(base.current);
-      setEffective(base.effective);
+      if (signal?.aborted) return;
+      setData({ ...base, versions: list.versions });
       setForm(formOf(base.current?.document));
-      setVersions(list.versions);
     },
-    [api, query, orgWide, siteId],
+    [api, query],
+  );
+  // Boshqa ko'lamga o'tganda eski forma ko'rinmaydi: aks holda u yangi ko'lamga saqlanib qolishi mumkin.
+  const open = useCallback(
+    (signal?: AbortSignal) => {
+      if (!orgWide && siteId === null) return;
+      setData(null);
+      setForm(formOf(null));
+      setLoadError(null);
+      load(signal).catch((err) => !signal?.aborted && setLoadError(err));
+    },
+    [load, orgWide, siteId],
   );
   useEffect(() => {
     const abort = new AbortController();
-    load(abort.signal).catch(() => undefined);
+    open(abort.signal);
     return () => abort.abort();
-  }, [load]);
+  }, [open]);
 
   const fail = (err: unknown) => {
     const conflict = err instanceof ApiFailure && err.code === 'conflict';
-    setMessage({ tone: 'error', text: conflict ? t('policy.conflict') : errorText(err) });
+    setError(conflict ? t('policy.conflict') : errorText(err));
   };
 
   const submit = async (r: Req, count?: number) => {
@@ -101,8 +100,8 @@ function PoliciesPanel() {
       policyVersionSchema,
       { headers: { 'if-match': String(current?.version ?? 0) } },
     );
-    setMessage({ tone: 'ok', text: t('policy.saved', { v: saved.version }) });
-    setCurrent(saved);
+    setData((d) => d && { ...d, current: saved });
+    setForm(formOf(saved.document));
     await load().catch(() => undefined);
   };
   // Dastur taqiqi o'chiqdan yoqiqqa o'tsa — ta'sir qiladigan qurilmalar sonini tasdiqlash (spec §5.1).
@@ -115,7 +114,12 @@ function PoliciesPanel() {
     },
     () => undefined,
   );
+  const clearError = () => {
+    setError(null);
+    confirmFlow.invalidate();
+  };
   const run = async (r: Req, doc: unknown) => {
+    clearError();
     if (blocksApps(doc) && !blocksApps(current?.document)) {
       await confirmFlow.preview(r);
       return;
@@ -123,6 +127,7 @@ function PoliciesPanel() {
     setPending(true);
     try {
       await submit(r);
+      toast(t('policy.saved'));
     } catch (err) {
       fail(err);
     } finally {
@@ -132,103 +137,168 @@ function PoliciesPanel() {
 
   const save = async () => {
     const { document: body, invalid, appsInvalid } = documentOf(form);
-    if (invalid !== null) {
-      setMessage({ tone: 'error', text: t('policy.invalidPattern', { p: invalid }) });
-      return;
-    }
-    if (appsInvalid) return; // xato matni AllowedAppsEditor'da ko'rinadi
+    if (invalid !== null) return setError(t('policy.invalidPattern', { p: invalid }));
+    if (appsInvalid) return setError(t('policy.appsInvalid'));
     await run({ method: 'PUT', path: `/api/v1/policies/baseline${query}`, body }, body);
   };
-
+  // Hub'dan qayta o'qiladi: boshqa admin o'zgartirgan bo'lsa (409) uning holati chiqadi.
+  const discard = async () => {
+    clearError();
+    setPending(true);
+    await load().catch(fail);
+    setPending(false);
+  };
   const restore = (v: PolicyVersion) =>
     run({ method: 'POST', path: `/api/v1/policies/baseline/versions/${v.id}/restore`, body: undefined }, v.document);
+  const describe = (v: PolicyVersion) => {
+    const f = formOf(v.document);
+    const blocked = f.blocked === '' ? 0 : f.blocked.split('\n').length;
+    const rules = Object.values(f).filter((x) => x === true).length;
+    const parts = [
+      blocked > 0 && t('policy.versions.sites', { n: blocked }),
+      rules > 0 && t('policy.versions.rules', { n: rules }),
+      v.restoredFrom && t('policy.restoredFrom'),
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : t('policy.web.mode.off');
+  };
 
+  const failed = error ?? confirmFlow.error;
+  const notLoaded = loadError ?? sitesError;
   return (
-    <>
-      <Toolbar title={t('policy.title')} subtitle={t('policy.subtitle')}>
-        <Select
-          aria-label={t('policy.scope')}
-          value={siteId ?? ''}
-          onChange={(e) => {
-            setMessage(null);
-            setSiteId(e.target.value === '' ? null : e.target.value);
-          }}
-        >
-          {orgWide && <option value="">{t('policy.scope.org')}</option>}
-          {sites.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
-      </Toolbar>
-      <div className="mx-auto grid w-full max-w-[920px] gap-5 p-5 md:grid-cols-[1fr_260px]">
-        <form
-          className="flex flex-col gap-5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <BaselineFields form={form} onChange={setForm} wallpaper={{ siteId }} />
-          {confirmFlow.error ? (
-            <p role="alert" className="text-[12px] text-destructive">
-              {confirmFlow.error}
+    <div className="flex min-h-full flex-col">
+      <Toolbar
+        title={t('nav.policies')}
+        subtitle={t('policy.subtitle')}
+        below={
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <label className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="field-label">{t('policy.scope')}</span>
+              <Select
+                value={siteId ?? ''}
+                disabled={dirty || pending}
+                aria-describedby="policy-scope-hint"
+                onChange={(e) => {
+                  clearError();
+                  setPicked(e.target.value === '' ? null : e.target.value);
+                }}
+              >
+                {orgWide && <option value="">{t('policy.scope.org')}</option>}
+                {sites?.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <p id="policy-scope-hint" className="min-w-64 flex-1 text-sm text-muted-foreground">
+              {t(dirty ? 'policy.scope.dirty' : siteId === null ? 'policy.scope.orgHint' : 'policy.scope.siteHint')}
             </p>
-          ) : null}
-          {message ? (
-            <p
-              role={message.tone === 'error' ? 'alert' : 'status'}
-              className={message.tone === 'error' ? 'text-[12px] text-destructive' : 'text-[12px] text-success'}
-            >
-              {message.text}
-            </p>
-          ) : null}
-          <Button type="submit" disabled={pending} className="self-start">
-            {t('policy.save')}
-          </Button>
-        </form>
-        {siteId !== null && (
-          <div className="md:col-span-2">
-            <SuspensionsSection siteId={siteId} />
           </div>
-        )}
-        <aside className="flex flex-col gap-5">
-          {effective && siteId !== null && (
-            <Section title={t('policy.effective')}>
-              <ul className="text-[12px] text-muted-foreground">
-                {effective.web.blocked.map((p) => (
-                  <li key={p} className="font-mono">
-                    {p}
-                  </li>
-                ))}
-              </ul>
+        }
+      />
+      {!data ? (
+        notLoaded ? (
+          <Notice
+            tone="error"
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  reloadSites();
+                  open();
+                }}
+              >
+                {t('common.retry')}
+              </Button>
+            }
+          >
+            {errorText(notLoaded)}
+          </Notice>
+        ) : (
+          <Notice>{t('common.loading')}</Notice>
+        )
+      ) : (
+        <div className="page flex-1 xl:grid xl:grid-cols-[minmax(0,1fr)_380px] xl:content-start xl:items-start xl:gap-8">
+          <form
+            id="policy-form"
+            className="flex flex-col gap-7"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <BaselineFields
+              form={form}
+              onChange={(next) => {
+                clearError();
+                setForm(next);
+              }}
+              hub={{ siteId, inherited: inheritedOf(data.effective, current?.document) }}
+            />
+          </form>
+          <aside className="flex flex-col gap-7">
+            {data.effective.os.blockAppInstall &&
+              (siteId ? (
+                <SuspensionsSection siteId={siteId} />
+              ) : (
+                <Section title={t('suspend.title')}>
+                  <p className="p-4 text-sm text-muted-foreground">{t('suspend.pickSite')}</p>
+                </Section>
+              ))}
+            <Section title={t('policy.versions')}>
+              {data.versions.length === 0 ? (
+                <p className="p-4 text-sm text-muted-foreground">{t('policy.none')}</p>
+              ) : (
+                <ul className="max-h-[420px] overflow-y-auto">
+                  {data.versions.map((v) => (
+                    <li key={v.id} className="group-row flex-wrap">
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <When at={v.createdAt} className="font-medium text-foreground" />
+                        <span className="text-sm text-muted-foreground first-letter:uppercase">{describe(v)}</span>
+                      </div>
+                      {v.version === current?.version ? (
+                        <Badge>{t('policy.versions.current')}</Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-primary"
+                          disabled={pending || dirty}
+                          aria-label={`${t('policy.restore')}: ${when(v.createdAt)}`}
+                          onClick={() => void restore(v)}
+                        >
+                          {t('policy.restore')}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Section>
-          )}
-          <Section title={t('policy.versions')}>
-            {versions.length === 0 ? (
-              <p className="text-[12px] text-muted-foreground">{t('policy.none')}</p>
-            ) : (
-              <ul className="flex flex-col gap-1.5">
-                {versions.map((v) => (
-                  <li key={v.id} className="flex items-center justify-between gap-2 text-[12px]">
-                    <span className="tabular">
-                      v{v.version} · {new Date(v.createdAt).toLocaleString()}
-                      {v.restoredFrom ? ` · ${t('policy.restoredFrom')}` : ''}
-                    </span>
-                    {v.version !== current?.version && (
-                      <Button size="sm" variant="secondary" disabled={pending} onClick={() => void restore(v)}>
-                        {t('policy.restore', { v: v.version })}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+            {!dirty && failed && (
+              <p role="alert" className="text-sm text-destructive">
+                {failed}
+              </p>
             )}
-          </Section>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      )}
+      {dirty && (
+        <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-separator bg-card px-4 py-3 shadow-window md:px-8">
+          <p role={failed ? 'alert' : 'status'} className={failed ? 'text-destructive' : 'font-medium'}>
+            {failed ?? t('policy.unsaved')}
+          </p>
+          <div className="ml-auto flex gap-2">
+            <Button variant="secondary" disabled={pending} onClick={() => void discard()}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form="policy-form" disabled={pending}>
+              {t('common.save')}
+            </Button>
+          </div>
+        </div>
+      )}
       {confirmFlow.dialog}
-    </>
+    </div>
   );
 }

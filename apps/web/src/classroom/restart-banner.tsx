@@ -45,16 +45,16 @@ export function RestartBanner({ roomId, lessonStatus }: { roomId: string; lesson
   if (!restart || lessonStatus === 'active') return null;
   const error = now.error ?? cancel.error;
   return (
-    <div
-      role="status"
-      className="mx-auto mb-4 flex w-full max-w-[440px] flex-col gap-3 rounded-[var(--radius-window)] bg-card p-5 text-foreground shadow-window"
-    >
-      <p className="text-[13px]">
-        {t('restart.pending', { n: restart.deviceCount, time: new Date(restart.runAt).toLocaleTimeString() })}
+    <div role="status" className="flex flex-col gap-4 rounded-[var(--radius-group)] border border-hand bg-hand/12 p-5">
+      <p className="text-base">
+        {t('restart.pending', {
+          n: restart.deviceCount,
+          time: new Date(restart.runAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })}
       </p>
       {restart.canManage && (
-        <div className="flex gap-2">
-          <Button disabled={now.pending} onClick={() => void now.run()}>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" disabled={now.pending} onClick={() => void now.run()}>
             {t('restart.now')}
           </Button>
           <Button variant="secondary" disabled={cancel.pending} onClick={() => void cancel.run()}>
@@ -63,7 +63,7 @@ export function RestartBanner({ roomId, lessonStatus }: { roomId: string; lesson
         </div>
       )}
       {error ? (
-        <p className="text-[12px] text-destructive" role="alert">
+        <p className="text-sm text-destructive" role="alert">
           {errorText(error)}
         </p>
       ) : null}

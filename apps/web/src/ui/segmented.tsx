@@ -1,6 +1,6 @@
 import { cn } from './cn.ts';
 
-// macOS segmented control. role="tab" saqlanadi (Power sahifasi testlari va ekran o'quvchilar uchun).
+// Bir nechta ko'rinishdan bittasi. role="tab" saqlanadi (Power sahifasi testlari va ekran o'quvchilar uchun).
 export function Segmented<T extends string>(props: {
   value: T;
   options: { value: T; label: string }[];
@@ -12,7 +12,10 @@ export function Segmented<T extends string>(props: {
     <div
       role="tablist"
       aria-label={props.label}
-      className={cn('inline-flex rounded-[7px] bg-hover p-0.5 ring-[0.5px] ring-control-border', props.className)}
+      className={cn(
+        'inline-flex max-w-full overflow-x-auto rounded-[var(--radius-control)] bg-[#e4eae7] p-1',
+        props.className,
+      )}
     >
       {props.options.map((o) => {
         const active = o.value === props.value;
@@ -24,7 +27,7 @@ export function Segmented<T extends string>(props: {
             aria-selected={active}
             onClick={() => props.onChange(o.value)}
             className={cn(
-              'h-6 rounded-[5px] px-3 text-[12px] font-medium text-foreground/80 transition-colors',
+              'h-8 shrink-0 rounded-[6px] px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground',
               active && 'bg-card text-foreground shadow-control',
             )}
           >

@@ -3,15 +3,15 @@ import type { ComponentProps } from 'react';
 import { cn } from './cn.ts';
 
 export const badgeVariants = cva(
-  'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium',
+  'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-sm font-medium',
   {
     variants: {
       tone: {
         neutral: 'bg-hover text-muted-foreground',
-        success: 'bg-success/14 text-success',
-        warning: 'bg-warning/16 text-warning',
-        danger: 'bg-destructive/14 text-destructive',
-        info: 'bg-primary/12 text-primary',
+        success: 'bg-success/10 text-success',
+        warning: 'bg-hand/20 text-warning',
+        danger: 'bg-destructive/10 text-destructive',
+        info: 'bg-selection text-primary',
       },
     },
     defaultVariants: { tone: 'neutral' },
@@ -31,8 +31,8 @@ export function StatusDot({
   className?: string;
 }) {
   const color = {
-    success: 'bg-success',
-    warning: 'bg-warning',
+    success: 'bg-lit',
+    warning: 'bg-hand',
     danger: 'bg-destructive',
     neutral: 'bg-muted-foreground/50',
   }[tone];

@@ -448,7 +448,7 @@ N−1 manbasi o'zini yangilaydigan (D18 va keyingi) bo'lishi shart. Versiya N ni
 
 1. `node scripts/release-dotnet.mjs prepare --role student --version <N+1> --source-rev <N−1 commit> --update-pubkey <hubdagi UPDATE_PUBLIC_KEY>`. Tartib raqami `prepare` da tanlanadi va `prepare.json` ga yoziladi.
 2. Odatdagidek `sign`, `stage`, `sign`, `verify --release`, `bundle --release` ([o'qituvchi README](../../packaging/windows/teacher/README.md#skript-bilan-e02)).
-3. Panelda bosh administrator: «Dasturlar» sahifasida `.nsu` ni tanlab «Katalogga yuklash». So'ng «Dastur» da shu relizni tanlang, xonani belgilang, «Bir partiyada nechta kompyuter» ni kiriting va «Davom etish», «Tasdiqlash» ni bosing.
+3. Panelda universitet administratori: «Dasturlar» sahifasida «Dastur qo'shish» bilan `.nsu` ni yuklang. So'ng shu reliz qatorida «Yangilash» ni bosing, xonani belgilang, «Bir vaqtda nechta kompyuter» ni kiriting va «Davom etish», «Tasdiqlash» ni bosing.
 
 ### Hubni N−1 ga qaytarish (Go)
 

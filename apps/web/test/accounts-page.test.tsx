@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { AccountAction, AccountPreview, MeResponse } from '@netschool/contracts';
+import type { AccountAction, AccountInventory, AccountPreview, MeResponse } from '@netschool/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -50,6 +50,8 @@ interface Handlers {
   detail?: () => AccountAction;
   actions?: AccountAction[];
   demoted?: { name: string; devices: number }[];
+  inventory?: (path: string) => Partial<AccountInventory>;
+  sites?: { id: string; name: string }[];
 }
 
 function wrap(api: Api, me: MeResponse, element: React.ReactNode) {
@@ -71,13 +73,14 @@ function setup(me: MeResponse, h: Handlers = {}) {
   const api = {
     get: vi.fn(async (path: string) => {
       gets.push(path);
-      if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
+      if (path === '/api/v1/sites') return { sites: h.sites ?? [{ id: SITE, name: 'Bosh bino' }] };
       if (path.startsWith('/api/v1/account-actions/inventory'))
         return {
           accounts: [{ name: 'student', adminOnDevices: 10 }],
           devicesTotal: 12,
           devicesReporting: 11,
           demoted: h.demoted ?? [],
+          ...h.inventory?.(path),
         };
       if (path.startsWith('/api/v1/account-actions?')) return { actions: h.actions ?? [] };
       if (path.startsWith('/api/v1/account-actions/')) return h.detail?.() ?? action({ targets: [] });
@@ -105,7 +108,7 @@ async function openPreview() {
 }
 
 const typeCount = (dialog: HTMLElement, value: string) =>
-  fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value } });
+  fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value } });
 const confirmButton = (dialog: HTMLElement) =>
   within(dialog).getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement;
 
@@ -119,9 +122,59 @@ describe('accounts page', () => {
     expect((screen.getByRole('button', { name: 'Davom etish' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  const SITE_B = id(3);
+  const two = [
+    { id: SITE, name: 'Bosh bino' },
+    { id: SITE_B, name: 'Ikkinchi bino' },
+  ];
+
+  test('the account list follows the chosen buildings and adds up the same name', async () => {
+    const { gets } = setup(orgAdmin, {
+      sites: two,
+      inventory: (path) => ({
+        accounts: path.includes(SITE_B)
+          ? [{ name: 'Student', adminOnDevices: 4 }]
+          : [
+              { name: 'student', adminOnDevices: 10 },
+              { name: 'guest', adminOnDevices: 1 },
+            ],
+      }),
+    });
+    fireEvent.click(await screen.findByLabelText('Bosh bino'));
+    // Tanlangan hisob keyingi ro'yxatda ham bo'lsa saqlanadi, yo'q bo'lsa jimgina yuborilmaydi.
+    fireEvent.click(await screen.findByLabelText(/^student/));
+    fireEvent.click(screen.getByLabelText('Ikkinchi bino'));
+    expect(await screen.findByText('14 ta kompyuterda administrator')).toBeTruthy();
+    expect((screen.getByLabelText(/^student/) as HTMLInputElement).checked).toBe(true);
+    expect(gets).toContain(`/api/v1/account-actions/inventory?siteId=${SITE_B}`);
+    fireEvent.click(screen.getByLabelText('Bosh bino'));
+    expect(await screen.findByText('4 ta kompyuterda administrator')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Davom etish' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test('a site admin only asks for sites where the role is held', async () => {
+    const { gets } = setup(siteIt, { sites: two });
+    await screen.findByLabelText(/^student/);
+    expect(gets.filter((p) => p.includes('/inventory'))).toEqual([`/api/v1/account-actions/inventory?siteId=${SITE}`]);
+  });
+
+  test('missing inventory is explained only when it is incomplete', async () => {
+    const partial = /12 ta kompyuterdan 11 tasi hisoblarini yubordi/;
+    setup(orgAdmin);
+    expect(await screen.findByText(partial)).toBeTruthy();
+    cleanup();
+    setup(orgAdmin, { inventory: () => ({ devicesReporting: 12 }) });
+    await screen.findByLabelText(/^student/);
+    expect(screen.queryByText(/Ro'yxat hali to'liq emas/)).toBeNull();
+    cleanup();
+    setup(orgAdmin, { inventory: () => ({ accounts: [], devicesReporting: 0 }) });
+    expect(await screen.findByText(/Kompyuterlar hisoblar ro'yxatini hali yubormagan/)).toBeTruthy();
+    expect(screen.queryByText(/huquqli hisob topilmadi/)).toBeNull();
+  });
+
   test('site IT asks for demoted names of own site', async () => {
     const { gets } = setup(siteIt, { demoted: [{ name: 'pupil', devices: 1 }] });
-    fireEvent.click(await screen.findByLabelText('Adminlikni qaytarish'));
+    fireEvent.click(await screen.findByLabelText(/^Administrator huquqini qaytarish/));
     expect(await screen.findByLabelText('pupil')).toBeTruthy();
     expect(gets).not.toContain('/api/v1/account-actions/inventory');
     expect(gets).toContain(`/api/v1/account-actions/inventory?siteId=${SITE}`);
@@ -134,7 +187,7 @@ describe('accounts page', () => {
         { name: 'guest', devices: 1 },
       ],
     });
-    fireEvent.click(await screen.findByLabelText('Adminlikni qaytarish'));
+    fireEvent.click(await screen.findByLabelText(/^Administrator huquqini qaytarish/));
     expect(await screen.findByLabelText('guest')).toBeTruthy();
     expect(screen.getByLabelText('pupil')).toBeTruthy();
     expect(screen.queryByLabelText(/^student/)).toBeNull();
@@ -145,18 +198,17 @@ describe('accounts page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
     const dialog = await screen.findByRole('dialog');
     expect(sent[0]?.body).toEqual({ type: 'restore', scope: { kind: 'organization' }, accounts: ['guest'] });
-    expect(within(dialog).getByText('Oflayn: 2')).toBeTruthy();
-    expect(within(dialog).queryByText(/lokal admin/)).toBeNull();
-    expect(within(dialog).queryByText(/boshqa yoqilgan lokal admin yo'q/)).toBeNull();
+    expect(within(dialog).getByText('2 tasi hozir aloqada emas, 24 soat ichida yoqilsa bajariladi')).toBeTruthy();
+    expect(within(dialog).queryByText(/hisob hozir administrator/)).toBeNull();
+    expect(within(dialog).queryByText(/boshqa administrator yo'q/)).toBeNull();
   });
 
   test('preview shows devices without another admin before confirm', async () => {
     const { sent } = setup(orgAdmin);
     const dialog = await openPreview();
-    expect(
-      within(dialog).getByText("Inventarga ko'ra boshqa yoqilgan lokal admin yo'q (kompyuter rad etishi kutiladi): 3"),
-    ).toBeTruthy();
-    expect(within(dialog).getByText('Qoladigan adminlar: it-admin (7)')).toBeTruthy();
+    expect(within(dialog).getByText('Shulardan 10 tasida bu hisob hozir administrator')).toBeTruthy();
+    expect(within(dialog).getByText("3 tasida boshqa administrator yo'q, u yerda o'zgarmaydi")).toBeTruthy();
+    expect(within(dialog).getByText(/^Administrator bo'lib qoladi: it-admin \(7\)/)).toBeTruthy();
     expect(sent.map((s) => s.path)).toEqual(['/api/v1/account-actions/preview']);
   });
 
@@ -205,7 +257,7 @@ describe('accounts page', () => {
     const previews = sent.filter((s) => s.path === '/api/v1/account-actions/preview');
     expect(previews).toHaveLength(2);
     expect(previews[1]?.body).toEqual(previews[0]?.body);
-    expect(within(dialog).getByText("Qurilmalar soni o'zgardi, qayta tasdiqlang")).toBeTruthy();
+    expect(within(dialog).getByText("Kompyuterlar soni o'zgardi, qayta tasdiqlang")).toBeTruthy();
   });
 
   test('target results show the reason text', async () => {
@@ -235,9 +287,9 @@ describe('accounts page', () => {
         }),
     });
     fireEvent.click(await screen.findByRole('button', { name: /student/ }));
-    expect(await screen.findByText(/Boshqa yoqilgan lokal admin qolmaydi/)).toBeTruthy();
-    expect(screen.getByText(/Hisobdan chiqib qayta kirguncha admin huquqi saqlanadi/)).toBeTruthy();
-    expect(screen.getByText("NetSchool Helper o'rnatilmagan")).toBeTruthy();
+    expect(await screen.findByText("Boshqa administrator yo'q, shuning uchun o'zgartirilmadi")).toBeTruthy();
+    expect(screen.getByText('Hisobdan chiqib, qayta kirgandan keyin kuchga kiradi')).toBeTruthy();
+    expect(screen.getByText("NetSchool to'liq o'rnatilmagan, uni shu kompyuterga qayta o'rnating")).toBeTruthy();
   });
 
   // Bitta qurilma, helper qoidalari berilgan holatda plitka.
@@ -275,7 +327,7 @@ describe('accounts page', () => {
       );
     }
     wrap(api, orgAdmin, <Tile />);
-    return screen.findByText("Siyosat qo'llanmadi");
+    return screen.findByText("Cheklovlar qo'llanmadi");
   };
 
   test('device policy status explains os rule codes', async () => {
@@ -304,7 +356,7 @@ describe('accounts page', () => {
           throw error;
         });
         const api = { get } as unknown as Api;
-        wrap(api, orgAdmin, <AccountDetail id={id(50)} onBack={() => {}} />);
+        wrap(api, orgAdmin, <AccountDetail id={id(50)} />);
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(2_100);
         expect(get, String(error)).toHaveBeenCalledTimes(polls);

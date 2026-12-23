@@ -133,3 +133,7 @@ export function latestResultFor(
   }
   return best?.value ?? null;
 }
+
+// Dars tugashiga qolgan daqiqa (manfiy — vaqt o'tgan); muddatsiz darsda null.
+export const minutesLeft = (endsAt: string | null, now = Date.now()): number | null =>
+  endsAt === null ? null : Math.ceil((Date.parse(endsAt) - now) / 60_000);

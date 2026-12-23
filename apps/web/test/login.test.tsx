@@ -58,6 +58,16 @@ describe('login page', () => {
     expect(await screen.findByText("Login yoki parol noto'g'ri")).toBeTruthy();
   });
 
+  test('the password can be shown and hidden again', () => {
+    renderLogin(fakeApi(vi.fn() as unknown as Api['send']));
+    const field = screen.getByLabelText('Parol') as HTMLInputElement;
+    expect(field.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: "Ko'rsatish" }));
+    expect(field.type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Yashirish' }));
+    expect(field.type).toBe('password');
+  });
+
   test('an external next path is ignored', async () => {
     const send = vi.fn(async () => ({ user: { id: 'u', username: 't', displayName: 'T', mustChangePassword: false } }));
     const { router } = renderLogin(

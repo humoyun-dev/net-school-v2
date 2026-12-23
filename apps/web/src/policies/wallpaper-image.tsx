@@ -1,25 +1,29 @@
 import { WALLPAPER_MAX_BYTES, type WallpaperImage, wallpaperImageSchema } from '@netschool/contracts';
-import { useRef, useState } from 'react';
+import { ImageUp } from 'lucide-react';
+import { useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
-import { Button } from '../ui/button.tsx';
+import { Button, buttonVariants } from '../ui/button.tsx';
+import { cn } from '../ui/cn.ts';
 
 // Oboi rasmi: yuklash, kichik ko'rinish, olib tashlash. Rasm hub'ga darhol yuklanadi, siyosatga esa faqat "Saqlash"
 // bilan tushadi (bazaviy siyosatning o'z If-Match oqimi).
 export function WallpaperImageField(props: {
   value: WallpaperImage | null;
+  // Bino o'z rasmini tanlamagan bo'lsa amaldagi tashkilot rasmi.
+  inherited: WallpaperImage | null;
   siteId: string | null;
   onChange: (image: WallpaperImage | null) => void;
 }) {
   const api = useApi();
   const t = useT();
   const errorText = useErrorText();
-  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Yuklangan, lekin hali saqlanmagan rasm hub'dan o'qilmaydi: fayl o'zidan ko'rsatiladi.
   const [local, setLocal] = useState<{ sha256: string; url: string } | null>(null);
   const { value } = props;
+  const shown = value ?? props.inherited;
   const query = props.siteId ? `?siteId=${props.siteId}` : '';
 
   const pick = async (file: File) => {
@@ -46,54 +50,56 @@ export function WallpaperImageField(props: {
       setError(errorText(err));
     } finally {
       setBusy(false);
-      if (input.current) input.current.value = '';
     }
   };
 
-  const src = value
-    ? local?.sha256 === value.sha256
-      ? local.url
-      : `/api/v1/policies/wallpaper-image/${value.sha256}${query}`
-    : null;
   return (
-    <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
-      <span className="field-label">{t('policy.wallpaper')}</span>
-      <p className="text-[11px] text-muted-foreground">{t('policy.wallpaper.hint')}</p>
-      {src ? (
-        <img
-          src={src}
-          alt={t('policy.wallpaper.preview')}
-          className="h-24 w-40 rounded-[var(--radius-control)] object-cover ring-[0.5px] ring-control-border"
-        />
-      ) : (
-        <p className="text-[12px] text-muted-foreground">{t('policy.wallpaper.none')}</p>
-      )}
-      <div className="flex gap-2">
-        <input
-          ref={input}
-          type="file"
-          accept="image/jpeg,image/png"
-          className="sr-only"
-          aria-label={t('policy.wallpaper.choose')}
-          disabled={busy}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) void pick(file);
-          }}
-        />
-        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
-          {t('policy.wallpaper.choose')}
-        </Button>
-        {value && (
-          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => props.onChange(null)}>
-            {t('policy.wallpaper.remove')}
-          </Button>
+    <div className="group-row flex-wrap items-start gap-x-6 py-3.5">
+      <div className="flex min-w-56 flex-1 flex-col gap-0.5">
+        <h3 className="font-medium">{t('policy.wallpaper')}</h3>
+        <p className="text-sm text-muted-foreground">
+          {t(!value && shown ? 'policy.wallpaper.inherited' : 'policy.wallpaper.hint')}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <label
+            className={cn(
+              buttonVariants({ variant: 'secondary', size: 'sm' }),
+              'relative has-[:disabled]:opacity-45 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary',
+            )}
+          >
+            <ImageUp />
+            {t('policy.wallpaper.choose')}
+            <input
+              type="file"
+              accept="image/jpeg,image/png"
+              className="sr-only"
+              disabled={busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void pick(file);
+                // Xuddi shu fayl qayta tanlansa ham change kelsin.
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {value && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => props.onChange(null)}>
+              {t('policy.wallpaper.remove')}
+            </Button>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="mt-1 text-sm text-destructive">
+            {error}
+          </p>
         )}
       </div>
-      {error && (
-        <p role="alert" className="text-[12px] text-destructive">
-          {error}
-        </p>
+      {shown && (
+        <img
+          src={local?.sha256 === shown.sha256 ? local.url : `/api/v1/policies/wallpaper-image/${shown.sha256}${query}`}
+          alt={t('policy.wallpaper.preview')}
+          className="h-24 w-40 rounded-[var(--radius-control)] border border-separator object-cover"
+        />
       )}
     </div>
   );

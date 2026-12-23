@@ -2,40 +2,34 @@
 @import "tw-animate-css";
 
 /*
- * NetSchool — macOS uslubi.
- * Oyna: yon panel (sidebar) + asboblar satri (toolbar) + kontent. Sinf sahifasi — "Mission Control":
- * o'quvchilar ekranlari grafit sahnada. Qolgan hamma joy System Settings kabi sokin.
- */
-
-@custom-variant dark (@media (prefers-color-scheme: dark));
-
-/*
- * Yorug' + zamonaviy (egasi qarori 2026-12-23): panel doim yorug' rejimda, tizim qorong'i bo'lsa ham.
- * Yumshoq neytral fon, oq kartalar nozik soya bilan, zamonaviy ko'k aksent.
+ * NetSchool — "sinf doskasi" (docs/superpowers/specs/2026-12-23-panel-redesign-design.md).
+ * Doim yorug': oq sahifalar; doska yashili — asosiy amal va dars ketayotgan xona. Yagona "baland ovozli" element —
+ * xona xaritasi (.seat): har kompyuter bitta kichik ekran.
  */
 :root {
-  --window: #f3f4f6;
-  --sidebar: rgb(255 255 255 / 0.82);
+  --window: #f4f6f5;
+  --sidebar: #ffffff;
   --card: #ffffff;
-  --foreground: #0f1729;
-  --muted-foreground: #64748b;
-  --separator: rgb(15 23 41 / 0.08);
+  --foreground: #13201c;
+  --muted-foreground: #53625c;
+  --separator: #e0e6e3;
   --control: #ffffff;
-  --control-border: rgb(15 23 41 / 0.14);
-  --hover: rgb(15 23 41 / 0.045);
-  --primary: #2563eb;
+  --control-border: #87978f;
+  --hover: #edf1ef;
+  --primary: #0f5c4a;
   --primary-foreground: #ffffff;
-  --destructive: #dc2626;
-  --success: #16a34a;
-  --warning: #d97706;
-  --selection: rgb(37 99 235 / 0.14);
-  /* Sinf sahnasi: grafit (ekranlar devori). */
-  --stage: #1f2430;
-  --stage-raised: #2b3140;
-  --stage-foreground: #f2f4f8;
-  --stage-muted: #9aa3b2;
-  --shadow-window: 0 0 0 0.5px rgb(15 23 41 / 0.06), 0 12px 40px rgb(15 23 41 / 0.12);
-  --shadow-control: 0 1px 2px rgb(15 23 41 / 0.06);
+  --destructive: #c2291f;
+  --success: #157347;
+  --warning: #8f5400;
+  --selection: #dcebe5;
+  /* Doska: dars ketayotgan xona. Bo'r — undagi matn. */
+  --board: #123f35;
+  --chalk: #f2f8f5;
+  /* Xona xaritasi: yoniq ekran va ko'tarilgan qo'l. */
+  --lit: #1f9d68;
+  --hand: #f5a623;
+  --shadow-window: 0 0 0 1px rgb(19 32 28 / 0.06), 0 16px 48px rgb(19 32 28 / 0.18);
+  --shadow-control: 0 1px 2px rgb(19 32 28 / 0.06);
   color-scheme: light;
 }
 
@@ -55,48 +49,63 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-selection: var(--selection);
-  --color-stage: var(--stage);
-  --color-stage-raised: var(--stage-raised);
-  --color-stage-foreground: var(--stage-foreground);
-  --color-stage-muted: var(--stage-muted);
+  --color-board: var(--board);
+  --color-chalk: var(--chalk);
+  --color-lit: var(--lit);
+  --color-hand: var(--hand);
   --shadow-window: var(--shadow-window);
   --shadow-control: var(--shadow-control);
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display:
-    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  /* Ierarxiya bo'yicha radius: oyna 14, guruh 12, boshqaruv 7 (zamonaviy, yumshoqroq). */
-  --radius-window: 14px;
-  --radius-group: 12px;
-  --radius-control: 7px;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  /* Matn shkalasi: sahifalarda faqat shu nomlar ishlatiladi, piksel yozilmaydi. */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.375rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.125rem;
+  --radius-window: 18px;
+  --radius-group: 14px;
+  --radius-control: 9px;
 }
 
 @layer base {
+  /* Telefonda sahifaning o'zi suriladi: fokus pastdagi saqlash paneli ostida qolmasin. */
   html {
-    font-size: 13px;
-    -webkit-font-smoothing: antialiased;
+    scroll-padding-bottom: 6rem;
   }
   body {
-    @apply bg-window font-sans text-foreground;
+    @apply bg-window font-sans text-base text-foreground;
     margin: 0;
-    line-height: 1.4;
-    font-feature-settings: "tnum" 0;
+    -webkit-font-smoothing: antialiased;
+  }
+  button,
+  select,
+  summary,
+  label:has(input:enabled) {
+    cursor: pointer;
   }
   :focus-visible {
-    outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent);
-    outline-offset: 1px;
-    border-radius: 4px;
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: 6px;
   }
-  /* Native boshqaruvlar macOS ko'rinishida qoladi; faqat urg'u rangi tizim ko'kiga bog'lanadi. */
   input[type="checkbox"],
   input[type="radio"] {
     accent-color: var(--primary);
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     margin: 0;
+    flex-shrink: 0;
   }
   ::selection {
-    background: color-mix(in srgb, var(--primary) 30%, transparent);
+    background: color-mix(in srgb, var(--primary) 25%, transparent);
   }
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -111,21 +120,67 @@
 }
 
 @layer components {
-  /* System Settings uslubidagi guruh: oq quti, ichida ajratgich chiziqli qatorlar. */
+  /* Sahifa tanasi: Toolbar ostidagi chetlar. page-split — chapda forma, o'ngda ro'yxat. */
+  .page {
+    @apply flex flex-col gap-7 px-4 pt-1 pb-10 md:px-8;
+  }
+  .page-split {
+    @apply grid items-start gap-8 px-4 pt-1 pb-10 md:px-8 xl:grid-cols-[minmax(0,440px)_minmax(0,1fr)];
+  }
+  /* Guruh: oq quti, ichida ajratgich chiziqli qatorlar. Soyasiz — chegara yetarli. */
   .group-box {
-    @apply rounded-[var(--radius-group)] bg-card;
-    box-shadow: 0 0 0 0.5px var(--separator), 0 1px 2px rgb(15 23 41 / 0.04), 0 4px 14px rgb(15 23 41 / 0.045);
+    @apply rounded-[var(--radius-group)] border border-separator bg-card;
   }
   .group-row {
-    @apply flex min-h-10 items-center gap-3 px-3.5 py-2;
+    @apply flex min-h-14 items-center gap-3 px-4 py-2.5;
   }
   .group-row + .group-row {
-    border-top: 0.5px solid var(--separator);
+    border-top: 1px solid var(--separator);
   }
   .field-label {
-    @apply text-[12px] font-medium text-muted-foreground;
+    @apply text-sm font-medium text-foreground;
   }
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+  /* Tizim strelkasi o'rniga bitta ko'rinish (hamma OS'da bir xil). */
+  .select {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2353625c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-position: right 0.7rem center;
+    background-repeat: no-repeat;
+  }
+  /* Xona xaritasidagi bitta kompyuter: ekran va tagligi. */
+  .seat {
+    position: relative;
+    width: 22px;
+    height: 15px;
+    margin-bottom: 4px;
+    border: 1.5px solid color-mix(in srgb, currentColor 38%, transparent);
+    border-radius: 3.5px;
+  }
+  .seat::after {
+    position: absolute;
+    bottom: -5px;
+    left: 50%;
+    width: 9px;
+    height: 2px;
+    border-radius: 1px;
+    background: color-mix(in srgb, currentColor 38%, transparent);
+    content: "";
+    transform: translateX(-50%);
+  }
+  .seat-on {
+    border-color: var(--lit);
+    background: var(--lit);
+  }
+  .bg-board .seat-on {
+    border-color: #a9e5cb;
+    background: #a9e5cb;
+  }
+  .seat-help,
+  .bg-board .seat-help {
+    border-color: var(--hand);
+    background: var(--hand);
   }
 }

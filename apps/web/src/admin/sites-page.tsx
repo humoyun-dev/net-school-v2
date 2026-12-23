@@ -1,13 +1,18 @@
-import { roomSchema, roomTeacherSchema, userSchema } from '@netschool/contracts';
+import { roomSchema, roomTeacherSchema, siteSchema, userSchema } from '@netschool/contracts';
+import { Building2, DoorOpen, Plus, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
 import { RequireRole } from '../auth/require-role.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Notice, Toolbar } from '../layout/toolbar.tsx';
-import { Button } from '../ui/button.tsx';
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog.tsx';
+import { Badge } from '../ui/badge.tsx';
+import { Button, buttonVariants } from '../ui/button.tsx';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '../ui/dialog.tsx';
+import { DropdownMenuItem } from '../ui/dropdown-menu.tsx';
 import { Field, Input } from '../ui/input.tsx';
+import { RowMenu } from '../ui/row-menu.tsx';
 import { ChoiceRow, Section } from '../ui/section.tsx';
 import { FormDialog, type Site, useAdminSites, useLoad } from './common.tsx';
 
@@ -62,31 +67,43 @@ function SitesPanel() {
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const site = sites?.find((s) => s.id === selected) ?? sites?.[0];
+  const add = orgWide && (
+    <Button variant={site ? 'secondary' : 'default'} onClick={() => setAdding(true)}>
+      <Plus />
+      {t('sites.add')}
+    </Button>
+  );
 
   return (
     <>
       <Toolbar title={t('nav.sites')} subtitle={t('sites.subtitle')}>
-        {orgWide && <Button onClick={() => setAdding(true)}>{t('sites.add')}</Button>}
+        {site && add}
       </Toolbar>
       {error ? <Notice tone="error">{errorText(error)}</Notice> : null}
       {!sites && !error && <Notice>{t('common.loading')}</Notice>}
-      {sites && !site && <Notice>{t('sites.empty')}</Notice>}
+      {sites && !site && (
+        <Notice icon={<Building2 />} action={add}>
+          {t('sites.empty')}
+        </Notice>
+      )}
       {sites && site && (
-        <div className="flex flex-col gap-5 p-5 md:flex-row">
-          <ul className="group-box h-fit shrink-0 md:w-56">
-            {sites.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  aria-current={s.id === site.id}
-                  className="group-row w-full text-left text-[13px] hover:bg-hover aria-[current=true]:font-semibold"
-                  onClick={() => setSelected(s.id)}
-                >
-                  {s.name}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <div className="page lg:flex-row lg:items-start">
+          {sites.length > 1 && (
+            <ul className="flex shrink-0 flex-wrap gap-1.5 lg:w-56 lg:flex-col">
+              {sites.map((s) => (
+                <li key={s.id} className="max-w-full">
+                  <button
+                    type="button"
+                    aria-current={s.id === site.id}
+                    className="flex min-h-10 w-full items-center rounded-[var(--radius-control)] px-3 py-2 text-left font-medium hover:bg-hover aria-[current=true]:bg-selection aria-[current=true]:text-primary max-lg:border max-lg:border-separator max-lg:bg-card"
+                    onClick={() => setSelected(s.id)}
+                  >
+                    {s.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <SiteDetail key={site.id} site={site} orgWide={orgWide} onChanged={reload} />
         </div>
       )}
@@ -95,7 +112,8 @@ function SitesPanel() {
           title={t('sites.add')}
           label={t('sites.name')}
           onSave={async (name) => {
-            await api.send('POST', '/api/v1/sites', { name }, null);
+            // Yangi bino darhol tanlanadi: keyingi qadam — uning xonalari.
+            setSelected((await api.send('POST', '/api/v1/sites', { name }, siteSchema)).id);
             reload();
           }}
           onClose={() => setAdding(false)}
@@ -124,48 +142,108 @@ function SiteDetail(props: { site: Site; orgWide: boolean; onChanged: () => void
     );
   });
   const close = () => setDialog(null);
-  const domain = site.meshDomainId === null ? t('sites.domain.unset') : site.meshDomainId || t('sites.domain.default');
+  const addRoom = (
+    <Button onClick={() => setDialog('room')}>
+      <Plus />
+      {t('sites.room.add')}
+    </Button>
+  );
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-5">
-      <Section title={site.name}>
-        <div className="group-row flex-wrap">
-          <span className="flex-1 text-[13px]">
-            {t('sites.domain')}: <b>{domain}</b>
-          </span>
-          {props.orgWide && (
-            <>
-              <Button variant="secondary" size="sm" onClick={() => setDialog('domain')}>
-                {t('sites.domain.change')}
+    <div className="flex w-full min-w-0 flex-1 flex-col gap-8">
+      <section className="flex flex-col gap-4">
+        <h2 className="font-display text-xl font-semibold break-words">{site.name}</h2>
+        {site.meshDomainId === null && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[var(--radius-control)] bg-hand/15 px-4 py-3 text-warning">
+            <TriangleAlert aria-hidden className="size-5 shrink-0" />
+            <p className="min-w-52 flex-1">
+              {t('sites.domain.missing')} {!props.orgWide && t('sites.domain.ask')}
+            </p>
+            {props.orgWide && (
+              <Button variant="secondary" onClick={() => setDialog('domain')}>
+                {t('sites.domain.set')}
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setDialog('rename')}>
-                {t('sites.rename')}
-              </Button>
-            </>
-          )}
+            )}
+          </div>
+        )}
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-3">
+          <h3 className="text-lg font-semibold">{t('sites.rooms')}</h3>
+          {rooms.data && rooms.data.length > 0 && addRoom}
         </div>
-      </Section>
-      <Section title={t('sites.rooms')}>
         {rooms.error ? <Notice tone="error">{errorText(rooms.error)}</Notice> : null}
-        {rooms.data?.length === 0 && <Notice>{t('sites.rooms.empty')}</Notice>}
-        {rooms.data?.map(({ room, teachers }) => (
-          <div key={room.id} className="group-row flex-wrap">
-            <span className="text-[13px] font-medium">{room.name}</span>
-            <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
-              {teachers.map((x) => x.displayName).join(', ') || t('sites.room.noTeachers')}
+        {!rooms.data && !rooms.error && <Notice>{t('common.loading')}</Notice>}
+        {rooms.data?.length === 0 && (
+          <Notice icon={<DoorOpen />} action={addRoom}>
+            {t('sites.rooms.empty')}
+          </Notice>
+        )}
+        {rooms.data && rooms.data.length > 0 && (
+          <ul className="group-box @container">
+            {rooms.data.map(({ room, teachers }) => (
+              <li key={room.id} className="group-row flex-wrap gap-y-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium @2xl:w-44 @2xl:flex-none">{room.name}</span>
+                <span className="min-w-0 @max-2xl:order-last @max-2xl:w-full @2xl:flex-1">
+                  {teachers.length > 0 ? (
+                    <span className="text-muted-foreground">{teachers.map((x) => x.displayName).join(', ')}</span>
+                  ) : (
+                    <Badge tone="warning">{t('sites.room.noTeachers')}</Badge>
+                  )}
+                </span>
+                <span className="flex items-center gap-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={t(teachers.length > 0 ? 'sites.room.teachers' : 'sites.room.assign', {
+                      name: room.name,
+                    })}
+                    onClick={() => setAssigning(room)}
+                  >
+                    {t(teachers.length > 0 ? 'sites.act.teachers' : 'sites.act.assign')}
+                  </Button>
+                  <RowMenu name={room.name}>
+                    <DropdownMenuItem onSelect={() => setRenaming(room)}>{t('sites.act.rename')}</DropdownMenuItem>
+                  </RowMenu>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {props.orgWide && (
+        <Section title={t('sites.settings')}>
+          <div className="group-row flex-wrap">
+            <span className="min-w-0 flex-1 break-words">
+              <span className="text-muted-foreground">{t('sites.name')}:</span> {site.name}
             </span>
-            <Button variant="secondary" size="sm" onClick={() => setAssigning(room)}>
-              {t('sites.room.teachers', { name: room.name })}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setRenaming(room)}>
-              {t('sites.room.rename', { name: room.name })}
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={t('sites.act.rename')}
+              onClick={() => setDialog('rename')}
+            >
+              {t('sites.act.change')}
             </Button>
           </div>
-        ))}
-      </Section>
-      <div>
-        <Button onClick={() => setDialog('room')}>{t('sites.room.add')}</Button>
-      </div>
+          {site.meshDomainId !== null && (
+            <div className="group-row flex-wrap">
+              <span className="min-w-0 flex-1 break-words">
+                <span className="text-muted-foreground">{t('sites.domain')}:</span>{' '}
+                {site.meshDomainId || t('sites.domain.default')}
+                <span className="block text-sm text-muted-foreground">{t('sites.domain.why')}</span>
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={t('sites.domain.change')}
+                onClick={() => setDialog('domain')}
+              >
+                {t('sites.act.change')}
+              </Button>
+            </div>
+          )}
+        </Section>
+      )}
 
       {dialog === 'rename' && (
         <NameDialog
@@ -181,7 +259,7 @@ function SiteDetail(props: { site: Site; orgWide: boolean; onChanged: () => void
       )}
       {dialog === 'domain' && (
         <NameDialog
-          title={t('sites.domain.change')}
+          title={t(site.meshDomainId === null ? 'sites.domain.set' : 'sites.domain.change')}
           label={t('sites.domain')}
           hint={t('sites.domain.hint')}
           initial={site.meshDomainId ?? ''}
@@ -249,30 +327,45 @@ function TeachersDialog(props: { siteId: string; room: Room; onChanged: () => vo
     }
     props.onChanged();
   };
+  const problem = failed ?? (state.error ? errorText(state.error) : null);
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent>
         <DialogTitle>{t('sites.room.teachers', { name: props.room.name })}</DialogTitle>
-        <div className="group-box mt-3 max-h-80 overflow-y-auto">
-          {state.data?.candidates.length === 0 && <Notice>{t('sites.room.noCandidates')}</Notice>}
-          {state.data?.candidates.map((u) => (
-            <ChoiceRow
-              key={u.id}
-              control={
-                <input
-                  type="checkbox"
-                  checked={chosen[u.id] ?? state.data?.assigned.has(u.id) ?? false}
-                  onChange={(e) => void toggle(u.id, e.target.checked)}
-                />
-              }
-            >
-              {u.displayName}
-            </ChoiceRow>
-          ))}
-        </div>
-        {(failed ?? (state.error ? errorText(state.error) : null)) && (
-          <p className="mt-2 text-[12px] text-destructive" role="alert">
-            {failed ?? errorText(state.error)}
+        <DialogDescription className="mt-1">{t('sites.room.teachers.hint')}</DialogDescription>
+        {!state.data && !state.error && <Notice>{t('common.loading')}</Notice>}
+        {state.data?.candidates.length === 0 && (
+          <Notice
+            action={
+              <Link className={buttonVariants({ variant: 'secondary' })} to="/admin/users">
+                {t('nav.users')}
+              </Link>
+            }
+          >
+            {t('sites.room.noCandidates')}
+          </Notice>
+        )}
+        {state.data && state.data.candidates.length > 0 && (
+          <div className="group-box mt-5 max-h-[50dvh] overflow-y-auto">
+            {state.data.candidates.map((u) => (
+              <ChoiceRow
+                key={u.id}
+                control={
+                  <input
+                    type="checkbox"
+                    checked={chosen[u.id] ?? state.data?.assigned.has(u.id) ?? false}
+                    onChange={(e) => void toggle(u.id, e.target.checked)}
+                  />
+                }
+              >
+                {u.displayName}
+              </ChoiceRow>
+            ))}
+          </div>
+        )}
+        {problem && (
+          <p className="mt-3 text-sm text-destructive" role="alert">
+            {problem}
           </p>
         )}
         <DialogFooter>

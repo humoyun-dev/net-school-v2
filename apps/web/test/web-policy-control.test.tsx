@@ -39,9 +39,12 @@ test('teacher sets allowlist for the lesson', async () => {
       </ApiProvider>
     </LocaleProvider>,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Web' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Saytlar' }));
   fireEvent.click(await screen.findByRole('radio', { name: 'Faqat shu saytlar' }));
-  fireEvent.change(screen.getByLabelText('Saytlar'), { target: { value: 'docs.example.com\n' } });
+  // Bo'sh ro'yxat hamma saytni yopadi: oldindan aytiladi.
+  expect(screen.getByText(/hamma sayt yopiladi/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Saytlar ro'yxati"), { target: { value: 'docs.example.com\n' } });
+  expect(screen.queryByText(/hamma sayt yopiladi/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({
@@ -75,7 +78,7 @@ test('device tile shows partial policy reason', () => {
       />
     </LocaleProvider>,
   );
-  const badge = screen.getByText('Siyosat qisman');
+  const badge = screen.getByText('Cheklovlar qisman ishlayapti');
   expect(badge.closest('[title]')?.getAttribute('title')).toBe('NetSchool boshqarmaydigan brauzer bor');
 });
 
@@ -103,5 +106,5 @@ test('a Chromebook tile says ChromeOS and soft lock instead of the MeshAgent sta
     </LocaleProvider>,
   );
   expect(screen.getByText('ChromeOS · yumshoq blok')).toBeTruthy();
-  expect(screen.queryByText("Agent: bog'lanmagan")).toBeNull();
+  expect(screen.queryByText(/Masofadan ko'rish/)).toBeNull();
 });

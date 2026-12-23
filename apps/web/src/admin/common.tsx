@@ -6,6 +6,7 @@ import { isOrgAdmin, useMe } from '../auth/session.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Button } from '../ui/button.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '../ui/dialog.tsx';
+import { toast } from '../ui/toast.tsx';
 
 const sitesSchema = z.object({ sites: z.array(siteSchema) });
 export type Site = z.infer<typeof siteSchema>;
@@ -58,7 +59,8 @@ export function useAdminSites(roles: Role[]) {
 export const canManageSite = (me: MeResponse, siteId: string) =>
   isOrgAdmin(me) || me.assignments.some((a) => a.role === 'school_admin' && a.siteId === siteId);
 
-// Forma/tasdiq dialogi: onSubmit yiqilsa xato dialogda qoladi, muvaffaqiyatda yopiladi.
+// Forma/tasdiq dialogi: onSubmit yiqilsa xato dialogda qoladi, muvaffaqiyatda yopiladi. So'rov ketayotganda yopilmaydi:
+// aks holda xatosi hech qayerda ko'rinmay qolardi.
 export function FormDialog(props: {
   title: string;
   description?: ReactNode;
@@ -66,6 +68,8 @@ export function FormDialog(props: {
   destructive?: boolean;
   disabled?: boolean;
   className?: string;
+  // Ortidan bir martalik kod/parol oynasi ochiladi: "Bajarildi" uning ustiga chiqmasin.
+  quiet?: boolean;
   onSubmit: () => Promise<void>;
   onClose: () => void;
   children?: ReactNode;
@@ -75,18 +79,19 @@ export function FormDialog(props: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !pending && props.onClose()}>
       <DialogContent aria-describedby={undefined} className={props.className}>
         <DialogTitle>{props.title}</DialogTitle>
         {props.description && <DialogDescription className="mt-1">{props.description}</DialogDescription>}
         <form
-          className="mt-3 flex flex-col gap-3"
+          className="mt-5 flex flex-col gap-4"
           onSubmit={async (e) => {
             e.preventDefault();
             setPending(true);
             setError(null);
             try {
               await props.onSubmit();
+              if (!props.quiet) toast(t('common.done'));
               props.onClose();
             } catch (err) {
               setError(errorText(err));
@@ -96,12 +101,12 @@ export function FormDialog(props: {
         >
           {props.children}
           {error && (
-            <p className="text-[12px] text-destructive" role="alert">
+            <p className="text-sm text-destructive" role="alert">
               {error}
             </p>
           )}
-          <DialogFooter className="mt-1">
-            <Button variant="secondary" onClick={props.onClose}>
+          <DialogFooter className="mt-2">
+            <Button variant="secondary" disabled={pending} onClick={props.onClose}>
               {t('common.cancel')}
             </Button>
             <Button

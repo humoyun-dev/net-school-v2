@@ -1,10 +1,12 @@
 import { type LessonFile, lessonFileSchema } from '@netschool/contracts';
+import { Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { FormDialog, useLoad } from '../admin/common.tsx';
 import { useApi } from '../api/api-context.tsx';
 import { useErrorText, useI18n } from '../i18n/i18n.tsx';
-import { Button } from '../ui/button.tsx';
+import { Button, buttonVariants } from '../ui/button.tsx';
+import { cn } from '../ui/cn.ts';
 
 const filesSchema = z.object({ lessonId: z.uuid().nullable(), files: z.array(lessonFileSchema) });
 const REFRESH_MS = 10_000;
@@ -44,18 +46,25 @@ export function LessonFilesPanel(props: { roomId: string; lessonId: string | nul
   if (!props.canShare && files.length === 0) return null;
 
   return (
-    <section className="mx-auto mb-6 w-full max-w-[640px] rounded-[var(--radius-window)] bg-card p-4 text-foreground shadow-window">
+    <section className="group-box p-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-display text-[14px] font-semibold">{t('files.title')}</h2>
+        <h2 className="text-lg font-semibold">{t('files.title')}</h2>
         {props.canShare && (
-          <label className="ml-auto flex items-center gap-2 text-[12px] text-muted-foreground">
+          <label
+            className={cn(
+              buttonVariants({ variant: 'secondary' }),
+              'ml-auto has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary',
+              busy && 'opacity-45',
+            )}
+          >
+            <Upload aria-hidden />
             {busy ? t('files.sending') : t('files.share')}
             <input
               key={round}
               type="file"
               aria-label={t('files.share')}
               disabled={busy}
-              className="max-w-56 text-[12px]"
+              className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void share(file);
@@ -65,15 +74,18 @@ export function LessonFilesPanel(props: { roomId: string; lessonId: string | nul
         )}
       </div>
       {(failed ?? list.error) ? (
-        <p className="mt-2 text-[12px] text-destructive" role="alert">
+        <p className="mt-2 text-sm text-destructive" role="alert">
           {failed ?? errorText(list.error)}
         </p>
       ) : null}
-      <ul className="mt-2 flex flex-col">
+      <ul className="mt-3 flex flex-col empty:hidden">
         {files.map((f) => (
-          <li key={f.id} className="flex flex-wrap items-center gap-2 py-1 text-[12px]">
+          <li
+            key={f.id}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-separator py-2.5 text-sm"
+          >
             <a
-              className="min-w-0 flex-1 truncate text-primary hover:underline"
+              className="min-w-0 flex-1 truncate text-base font-medium text-primary underline-offset-4 hover:underline"
               href={`/api/v1/lesson-files/${f.id}/content`}
               download
             >
@@ -82,8 +94,14 @@ export function LessonFilesPanel(props: { roomId: string; lessonId: string | nul
             <span className="text-muted-foreground">{f.kind === 'material' ? t('files.shared') : f.hostname}</span>
             <span className="tabular text-muted-foreground">{(f.size / 1_000_000).toFixed(1)} MB</span>
             <span className="tabular text-muted-foreground">{new Date(f.createdAt).toLocaleTimeString(locale)}</span>
-            <Button variant="ghost" size="sm" onClick={() => setRemoving(f)}>
-              {t('files.delete', { name: f.name })}
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label={t('files.delete', { name: f.name })}
+              title={t('files.delete', { name: f.name })}
+              onClick={() => setRemoving(f)}
+            >
+              <Trash2 />
             </Button>
           </li>
         ))}

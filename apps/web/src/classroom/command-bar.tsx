@@ -7,23 +7,27 @@ import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Button } from '../ui/button.tsx';
 import { cn } from '../ui/cn.ts';
 import { inputClass } from '../ui/input.tsx';
-import { Tooltip } from '../ui/tooltip.tsx';
 
-// "Dock": sahna pastida suzib turadigan buyruqlar paneli. Hammaga yoki tanlanganlarga: xabar, bloklash, ochish.
+const LOCK_TEXT_MAX = 200;
+
+// Buyruqlar qatori (sarlavha ostida, doim ko'rinadi): hammaga yoki tanlanganlarga xabar, bloklash, ochish.
+// Bitta matn maydoni: "Yuborish" uni xabar qiladi, "Matn bilan bloklash" blok ekranida ko'rsatadi.
 // Har tugma — alohida niyat (o'z Idempotency-Key'i).
 export function CommandBar(props: { lessonId: string; selected: string[]; onClearSelection: () => void }) {
   const api = useApi();
   const t = useT();
   const errorText = useErrorText();
   const [text, setText] = useState('');
-  const [lockText, setLockText] = useState('');
+  const typed = text.trim();
+  // Blok matni qisqaroq: sig'masa kompyuterlar matnsiz bloklanadi (tugma nomi ham shunga qarab o'zgaradi).
+  const lockText = typed.length <= LOCK_TEXT_MAX ? typed : '';
   const targets = props.selected.length > 0 ? { targetDeviceIds: props.selected } : {};
   const issue = (body: IssueCommandRequest) => (key: string) =>
     api.send('POST', `/api/v1/lessons/${props.lessonId}/commands`, body, commandSchema, { idempotencyKey: key });
-  const messageBody: IssueCommandRequest = { type: 'message.show', payload: { text: text.trim() }, ...targets };
+  const messageBody: IssueCommandRequest = { type: 'message.show', payload: { text: typed }, ...targets };
   const lockBody: IssueCommandRequest = {
     type: 'overlay.lock',
-    payload: lockText.trim() ? { message: lockText.trim() } : {},
+    payload: lockText ? { message: lockText } : {},
     ...targets,
   };
   const unlockBody: IssueCommandRequest = { type: 'overlay.unlock', payload: {}, ...targets };
@@ -31,42 +35,35 @@ export function CommandBar(props: { lessonId: string; selected: string[]; onClea
   const lock = useIntent(issue(lockBody));
   const unlock = useIntent(issue(unlockBody));
   const error = message.error ?? lock.error ?? unlock.error;
-  const sendMessage = async () => {
-    if (text.trim() && (await message.run(JSON.stringify(messageBody)))) setText('');
-  };
   const scoped = props.selected.length > 0;
   return (
-    <section className="command-bar sticky bottom-4 z-10 mx-auto mt-8 w-full max-w-[920px]">
-      {error ? (
-        <p className="mb-2 rounded-[8px] bg-destructive px-3 py-1.5 text-center text-[12px] text-white" role="alert">
-          {errorText(error)}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2 rounded-[16px] bg-card/85 p-2 shadow-window ring-[0.5px] ring-black/10 backdrop-blur-2xl dark:ring-white/10">
+    <section className="command-bar">
+      <div className="flex flex-wrap items-center gap-2">
         <div
           className={cn(
-            'scope flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium',
-            scoped ? 'bg-primary text-primary-foreground' : 'bg-hover text-foreground',
+            'scope flex h-10 items-center gap-2 rounded-[var(--radius-control)] px-3.5 font-medium',
+            scoped ? 'bg-primary text-primary-foreground' : 'bg-hover',
           )}
         >
-          <Users className="size-3.5" />
+          <Users aria-hidden className="size-[18px]" />
           {scoped ? t('cmd.scopeSelected', { n: props.selected.length }) : t('cmd.scopeAll')}
           {scoped && (
             <button
               type="button"
               aria-label={t('grid.clearSelection')}
+              title={t('grid.clearSelection')}
               onClick={props.onClearSelection}
-              className="-mr-1 grid size-5 place-items-center rounded-full hover:bg-white/20"
+              className="-mr-1.5 grid size-7 place-items-center rounded-[6px] hover:bg-white/20"
             >
-              <X className="size-3" />
+              <X className="size-4" />
             </button>
           )}
         </div>
         <form
-          className="flex min-w-[220px] flex-[3] items-center gap-1.5"
-          onSubmit={(e) => {
+          className="flex min-w-[min(100%,300px)] flex-1 items-center gap-2"
+          onSubmit={async (e) => {
             e.preventDefault();
-            void sendMessage();
+            if (typed && (await message.run(JSON.stringify(messageBody)))) setText('');
           }}
         >
           <input
@@ -77,36 +74,35 @@ export function CommandBar(props: { lessonId: string; selected: string[]; onClea
             maxLength={500}
             onChange={(e) => setText(e.target.value)}
           />
-          <Tooltip label={t('cmd.send')}>
-            <Button type="submit" size="icon" aria-label={t('cmd.send')} disabled={!text.trim() || message.pending}>
-              <Send />
-            </Button>
-          </Tooltip>
+          <Button type="submit" title={t('cmd.send')} disabled={!typed || message.pending}>
+            <Send />
+            <span className="md:max-xl:sr-only">{t('cmd.send')}</span>
+          </Button>
         </form>
-        <span aria-hidden className="mx-1 hidden h-5 w-px bg-separator sm:block" />
-        <div className="flex min-w-[260px] flex-[2] items-center gap-1.5">
-          <input
-            aria-label={t('cmd.lockMessage')}
-            placeholder={t('cmd.lockPlaceholder')}
-            className={inputClass}
-            value={lockText}
-            maxLength={200}
-            onChange={(e) => setLockText(e.target.value)}
-          />
-          <Button variant="destructive" disabled={lock.pending} onClick={() => void lock.run(JSON.stringify(lockBody))}>
-            <Lock />
-            {t('cmd.lock')}
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={unlock.pending}
-            onClick={() => void unlock.run(JSON.stringify(unlockBody))}
-          >
-            <LockOpen />
-            {t('cmd.unlock')}
-          </Button>
-        </div>
+        <Button
+          variant="secondary"
+          disabled={lock.pending}
+          onClick={async () => {
+            if ((await lock.run(JSON.stringify(lockBody))) && lockText) setText('');
+          }}
+        >
+          <Lock />
+          {lockText ? t('cmd.lockWithText') : t('cmd.lock')}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={unlock.pending}
+          onClick={() => void unlock.run(JSON.stringify(unlockBody))}
+        >
+          <LockOpen />
+          {t('cmd.unlock')}
+        </Button>
       </div>
+      {error ? (
+        <p className="mt-2 text-destructive" role="alert">
+          {errorText(error)}
+        </p>
+      ) : null}
     </section>
   );
 }

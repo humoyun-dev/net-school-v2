@@ -4,8 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useApi } from '../api/api-context.tsx';
 import { ApiFailure } from '../api/client.ts';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
-import { Button } from '../ui/button.tsx';
-import { AuthField, AuthLayout, authInputClass } from './auth-layout.tsx';
+import { AuthField, AuthLayout } from './auth-layout.tsx';
 import { safeNext } from './safe-next.ts';
 
 export function LoginPage(props: { onSignedIn: () => void | Promise<void> }) {
@@ -37,39 +36,28 @@ export function LoginPage(props: { onSignedIn: () => void | Promise<void> }) {
   return (
     <AuthLayout
       title={t('login.title')}
+      error={error}
+      submitLabel={t('login.submit')}
+      pending={pending}
       onSubmit={submit}
-      footer={
-        <>
-          {error && (
-            <p className="text-center text-[12px] text-destructive" role="alert">
-              {error}
-            </p>
-          )}
-          <Button type="submit" size="lg" disabled={pending} className="w-full">
-            {t('login.submit')}
-          </Button>
-        </>
-      }
+      footer={t('login.help')}
     >
-      <AuthField label={t('login.username')}>
-        <input
-          className={authInputClass}
-          autoComplete="username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          required
-        />
-      </AuthField>
-      <AuthField label={t('login.password')}>
-        <input
-          className={authInputClass}
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-      </AuthField>
+      <AuthField
+        label={t('login.username')}
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        autoFocus
+        value={username}
+        onChange={(e) => setUsername(e.target.value)}
+      />
+      <AuthField
+        label={t('login.password')}
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
     </AuthLayout>
   );
 }

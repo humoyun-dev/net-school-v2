@@ -1,43 +1,53 @@
 import type { ReactNode } from 'react';
 import { cn } from '../ui/cn.ts';
 
-// macOS "unified toolbar": sarlavha chapda, amallar o'ngda; kontent ustida yopishib turadi.
+// Sahifa boshi (telefonda yopishmaydi: ekran kichik): katta sarlavha chapda, amallar o'ngda; `below` — sarlavha ostidagi qator (filtr, buyruqlar).
 export function Toolbar(props: {
   title: ReactNode;
   subtitle?: ReactNode;
   leading?: ReactNode;
   children?: ReactNode;
+  below?: ReactNode;
   className?: string;
 }) {
   return (
-    <header
-      className={cn(
-        'sticky top-0 z-20 flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-2 border-b-[0.5px] border-separator bg-window/85 px-5 py-2 backdrop-blur-xl',
-        props.className,
-      )}
-    >
-      {props.leading}
-      <div className="flex min-w-0 flex-col">
-        <h1 className="truncate font-display text-[15px] leading-tight font-semibold">{props.title}</h1>
-        {props.subtitle && <div className="truncate text-[12px] text-muted-foreground">{props.subtitle}</div>}
+    <header className={cn('top-0 z-20 bg-window md:sticky px-4 pt-6 pb-4 md:px-8', props.className)}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        {props.leading}
+        {/* Tor ekranda sarlavha qisqaradi, amallar esa shu qatorda qoladi; telefonda uzun nom kesilmaydi. */}
+        <div className="flex min-w-0 flex-col max-xl:flex-1 max-xl:basis-40">
+          <h1 className="font-display text-2xl md:truncate font-semibold tracking-tight">{props.title}</h1>
+          {props.subtitle && <div className="text-base text-muted-foreground xl:truncate">{props.subtitle}</div>}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">{props.children}</div>
       </div>
-      <div className="ml-auto flex flex-wrap items-center gap-2">{props.children}</div>
+      {props.below && <div className="mt-4">{props.below}</div>}
     </header>
   );
 }
 
-// Bo'sh holat va yuklanish uchun markaziy matn.
-export function Notice(props: { children: ReactNode; tone?: 'muted' | 'error'; className?: string }) {
+// Bo'sh holat, yuklanish va xato: markaziy matn; `action` — keyingi qadam.
+export function Notice(props: {
+  children: ReactNode;
+  tone?: 'muted' | 'error';
+  icon?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+}) {
   return (
-    <p
-      role={props.tone === 'error' ? 'alert' : undefined}
-      className={cn(
-        'px-5 py-10 text-center text-[13px]',
-        props.tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
-        props.className,
+    <div className={cn('flex flex-col items-center gap-3 px-5 py-12 text-center', props.className)}>
+      {props.icon && (
+        <span className="grid size-12 place-items-center rounded-full bg-hover text-muted-foreground [&_svg]:size-6">
+          {props.icon}
+        </span>
       )}
-    >
-      {props.children}
-    </p>
+      <p
+        role={props.tone === 'error' ? 'alert' : undefined}
+        className={cn('max-w-[52ch]', props.tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}
+      >
+        {props.children}
+      </p>
+      {props.action}
+    </div>
   );
 }

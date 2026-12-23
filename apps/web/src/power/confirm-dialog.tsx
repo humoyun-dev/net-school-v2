@@ -30,15 +30,17 @@ export function ConfirmDialog(props: {
     preview.eligibleCount !== 0 && preview.deviceCount > 0 && (!many || typed.trim() === String(preview.deviceCount));
   return (
     <Dialog open onOpenChange={(open) => !open && props.onCancel()}>
-      <DialogContent aria-describedby={undefined} className="modal flex flex-col items-center text-center">
-        <span className="grid size-12 place-items-center rounded-[12px] bg-warning/16 text-warning">
-          <TriangleAlert className="size-6" />
-        </span>
-        <DialogTitle className="mt-3">{props.title}</DialogTitle>
+      <DialogContent aria-describedby={undefined} className="modal flex flex-col">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-hand/20 text-warning">
+            <TriangleAlert aria-hidden className="size-6" />
+          </span>
+          <DialogTitle>{props.title}</DialogTitle>
+        </div>
         {preview.deviceCount === 0 ? (
-          <p className="mt-2 text-[13px] text-muted-foreground">{t('power.confirm.none')}</p>
+          <p className="mt-4 text-muted-foreground">{t('power.confirm.none')}</p>
         ) : (
-          <ul className="facts mt-2 flex flex-col gap-0.5 text-[13px]">
+          <ul className="facts mt-4 flex flex-col gap-1 rounded-[var(--radius-control)] bg-window px-4 py-3">
             <li>
               <strong className="tabular font-semibold">{t('power.confirm.count', { n: preview.deviceCount })}</strong>
             </li>
@@ -46,22 +48,21 @@ export function ConfirmDialog(props: {
           </ul>
         )}
         {many && (
-          <Field label={t('power.confirm.typeCount')} className="mt-4 w-full text-left">
+          <Field label={t('power.confirm.typeCount')} className="mt-4">
             <Input inputMode="numeric" className="tabular" value={typed} onChange={(e) => setTyped(e.target.value)} />
           </Field>
         )}
         {props.error && (
-          <p className="mt-3 text-[12px] text-destructive" role="alert">
+          <p className="mt-3 text-destructive" role="alert">
             {props.error}
           </p>
         )}
-        <DialogFooter className="w-full">
-          <Button variant="secondary" className="flex-1" onClick={props.onCancel}>
+        <DialogFooter className="mt-6">
+          <Button variant="secondary" onClick={props.onCancel}>
             {t('common.cancel')}
           </Button>
           <Button
             variant="destructive"
-            className="flex-1"
             disabled={!ready || props.pending}
             onClick={() => props.onConfirm(preview.deviceCount)}
           >

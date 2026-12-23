@@ -107,7 +107,7 @@ export function RemotePanel(props: {
   const panelRef = useRef<HTMLDivElement>(null);
   const [immersive, setImmersive] = useState(false);
   // To'liq ekran + Keyboard Lock (Chrome/Edge): Cmd+E, Cmd+L kabi brauzer kombinatsiyalari ham Windows'ga ketadi.
-  // Chiqish — Esc ni bosib turish (brauzer qoidasi) yoki qizil tugma. Keyboard Lock yo'q brauzerda faqat to'liq ekran.
+  // Chiqish — Esc ni bosib turish (brauzer qoidasi) yoki yopish tugmasi. Keyboard Lock yo'q brauzerda faqat to'liq ekran.
   const enterImmersive = async () => {
     const panel = panelRef.current;
     if (!panel?.requestFullscreen) return;
@@ -170,31 +170,17 @@ export function RemotePanel(props: {
         ref={panelRef}
         aria-describedby={undefined}
         className="remote-panel flex h-[min(90vh,940px)] w-[min(96vw,1480px)] flex-col overflow-hidden p-0 [&:fullscreen]:top-0 [&:fullscreen]:left-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:max-w-none [&:fullscreen]:translate-x-0 [&:fullscreen]:translate-y-0 [&:fullscreen]:rounded-none"
-        overlayClassName="bg-black/45 backdrop-blur-[2px]"
+        overlayClassName="bg-[#13201c]/60"
       >
-        <header className="relative flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-separator bg-window px-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-label={t('remote.close')}
-              onClick={props.onClose}
-              className="group/close grid size-3 place-items-center rounded-full bg-[#ff5f57] ring-[0.5px] ring-black/15"
-            >
-              <XIcon className="size-2 text-black/60 opacity-0 group-hover/close:opacity-100" strokeWidth={3} />
-            </button>
-            <span aria-hidden className="size-3 rounded-full bg-black/10 dark:bg-white/15" />
-            <span aria-hidden className="size-3 rounded-full bg-black/10 dark:bg-white/15" />
-          </div>
-          <div className="pointer-events-none absolute inset-x-0 flex items-center justify-center gap-2">
-            <DialogTitle className="text-[13px]">{title}</DialogTitle>
-            <Badge tone={props.mode === 'control' ? 'warning' : 'info'} className="mode">
-              {props.mode === 'control' ? <MousePointer2 className="size-3" /> : <Eye className="size-3" />}
-              {t(props.mode === 'control' ? 'remote.control' : 'remote.view')}
-            </Badge>
-          </div>
+        <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-separator py-2 pr-2 pl-5">
+          <DialogTitle className="text-lg">{title}</DialogTitle>
+          <Badge tone={props.mode === 'control' ? 'warning' : 'info'} className="mode">
+            {props.mode === 'control' ? <MousePointer2 className="size-3.5" /> : <Eye className="size-3.5" />}
+            {t(props.mode === 'control' ? 'remote.control' : 'remote.view')}
+          </Badge>
           {state.kind === 'open' && (
             <div className="ml-auto flex items-center gap-2">
-              <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
                 <StatusDot tone={link === 'connected' ? 'success' : link === 'disconnected' ? 'danger' : 'warning'} />
                 {link === 'connected'
                   ? t('remote.state.connected')
@@ -215,7 +201,7 @@ export function RemotePanel(props: {
                 </Button>
               )}
               {immersive && (
-                <span className="hidden text-[11px] text-muted-foreground md:inline">{t('remote.fullscreenHint')}</span>
+                <span className="hidden text-xs text-muted-foreground md:inline">{t('remote.fullscreenHint')}</span>
               )}
               {props.mode === 'control' && link === 'connected' && (
                 <DropdownMenu>
@@ -237,16 +223,26 @@ export function RemotePanel(props: {
               )}
             </div>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t('remote.close')}
+            title={t('remote.close')}
+            onClick={props.onClose}
+            className={state.kind === 'open' ? undefined : 'ml-auto'}
+          >
+            <XIcon />
+          </Button>
         </header>
         <div className="relative flex flex-1 bg-black">
           {state.kind === 'opening' && (
-            <p className="m-auto flex items-center gap-2 text-[13px] text-white/70">
+            <p className="m-auto flex items-center gap-2 text-base text-white/70">
               <LoaderCircle className="size-4 animate-spin" />
               {t('remote.opening')}
             </p>
           )}
           {state.kind === 'closed' && (
-            <p className="m-auto text-center text-[13px] text-white/85" role="alert">
+            <p className="m-auto text-center text-base text-white/85" role="alert">
               {t(`remote.closed.${state.reason}` as StringKey)}
             </p>
           )}

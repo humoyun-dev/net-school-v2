@@ -7,9 +7,11 @@ import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { parsePatterns } from '../policies/patterns.ts';
 import { Button } from '../ui/button.tsx';
 import { Field, inputClass } from '../ui/input.tsx';
+import { toast } from '../ui/toast.tsx';
 
 type Mode = 'off' | 'allowlist' | 'blocklist';
 const MODES: Mode[] = ['off', 'allowlist', 'blocklist'];
+const SITES_EXAMPLE = '*.wikipedia.org\n*.khanacademy.org';
 
 // Dars web siyosati (o'qituvchi): o'chiq / faqat shu saytlar / shu saytlar bloklangan. Bazaviy blok doim ustun
 // (hub va extension tomonida); bu yerda faqat dars qatlami versiyalanadi.
@@ -57,6 +59,7 @@ export function WebPolicyControl(props: { lessonId: string }) {
       );
       setVersion(saved.version);
       setOpen(false);
+      toast(t('common.done'));
     } catch (err) {
       setError(err instanceof ApiFailure && err.code === 'conflict' ? t('policy.conflict') : errorText(err));
     } finally {
@@ -65,45 +68,57 @@ export function WebPolicyControl(props: { lessonId: string }) {
   };
 
   return (
-    <div className="relative">
-      <Button variant="secondary" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    // Tor ekranda oyna tugmaga emas, ekran chetlariga tekislanadi: aks holda chapdan kesilib qoladi.
+    <div className="lg:relative">
+      <Button variant="secondary" title={t('policy.web')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Globe />
-        {t('policy.web')}
+        <span className="md:max-xl:sr-only">{t('policy.web')}</span>
       </Button>
       {open && (
         <form
-          className="absolute right-0 z-20 mt-2 flex w-[320px] flex-col gap-3 rounded-[12px] bg-card p-4 text-foreground shadow-window ring-[0.5px] ring-black/10"
+          className="absolute inset-x-4 z-20 mt-2 flex flex-col gap-4 lg:right-0 lg:left-auto lg:w-[360px] rounded-[var(--radius-group)] bg-card p-5 shadow-window"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
-          <fieldset className="flex flex-col gap-1.5">
-            <legend className="field-label mb-1">{t('policy.web.mode')}</legend>
+          <fieldset className="flex flex-col">
+            <legend className="mb-2 font-semibold">{t('policy.web.mode')}</legend>
             {MODES.map((m) => (
-              <label key={m} className="flex items-center gap-2 text-[13px]">
+              <label key={m} className="flex min-h-10 items-center gap-3">
                 <input type="radio" name="web-mode" checked={mode === m} onChange={() => setMode(m)} />
                 {t(`policy.web.mode.${m}`)}
               </label>
             ))}
           </fieldset>
           {mode !== 'off' && (
-            <Field label={t('policy.web.patterns')}>
-              <textarea
-                className={`${inputClass} h-28 py-1.5 font-mono`}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-              />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label={t('policy.web.patterns')}>
+                <textarea
+                  className={`${inputClass} h-28 py-2`}
+                  placeholder={SITES_EXAMPLE}
+                  spellCheck={false}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              </Field>
+              <p className="text-sm text-muted-foreground">{t('policy.sitesHint')}</p>
+              {mode === 'allowlist' && text.trim() === '' && (
+                <p className="text-sm text-warning">{t('policy.web.emptyAllow')}</p>
+              )}
+            </div>
           )}
           {error ? (
-            <p role="alert" className="text-[12px] text-destructive">
+            <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           ) : null}
-          <Button type="submit" disabled={pending}>
-            {t('policy.save')}
-          </Button>
+          <div className="flex items-center gap-4">
+            <p className="flex-1 text-sm text-muted-foreground">{t('policy.web.lessonOnly')}</p>
+            <Button type="submit" disabled={pending}>
+              {t('common.save')}
+            </Button>
+          </div>
         </form>
       )}
     </div>

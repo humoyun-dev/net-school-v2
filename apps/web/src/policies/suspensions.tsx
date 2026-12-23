@@ -1,21 +1,25 @@
 import {
   type AppBlockSuspension,
   appBlockSuspensionSchema,
+  deviceSchema,
   type PowerScope,
   powerPreviewSchema,
 } from '@netschool/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
+import { useLoad } from '../admin/common.tsx';
 import { useApi } from '../api/api-context.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { ScopePicker } from '../power/scope-picker.tsx';
 import { useConfirmedFlow } from '../power/use-confirmed-request.tsx';
+import { useRooms } from '../rooms/use-rooms.ts';
 import { Button } from '../ui/button.tsx';
 import { Field, Input, Select } from '../ui/input.tsx';
 import { Section } from '../ui/section.tsx';
-import { hhmm } from './hhmm.ts';
+import { useWhen } from '../ui/when.tsx';
 
 const listSchema = z.object({ suspensions: z.array(appBlockSuspensionSchema) });
+const devicesSchema = z.object({ devices: z.array(deviceSchema) });
 const BASE = '/api/v1/policies/app-block-suspensions';
 const MAX_MINUTES = 720;
 const PRESETS = [
@@ -34,7 +38,9 @@ interface Req {
 export function SuspensionsSection({ siteId }: { siteId: string }) {
   const api = useApi();
   const t = useT();
+  const when = useWhen();
   const errorText = useErrorText();
+  const rooms = useRooms();
   const [scope, setScope] = useState<PowerScope | null>(null);
   const [choice, setChoice] = useState<string>('45');
   const [custom, setCustom] = useState('');
@@ -57,6 +63,22 @@ export function SuspensionsSection({ siteId }: { siteId: string }) {
     return () => abort.abort();
   }, [load]);
 
+  // "Kimga": xona nomlari menyudan tayyor, kompyuter nomlari faqat kerak bo'lsa o'qiladi (kelmasa — faqat soni).
+  const devices = useLoad(list.some((s) => s.scope.kind === 'devices') ? siteId : null, (signal) =>
+    api.get(`/api/v1/sites/${siteId}/devices`, devicesSchema, signal),
+  );
+  const namesOf = ({ scope: s }: AppBlockSuspension) =>
+    s.kind === 'rooms'
+      ? rooms.data
+          ?.flatMap((x) => x.rooms)
+          .filter((r) => s.roomIds.includes(r.id))
+          .map((r) => r.name)
+          .join(', ')
+      : devices.data?.devices
+          .filter((d) => s.deviceIds.includes(d.id))
+          .map((d) => d.hostname)
+          .join(', ');
+
   // Ko'p qurilmali amal: hub ko'rsatgan son (power preview xuddi shu ko'lam hal qilgichidan foydalanadi).
   const flow = useConfirmedFlow<Req, { deviceCount: number }>(
     {
@@ -75,7 +97,7 @@ export function SuspensionsSection({ siteId }: { siteId: string }) {
       title: () => t('suspend.confirm.title'),
       facts: (_p, r) => (
         <li className="text-muted-foreground">
-          {t('suspend.confirm.until', { time: hhmm(Date.now() + r.minutes * 60_000) })}
+          {t('suspend.confirm.until', { time: when(new Date(Date.now() + r.minutes * 60_000).toISOString()) })}
         </li>
       ),
     },
@@ -103,8 +125,40 @@ export function SuspensionsSection({ siteId }: { siteId: string }) {
   };
 
   return (
-    <Section title={t('suspend.title')} footer={t('suspend.hint')}>
-      <div className="flex flex-col gap-3 p-3">
+    <Section title={t('suspend.title')}>
+      <div className="flex flex-col gap-5 p-4">
+        <p className="text-sm text-muted-foreground">{t('suspend.hint')}</p>
+        {list.length > 0 && (
+          <div>
+            <h3 className="text-sm font-medium">{t('suspend.active')}</h3>
+            <ul>
+              {list.map((s) => {
+                const who = namesOf(s);
+                const count = t('power.confirm.count', { n: s.deviceCount });
+                const until = t('suspend.until', { time: when(s.endsAt) });
+                return (
+                  <li
+                    key={s.id}
+                    className="flex items-center justify-between gap-3 border-b border-separator py-2.5 last:border-b-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="line-clamp-2 font-medium">{who || count}</p>
+                      <p className="tabular text-sm text-muted-foreground">{who ? `${until}, ${count}` : until}</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`${t('suspend.cancel')}: ${who || count}`}
+                      onClick={() => void cancel(s)}
+                    >
+                      {t('suspend.cancel')}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <ScopePicker orgWide={false} kinds={['rooms', 'devices']} site={siteId} onChange={onScope} />
         <div className="flex flex-wrap items-end gap-3">
           <Field label={t('suspend.duration')}>
@@ -124,37 +178,22 @@ export function SuspensionsSection({ siteId }: { siteId: string }) {
                 inputMode="numeric"
                 min={1}
                 max={MAX_MINUTES}
-                className="w-24 tabular"
+                className="w-28 tabular"
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
               />
             </Field>
           )}
-          <Button type="button" disabled={!scope} onClick={start}>
+          <Button variant="secondary" disabled={!scope} onClick={start}>
             {t('suspend.start')}
           </Button>
         </div>
         {[invalid ? t('suspend.invalid', { max: MAX_MINUTES }) : null, flow.error, error].map((m) =>
           m ? (
-            <p key={m} role="alert" className="text-[12px] text-destructive">
+            <p key={m} role="alert" className="text-sm text-destructive">
               {m}
             </p>
           ) : null,
-        )}
-        <h3 className="text-[12px] font-semibold text-muted-foreground">{t('suspend.active')}</h3>
-        {list.length === 0 ? (
-          <p className="text-[12px] text-muted-foreground">{t('suspend.none')}</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {list.map((s) => (
-              <li key={s.id} className="flex items-center justify-between gap-2 text-[12px]">
-                <span className="tabular">{t('suspend.row', { n: s.deviceCount, time: hhmm(s.endsAt) })}</span>
-                <Button size="sm" variant="secondary" onClick={() => void cancel(s)}>
-                  {t('suspend.cancel')}
-                </Button>
-              </li>
-            ))}
-          </ul>
         )}
       </div>
       {flow.dialog}

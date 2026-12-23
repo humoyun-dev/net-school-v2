@@ -282,7 +282,7 @@ node scripts/release-dotnet.mjs sign "$d/setup/NetSchool-Student-Setup.exe" --si
 
 `$update_pubkey` hubdagi `UPDATE_PUBLIC_KEY` qiymati (ochiq kalit). `prepare` uni .NET xizmatiga kiritadi; imzolash kaliti unga mos kelmasa `bundle` `.nsu` yasamaydi.
 
-So'ng `verify --release` va `bundle --release` ([`paketlar.md`](paketlar.md)). `.nsu` panelda **Dasturlar** → «Katalogga yuklash», keyin «Tarqatish», tur «NetSchool'ni yangilash», faqat zararlangan xona. `.nsu` ni .NET xizmati qabul qiladi (D Task 18), lekin haqiqiy PC'da sinalmagan; dars paytida o'rnatmaydi. Tarqatishni to'xtatish tartibi: G runbook, 6-bo'lim («Davom ettirish» sabab topilmaguncha bosilmaydi).
+So'ng `verify --release` va `bundle --release` ([`paketlar.md`](paketlar.md)). `.nsu` panelda **Dasturlar** → «Dastur qo'shish», keyin ro'yxatdagi shu qatorda «Yangilash», faqat zararlangan xona. `.nsu` ni .NET xizmati qabul qiladi (D Task 18), lekin haqiqiy PC'da sinalmagan; dars paytida o'rnatmaydi. Tarqatishni to'xtatish tartibi: G runbook, 6-bo'lim («Davom ettirish» sabab topilmaguncha bosilmaydi).
 
 ## 6. Kalitlarni saqlash
 
@@ -306,7 +306,7 @@ Unutilgan panel paroli: Go hubda `docker compose run --rm api-migrate netschool-
 Qachon: kompyuter qayta o'rnatilgan yoki diski almashtirilgan, qurilma shaxsi fayllari yo'qolgan, yozuv xato chiqarilgan, yoki hub eski zaxiradan tiklanib yangi qurilmalarni tanimayapti.
 
 1. Panel → **Kompyuterlar**: eski yozuvni **chiqaring**. Windows xona tokeni faol qurilmani qayta kalitlamaydi (`409 conflict already_enrolled`).
-2. **Kompyuterlar → Ro'yxatdan o'tkazish tokenlari → Windows xona tokeni** (`nsk_`): qisqa muddat, cheklangan son. Ish tugagach tokenni bekor qiling.
+2. **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** (`nsk_`): qisqa muddat, cheklangan son. Ish tugagach tokenni bekor qiling.
 3. Kompyuterda:
    - .NET mijozi: administrator PowerShell'da, token muhit o'zgaruvchisida (buyruq satrida ko'rinmasin). Haqiqiy PC'da sinalmagan. Chiqish kodlari: [talaba paketi](../../packaging/windows/student/README.md).
 

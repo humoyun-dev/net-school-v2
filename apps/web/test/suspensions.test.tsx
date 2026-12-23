@@ -9,6 +9,7 @@ import { DeviceTile } from '../src/classroom/device-tile.tsx';
 import { usePolicyStatus } from '../src/classroom/use-policy-status.ts';
 import { LocaleProvider } from '../src/i18n/i18n.tsx';
 import { SuspensionsSection } from '../src/policies/suspensions.tsx';
+import { RoomsContext } from '../src/rooms/use-rooms.ts';
 
 afterEach(cleanup);
 
@@ -23,6 +24,7 @@ const admin: MeResponse = {
   assignments: [{ role: 'it_support', siteId: SITE }],
   roomIds: [],
 };
+const ROOMS = { site: { id: SITE }, rooms: [{ id: ROOM, siteId: SITE, name: '101-xona' }] } as never;
 const active = {
   id: id(60),
   siteId: SITE,
@@ -45,6 +47,7 @@ function setup(over: { deviceCount?: number; suspensions?: unknown[] } = {}) {
     get: vi.fn(async (path: string) => {
       if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
       if (path === `/api/v1/sites/${SITE}/rooms`) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
+      if (path === `/api/v1/sites/${SITE}/devices`) return { devices: [{ id: id(10), hostname: 'pc-01' }] };
       if (path === LIST) return { suspensions };
       throw new Error(`unexpected GET ${path}`);
     }),
@@ -65,7 +68,9 @@ function setup(over: { deviceCount?: number; suspensions?: unknown[] } = {}) {
     <LocaleProvider initial="uz">
       <ApiProvider api={api}>
         <SessionContextForTest me={admin}>
-          <SuspensionsSection siteId={SITE} />
+          <RoomsContext.Provider value={{ data: [ROOMS], error: null }}>
+            <SuspensionsSection siteId={SITE} />
+          </RoomsContext.Provider>
         </SessionContextForTest>
       </ApiProvider>
     </LocaleProvider>,
@@ -73,7 +78,7 @@ function setup(over: { deviceCount?: number; suspensions?: unknown[] } = {}) {
   return { sent };
 }
 
-const start = () => screen.getByRole('button', { name: 'Olib turish' }) as HTMLButtonElement;
+const start = () => screen.getByRole('button', { name: 'Ruxsat berish' }) as HTMLButtonElement;
 
 describe('app block suspensions', () => {
   test('creating a suspension requires scope, duration and confirmation', async () => {
@@ -83,18 +88,18 @@ describe('app block suspensions', () => {
     // Tashkilot va bino ko'lami taklif qilinmaydi: faqat xona va kompyuter.
     expect(screen.queryByLabelText('Binolar')).toBeNull();
     expect(screen.queryByLabelText('Butun universitet')).toBeNull();
-    const options = within(screen.getByLabelText('Muddat'))
+    const options = within(screen.getByLabelText('Qancha vaqtga'))
       .getAllByRole('option')
       .map((o) => o.textContent);
-    expect(options).toEqual(['45 daqiqa', '90 daqiqa', '4 soat', '12 soat', 'Boshqa (daqiqa)']);
+    expect(options).toEqual(['45 daqiqa', '90 daqiqa', '4 soat', '12 soat', 'Boshqa vaqt']);
     fireEvent.click(room);
-    fireEvent.change(screen.getByLabelText('Muddat'), { target: { value: '90' } });
+    fireEvent.change(screen.getByLabelText('Qancha vaqtga'), { target: { value: '90' } });
     expect(start().disabled).toBe(false);
     fireEvent.click(start());
     const dialog = await screen.findByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText('Qurilmalar sonini yozing'), { target: { value: '12' } });
+    fireEvent.change(within(dialog).getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '12' } });
     fireEvent.click(confirm);
     await waitFor(() => expect(sent.some((s) => s.path === '/api/v1/policies/app-block-suspensions')).toBe(true));
     const created = sent.find((s) => s.path === '/api/v1/policies/app-block-suspensions');
@@ -105,12 +110,12 @@ describe('app block suspensions', () => {
   test('duration is limited to 12 hours', async () => {
     const { sent } = setup();
     fireEvent.click(await screen.findByLabelText('101'));
-    fireEvent.change(screen.getByLabelText('Muddat'), { target: { value: 'custom' } });
-    fireEvent.change(screen.getByLabelText('Daqiqa'), { target: { value: '721' } });
+    fireEvent.change(screen.getByLabelText('Qancha vaqtga'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Necha daqiqa'), { target: { value: '721' } });
     fireEvent.click(start());
     expect((await screen.findByRole('alert')).textContent).toMatch(/720/);
     expect(sent).toHaveLength(0);
-    fireEvent.change(screen.getByLabelText('Daqiqa'), { target: { value: '720' } });
+    fireEvent.change(screen.getByLabelText('Necha daqiqa'), { target: { value: '720' } });
     fireEvent.click(start());
     await screen.findByRole('dialog');
     expect(sent.map((s) => s.path)).toEqual(['/api/v1/power-actions/preview']);
@@ -118,8 +123,9 @@ describe('app block suspensions', () => {
 
   test('active suspensions can be cancelled early', async () => {
     const { sent } = setup({ suspensions: [active] });
-    expect(await screen.findByText(new RegExp(`5 ta kompyuter.*${hhmm(active.endsAt)} gacha`))).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Taqiqni qaytarish' }));
+    expect(await screen.findByText('Hozir ruxsat berilgan')).toBeTruthy();
+    expect(screen.getByText(new RegExp(`2099, ${hhmm(active.endsAt)} gacha, 5 ta kompyuter`))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Hozir tugatish/ }));
     await waitFor(() =>
       expect(
         sent.some(
@@ -127,7 +133,15 @@ describe('app block suspensions', () => {
         ),
       ).toBe(true),
     );
-    expect(await screen.findByText("Faol istisno yo'q")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Hozir ruxsat berilgan')).toBeNull());
+  });
+
+  test('an active permission names its rooms or computers', async () => {
+    const pc = { ...active, id: id(61), scope: { kind: 'devices', deviceIds: [id(10)] }, deviceCount: 1 };
+    setup({ suspensions: [active, pc] });
+    expect(await screen.findByText('101-xona')).toBeTruthy();
+    expect(await screen.findByText('pc-01')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Hozir tugatish: pc-01' })).toBeTruthy();
   });
 
   // Spec 5.5: "olib turilgan" faqat qurilma o'zi `failed/suspended` deganda; hub olib turgan, qurilma hali qoidani
@@ -184,31 +198,31 @@ describe('app block suspensions', () => {
 
   test('suspended device shows the end time', async () => {
     renderTile({ state: 'failed', code: 'suspended' }, 'failed');
-    expect(await screen.findByText(`vaqtincha olib turilgan, ${hhmm(until)} gacha`)).toBeTruthy();
+    expect(await screen.findByText(`Dastur o'rnatishga ${hhmm(until)} gacha ruxsat berilgan`)).toBeTruthy();
   });
 
   test('suspension the device has not reported yet is pending', async () => {
     renderTile({ state: 'applied' }, 'applied');
-    expect(await screen.findByText('Siyosat kutilmoqda')).toBeTruthy();
-    expect(screen.queryByText(/vaqtincha olib turilgan/)).toBeNull();
+    expect(await screen.findByText("Cheklovlar hali qo'llanmagan")).toBeTruthy();
+    expect(screen.queryByText(/ruxsat berilgan/)).toBeNull();
   });
 
   test('suspension does not hide a device failure', async () => {
     renderTile({ state: 'failed', code: 'apply_failed' }, 'failed');
-    expect(await screen.findByText("Siyosat qo'llanmadi")).toBeTruthy();
-    expect(screen.queryByText(/vaqtincha olib turilgan/)).toBeNull();
+    expect(await screen.findByText("Cheklovlar qo'llanmadi")).toBeTruthy();
+    expect(screen.queryByText(/ruxsat berilgan/)).toBeNull();
   });
 
   test('old or unsupported helper is not shown as lifted', async () => {
     renderTile({ state: 'unsupported' }, 'failed');
-    expect(await screen.findByText("Siyosat qo'llanmadi")).toBeTruthy();
-    expect(screen.queryByText(/vaqtincha olib turilgan/)).toBeNull();
+    expect(await screen.findByText("Cheklovlar qo'llanmadi")).toBeTruthy();
+    expect(screen.queryByText(/ruxsat berilgan/)).toBeNull();
   });
 
   test('suspension on a site with the rule off shows no badge', async () => {
     const get = renderTile(null, 'applied');
     await waitFor(() => expect(get).toHaveBeenCalled());
     await act(async () => {});
-    expect(screen.queryByText(/Siyosat|vaqtincha/)).toBeNull();
+    expect(screen.queryByText(/Cheklovlar|ruxsat berilgan/)).toBeNull();
   });
 });

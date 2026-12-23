@@ -1,19 +1,28 @@
 import { passwordResetResponseSchema, type User, userSchema } from '@netschool/contracts';
+import { Plus, Search } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
 import { RequireRole } from '../auth/require-role.tsx';
+import { useMe } from '../auth/session.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Notice, Toolbar } from '../layout/toolbar.tsx';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
+import { cn } from '../ui/cn.ts';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog.tsx';
+import { DropdownMenuItem, DropdownMenuSeparator } from '../ui/dropdown-menu.tsx';
 import { Field, Input, Select } from '../ui/input.tsx';
+import { RowMenu } from '../ui/row-menu.tsx';
+import { toast } from '../ui/toast.tsx';
 import { FormDialog, type Site, useAdminSites, useLoad } from './common.tsx';
-import { CopyButton, SecretOnce } from './secret-once.tsx';
+import { Copyable, SecretOnce } from './secret-once.tsx';
 
 const usersSchema = z.object({ users: z.array(userSchema) });
 type Role = User['roles'][number]['role'];
+// Paneldan beriladigan rol: o'quvchi roli bu yerda berilmaydi.
+type Grant = { role: Exclude<Role, 'student'>; siteId: string | null };
 
 // 16 belgi, chalkashadigan belgilarsiz: admin parol o'ylab topmaydi.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -39,27 +48,30 @@ export function UsersPage() {
 function useRoleName(sites: Site[]) {
   const t = useT();
   return (r: { role: Role; siteId: string | null }) =>
-    `${t(`role.${r.role}`)} · ${r.siteId === null ? t('role.orgWide') : (sites.find((s) => s.id === r.siteId)?.name ?? '…')}`;
+    `${t(`role.${r.role}`)}, ${r.siteId === null ? t('role.orgWide') : (sites.find((s) => s.id === r.siteId)?.name ?? '…')}`;
 }
 
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('');
+
 // Rol + bino tanlagich. Org admin "Butun universitet"ni faqat admin roliga tanlay oladi.
-function RoleFields(props: {
-  sites: Site[];
-  orgWide: boolean;
-  value: { role: Role; siteId: string | null };
-  onChange: (value: { role: Role; siteId: string | null }) => void;
-}) {
+function RoleFields(props: { sites: Site[]; orgWide: boolean; value: Grant; onChange: (value: Grant) => void }) {
   const t = useT();
   // Bino admini school_admin bera olmaydi (authorize qoidasi).
-  const roles: Role[] = props.orgWide ? ['teacher', 'it_support', 'school_admin'] : ['teacher', 'it_support'];
+  const roles: Grant['role'][] = props.orgWide ? ['teacher', 'it_support', 'school_admin'] : ['teacher', 'it_support'];
   const first = props.sites[0]?.id ?? null;
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
       <Field label={t('users.role')}>
         <Select
+          className="w-full"
           value={props.value.role}
           onChange={(e) => {
-            const role = e.target.value as Role;
+            const role = e.target.value as Grant['role'];
             props.onChange({
               role,
               siteId: role === 'school_admin' ? props.value.siteId : (props.value.siteId ?? first),
@@ -75,6 +87,7 @@ function RoleFields(props: {
       </Field>
       <Field label={t('users.site')}>
         <Select
+          className="w-full"
           value={props.value.siteId ?? ''}
           onChange={(e) => props.onChange({ ...props.value, siteId: e.target.value || null })}
         >
@@ -86,6 +99,7 @@ function RoleFields(props: {
           ))}
         </Select>
       </Field>
+      <p className="text-sm text-muted-foreground sm:col-span-2">{t(`role.${props.value.role}.hint`)}</p>
     </div>
   );
 }
@@ -95,14 +109,16 @@ type Open =
   | { kind: 'roles'; user: User }
   | { kind: 'reset'; user: User }
   | { kind: 'disable'; user: User }
-  | { kind: 'password'; name: string; password: string };
+  | { kind: 'password'; name: string; username: string; password: string };
 
 function UsersPanel() {
   const api = useApi();
   const t = useT();
   const errorText = useErrorText();
+  const me = useMe();
   const { sites, orgWide, error: sitesError } = useAdminSites(['school_admin']);
   const [filter, setFilter] = useState('');
+  const [role, setRole] = useState<Role | ''>('');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<Open | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -114,13 +130,16 @@ function UsersPanel() {
   );
   const needle = search.trim().toLowerCase();
   const shown = users.data?.users.filter(
-    (u) => u.displayName.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle),
+    (u) =>
+      (role === '' || u.roles.some((r) => r.role === role)) &&
+      (u.displayName.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle)),
   );
   const close = () => setOpen(null);
   const enable = async (u: User) => {
     setFailed(null);
     try {
       await api.send('PATCH', `/api/v1/users/${u.id}`, { disabled: false }, null);
+      toast(t('common.done'));
       users.reload();
     } catch (err) {
       setFailed(errorText(err));
@@ -130,71 +149,149 @@ function UsersPanel() {
 
   return (
     <>
-      <Toolbar title={t('nav.users')} subtitle={t('users.subtitle')}>
-        <Select aria-label={t('users.site')} value={siteId ?? ''} onChange={(e) => setFilter(e.target.value)}>
-          {orgWide && <option value="">{t('common.all')}</option>}
-          {sites?.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
-        <Input
-          aria-label={t('users.search')}
-          placeholder={t('users.search')}
-          className="w-44"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+      <Toolbar
+        title={t('nav.users')}
+        subtitle={t('users.subtitle')}
+        below={
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-[min(100%,240px)] flex-1 md:max-w-80">
+              <Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label={t('users.search')}
+                placeholder={t('users.search')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9"
+              />
+            </label>
+            <Select aria-label={t('users.role')} value={role} onChange={(e) => setRole(e.target.value as Role | '')}>
+              <option value="">{t('users.allRoles')}</option>
+              {(['teacher', 'it_support', 'school_admin'] as const).map((r) => (
+                <option key={r} value={r}>
+                  {t(`role.${r}`)}
+                </option>
+              ))}
+            </Select>
+            {(sites?.length ?? 0) > 1 && (
+              <Select aria-label={t('users.site')} value={siteId ?? ''} onChange={(e) => setFilter(e.target.value)}>
+                {orgWide && <option value="">{t('users.allSites')}</option>}
+                {sites?.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </div>
+        }
+      >
         <Button disabled={!sites?.length} onClick={() => setOpen({ kind: 'create' })}>
+          <Plus />
           {t('users.add')}
         </Button>
       </Toolbar>
-      <div className="flex flex-col gap-3 p-5">
+      <div className="page gap-3">
         {problem && <Notice tone="error">{problem}</Notice>}
-        {siteId && <p className="text-[11px] text-muted-foreground">{t('users.rolesHere')}</p>}
+        {sites?.length === 0 && (
+          <p className="rounded-[var(--radius-control)] bg-hand/15 px-4 py-3 text-warning">
+            {t('users.noSites')}{' '}
+            <Link className="font-medium underline underline-offset-4" to="/admin/sites">
+              {t('nav.sites')}
+            </Link>
+          </p>
+        )}
         {!users.data && !problem && <Notice>{t('common.loading')}</Notice>}
-        {shown?.length === 0 && <Notice>{t('users.empty')}</Notice>}
+        {shown?.length === 0 && (
+          <Notice
+            icon={<Search />}
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSearch('');
+                  setRole('');
+                  setFilter('');
+                }}
+              >
+                {t('common.clearFilters')}
+              </Button>
+            }
+          >
+            {t('common.notFound')}
+          </Notice>
+        )}
         {shown && shown.length > 0 && (
-          <ul className="group-box">
+          <ul className="group-box @container">
             {shown.map((u) => (
-              <li key={u.id} className="group-row flex-wrap">
-                <span className="w-44 truncate text-[13px] font-medium">{u.displayName}</span>
-                <span className="w-28 truncate text-[12px] text-muted-foreground">{u.username}</span>
-                <span className="flex min-w-0 flex-1 flex-wrap gap-1">
-                  {u.roles.map((r) => (
-                    <Badge key={r.id}>{roleName(r)}</Badge>
-                  ))}
-                </span>
-                <Badge tone={u.disabled ? 'danger' : 'success'}>
-                  {u.disabled ? t('users.disabled') : t('users.active')}
-                </Badge>
-                <Button variant="secondary" size="sm" onClick={() => setOpen({ kind: 'roles', user: u })}>
-                  {t('users.roles', { name: u.displayName })}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setOpen({ kind: 'reset', user: u })}>
-                  {t('users.reset', { name: u.displayName })}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => (u.disabled ? void enable(u) : setOpen({ kind: 'disable', user: u }))}
+              <li key={u.id} className="group-row flex-wrap gap-y-1.5">
+                <span
+                  aria-hidden
+                  className={cn(
+                    'grid size-10 shrink-0 place-items-center rounded-full text-sm font-semibold',
+                    u.disabled ? 'bg-hover text-muted-foreground' : 'bg-selection text-primary',
+                  )}
                 >
-                  {t(u.disabled ? 'users.enable' : 'users.disable', { name: u.displayName })}
-                </Button>
+                  {initials(u.displayName)}
+                </span>
+                <span className="min-w-0 flex-1 @2xl:w-60 @2xl:flex-none">
+                  <span className={cn('block truncate font-medium', u.disabled && 'text-muted-foreground')}>
+                    {u.displayName}
+                  </span>
+                  <span className="block truncate text-sm text-muted-foreground">{u.username}</span>
+                </span>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-muted-foreground @max-2xl:order-last @max-2xl:w-full @max-2xl:pl-13 @2xl:flex-1">
+                  {u.roles.map((r) => (
+                    <span key={r.id}>{roleName(r)}</span>
+                  ))}
+                  {u.roles.length === 0 && <Badge tone="warning">{t('users.noRoles')}</Badge>}
+                  {u.disabled && <Badge tone="danger">{t('users.disabled')}</Badge>}
+                </span>
+                <span className="flex items-center gap-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={t('users.roles', { name: u.displayName })}
+                    onClick={() => setOpen({ kind: 'roles', user: u })}
+                  >
+                    {t('users.act.roles')}
+                  </Button>
+                  {/* Hub o'z hisobiga bu amallarni rad etadi (self_action): menyu o'rnida "Siz". */}
+                  {u.id === me.user.id ? (
+                    <span className="w-8 text-center text-sm text-muted-foreground">{t('users.you')}</span>
+                  ) : (
+                    <RowMenu name={u.displayName}>
+                      <DropdownMenuItem onSelect={() => setOpen({ kind: 'reset', user: u })}>
+                        {t('users.act.reset')}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      {u.disabled ? (
+                        <DropdownMenuItem onSelect={() => void enable(u)}>{t('users.act.enable')}</DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          className="text-destructive"
+                          onSelect={() => setOpen({ kind: 'disable', user: u })}
+                        >
+                          {t('users.act.disable')}
+                        </DropdownMenuItem>
+                      )}
+                    </RowMenu>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
         )}
+        {siteId && <p className="text-sm text-muted-foreground">{t('users.rolesHere')}</p>}
       </div>
 
       {open?.kind === 'create' && sites && (
         <CreateUser
           sites={sites}
           orgWide={orgWide}
-          onCreated={(name, password) => {
+          onCreated={(name, username, password) => {
             users.reload();
-            setOpen({ kind: 'password', name, password });
+            setOpen({ kind: 'password', name, username, password });
           }}
           onClose={() => setOpen((o) => (o?.kind === 'create' ? null : o))}
         />
@@ -212,7 +309,8 @@ function UsersPanel() {
         <FormDialog
           title={t('users.reset', { name: open.user.displayName })}
           description={t('users.reset.confirm')}
-          submitLabel={t('common.confirm')}
+          submitLabel={t('users.act.reset')}
+          quiet
           destructive
           onSubmit={async () => {
             const { password } = await api.send(
@@ -221,7 +319,7 @@ function UsersPanel() {
               {},
               passwordResetResponseSchema,
             );
-            setOpen({ kind: 'password', name: open.user.displayName, password });
+            setOpen({ kind: 'password', name: open.user.displayName, username: open.user.username, password });
           }}
           onClose={() => setOpen((o) => (o?.kind === 'reset' ? null : o))}
         />
@@ -230,7 +328,7 @@ function UsersPanel() {
         <FormDialog
           title={t('users.disable', { name: open.user.displayName })}
           description={t('users.disable.confirm')}
-          submitLabel={t('common.confirm')}
+          submitLabel={t('users.act.disable')}
           destructive
           onSubmit={async () => {
             await api.send('PATCH', `/api/v1/users/${open.user.id}`, { disabled: true }, null);
@@ -245,10 +343,10 @@ function UsersPanel() {
           hint={t('users.password.hint')}
           onClose={close}
         >
-          <div className="flex items-center gap-2">
-            <code className="flex-1 rounded bg-hover px-2 py-1 text-[14px] select-all">{open.password}</code>
-            <CopyButton text={open.password} />
-          </div>
+          <p>
+            {t('users.username')}: <b className="font-semibold">{open.username}</b>
+          </p>
+          <Copyable text={open.password} />
         </SecretOnce>
       )}
     </>
@@ -258,14 +356,14 @@ function UsersPanel() {
 function CreateUser(props: {
   sites: Site[];
   orgWide: boolean;
-  onCreated: (name: string, password: string) => void;
+  onCreated: (name: string, username: string, password: string) => void;
   onClose: () => void;
 }) {
   const api = useApi();
   const t = useT();
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
-  const [role, setRole] = useState<{ role: Role; siteId: string | null }>({
+  const [role, setRole] = useState<Grant>({
     role: 'teacher',
     siteId: props.sites[0]?.id ?? null,
   });
@@ -273,6 +371,7 @@ function CreateUser(props: {
     <FormDialog
       title={t('users.add')}
       submitLabel={t('common.add')}
+      quiet
       disabled={!displayName.trim() || !/^[a-z0-9][a-z0-9._-]{2,63}$/i.test(username)}
       onSubmit={async () => {
         const password = generatePassword();
@@ -282,16 +381,27 @@ function CreateUser(props: {
           { username, displayName: displayName.trim(), password, roles: [role] },
           null,
         );
-        props.onCreated(displayName.trim(), password);
+        props.onCreated(displayName.trim(), username, password);
       }}
       onClose={props.onClose}
     >
       <Field label={t('users.name')}>
         <Input value={displayName} maxLength={100} autoFocus onChange={(e) => setDisplayName(e.target.value)} />
       </Field>
-      <Field label={t('users.username')}>
-        <Input value={username} maxLength={64} autoComplete="off" onChange={(e) => setUsername(e.target.value)} />
-      </Field>
+      <div className="flex flex-col gap-1.5">
+        <Field label={t('users.username')}>
+          <Input
+            value={username}
+            maxLength={64}
+            autoComplete="off"
+            aria-describedby="username-hint"
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </Field>
+        <p id="username-hint" className="text-sm text-muted-foreground">
+          {t('users.username.hint')}
+        </p>
+      </div>
       <RoleFields sites={props.sites} orgWide={props.orgWide} value={role} onChange={setRole} />
     </FormDialog>
   );
@@ -309,7 +419,7 @@ function RolesDialog(props: {
   const t = useT();
   const errorText = useErrorText();
   const roleName = useRoleName(props.sites);
-  const [role, setRole] = useState<{ role: Role; siteId: string | null }>({
+  const [role, setRole] = useState<Grant>({
     role: 'teacher',
     siteId: props.sites[0]?.id ?? null,
   });
@@ -319,6 +429,7 @@ function RolesDialog(props: {
     setFailed(null);
     try {
       await send();
+      toast(t('common.done'));
       props.onChanged();
     } catch (err) {
       setFailed(errorText(err));
@@ -328,41 +439,50 @@ function RolesDialog(props: {
   const base = `/api/v1/users/${props.user.id}/roles`;
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent aria-describedby={undefined} className="w-[min(92vw,520px)]">
+      <DialogContent aria-describedby={undefined} className="w-[min(94vw,540px)]">
         <DialogTitle>{t('users.roles', { name: props.user.displayName })}</DialogTitle>
-        <ul className="group-box mt-3">
-          {props.user.roles.map((r) => (
-            <li key={r.id} className="group-row flex-wrap">
-              <span className="flex-1 text-[13px]">{roleName(r)}</span>
-              <Button variant="ghost" size="sm" onClick={() => setRemoving(r.id)}>
-                {t('users.role.remove', { role: roleName(r) })}
-              </Button>
-              {removing === r.id && (
-                <span className="flex w-full items-center gap-2 text-[12px]">
-                  <span className="flex-1">{t('users.role.removeConfirm')}</span>
-                  <Button variant="secondary" size="sm" onClick={() => setRemoving(null)}>
-                    {t('common.cancel')}
-                  </Button>
+        {props.user.roles.length === 0 ? (
+          <p className="mt-2 text-muted-foreground">{t('users.noRoles')}</p>
+        ) : (
+          <ul className="group-box mt-4">
+            {props.user.roles.map((r) => (
+              <li key={r.id} className="group-row flex-wrap">
+                <span className="min-w-0 flex-1">{roleName(r)}</span>
+                {removing === r.id ? (
+                  <span className="flex w-full flex-wrap items-center gap-2 text-sm">
+                    <span className="min-w-52 flex-1">{t('users.role.removeConfirm')}</span>
+                    <Button variant="secondary" size="sm" onClick={() => setRemoving(null)}>
+                      {t('common.cancel')}
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => void run(() => api.send('DELETE', `${base}/${r.id}`, undefined, null))}
+                    >
+                      {t('users.act.removeRole')}
+                    </Button>
+                  </span>
+                ) : (
                   <Button
-                    variant="destructive"
+                    variant="danger"
                     size="sm"
-                    onClick={() => void run(() => api.send('DELETE', `${base}/${r.id}`, undefined, null))}
+                    aria-label={t('users.role.remove', { role: roleName(r) })}
+                    onClick={() => setRemoving(r.id)}
                   >
-                    {t('common.confirm')}
+                    {t('users.act.removeRole')}
                   </Button>
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-3 flex flex-wrap items-end gap-2">
-          <RoleFields sites={props.sites} orgWide={props.orgWide} value={role} onChange={setRole} />
-          <Button variant="secondary" onClick={() => void run(() => api.send('POST', base, role, null))}>
-            {t('users.role.add')}
-          </Button>
-        </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <h3 className="mt-6 mb-3 text-lg font-semibold">{t('users.role.more')}</h3>
+        <RoleFields sites={props.sites} orgWide={props.orgWide} value={role} onChange={setRole} />
+        <Button variant="secondary" className="mt-3" onClick={() => void run(() => api.send('POST', base, role, null))}>
+          {t('users.role.add')}
+        </Button>
         {failed && (
-          <p className="mt-2 text-[12px] text-destructive" role="alert">
+          <p className="mt-3 text-sm text-destructive" role="alert">
             {failed}
           </p>
         )}

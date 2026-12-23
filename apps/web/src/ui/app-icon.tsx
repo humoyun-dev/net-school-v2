@@ -1,17 +1,15 @@
-import { MonitorPlay } from 'lucide-react';
 import { cn } from './cn.ts';
 
-// Ilova belgisi: macOS ikonkasi kabi yumaloq kvadrat, ichida monitor.
+// Ilova belgisi: doska ustidagi to'rtta o'rin — uchtasi yoniq, bittasi qo'l ko'targan (xona xaritasining kichik nusxasi).
 export function AppIcon({ className }: { className?: string }) {
   return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid size-7 place-items-center rounded-[7px] bg-gradient-to-b from-[#3d9bff] to-[#0062e0] text-white shadow-control',
-        className,
-      )}
-    >
-      <MonitorPlay className="size-[60%]" strokeWidth={2} />
+    <span aria-hidden className={cn('grid size-9 place-items-center rounded-[10px] bg-board', className)}>
+      <span className="grid size-[56%] grid-cols-2 gap-[14%] [&>i]:rounded-[22%] [&>i]:bg-[#a9e5cb]">
+        <i />
+        <i className="!bg-hand" />
+        <i />
+        <i />
+      </span>
     </span>
   );
 }

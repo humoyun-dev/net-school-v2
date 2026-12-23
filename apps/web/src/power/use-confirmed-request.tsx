@@ -5,6 +5,8 @@ import { ApiFailure } from '../api/client.ts';
 import { createIntent } from '../api/intent.ts';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import type { StringKey } from '../i18n/strings.ts';
+import { toast } from '../ui/toast.tsx';
+import { useWhen } from '../ui/when.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 
 interface Flow<R, P> {
@@ -54,6 +56,7 @@ export function useConfirmedFlow<R, P extends { deviceCount: number }>(flow: Flo
       await open.run();
       if (version !== generation.current) return;
       setOpen(null);
+      toast(t('common.accepted'));
       onDone();
     } catch (err) {
       if (version !== generation.current) return;
@@ -91,6 +94,7 @@ export function useConfirmedRequest(
 ) {
   const api = useApi();
   const t = useT();
+  const when = useWhen();
   return useConfirmedFlow<PreviewPowerRequest, PowerPreview & { scopeNames: string[] }>(
     {
       preview: async (request) => ({
@@ -102,13 +106,13 @@ export function useConfirmedRequest(
       facts: (p, request) => (
         <>
           <li className="max-h-24 overflow-auto break-words">
-            {[t(`power.scope.${request.scope.kind}`), ...p.scopeNames].join(' · ')}
+            {[t(`power.scope.${request.scope.kind}`), ...p.scopeNames].join(', ')}
           </li>
           <li>
             {'rule' in request
-              ? `${request.rule.daysOfWeek.map((d) => t(`power.day.${d}` as StringKey)).join(', ')} · ${request.rule.timeOfDay} (${request.rule.timezone})`
+              ? `${request.rule.daysOfWeek.map((d) => t(`power.day.${d}` as StringKey)).join(', ')}, ${request.rule.timeOfDay} (${request.rule.timezone})`
               : request.runAt
-                ? new Date(request.runAt).toLocaleString()
+                ? when(request.runAt)
                 : t('power.now')}
           </li>
           {p.unbound > 0 && <li className="text-muted-foreground">{t('power.confirm.unbound', { n: p.unbound })}</li>}

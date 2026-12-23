@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { MeResponse } from '@netschool/contracts';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ApiProvider } from '../src/api/api-context.tsx';
@@ -8,6 +8,7 @@ import { type Api, ApiFailure } from '../src/api/client.ts';
 import { SessionContextForTest } from '../src/auth/session.tsx';
 import { LocaleProvider } from '../src/i18n/i18n.tsx';
 import { PoliciesPage } from '../src/policies/policies-page.tsx';
+import { Toaster } from '../src/ui/toast.tsx';
 
 afterEach(cleanup);
 
@@ -39,6 +40,7 @@ const effective = {
   os: { standardUser: false, blockAppInstall: false, lockWallpaper: false, allowedApps: [], wallpaperImage: null },
 };
 const IMAGE = { sha256: 'ab'.repeat(32), contentType: 'image/png', size: 1234 };
+const BLOCK = "Dastur o'rnatish va o'chirishni taqiqlash";
 const v1 = version(1, { schemaVersion: 1, web: { blocked: ['bad.com'] }, browser: { managed: true } });
 
 function setup(
@@ -47,6 +49,8 @@ function setup(
     impact?: number;
     current?: unknown;
     versions?: unknown[];
+    site?: { current: unknown; effective: unknown };
+    fail?: () => boolean;
   } = {},
 ) {
   const sent: { method: string; path: string; body: unknown; headers?: Record<string, string> }[] = [];
@@ -58,6 +62,9 @@ function setup(
     }),
     get: vi.fn(async (path: string) => {
       if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
+      if (path === `/api/v1/policies/baseline?siteId=${SITE}`) return h.site;
+      if (path === `/api/v1/policies/baseline/versions?siteId=${SITE}`) return { versions: [] };
+      if (h.fail?.()) throw new ApiFailure(503, 'unavailable', 'x', null);
       if (path === '/api/v1/policies/baseline') return { current: h.current ?? v1, effective };
       if (path === '/api/v1/policies/baseline/impact') return { deviceCount: h.impact ?? 0 };
       if (path === '/api/v1/policies/baseline/versions') return { versions: h.versions ?? [v1] };
@@ -81,6 +88,7 @@ function setup(
       <ApiProvider api={api}>
         <SessionContextForTest me={orgAdmin}>
           <RouterProvider router={router} />
+          <Toaster />
         </SessionContextForTest>
       </ApiProvider>
     </LocaleProvider>,
@@ -100,7 +108,7 @@ describe('policies page', () => {
     const box = (await screen.findByLabelText('Bloklangan saytlar')) as HTMLTextAreaElement;
     expect(box.value).toBe('bad.com');
     fireEvent.change(box, { target: { value: 'bad.com\nGame.com' } });
-    fireEvent.click(screen.getByLabelText("Incognito/InPrivate rejimini o'chirish"));
+    fireEvent.click(screen.getByLabelText('Yashirin rejimni taqiqlash'));
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
     const put = sent.find((s) => s.method === 'PUT');
@@ -111,10 +119,17 @@ describe('policies page', () => {
       browser: { managed: true, incognito: 'disabled', devTools: 'allowed' },
       os: { standardUser: false, blockAppInstall: false, lockWallpaper: false, allowedApps: [] },
     });
-    expect(await screen.findByText('Saqlandi: versiya 2')).toBeTruthy();
+    expect(await screen.findByText(/^Saqlandi/)).toBeTruthy();
     conflict = true;
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Saqlash' })).toBeNull());
+    fireEvent.change(box, { target: { value: 'game.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
-    expect(await screen.findByText("Boshqa admin siyosatni o'zgartirdi. Sahifani qayta yuklang.")).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/boshqa odam o'zgartirdi/);
+    // Yozilgani yo'qolmaydi; "Bekor qilish" hub'dagi holatni qaytaradi.
+    expect(box.value).toBe('game.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Bekor qilish' }));
+    await waitFor(() => expect(box.value).toBe('bad.com'));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   test('saving keeps the allowed apps already in the document', async () => {
@@ -134,23 +149,25 @@ describe('policies page', () => {
   });
 
   test('allowed apps: rows are added, validated client-side and saved', async () => {
-    const { sent } = setup();
+    const { sent } = setup({ current: version(1, { schemaVersion: 1, os: { blockAppInstall: true } }) });
     await screen.findByLabelText('Bloklangan saytlar');
-    fireEvent.click(screen.getByRole('button', { name: "Qo'shish" }));
-    fireEvent.change(screen.getByLabelText('Nomi 1'), { target: { value: 'Telegram' } });
-    fireEvent.change(screen.getByLabelText('Nashriyot (publisher) 1'), { target: { value: 'CN=bad' } });
-    fireEvent.change(screen.getByLabelText('Mahsulot (product) 1'), { target: { value: '*' } });
+    fireEvent.click(screen.getByRole('button', { name: "Dastur qo'shish" }));
+    fireEvent.change(screen.getByLabelText('Dastur nomi 1'), { target: { value: 'Telegram' } });
+    fireEvent.change(screen.getByLabelText('Ishlab chiqaruvchi 1'), { target: { value: 'CN=bad' } });
+    fireEvent.change(screen.getByLabelText('Mahsulot 1'), { target: { value: '*' } });
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
-    expect(await screen.findByText(/ko'pi bilan 50 ta/)).toBeTruthy();
+    expect(screen.getByText(/Ko'pi bilan 50 ta/)).toBeTruthy();
+    // Xato joyi ekrandan tashqarida bo'lishi mumkin: saqlash panelida ham aytiladi.
+    expect(screen.getByText(/xato maydon bor/)).toBeTruthy();
     expect(sent.filter((s) => s.method === 'PUT')).toHaveLength(0);
 
-    fireEvent.change(screen.getByLabelText('Nashriyot (publisher) 1'), {
+    fireEvent.change(screen.getByLabelText('Ishlab chiqaruvchi 1'), {
       target: { value: 'O=TELEGRAM FZ-LLC, C=AE' },
     });
-    fireEvent.change(screen.getByLabelText('Mahsulot (product) 1'), { target: { value: 'TELEGRAM DESKTOP' } });
-    fireEvent.click(screen.getByRole('button', { name: "Qo'shish" }));
-    fireEvent.click(screen.getByRole('button', { name: "Qo'shish" }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Olib tashlash' })[2] as HTMLElement);
+    fireEvent.change(screen.getByLabelText('Mahsulot 1'), { target: { value: 'TELEGRAM DESKTOP' } });
+    fireEvent.click(screen.getByRole('button', { name: "Dastur qo'shish" }));
+    fireEvent.click(screen.getByRole('button', { name: "Dastur qo'shish" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Olib tashlash 3' }));
     // Bo'sh qator saqlanmaydi.
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
@@ -165,7 +182,7 @@ describe('policies page', () => {
     const input = await screen.findByLabelText('Rasm tanlash');
     fireEvent.change(input, { target: { files: [new File(['x'], 'fon.png', { type: 'image/png' })] } });
     await waitFor(() => expect(uploads).toEqual(['/api/v1/policies/wallpaper-image']));
-    expect(await screen.findByAltText("Oboi rasmi ko'rinishi")).toBeTruthy();
+    expect(await screen.findByAltText("Fon rasmi ko'rinishi")).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
     const body = sent.find((s) => s.method === 'PUT')?.body as { os: { wallpaperImage: unknown } };
@@ -211,10 +228,10 @@ describe('policies page', () => {
 
   test('removing the image clears it', async () => {
     const { sent } = setup({ current: version(1, { schemaVersion: 1, os: { wallpaperImage: IMAGE } }) });
-    const preview = (await screen.findByAltText("Oboi rasmi ko'rinishi")) as HTMLImageElement;
+    const preview = (await screen.findByAltText("Fon rasmi ko'rinishi")) as HTMLImageElement;
     expect(preview.getAttribute('src')).toBe(`/api/v1/policies/wallpaper-image/${IMAGE.sha256}`);
     fireEvent.click(screen.getByRole('button', { name: 'Rasmni olib tashlash' }));
-    expect(screen.queryByAltText("Oboi rasmi ko'rinishi")).toBeNull();
+    expect(screen.queryByAltText("Fon rasmi ko'rinishi")).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
     const body = sent.find((s) => s.method === 'PUT')?.body as { os: Record<string, unknown> };
@@ -226,34 +243,36 @@ describe('policies page', () => {
     const box = await screen.findByLabelText('Bloklangan saytlar');
     fireEvent.change(box, { target: { value: 'ok.com\nexa(mple).com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
-    expect(await screen.findByText("Noto'g'ri sayt: exa(mple).com")).toBeTruthy();
+    expect(await screen.findByText("Sayt manzili noto'g'ri yozilgan: exa(mple).com")).toBeTruthy();
     expect(sent.filter((s) => s.method === 'PUT')).toHaveLength(0);
   });
 
   test('restore posts to the version endpoint', async () => {
     const v2 = version(2, { schemaVersion: 1 });
     const { sent } = setup({ current: v2, versions: [v2, v1] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Tiklash v1' }));
+    // Faqat eski holatda: hozirgisini qaytarib bo'lmaydi.
+    expect(await screen.findAllByRole('button', { name: /^Qaytarish/ })).toHaveLength(1);
+    expect(within(screen.getAllByRole('listitem')[0] as HTMLElement).getByText('Hozirgi')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Qaytarish/ }));
     await waitFor(() => expect(sent.some((s) => s.path.endsWith('/restore'))).toBe(true));
     const post = sent.find((s) => s.path.endsWith('/restore'));
     expect(post).toMatchObject({ method: 'POST', path: `/api/v1/policies/baseline/versions/${v1.id}/restore` });
     expect(post?.headers).toEqual({ 'if-match': '2' });
-    expect(screen.queryByRole('button', { name: 'Tiklash v2' })).toBeNull();
   });
 
   test('saving with app blocking asks to confirm the device count', async () => {
     const { sent } = setup({ impact: 3 });
-    fireEvent.click(await screen.findByLabelText("Dastur o'rnatish va o'chirishni taqiqlash"));
+    fireEvent.click(await screen.findByLabelText(BLOCK));
     fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
     expect(await screen.findByText('3 ta kompyuter')).toBeTruthy();
     expect(sent.filter((s) => s.method === 'PUT')).toHaveLength(0);
     const ok = screen.getByRole('button', { name: 'Tasdiqlash' }) as HTMLButtonElement;
     expect(ok.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText('Qurilmalar sonini yozing'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '3' } });
     fireEvent.click(ok);
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
     expect(sent.find((s) => s.method === 'PUT')?.path).toBe('/api/v1/policies/baseline?confirmDeviceCount=3');
-    expect(await screen.findByText('Saqlandi: versiya 2')).toBeTruthy();
+    expect(await screen.findByText('Qabul qilindi')).toBeTruthy();
   });
 
   test('saving with the block already enabled sends no confirmation', async () => {
@@ -273,15 +292,79 @@ describe('policies page', () => {
     const on = version(1, { schemaVersion: 1, os: { blockAppInstall: true } });
     const off = version(2, { schemaVersion: 1 });
     const { sent } = setup({ impact: 4, current: off, versions: [off, on] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Tiklash v1' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Qaytarish/ }));
     expect(await screen.findByText('4 ta kompyuter')).toBeTruthy();
     expect(sent.filter((s) => s.path.endsWith('/restore'))).toHaveLength(0);
-    fireEvent.change(screen.getByLabelText('Qurilmalar sonini yozing'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Kompyuterlar sonini yozing'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tasdiqlash' }));
     await waitFor(() => expect(sent.some((s) => s.path.endsWith('/restore?confirmDeviceCount=4'))).toBe(true));
     expect(sent.find((s) => s.path.includes('/restore'))).toMatchObject({
       method: 'POST',
       path: `/api/v1/policies/baseline/versions/${on.id}/restore?confirmDeviceCount=4`,
     });
+  });
+
+  test('the save bar appears only with unsaved changes and locks the scope until they are settled', async () => {
+    setup();
+    const box = (await screen.findByLabelText('Bloklangan saytlar')) as HTMLTextAreaElement;
+    const scope = screen.getByLabelText('Qayerda ishlaydi') as HTMLSelectElement;
+    expect(screen.queryByRole('button', { name: 'Saqlash' })).toBeNull();
+    expect(scope.disabled).toBe(false);
+    fireEvent.change(box, { target: { value: 'bad.com\ngame.com' } });
+    expect(screen.getByText("Saqlanmagan o'zgarishlar bor")).toBeTruthy();
+    expect(scope.disabled).toBe(true);
+    fireEvent.change(box, { target: { value: 'bad.com' } });
+    expect(screen.queryByText("Saqlanmagan o'zgarishlar bor")).toBeNull();
+  });
+
+  test('switching the block off keeps the allowed apps visible and saved', async () => {
+    const telegram = { name: 'Telegram', publisher: 'O=TELEGRAM FZ-LLC, C=AE', product: 'TELEGRAM DESKTOP' };
+    const { sent } = setup({
+      current: version(1, { schemaVersion: 1, os: { blockAppInstall: true, allowedApps: [telegram] } }),
+    });
+    fireEvent.click(await screen.findByLabelText(BLOCK));
+    expect((screen.getByLabelText('Dastur nomi 1') as HTMLInputElement).value).toBe('Telegram');
+    expect(screen.getByText(/saqlanib turadi/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
+    await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
+    const body = sent.find((s) => s.method === 'PUT')?.body as { os: unknown };
+    expect(body.os).toMatchObject({ blockAppInstall: false, allowedApps: [telegram] });
+  });
+
+  test('a full AppLocker line pasted into the publisher also fills the product', async () => {
+    setup({ current: version(1, { schemaVersion: 1, os: { blockAppInstall: true } }) });
+    await screen.findByLabelText(BLOCK);
+    fireEvent.click(screen.getByRole('button', { name: "Dastur qo'shish" }));
+    fireEvent.change(screen.getByLabelText('Ishlab chiqaruvchi 1'), {
+      target: { value: 'O=ZOOM, INC., C=US\\ZOOM\\ZOOM.EXE,5.17.0.0' },
+    });
+    expect((screen.getByLabelText('Ishlab chiqaruvchi 1') as HTMLInputElement).value).toBe('O=ZOOM, INC., C=US');
+    expect((screen.getByLabelText('Mahsulot 1') as HTMLInputElement).value).toBe('ZOOM');
+  });
+
+  test('a building shows what already comes from the organization without claiming it as its own', async () => {
+    setup({
+      site: {
+        current: version(1, { schemaVersion: 1, web: { blocked: ['own.com'] } }, { siteId: SITE }),
+        effective: { ...effective, web: { blocked: ['bad.com', 'own.com'] } },
+      },
+    });
+    await screen.findByLabelText('Bloklangan saytlar');
+    fireEvent.change(await screen.findByLabelText('Qayerda ishlaydi'), { target: { value: SITE } });
+    expect(await screen.findByText('bad.com')).toBeTruthy();
+    expect((screen.getByLabelText('Bloklangan saytlar') as HTMLTextAreaElement).value).toBe('own.com');
+    // effective.managed yoqiq, binoning o'z hujjatida yo'q: bitta qatorda belgi, tugma esa binoniki.
+    expect(screen.getAllByText('Hozir ham ishlayapti: butun universitetda yoqilgan')).toHaveLength(1);
+    expect((screen.getByLabelText("Brauzerga kengaytma qo'shishni taqiqlash") as HTMLInputElement).checked).toBe(false);
+  });
+
+  test('a failed load shows the error instead of an empty form and can be retried', async () => {
+    let down = true;
+    setup({ fail: () => down });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByLabelText('Bloklangan saytlar')).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Qayta urinish' }));
+    expect(((await screen.findByLabelText('Bloklangan saytlar')) as HTMLTextAreaElement).value).toBe('bad.com');
   });
 });

@@ -93,10 +93,10 @@ describe('web panel in a headless browser', () => {
     await signIn('admin1', '/power');
     await page.getByLabel('Xonalar', { exact: true }).check();
     await page.getByLabel('101').check();
-    await page.getByRole('button', { name: 'Davom etish' }).click();
+    await page.getByRole('button', { name: "Kompyuterlarni o'chirish" }).click();
     const dialog = page.getByRole('dialog');
     await expect.poll(() => dialog.getByText('2 ta kompyuter').count()).toBe(1);
-    await dialog.getByLabel('Qurilmalar sonini yozing').fill('2');
+    await dialog.getByLabel('Kompyuterlar sonini yozing').fill('2');
     await dialog.getByRole('button', { name: 'Tasdiqlash' }).click();
     // PowerWorker (haqiqiy 1 s tick) yuboradi; kompyuterlar "o'chadi".
     await waitUntil(async () => world.mesh.powerRequests.length === 2);
@@ -104,11 +104,7 @@ describe('web panel in a headless browser', () => {
       const node = world.mesh.nodes.get(d.nodeId);
       if (node) node.online = false;
     }
-    const rows = page.locator('table.targets tr');
-    await expect.poll(() => rows.count(), { timeout: 10_000 }).toBe(2);
-    await expect
-      .poll(async () => (await rows.allTextContents()).every((t) => t.includes('Bajarildi')), { timeout: 15_000 })
-      .toBe(true);
+    await expect.poll(() => page.locator('.power-succeeded li').count(), { timeout: 15_000 }).toBe(2);
     for (const d of world.devices) {
       const node = world.mesh.nodes.get(d.nodeId);
       if (node) node.online = true;
@@ -118,7 +114,7 @@ describe('web panel in a headless browser', () => {
   test('a teacher has no power page', async () => {
     await signIn('teacher1', '/power');
     await expect.poll(() => page.getByText("Bu sahifaga ruxsatingiz yo'q").count()).toBe(1);
-    await expect.poll(() => page.getByRole('link', { name: 'Quvvat' }).count()).toBe(0);
+    await expect.poll(() => page.getByRole('link', { name: "Yoqish va o'chirish" }).count()).toBe(0);
   });
 
   // P1f2 dizayni §8: yangi binoni API'ga tegmasdan, faqat brauzerdan ishga tushirish.
@@ -136,7 +132,7 @@ describe('web panel in a headless browser', () => {
     await dialog().getByLabel('Nomi').fill('Yangi bino');
     await submit('Saqlash');
     await click('Yangi bino');
-    await click("Domenni o'zgartirish");
+    await click('Domenni belgilash');
     await dialog().getByLabel('MeshCentral domeni').fill('lab');
     await submit('Saqlash');
     await click("Xona qo'shish");
@@ -155,7 +151,7 @@ describe('web panel in a headless browser', () => {
 
     await goTo('Binolar va xonalar');
     await click('Yangi bino');
-    await click("201 o'qituvchilari");
+    await click("201: o'qituvchi biriktirish");
     await dialog().getByLabel('Yangi Ustoz').check();
     await expect
       .poll(() => page.locator('.group-row', { hasText: '201' }).first().textContent())
@@ -164,11 +160,11 @@ describe('web panel in a headless browser', () => {
 
     await goTo('Kompyuterlar');
     await page.getByLabel('Bino').selectOption({ label: 'Yangi bino' });
-    await goTo("Ro'yxatdan o'tkazish tokenlari");
-    await click('Token chiqarish');
+    await goTo("Kompyuter qo'shish");
+    await click('Alohida Windows kompyuter');
     await dialog().getByLabel('Xona').selectOption({ label: '201' });
-    await dialog().getByLabel('Soni').fill('3');
-    await dialog().getByRole('button', { name: "Qo'shish", exact: true }).click();
+    await dialog().getByLabel('Nechta kompyuter').fill('3');
+    await dialog().getByRole('button', { name: 'Kod olish', exact: true }).click();
     await expect.poll(() => dialog().locator('li code').count()).toBe(3);
     const tokens = await dialog().locator('li code').allTextContents();
     await submit('Yopish');
@@ -195,15 +191,15 @@ describe('web panel in a headless browser', () => {
 
     world.mesh.nodes.set('node-new', { domain: 'lab', name: 'pc-new-1', online: true });
     // Orqaga havolasi tanlangan binoni saqlaydi.
-    await goTo('← Kompyuterlar');
+    await goTo('Kompyuterlarga qaytish');
     await expect.poll(() => page.getByText('pc-new-2', { exact: true }).count()).toBe(1);
     await click("pc-new-1ni bog'lash");
     await expect.poll(() => dialog().getByRole('option').count()).toBe(1);
     await submit('Tasdiqlash');
-    await expect.poll(() => page.getByRole('button', { name: 'pc-new-1ni ajratish' }).count()).toBe(1);
+    await expect.poll(() => page.getByRole('button', { name: "pc-new-1ni bog'lash" }).count()).toBe(0);
 
-    await goTo('Audit');
-    await expect.poll(() => page.getByRole('button', { name: /Tokenlar chiqarildi/ }).count()).toBe(1);
+    await goTo('Amallar tarixi');
+    await expect.poll(() => page.getByRole('button', { name: /Kompyuter qo'shish kodlari berildi/ }).count()).toBe(1);
     await expect.poll(() => page.getByRole('button', { name: /Kompyuter ro'yxatdan o'tdi/ }).count()).toBe(2);
 
     await context.close();
@@ -220,18 +216,21 @@ describe('web panel in a headless browser', () => {
   test('an org admin uploads a package and deploys it to a site', async () => {
     await signIn('admin1', '/software');
     const deb = Buffer.concat([Buffer.from('!<arch>\n'), Buffer.alloc(5000, 1)]);
+    await page.getByRole('button', { name: "Dastur qo'shish" }).click();
     await page
-      .getByLabel('Paket fayli (.msi, .deb, .rpm, .pkg yoki .nsu)')
+      .getByLabel('Dastur fayli')
       .setInputFiles({ name: 'tool.deb', mimeType: 'application/octet-stream', buffer: deb });
     await page.getByLabel('Nomi').fill('Tool');
     await page.getByLabel('Versiya').fill('1.0');
-    await page.getByRole('button', { name: 'Katalogga yuklash' }).click();
-    await expect.poll(() => page.getByRole('option', { name: 'Tool 1.0' }).count()).toBe(1);
+    await page.getByRole('button', { name: "Qo'shish", exact: true }).click();
+    await page.getByRole('button', { name: "O'rnatish: Tool 1.0" }).click();
     await page.getByLabel('Maktab 1 bino A').check();
     await page.getByRole('button', { name: 'Davom etish' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Qurilmalar sonini yozing').fill('2');
+    await dialog.getByLabel('Kompyuterlar sonini yozing').fill('2');
     await dialog.getByRole('button', { name: 'Tasdiqlash' }).click();
-    await expect.poll(() => page.getByText("NetSchool Helper yo'q").count()).toBe(1);
+    await expect
+      .poll(() => page.getByText("NetSchool to'liq o'rnatilmagan, uni shu kompyuterga qayta o'rnating").count())
+      .toBe(1);
   });
 });

@@ -95,21 +95,27 @@ export function StudentShow(props: {
     <div
       role="dialog"
       aria-label={title}
-      className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-[960px] flex-col gap-2 rounded-[var(--radius-window)] bg-card p-3 text-foreground shadow-window"
+      className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-[960px] flex-col gap-2 rounded-[var(--radius-window)] bg-card p-4 shadow-window"
     >
       <div className="flex items-center gap-3">
-        <p className="min-w-0 flex-1 truncate text-[13px] font-semibold">{title}</p>
+        <p className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</p>
         <Button variant="destructive" onClick={props.onClose}>
           <ScreenShareOff />
           {t('show.stop')}
         </Button>
       </div>
       {failed ? (
-        <p className="text-[12px] text-destructive" role="alert">
+        <p className="text-sm text-destructive" role="alert">
           {failed}
         </p>
       ) : (
-        <video ref={video} autoPlay muted playsInline className="max-h-[60vh] w-full bg-black object-contain" />
+        <video
+          ref={video}
+          autoPlay
+          muted
+          playsInline
+          className="max-h-[60vh] w-full rounded-[8px] bg-black object-contain"
+        />
       )}
     </div>
   );

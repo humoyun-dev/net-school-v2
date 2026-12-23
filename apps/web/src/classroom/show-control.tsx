@@ -152,13 +152,18 @@ export function ShowControl(props: {
           {t('show.stop')}
         </Button>
       ) : (
-        <Button variant="secondary" disabled={state === 'starting'} onClick={() => void start()}>
+        <Button
+          variant="secondary"
+          title={t('show.start')}
+          disabled={state === 'starting'}
+          onClick={() => void start()}
+        >
           <ScreenShare />
-          {t('show.start')}
+          <span className="md:max-xl:sr-only">{t('show.start')}</span>
         </Button>
       )}
       {failed && (
-        <span className="text-[12px] text-destructive" role="alert">
+        <span className="text-sm text-destructive" role="alert">
           {failed}
         </span>
       )}

@@ -112,20 +112,25 @@ const fake = (list = withDomain): Fake => ({
 });
 const dialog = () => screen.findByRole('dialog');
 const press = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+// Kam ishlatiladigan amallar qatordagi "⋯" menyusida.
+const pick = async (hostname: string, action: string) => {
+  fireEvent.keyDown(await screen.findByRole('button', { name: `Boshqa amallar: ${hostname}` }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+};
 const confirm = async () => fireEvent.click(within(await dialog()).getByRole('button', { name: 'Tasdiqlash' }));
 
 describe('computers page', () => {
   test('moves, unbinds and retires with confirmation', async () => {
     const { sent } = renderPage(<DevicesPage />, orgAdmin, fake());
-    await press("PC-101-01ni ko'chirish");
+    await pick('PC-101-01', "Boshqa xonaga ko'chirish");
     const d = await dialog();
     fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: '' } });
     fireEvent.click(within(d).getByRole('button', { name: 'Saqlash' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await press('PC-101-01ni ajratish');
+    await pick('PC-101-01', 'Masofaviy boshqaruvdan ajratish');
     await confirm();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await press('PC-101-01ni chiqarish');
+    await pick('PC-101-01', "Ro'yxatdan chiqarish");
     expect(sent).toHaveLength(2);
     await confirm();
     await waitFor(() =>
@@ -162,25 +167,36 @@ describe('computers page', () => {
     expect(screen.getByText('Avval binoga MeshCentral domenini belgilang')).toBeTruthy();
   });
 
+  test('search and status filter narrow the list and can be cleared', async () => {
+    renderPage(<DevicesPage />, orgAdmin, fake());
+    await screen.findByText('PC-101-01');
+    fireEvent.change(screen.getByLabelText("Kompyuter nomi bo'yicha qidirish"), { target: { value: ' 101-02' } });
+    expect(screen.queryByText('PC-101-01')).toBeNull();
+    expect(screen.getByText('PC-101-02')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Kompyuter nomi bo'yicha qidirish"), { target: { value: 'yoq' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrlarni tozalash' }));
+    expect(screen.getByText('PC-101-01')).toBeTruthy();
+  });
+
   test('IT support sees the list and tokens only', async () => {
     renderPage(<DevicesPage />, siteIt, fake());
     expect(await screen.findByText('PC-101-02')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /PC-101/ })).toBeNull();
-    expect(screen.getByRole('link', { name: "Ro'yxatdan o'tkazish tokenlari" })).toBeTruthy();
+    expect(screen.getByRole('link', { name: "Kompyuter qo'shish" })).toBeTruthy();
   });
 });
 
-describe('enrollment tokens page', () => {
+describe('add computers page', () => {
   test('issues tokens, shows them once with the command, and forgets them', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
     // Tugma ro'yxat yuklangach faollashadi.
     await screen.findByText('Ishlatilgan');
-    await press('Token chiqarish');
+    await press('Alohida Windows kompyuter');
     const d = await dialog();
     await within(d).findByRole('option', { name: '101-xona' });
     fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: ROOM } });
-    fireEvent.change(within(d).getByLabelText('Soni'), { target: { value: '2' } });
-    fireEvent.click(within(d).getByRole('button', { name: "Qo'shish" }));
+    fireEvent.change(within(d).getByLabelText('Nechta kompyuter'), { target: { value: '2' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
     expect(await screen.findByText('nse_aaa')).toBeTruthy();
     expect(sent[0]).toEqual({
       method: 'POST',
@@ -205,18 +221,26 @@ describe('enrollment tokens page', () => {
   test('panel creates a ChromeOS token and shows it once', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
     await screen.findByText('Ishlatilgan');
-    await press('ChromeOS tokeni');
+    await press("Chromebook'lar");
     const d = await dialog();
     await within(d).findByRole('option', { name: '101-xona' });
     fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: ROOM } });
-    fireEvent.change(within(d).getByLabelText('Muddati (kun)'), { target: { value: '90' } });
+    fireEvent.change(within(d).getByLabelText('Kod necha kun ishlaydi'), { target: { value: '90' } });
     // Kompyuterlar chegarasi 1..5000 (bo'sh — cheklanmagan).
-    const add = within(d).getByRole('button', { name: "Qo'shish" }) as HTMLButtonElement;
-    fireEvent.change(within(d).getByLabelText('Kompyuterlar chegarasi (ixtiyoriy)'), { target: { value: '5001' } });
+    const add = within(d).getByRole('button', { name: 'Kod olish' }) as HTMLButtonElement;
+    fireEvent.change(within(d).getByLabelText("Ko'pi bilan nechta kompyuter (ixtiyoriy)"), {
+      target: { value: '5001' },
+    });
     expect(add.disabled).toBe(true);
-    fireEvent.change(within(d).getByLabelText('Kompyuterlar chegarasi (ixtiyoriy)'), { target: { value: '40' } });
+    fireEvent.change(within(d).getByLabelText("Ko'pi bilan nechta kompyuter (ixtiyoriy)"), { target: { value: '40' } });
     fireEvent.click(add);
     expect(await screen.findByText('nsk_zzz')).toBeTruthy();
+    // Google Admin'ga qo'yiladigan tayyor matn: hub manzili ham ichida (docs/poc/results/chromeos-manual.md).
+    expect(
+      screen.getByText(
+        JSON.stringify({ hubOrigin: { Value: location.origin }, enrollmentToken: { Value: 'nsk_zzz' } }),
+      ),
+    ).toBeTruthy();
     expect(sent[0]).toEqual({
       method: 'POST',
       path: '/api/v1/enrollments/chromeos',
@@ -232,15 +256,15 @@ describe('enrollment tokens page', () => {
   test('panel creates a Windows room token and shows the setup.cmd command once', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
     await screen.findByText('Ishlatilgan');
-    await press('Windows xona tokeni');
+    await press('Butun Windows xonasi');
     const d = await dialog();
     await within(d).findByRole('option', { name: '101-xona' });
     fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: ROOM } });
     // Standart muddat — 1 kun.
-    expect((within(d).getByLabelText('Muddati (kun)') as HTMLInputElement).value).toBe('1');
+    expect((within(d).getByLabelText('Kod necha kun ishlaydi') as HTMLInputElement).value).toBe('1');
     // Standart chegara — 40 kompyuter.
-    expect((within(d).getByLabelText('Kompyuterlar chegarasi (ixtiyoriy)') as HTMLInputElement).value).toBe('40');
-    fireEvent.click(within(d).getByRole('button', { name: "Qo'shish" }));
+    expect((within(d).getByLabelText("Ko'pi bilan nechta kompyuter (ixtiyoriy)") as HTMLInputElement).value).toBe('40');
+    fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
     expect(await screen.findByText(`setup.cmd --hub ${location.origin} --token nsk_zzz --ca hub-ca.pem`)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Buyruqni nusxalash' })).toBeTruthy();
     expect(sent[0]).toEqual({
@@ -256,37 +280,49 @@ describe('enrollment tokens page', () => {
   test('the Windows default of 40 can be cleared for an unlimited token', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
     await screen.findByText('Ishlatilgan');
-    await press('Windows xona tokeni');
+    await press('Butun Windows xonasi');
     const d = await dialog();
-    fireEvent.change(within(d).getByLabelText('Kompyuterlar chegarasi (ixtiyoriy)'), { target: { value: '' } });
-    fireEvent.click(within(d).getByRole('button', { name: "Qo'shish" }));
+    fireEvent.change(within(d).getByLabelText("Ko'pi bilan nechta kompyuter (ixtiyoriy)"), { target: { value: '' } });
+    // Xona tanlanmaguncha kod olinmaydi: "Keyin tanlayman" ham ongli tanlov.
+    fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
+    expect((within(d).getByLabelText('Xona') as HTMLSelectElement).validity.valid).toBe(false);
+    expect(sent).toEqual([]);
+    fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: 'later' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
     await screen.findByText(/setup\.cmd --hub/);
     expect(sent[0]?.body).toEqual({ siteId: SITE, expiresInDays: 1, platform: 'windows' });
   });
 
-  test('token list shows the platform badge', async () => {
+  test('working codes are listed apart from used, expired and stopped ones', async () => {
     renderPage(<EnrollmentsPage />, siteIt, fake());
     await screen.findByText('Ishlatilgan');
-    expect(screen.getAllByText('ChromeOS')).toHaveLength(2);
-    expect(screen.getAllByText('Windows')).toHaveLength(1);
+    // Ishlayotganlar: 101-xona uchun bir martalik kod va xonasiz Chromebook kodi — faqat ularda menyu bor.
+    expect(screen.getAllByRole('button', { name: /^Boshqa amallar/ }).map((b) => b.getAttribute('aria-label'))).toEqual(
+      ['Boshqa amallar: 101-xona, Alohida Windows kompyuter', "Boshqa amallar: Xonasiz, Chromebook'lar"],
+    );
+    const old = screen.getByText('Ishlatilgan va eskirgan kodlar (3)').closest('details') as HTMLElement;
+    // Ishlatilgan kod qaysi kompyuterga ketgani ko'rinadi.
+    expect(within(old).getByText('PC-101-01')).toBeTruthy();
+    expect(within(old).getByText("Muddati o'tgan")).toBeTruthy();
+    expect(within(old).getByText("To'xtatilgan")).toBeTruthy();
   });
 
-  test('only active ChromeOS tokens can be revoked', async () => {
+  test('a working Chromebook code can be stopped after a warning', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
-    expect(await screen.findAllByText('Faol')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'ChromeOS tokenini bekor qilish' }));
-    await confirm();
+    await pick("Xonasiz, Chromebook'lar", "To'xtatish");
+    const d = await dialog();
+    expect(within(d).getByText(/keyingi foydalanuvchi almashganda ishlamay qoladi/)).toBeTruthy();
+    expect(sent).toEqual([]);
+    fireEvent.click(within(d).getByRole('button', { name: "To'xtatish" }));
     await waitFor(() =>
       expect(sent).toEqual([{ method: 'POST', path: `/api/v1/enrollments/chromeos/${id(80)}/revoke`, body: {} }]),
     );
   });
 
-  test('only pending tokens can be revoked', async () => {
+  test('a waiting one-time code can be stopped', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
-    expect(await screen.findByText('Ishlatilgan')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Bekor qilish' })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Bekor qilish' }));
-    await confirm();
+    await pick('101-xona, Alohida Windows kompyuter', "To'xtatish");
+    fireEvent.click(within(await dialog()).getByRole('button', { name: "To'xtatish" }));
     await waitFor(() =>
       expect(sent).toEqual([{ method: 'DELETE', path: `/api/v1/enrollments/${id(60)}`, body: undefined }]),
     );

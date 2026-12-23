@@ -13,7 +13,7 @@ dars fayllari hech qaysi kompyuterda sinalmagan. Imzolangan installer yo'q.
 - Companion paketi (§1) administrator yozadigan, o'quvchi yoza olmaydigan papkaga yoyilgan. Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa paketni `%ProgramFiles%` ostiga yoying (masalan `C:\Program Files\NetSchool-paket`), aks holda `.cmd` va MeshAgent `.exe` ishlamaydi (§3).
 - Paket yonida `hub-ca.pem` (hub sertifikati ommaviy CA'dan bo'lmasa). `--ca` bo'lsa u Windows ishonch omboriga qo'shiladi: bu teacher ekranini tomosha qilish uchun ham kerak.
 - `--ca` nisbiy yo'li avval `setup.cmd` yonidagi paket papkasida qidiriladi, topilmasa joriy papkada (zaxira). Shuning uchun `hub-ca.pem` `setup.cmd` yonida tursa `--ca hub-ca.pem` administrator terminalidan ham, GPO startup skriptidan ham (joriy papka `C:\Windows\System32`) ishlaydi; o'quvchi yoza oladigan papkadagi qo'yilgan fayl paket papkasidagisidan oldin olinmaydi. Fayl ikkala joyda ham yo'q bo'lsa setup 3 kodi bilan tugaydi va tekshirilgan ikkala yo'lni yozadi. Hub sertifikati ommaviy CA'dan bo'lsa `--ca` ni tushirib qoldirish mumkin.
-- **Windows xona tokeni:** panelda **Kompyuterlar → Ro'yxatdan o'tkazish tokenlari → Windows xona tokeni** (bino, xona, muddat kunlarda, kompyuterlar chegarasi). Standart muddat 1 kun (24 soat), kompyuterlar chegarasi 40 (o'zgartirish yoki bo'shatish mumkin). Token `nsk_` bilan boshlanadi, ko'p martalik (bir token butun xona uchun). Oynada tayyor `setup.cmd ...` buyrug'i nusxalanadi. Bir martalik `nse_` token ham ishlaydi.
+- **Windows xona tokeni:** panelda **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** (bino, xona, muddat kunlarda, kompyuterlar chegarasi). Standart muddat 1 kun (24 soat), kompyuterlar chegarasi 40 (o'zgartirish yoki bo'shatish mumkin). Token `nsk_` bilan boshlanadi, ko'p martalik (bir token butun xona uchun). Oynada tayyor `setup.cmd ...` buyrug'i nusxalanadi. Bir martalik `nse_` token ham ishlaydi.
 - Hubda MeshCentral sozlangan bo'lsin (aks holda MeshAgent berilmaydi, kod 5; "Ko'p bino" pastda).
 
 ### Qo'lda (bitta kompyuter)
@@ -141,7 +141,7 @@ Quyidagi §1–§2 `setup.cmd` ishlamaganda yoki bosqichma-bosqich nazorat kerak
 
 ## 2. Har kompyuterda
 
-1. Panelda **Kompyuterlar → Ro'yxatdan o'tkazish tokenlari → Token chiqarish** (xona va soni). Har kompyuterga bitta token.
+1. Panelda **Kompyuterlar → Kompyuter qo'shish → Alohida Windows kompyuter** (xona va soni). Har kompyuterga bitta token.
 2. Paketni o'quvchi yoza olmaydigan papkaga yoying (masalan administratorning `Downloads`).
 3. Administrator buyruq satrida (token buyrug'i paneldan nusxalanadi):
    ```bat
@@ -159,7 +159,7 @@ Quyidagi §1–§2 `setup.cmd` ishlamaganda yoki bosqichma-bosqich nazorat kerak
 
 ## 3. Yangilash va orqaga qaytarish
 
-- **Paneldan** (bosh administrator): [compose README](../../infra/compose/README.md#netschoolni-markazdan-yangilash). Darsdagi kompyuter dars tugagach yangilanadi; yangi Helper 3 daqiqada hub'ga yetmasa eskisi o'zi qaytadi.
+- **Paneldan** (universitet administratori): [compose README](../../infra/compose/README.md#netschoolni-markazdan-yangilash). Darsdagi kompyuter dars tugagach yangilanadi; yangi Helper 3 daqiqada hub'ga yetmasa eskisi o'zi qaytadi.
 - Yangi paketni yoyib `install.cmd` (administrator). Qayta ro'yxatdan o'tkazish shart emas.
 - **Dastur taqiqi (`os.blockAppInstall`) amalda bo'lgan kompyuterda administrator ham bloklanadi** (2026-12-10):
   `Downloads`dagi paketning `.cmd` va `.exe` fayllari ishlamaydi. Paketni `%ProgramFiles%` ostidagi papkaga yoying
@@ -192,11 +192,11 @@ o'chirilgan qoidaning receipt'i yo'q (olib tashlash yiqilgani ko'rinmaydi).
 
 1. Helper'ni `install.cmd` bilan qayta o'rnating (yiqilgan uninstall xizmatni o'chirgan; qayta ro'yxatdan o'tkazish
    shart emas).
-2. Panelda **Siyosat → Dastur taqiqini vaqtincha olib turish**: faqat shu kompyuterni tanlang, muddat uninstall
+2. Panelda **Cheklovlar → (binoni tanlang) → Vaqtincha ruxsat berish**: faqat shu kompyuterni tanlang, muddat uninstall
    tugaguncha yetsin (masalan 90 daqiqa). Muddat tugasa xizmat qoidalarni qayta yozadi.
 3. 5 daqiqa kuting: olib tashlash fonda ishlaydi, receipt esa darhol `failed/suspended` deydi; olib tashlash
    yiqilsa (har PowerShell chaqiruvi 2 daqiqagacha) receipt `failed/apply_failed` ga o'zgaradi. Xona sahifasida
-   plitka "vaqtincha olib turilgan, HH:MM gacha" desin. "Siyosat qo'llanmadi" (izohda "Sozlamani qo'llab
+   plitka "Dastur o'rnatishga HH:MM gacha ruxsat berilgan" desin. "Cheklovlar qo'llanmadi" (izohda "Sozlamani qo'llab
    bo'lmadi") bo'lsa — qoidalar olib tashlanmadi, uninstall qilmang
    ([runbook, favqulodda olib tashlash](../poc/results/windows-x64-p2h-manual.md#favqulodda-olib-tashlash)).
 4. Olib turish tugamasdan `uninstall.cmd`: qoidalarni xizmat allaqachon olib tashlagan, MDM bridge kerak emas.
@@ -215,6 +215,6 @@ Yangilash tartibi: avval hub, keyin kompyuterlar. Eski komponent bilan quyidagic
 | Lokal hisob amallari (P2h) | Helper (2026-12-07 yoki yangi) | amal 24 soatda eskiradi |
 | Oboi qulfi (P2h siyosati) | Helper (2026-12-07 yoki yangi) | siyosat qo'llanmaydi |
 | Dastur o'rnatish taqiqi (P2h `os.blockAppInstall`) | Helper (2026-12-08 yoki yangi) | receipt `unsupported`, qoidalar yozilmaydi; yangi helper yozib qo'ygan qoidalar olib tashlanmaydi (§3) |
-| Dastur taqiqini vaqtincha olib turish (P2h) | Helper (2026-12-09 yoki yangi) | olib turish e'tiborsiz qoldiriladi; panelda "vaqtincha olib turilgan" ko'rinmaydi (taqiq qo'llangan kompyuter "Siyosat kutilmoqda") |
+| Dastur taqiqini vaqtincha olib turish (P2h) | Helper (2026-12-09 yoki yangi) | olib turish e'tiborsiz qoldiriladi; panelda "Dastur o'rnatishga … ruxsat berilgan" ko'rinmaydi (taqiq qo'llangan kompyuter "Cheklovlar hali qo'llanmagan") |
 | O'qituvchi ekrani (P2a) | yangi Companion va Windows'dagi hub CA | eski Companion: oyna ochilmaydi; CA yo'q: oyna ochilib o'zi yopiladi |
 | Dars oxirida qayta yuklash, quvvat | MeshAgent bog'langan | natijada "bog'lanmagan" |

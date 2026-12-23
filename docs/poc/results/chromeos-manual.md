@@ -6,7 +6,7 @@ Holat: **hech narsa sinalmagan**. Boshqariladigan Chromebook va Chrome Web Store
 
 1. **Kengaytmani do'konga chiqarish** (egasi): `pnpm build:extension:chromeos` natijasi (`extensions/chromeos/dist/`) Chrome Web Store'ga unlisted sifatida yuklanadi. Kengaytma ID'si shundan keyin ma'lum bo'ladi.
 2. **Majburan o'rnatish:** Admin konsoli → Devices → Chrome → Apps & extensions → Users & browsers → kerakli OU → `+` → ID bo'yicha qo'shish → "Force install". Faqat o'quv Chromebook'lari OU'siga qo'llang.
-3. **Hub tokeni:** panel → enrollment sahifasi → ChromeOS tokeni (muddati ko'pi bilan 365 kun, bir marta ko'rsatiladi; "Kompyuterlar chegarasi"ga OU'dagi Chromebook'lar sonini yozing). Token `chrome://policy`da o'quvchiga ko'rinadi, shuning uchun uni faqat shu OU uchun yarating.
+3. **Hub tokeni:** panel → Kompyuterlar → Kompyuter qo'shish → Chromebook'lar (muddati ko'pi bilan 365 kun, bir marta ko'rsatiladi; "Kompyuterlar chegarasi"ga OU'dagi Chromebook'lar sonini yozing). Token `chrome://policy`da o'quvchiga ko'rinadi, shuning uchun uni faqat shu OU uchun yarating.
 4. **Managed policy** (Policy for extensions, JSON):
 
    ```json
