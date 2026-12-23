@@ -163,14 +163,10 @@ internal static class StudentHost
                 startMaintenance: StartMaintenance, helper: helper, images: images, web: web, cutover: cutover);
         });
         using var host = builder.Build();
-        // DACL va recovery'ni o'rnatuvchi yozadi (Task 18); xizmat faqat tekshiradi va yo'qligini jurnalga yozadi.
+        // DACL'ni o'rnatuvchi yozadi. Recovery'ni MSI yoza olmaydi, shuning uchun xizmat yo'q bo'lsa o'zi qo'yadi.
         var startupLog = host.Services.GetRequiredService<ILogger<StudentService>>();
-        try
-        {
-            if (!ProcessSecurity.RecoveryConfigured(ServiceName))
-                startupLog.LogWarning("NetSchoolStudent qulaganda qayta ishga tushmaydi: 1/1/5 s recovery o'rnatilmagan");
-        }
-        catch (Exception e) { startupLog.LogWarning("Xizmat recovery sozlamasi o'qilmadi: {Error}", e.Message); }
+        ProcessSecurity.EnsureRecovery(() => ProcessSecurity.RecoveryConfigured(ServiceName), () => ProcessSecurity.WriteRecovery(ServiceName),
+            message => startupLog.LogWarning("{Message}", message));
         // O'rnatish manbasi SCM'ga "ishga tushdi" deyilishidan OLDIN ochiladi (msiexec hali kutib turibdi, fayl joyida), nusxa
         // esa keyin fonda: katta faylni nusxalash SCM'ning 30 s ida o'rnatishni yiqitmasin. Faqat administrator yoza
         // oladigan fayl olinadi: u keyin SYSTEM nomidan o'rnatiladi.

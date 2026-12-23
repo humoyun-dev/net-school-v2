@@ -20,6 +20,9 @@ def verify_student(msi, rows, payload, files):
     """.split()) | {table for table, _, _ in SERVICE_TABLES}
     empty = set("ActionText Binary Condition CreateFolder Environment Error Icon IniFile RemoveIniFile Signature".split())
     tables = set(subprocess.check_output(["msiinfo", "tables", msi], text=True).splitlines())
+    # Restart amali SERVICE_START talab qiladi, Windows Installer uni so'ramaydi: haqiqiy Windows'da 1939/1603 (Wine bajarmaydi).
+    require("MsiServiceConfigFailureActions" not in tables,
+            "MsiServiceConfigFailureActions qaytgan: Windows'da o'rnatish 1939 bilan yiqiladi.")
     require(not tables - allowed - empty and not any(rows(t) for t in empty & tables),
             "Kutilmagan MSI jadvali yoki qo‘shimcha amal.")
     streams = set(subprocess.check_output(["msiinfo", "streams", msi]).decode().split("\n")) - {""}

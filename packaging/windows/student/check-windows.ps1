@@ -190,7 +190,7 @@ function Test-ServiceCycle {
     if ($null -eq $s -or $s.StartMode -ne 'Auto' -or $s.PathName -cne $command -or $s.StartName -ne 'LocalSystem') {
         throw 'SCM hisobi, manzili yoki ishga tushish rejimi xato.'
     }
-    # MSI o‘rnatishda ishga tushiradi va 1/1/5 s recovery bilan DACLʻni o‘zi yozadi (Go helper bilan bir xil).
+    # MSI o‘rnatishda ishga tushiradi va DACLʻni yozadi; 1/1/5 s recovery’ni xizmat ishga tushganda o‘zi qo‘yadi.
     $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
     if (((& $sc qfailure $serviceName) -join "`n") -notmatch '1000[\s\S]*1000[\s\S]*5000') { throw 'Xizmat recovery 1/1/5 s emas.' }
     if (((& $sc sdshow $serviceName) -join '') -cne 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)') { throw 'Xizmat DACLʻi kutilganidan boshqa.' }

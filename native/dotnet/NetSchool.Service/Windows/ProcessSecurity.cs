@@ -23,6 +23,7 @@ internal static partial class ProcessSecurity
     public const string ServiceSddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
     public static IReadOnlyList<int> RecoveryDelaysMs { get; } = [1_000, 1_000, 5_000];
     public const int RecoveryResetSeconds = 86_400;
+    public static IReadOnlyList<(int Type, uint Delay)> RecoveryActions { get; } = [.. RecoveryDelaysMs.Select(ms => (1 /* SC_ACTION_RESTART */, (uint)ms))];
 
     // O'rnatuvchi (administrator) `sc.exe` ga beradigan qat'iy argumentlar: SYSTEM va avtomatik start, o'quvchi to'xtata
     // olmaydigan DACL, qulaganda (nol bo'lmagan kod ham) 1/1/5 s da qayta ishga tushish.
@@ -113,9 +114,33 @@ internal static partial class ProcessSecurity
     public static LocalAllocHandle Descriptor(string sddl) =>
         ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var sd, 0) ? sd : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"SDDL o'qilmadi: {sddl}");
 
-    // Qulaganda qayta ishga tushirish sozlanganmi (faqat o'qiladi). Xizmatning o'zi uni yoza olmaydi: ADR DACL'ida SYSTEM'da
-    // SERVICE_CHANGE_CONFIG yo'q. Go'dagidek o'rnatuvchi (administrator) yozadi.
-    // MSI ham shuni yozadi: `MsiServiceConfigFailureActions` va `MsiLockPermissionsEx` (packaging/windows/teacher/build.py).
+    // Recovery yo'q bo'lsa yozadi va qayta o'qib tekshiradi. Xato faqat ogohlantirish: xizmat usiz ham ishlayveradi.
+    // MSI buni yoza olmaydi (`WriteRecovery`), `setup` esa `sc.exe` bilan ham yozadi.
+    public static void EnsureRecovery(Func<bool> configured, Action write, Action<string> warn)
+    {
+        try
+        {
+            if (configured()) return;
+            write();
+            if (!configured()) warn("Xizmat recovery'si yozildi, lekin o'qilganda 1/1/5 s emas");
+        }
+        catch (Exception e) { warn($"Xizmat qulaganda qayta ishga tushmaydi, 1/1/5 s recovery o'rnatilmadi: {e.Message}"); }
+    }
+
+    // SYSTEM tokeni Administrators a'zosi, shuning uchun DACL'ning BA ACE'si unga SERVICE_CHANGE_CONFIG beradi. Restart amali
+    // uchun dastakda SERVICE_START ham shart (Windows Installer uni so'ramaydi, MSI jadvali shu sababdan ishlamaydi).
+    [SupportedOSPlatform("windows")]
+    public static unsafe void WriteRecovery(string name)
+    {
+        using var service = Scm.OpenService(name, 0x0001 | 0x0002 | 0x0010 /* SERVICE_QUERY_CONFIG | CHANGE_CONFIG | START */);
+        var actions = stackalloc ScAction[RecoveryActions.Count];
+        for (var i = 0; i < RecoveryActions.Count; i++) actions[i] = new ScAction { Type = RecoveryActions[i].Type, Delay = RecoveryActions[i].Delay };
+        var info = new FailureActions { ResetPeriod = RecoveryResetSeconds, Count = (uint)RecoveryActions.Count, Actions = actions };
+        if (!ChangeServiceConfig2W(service, 2 /* SERVICE_CONFIG_FAILURE_ACTIONS */, &info))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{name} recovery yozilmadi");
+    }
+
+    // Qulaganda qayta ishga tushirish sozlanganmi.
     [SupportedOSPlatform("windows")]
     public static unsafe bool RecoveryConfigured(string name)
     {
@@ -158,6 +183,10 @@ internal static partial class ProcessSecurity
     [LibraryImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool QueryServiceConfig2W(ServiceHandle service, uint level, void* buffer, uint size, out uint needed);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool ChangeServiceConfig2W(ServiceHandle service, uint level, void* info);
 }
 
 // LocalAlloc bilan ajratilgan xotira (SDDL'dan olingan SD).

@@ -20,19 +20,14 @@ SERVICE_FILE = "Service/NetSchool.Service.exe"
 SERVICE_NAME = "NetSchoolStudent"
 SERVICE_ACCOUNT = "LocalSystem"
 SERVICE_ARGS = "--student-service"
-# Xizmat DACL'i va recovery'ni o'rnatuvchi yozadi (ADR 0014; ProcessSecurity.ServiceSddl bilan bir xil): SYSTEM da o'z
-# DACL'ida config o'zgartirish huquqi yo'q. wixl bu jadvallarni bilmaydi, shuning uchun msibuild bilan qo'shiladi.
+# Xizmat DACL'ini o'rnatuvchi yozadi (ADR 0014; ProcessSecurity.ServiceSddl bilan bir xil). wixl bu jadvallarni bilmaydi,
+# shuning uchun msibuild bilan qo'shiladi.
 SERVICE_SDDL = ("D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)"
                 "(A;;CCLCSWLOCRRC;;;SU)")
-# Event 5 = o'rnatishda va qayta o'rnatishda. 1/1/5 s da qayta ishga tushish, hisoblagich 86400 s; 4-turdagi qator: nol
-# bo'lmagan kod bilan chiqish ham qulash. (jadval, ta'rif, qator)
+# Event 5 = o'rnatishda va qayta o'rnatishda; 4-turdagi qator: nol bo'lmagan kod bilan chiqish ham qulash. (jadval, ta'rif, qator)
+# Recovery (restart amallari) bu yerda YO'Q: ChangeServiceConfig2 SERVICE_START huquqini talab qiladi, Windows Installer uni
+# so'ramaydi (1939). Uni xizmatning o'zi qo'yadi (ProcessSecurity.EnsureRecovery).
 SERVICE_TABLES = (
-    ("MsiServiceConfigFailureActions",
-     "`MsiServiceConfigFailureActions` CHAR(72) NOT NULL, `Name` CHAR(255) NOT NULL, `Event` SHORT NOT NULL, `ResetPeriod` LONG, "
-     "`RebootMessage` CHAR(255) LOCALIZABLE, `Command` CHAR(255) LOCALIZABLE, `Actions` CHAR(255), `DelayActions` CHAR(255), "
-     "`Component_` CHAR(72) NOT NULL",
-     dict(MsiServiceConfigFailureActions="Recovery", Name=SERVICE_NAME, Event="5", ResetPeriod="86400", RebootMessage="",
-          Command="", Actions="1[~]1[~]1", DelayActions="1000[~]1000[~]5000")),
     ("MsiServiceConfig",
      "`MsiServiceConfig` CHAR(72) NOT NULL, `Name` CHAR(255) NOT NULL, `Event` SHORT NOT NULL, `ConfigType` LONG NOT NULL, "
      "`Argument` CHAR(255), `Component_` CHAR(72) NOT NULL",
@@ -335,7 +330,7 @@ def main():
                 query(f"CREATE TABLE `{table}` ({columns} PRIMARY KEY `{table}`)")
                 filled = {name: value for name, value in rows[table].items() if value}
                 names = ",".join(f"`{name}`" for name in filled)
-                numbers = {"Event", "ResetPeriod", "ConfigType"}
+                numbers = {"Event", "ConfigType"}
                 values = ",".join(value if name in numbers else f"'{value}'" for name, value in filled.items())
                 query(f"INSERT INTO `{table}` ({names}) VALUES ({values})")
             # InstallServices (5800) va StartServices (5900) orasida.

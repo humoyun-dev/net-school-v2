@@ -343,6 +343,23 @@ internal static class LegacyGateChecks
         Check.True(!ProcessSecurity.RecoveryMatches(0, ok) && !ProcessSecurity.RecoveryMatches(86_400, ok[..2]) &&
                    !ProcessSecurity.RecoveryMatches(86_400, [(0, 1000), (1, 1000), (1, 5000)]) && !ProcessSecurity.RecoveryMatches(86_400, [(1, 60_000), (1, 1000), (1, 5000)]),
             "recovery yo'q yoki boshqacha bo'lsa ogohlantiriladi");
+        Check.True(ProcessSecurity.RecoveryMatches(ProcessSecurity.RecoveryResetSeconds, ProcessSecurity.RecoveryActions), "xizmat yozadigan recovery o'zi tekshiruvdan o'tadi");
+        RecoveryEnsureChecks();
+    }
+
+    private static void RecoveryEnsureChecks()
+    {
+        var warnings = new List<string>();
+        var (writes, configured) = (0, false);
+        ProcessSecurity.EnsureRecovery(() => configured, () => { writes++; configured = true; }, warnings.Add);
+        Check.True(writes == 1 && warnings.Count == 0, "recovery yo'q bo'lsa yoziladi va qayta o'qiladi");
+        ProcessSecurity.EnsureRecovery(() => true, () => writes++, warnings.Add);
+        Check.True(writes == 1 && warnings.Count == 0, "sozlangan recovery qayta yozilmaydi");
+        ProcessSecurity.EnsureRecovery(() => false, () => writes++, warnings.Add);
+        Check.True(writes == 2 && warnings.Count == 1, "yozuv o'qilganda ko'rinmasa ogohlantiriladi");
+        ProcessSecurity.EnsureRecovery(() => false, () => throw new System.ComponentModel.Win32Exception(5), warnings.Add);
+        ProcessSecurity.EnsureRecovery(() => throw new System.ComponentModel.Win32Exception(124), () => writes++, warnings.Add);
+        Check.True(writes == 2 && warnings.Count == 3, "yozish yoki o'qish xatosi ogohlantirish, xizmat yiqilmaydi");
     }
 
     // `FakeCompanion` haqiqiy Program Files'dagi o'rnatilgan Companion'ni bosib ketmasin va o'chirmasin.
@@ -402,7 +419,23 @@ internal static class LegacyGateChecks
         Check.True(new LegacyStack().Present() == false, "toza tizimda eski stek yo'q: darvoza ochiladi");
         try
         {
-            Check.True(!ProcessSecurity.RecoveryConfigured("PlugPlay"), "recovery sozlanmagan xizmat taniladi (faqat o'qish)");
+            Check.True(!ProcessSecurity.RecoveryConfigured("PlugPlay"), "recovery sozlanmagan xizmat taniladi");
+            // Yozuv faqat shu yerda yaratilgan vaqtinchalik xizmatda: mavjud xizmat sozlamasiga tegilmaydi.
+            var name = $"ns-recovery-{Guid.NewGuid():N}";
+            var sc = Path.Combine(Environment.SystemDirectory, "sc.exe");
+            void Sc(params string[] args)
+            {
+                using var process = System.Diagnostics.Process.Start(sc, args);
+                process.WaitForExit();
+                Check.Eq(process.ExitCode, 0, $"sc.exe {args[0]}");
+            }
+            Sc("create", name, "binPath=", sc, "start=", "demand");
+            try
+            {
+                ProcessSecurity.EnsureRecovery(() => ProcessSecurity.RecoveryConfigured(name), () => ProcessSecurity.WriteRecovery(name), Console.WriteLine);
+                Check.True(ProcessSecurity.RecoveryConfigured(name), "xizmat recovery'ni o'zi yozadi (haqiqiy ChangeServiceConfig2W)");
+            }
+            finally { Sc("delete", name); }
         }
         catch (System.ComponentModel.Win32Exception e) when (PipeChecks.IsWine)
         {
