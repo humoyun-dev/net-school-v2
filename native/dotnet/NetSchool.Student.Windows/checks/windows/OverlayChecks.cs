@@ -27,6 +27,11 @@ internal static class OverlayChecks
         });
     }
 
+    // Yorliqlar bloki (birinchisining tepasidan oxirgisining pastigacha) oyna o'rtasida.
+    private static Task Centered(OverlayWindow window, string state) => CheckKit.Until(
+        () => Math.Abs(window.Labels.Min(l => l.Top) + window.Labels.Max(l => l.Bottom) - window.ClientSize.Height) <= 4,
+        $"{state}: yorliqlar bloki oyna markazida");
+
     // `--overlay-exit`: lock ko'rinib turganda `Application.Exit()` jarayonni tugatadi (overlay chiqishni veto qilmaydi).
     internal static int RunExit()
     {
@@ -88,6 +93,7 @@ internal static class OverlayChecks
         CheckKit.Require(window.FormBorderStyle == FormBorderStyle.None && window.TopMost && !window.ShowInTaskbar && !window.ControlBox, "chegarasiz, eng ustki, vazifalar panelida yo'q, tugmasiz");
         CheckKit.Require((GetWindowLongPtrW(window.Handle, GwlExStyle) & ExToolWindow) != 0, "WS_EX_TOOLWINDOW qo'yilgan");
         CheckKit.Require(window.Texts.SequenceEqual([s["overlayTitle"], s["overlayNote"], message]), "sarlavha, 'Yumshoq bloklash' va sabab matni aynan shu holda");
+        await Centered(overlay.Windows[0], "sabab bor");
         CheckKit.Require(window.Labels.All(l => !l.UseMnemonic), "yorliqlar mnemonikasiz (sabab '&' ni yutmaydi)");
         foreach (var (x, y, name) in Corners(screens[0]))
         {
@@ -103,6 +109,7 @@ internal static class OverlayChecks
         await CheckKit.Until(() => overlay.Windows[0].Texts.Contains(new string('Ж', 200)) && !overlay.Windows[0].Texts.Contains(s["overlayNoteHard"]), "sabab 200 belgiga kesildi, daraja yumshoqqa qaytdi");
         await service.SendAsync(new StatusMessage { Status = Locked(60_000) });
         await CheckKit.Until(() => overlay.Windows[0].Texts.SequenceEqual([s["overlayTitle"], s["overlayNote"]]), "sabab yo'q: sabab qatori ham yo'q");
+        await Centered(overlay.Windows[0], "sabab yo'q");
 
         // 3. Oddiy yopish yo'llari: WM_CLOSE, Alt+F4, tizim menyusi, kichraytirish.
         SendMessageW(window.Handle, WmClose, 0, 0);
