@@ -5,6 +5,7 @@ import { AuditPage } from './admin/audit-page.tsx';
 import { CampusesPage } from './admin/campuses-page.tsx';
 import { DevicesPage } from './admin/devices-page.tsx';
 import { EnrollmentsPage } from './admin/enrollments-page.tsx';
+import { ExamRecordingPage } from './admin/exam-recording-page.tsx';
 import { RecordingsPage } from './admin/recordings-page.tsx';
 import { SitesPage } from './admin/sites-page.tsx';
 import { UsersPage } from './admin/users-page.tsx';
@@ -57,6 +58,7 @@ function Pages() {
                 { path: '/admin/users', element: <UsersPage /> },
                 { path: '/admin/audit', element: <AuditPage /> },
                 { path: '/admin/recordings', element: <RecordingsPage /> },
+                { path: '/admin/exam-recording', element: <ExamRecordingPage /> },
                 { path: '/admin/devices', element: <DevicesPage /> },
                 { path: '/admin/devices/enrollments', element: <EnrollmentsPage /> },
                 { path: '*', element: <Navigate to="/rooms" replace /> },

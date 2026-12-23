@@ -169,13 +169,21 @@ function RecordingsPanel() {
             {dayRecordings.data.segments.length === 0 ? (
               <Notice>{t('recordings.emptyDay')}</Notice>
             ) : (
-              <ul>
-                <SegmentRow
-                  name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
-                  segments={dayRecordings.data.segments}
-                  onPlay={play}
+              <>
+                {/* Butun kunni bitta birlashtirilgan MP4 sifatida ijro/yuklash (qayta kodlashsiz, sifat saqlanadi). */}
+                <WholeDayVideo
+                  key={`${dayRecordings.data.deviceId}:${day}`}
+                  deviceId={dayRecordings.data.deviceId}
+                  day={day}
                 />
-              </ul>
+                <ul>
+                  <SegmentRow
+                    name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
+                    segments={dayRecordings.data.segments}
+                    onPlay={play}
+                  />
+                </ul>
+              </>
             )}
           </section>
         )}
@@ -203,6 +211,32 @@ function RecordingsPanel() {
           ))}
       </div>
     </>
+  );
+}
+
+// Butun kun bitta birlashtirilgan, yo'qotishsiz MP4: server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulab, oqim qaytaradi.
+// Kalit (deviceId:day) o'zgarsa qayta o'rnatiladi, shuning uchun ochilgan holat tozalanadi.
+function WholeDayVideo(props: { deviceId: string; day: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams(dayRange(props.day))}`;
+  return (
+    <div className="flex flex-col gap-2 p-3">
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => setOpen(true)}>
+          {t('recordings.oneVideo')}
+        </Button>
+        <Button asChild size="sm" variant="secondary">
+          <a href={url} download>
+            {t('recordings.download')}
+          </a>
+        </Button>
+      </div>
+      {open && (
+        // Baytlar oqim sifatida keladi: blob'ga yig'ilmaydi (butun kun xotiraga sig'masligi mumkin).
+        <video className="max-h-[85vh] w-full rounded-md bg-black" src={url} controls autoPlay muted />
+      )}
+    </div>
   );
 }
 

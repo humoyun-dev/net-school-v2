@@ -1,6 +1,7 @@
 import {
   Building2,
   ChevronsUpDown,
+  CircleDot,
   DoorOpen,
   History,
   LogOut,
@@ -184,6 +185,9 @@ export function Shell() {
                       </SidebarLink>
                       <SidebarLink to="/admin/recordings" icon={<Video />}>
                         {t('nav.recordings')}
+                      </SidebarLink>
+                      <SidebarLink to="/admin/exam-recording" icon={<CircleDot />}>
+                        {t('nav.examRecording')}
                       </SidebarLink>
                     </>
                   )}
