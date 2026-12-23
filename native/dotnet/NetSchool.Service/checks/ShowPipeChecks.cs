@@ -44,6 +44,17 @@ internal static class ShowPipeChecks
         await PipeChecks.Send(client, new ShowFailedMessage { ShowId = Id, Reason = "capture_unsupported" });
         for (var i = 0; i < 100 && failed.Count < 2; i++) await Task.Delay(20);
         Check.True(logs.Count == 2 && logs[1] == $"show {Id:D}: capture_unsupported", "qisqa sabab kodi o'zgarishsiz");
+        // Dekoder raqamlari: faqat `kalit=raqam` juftliklari jurnalga o'tadi, boshqasi tashlanadi (UI o'quvchi jarayoni).
+        const string numbers = "sps=1670x1080 coded=1680x1088 out=3231564E type=1680x1088 stride=1680 buf=2741760 in=4 held=1 hr=C00D36B4";
+        foreach (var (details, logged) in new[] { (numbers, " " + numbers), ("token=eyJhbGciOi", ""), ("in=4\nshow", ""), ("in=4 ", ""), (string.Join(' ', Enumerable.Repeat("in=4", 40)), "") })
+        {
+            var before = failed.Count;
+            await PipeChecks.Send(client, new ShowFailedMessage { ShowId = Id, Reason = "decoder_layout", Details = details });
+            for (var i = 0; i < 100 && failed.Count == before; i++) await Task.Delay(20);
+            Check.Eq(logs[^1], $"show {Id:D}: decoder_layout{logged}", "dekoder raqamlari tekshirilib yoziladi");
+        }
+        failed.RemoveRange(2, failed.Count - 2);
+        logs.RemoveRange(2, logs.Count - 2);
 
         // Windows sessiyasi qulfi: muvaffaqiyatsizlik emas, controller yangi ruxsat bilan qayta ochadi (60 s taqiq yo'q).
         await PipeChecks.Send(client, new ShowFailedMessage { ShowId = Id, Reason = "session" });

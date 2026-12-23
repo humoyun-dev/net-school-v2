@@ -2,6 +2,14 @@ using NetSchool.Media.Windows;
 
 internal static partial class Program
 {
+    // Sabab kodi xizmat jurnaliga boradi: faqat SPS rad etilishi `codec`, qolgani dekoder yoki oqim nosozligi.
+    private static void Fails(string code, Action operation)
+    {
+        try { operation(); }
+        catch (VideoStreamException e) when (e.Code == code && (code != "codec" || e.Details.StartsWith("raw=", StringComparison.Ordinal))) { passed++; return; }
+        throw new InvalidDataException($"Kutilgan xato qaytmadi: {code}.");
+    }
+
     private static void DecoderPortable()
     {
         // libx264 Baseline: FFmpeg color manbasi, bt709/tv, ikkita tayanch kadr. Faqat sarlavhalar olinadi.
@@ -45,47 +53,47 @@ internal static partial class Program
                      ("676e001fa6cd9405005bb0110000030001000003001e0f183196", "68ebe3cb22c0"),
                      ("6742c0288c68069022745966a021a020f08846a0", "68ce3c80"),
                  })
-            Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key(sps, pps), null));
+            Fails("codec", () => DecoderHeaders.Validate(Key(sps, pps), null));
         // CABAC Baseline'da, 8x8 almashtirish Main'da bo'lmaydi.
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key("27420028898a280d2044f34b35010d0107840212c0", "28ee3c80"), null));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key("274d0028898a280d2044f34b35010d0107840212c0", "28ee3cb0"), null));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(Key("27420028898a280d2044f34b35010d0107840212c0", "28ee3c80"), null));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(Key("274d0028898a280d2044f34b35010d0107840212c0", "28ee3cb0"), null));
         // Vaqt bazasi yo'q yoki o'lchamga bog'liq bo'lmagan tezlik: farqi yo'q.
         Check(DecoderHeaders.Validate(Key("6742c028da01e0089f95"), null).Height == 1080);
         Check(DecoderHeaders.Validate(Key("6742c028da014016e807f2c0"), null).Height == 720);
         Check(DecoderHeaders.Validate(Key("6742c028db01e0089f97016a04040280000003008000000f078c1970"), null).Height == 1080);
         // Crop bilan 2160 satrni 1080 deb ko'rsatish, 17 ta reference yoki 17 ta DPB sirtiga ruxsat yo'q.
         foreach (var invalid in new[] { "6742c028da01e0043fe00875", "6742c028d84805005b90", "6742c028da014016e807f094" })
-            Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key(invalid), null));
+            Fails("codec", () => DecoderHeaders.Validate(Key(invalid), null));
         var low = DecoderHeaders.Validate(Key(sd), null);
         var high = DecoderHeaders.Validate(Key(hd), low);
         Check(low.Width == 1280 && low.Height == 720 && low.CodedRows == 720);
         Check(high.Width == 1920 && high.Height == 1080 && high.CodedRows == 1088);
         byte[] delta = [0, 0, 1, 0x41, 0x9a, 0x38, 0x13, 0xe0];
         Check(DecoderHeaders.Validate(delta, high) == high);
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(delta, null));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(delta, null));
         // B kesimi faqat Main va High'da.
         byte[] bidirectional = [0, 0, 1, 0x01, 0xa8, 0x80];
         var main = DecoderHeaders.Validate(Key("674d4020eca02b030f378088000003000800000300f078c18cb0", "68ebe3cb20"), null);
         Check(DecoderHeaders.Validate(bidirectional, main) == main);
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(bidirectional, high));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Idr, high));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate([.. Key(sd), .. delta], low));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(new byte[AnnexB.MaxUnit + 1], null));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key("6742c033d9403c0043ec05a810100a000003000200000300781e3064b0"), null));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key(sd, "68ca"), null));
-        Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key(sd.Replace("00000300", "00000304")), null));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(bidirectional, high));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(Idr, high));
+        Fails("decoder_stream", () => DecoderHeaders.Validate([.. Key(sd), .. delta], low));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(new byte[AnnexB.MaxUnit + 1], null));
+        Fails("codec", () => DecoderHeaders.Validate(Key("6742c033d9403c0043ec05a810100a000003000200000300781e3064b0"), null));
+        Fails("decoder_stream", () => DecoderHeaders.Validate(Key(sd, "68ca"), null));
+        Fails("codec", () => DecoderHeaders.Validate(Key(sd.Replace("00000300", "00000304")), null));
         for (int length = 1; length < sd.Length / 2; length++)
         {
             string truncated = sd[..(length * 2)];
-            Reject<InvalidDataException>(() => DecoderHeaders.Validate(Key(truncated), null));
+            Fails(length == 1 ? "decoder_stream" : "codec", () => DecoderHeaders.Validate(Key(truncated), null)); // Bir baytli NAL: Annex B xatosi.
         }
 
         const int pitch = 2048;
         var layout = Nv12Frame.Layout(high, (1920UL << 32) | 1088, pitch);
-        Reject<InvalidDataException>(() => Nv12Frame.Layout(high, (3840UL << 32) | 1088, pitch));
-        Reject<InvalidDataException>(() => Nv12Frame.Layout(high, (1920UL << 32) | 1090, pitch));
-        Reject<InvalidDataException>(() => Nv12Frame.Layout(high, (1920UL << 32) | 1088, uint.MaxValue));
-        Reject<InvalidDataException>(() => Nv12Frame.Layout(high, (1920UL << 32) | 1088, 1918));
+        Fails("decoder_layout", () => Nv12Frame.Layout(high, (3840UL << 32) | 1088, pitch));
+        Fails("decoder_layout", () => Nv12Frame.Layout(high, (1920UL << 32) | 1090, pitch));
+        Fails("decoder_layout", () => Nv12Frame.Layout(high, (1920UL << 32) | 1088, uint.MaxValue));
+        Fails("decoder_layout", () => Nv12Frame.Layout(high, (1920UL << 32) | 1088, 1918));
         foreach (var (stride, rows) in new[] { (pitch, 1088), (1920, 1080), (pitch, 1080), (1920, 1088) })
         {
             var nv12 = new byte[stride * rows * 3 / 2];
@@ -100,15 +108,19 @@ internal static partial class Program
             Check(bgra.Length == 1920 * 1080 * 4);
             Check(bgra[..8].SequenceEqual((byte[])[255, 255, 255, 255, 0, 0, 0, 255]));
             Check(bgra[^4] <= 2 && bgra[^3] <= 2 && bgra[^2] >= 253 && bgra[^1] == 255);
-            Reject<InvalidDataException>(() => layout.ToBgra(nv12.AsSpan(0, nv12.Length - 1)));
+            Fails("decoder_layout", () => layout.ToBgra(nv12.AsSpan(0, nv12.Length - 1)));
         }
 
         // Kenglik ham kesilgan (1680 → 1670): o'ng chekkadagi to'ldirgich ko'rinmaydi, satr qadami kodlangan yoki kattaroq bo'ladi.
         var narrow = DecoderHeaders.Validate(Key("6742c0288c6806902279a59a80808083c2211a80", "68ce3c80"), null);
-        Reject<InvalidDataException>(() => Nv12Frame.Layout(narrow, (1696UL << 32) | 1088, 1696));
-        foreach (var (size, step) in new[] { ((1680UL << 32) | 1088, 1680), ((1680UL << 32) | 1088, 1792), ((1670UL << 32) | 1080, 1680) })
+        Fails("decoder_layout", () => Nv12Frame.Layout(narrow, (1696UL << 32) | 1088, 1696));
+        // Oxirgi holat: MFT ko'rinadigan kenglikni (1670) satr qadami deb bersa ham, bufer kodlangan kenglikda (1680) keladi.
+        foreach (var (size, declared, step) in new[]
+                 {
+                     ((1680UL << 32) | 1088, 1680, 1680), ((1680UL << 32) | 1088, 1792, 1792), ((1670UL << 32) | 1080, 1680, 1680), ((1670UL << 32) | 1080, 1670, 1680),
+                 })
         {
-            var cropped = Nv12Frame.Layout(narrow, size, (uint)step);
+            var cropped = Nv12Frame.Layout(narrow, size, (uint)declared);
             Check(cropped.BufferSize == step * 1088 * 3 / 2);
             var nv12 = new byte[cropped.BufferSize];
             Array.Fill(nv12, (byte)16, 0, step * 1088);

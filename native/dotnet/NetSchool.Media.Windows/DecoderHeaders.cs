@@ -13,7 +13,9 @@ internal static class DecoderHeaders
     // katta sirtni yashira olmaydi.
     internal static DecoderProfile Validate(ReadOnlySpan<byte> unit, DecoderProfile? active)
     {
-        var picture = AnnexB.Inspect(unit, false);
+        AnnexB.Picture picture;
+        try { picture = AnnexB.Inspect(unit, false); }
+        catch (InvalidDataException e) { throw new VideoStreamException("decoder_stream", e.Message, inner: e); }
         if (picture.Idr ? !picture.Parameters : active == null) throw Invalid();
         DecoderProfile? profile = picture.Idr ? null : active;
         int lastMb = -1, count = 0;
@@ -29,7 +31,9 @@ internal static class DecoderHeaders
             {
                 case 7:
                     if (!picture.Idr || nal.Length > 4096) throw Invalid();
-                    var next = ReadSps(ref bits);
+                    DecoderProfile next;
+                    try { next = ReadSps(ref bits); }
+                    catch (VideoStreamException e) { throw new VideoStreamException("codec", UnsupportedSps, $"raw={Convert.ToHexString(nal[..Math.Min(nal.Length, 64)])}", e); }
                     if (profile is { } previous && (previous with { Pps = -1 }) != next) throw Invalid();
                     profile ??= next;
                     break;
@@ -233,5 +237,7 @@ internal static class DecoderHeaders
         }
     }
 
-    private static InvalidDataException Invalid() => new("H.264 sarlavhasi yaroqsiz yoki qo'llab-quvvatlanmaydi (4:2:0, 8 bit, progressiv, ko'pi bilan 1920x1088).");
+    private const string UnsupportedSps = "SPS yaroqsiz yoki qo'llab-quvvatlanmaydi (4:2:0, 8 bit, progressiv, ko'pi bilan 1920x1088).";
+
+    private static VideoStreamException Invalid() => new("decoder_stream", "H.264 AU sarlavhalari yaroqsiz yoki SPS ga mos emas.");
 }

@@ -28,9 +28,10 @@ internal static class StudentWatchSession
     // Media jarayoni yopilishi kutilgan muddat.
     private static readonly TimeSpan Exit = TimeSpan.FromSeconds(3);
 
-    // `media`: ishga tushirilgan Media.exe (sinov Go o'rniga soxta jarayon beradi). `present` dekodlangan BGRA kadrni beradi.
+    // `media`: ishga tushirilgan Media.exe (sinov Go o'rniga soxta jarayon beradi). `present` dekodlangan BGRA kadrni beradi, `note` har AU dan
+    // keyin va xatoda dekoder raqamlarini (`VideoStreamException.Details`) beradi.
     [SupportedOSPlatform("windows")]
-    internal static async Task RunAsync(MediaGrant grant, Action<int, int, byte[]> present, CancellationToken token, Func<Process>? media = null)
+    internal static async Task RunAsync(MediaGrant grant, Action<int, int, byte[]> present, CancellationToken token, Func<Process>? media = null, Action<string>? note = null)
     {
         token.ThrowIfCancellationRequested();
         if (grant.Role != "watch") throw new InvalidDataException("Tomoshabin ruxsati kerak.");
@@ -47,11 +48,12 @@ internal static class StudentWatchSession
             await input.FlushAsync(token);
             CryptographicOperations.ZeroMemory(hello);
             // Media Foundation bitta MTA oqimida qoladi. Jarayon to'xtatilsa, bloklangan Read ham tugaydi.
-            try { await Task.Factory.StartNew(() => Decode(process.StandardOutput.BaseStream, present, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default); }
+            try { await Task.Factory.StartNew(() => Decode(process.StandardOutput.BaseStream, present, note, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default); }
             catch (EndOfStreamException) when (!token.IsCancellationRequested)
             {
                 await process.WaitForExitAsync(token).WaitAsync(Exit, token);
-                if (process.ExitCode == UnsupportedCodec) throw new NotSupportedException("Namoyish kodeki H.264 emas.");
+                note?.Invoke($"exit={process.ExitCode:X}");
+                if (process.ExitCode == UnsupportedCodec) throw new VideoStreamException("codec", "Namoyish kodeki H.264 emas.");
                 throw;
             }
             token.ThrowIfCancellationRequested();
@@ -120,7 +122,7 @@ internal static class StudentWatchSession
     }
 
     [SupportedOSPlatform("windows")]
-    private static void Decode(Stream stream, Action<int, int, byte[]> present, CancellationToken token)
+    private static void Decode(Stream stream, Action<int, int, byte[]> present, Action<string>? note, CancellationToken token)
     {
         using var decoder = new H264Decoder();
         var header = new byte[4];
@@ -138,7 +140,13 @@ internal static class StudentWatchSession
             if (unit.Length < length) unit = new byte[length];
             stream.ReadExactly(unit.AsSpan(0, length));
             token.ThrowIfCancellationRequested();
-            decoder.Decode(unit.AsSpan(0, length), Present);
+            try { decoder.Decode(unit.AsSpan(0, length), Present); }
+            catch (VideoStreamException e)
+            {
+                note?.Invoke(e.Details);
+                throw;
+            }
+            note?.Invoke(decoder.Details);
         }
     }
 }

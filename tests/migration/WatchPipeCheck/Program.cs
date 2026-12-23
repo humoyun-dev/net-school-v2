@@ -22,6 +22,14 @@ internal static class Program
                 await StudentWatchSession.ReadBlockAsync(Console.OpenStandardInput(), 16 << 10, default);
                 return 3;
             }
+            if (args is ["--oversize"])
+            {
+                await StudentWatchSession.ReadBlockAsync(Console.OpenStandardInput(), 16 << 10, default);
+                // Kodlangan sirti 3840x2160 bo'lgan SPS, PPS va IDR sarlavhasi: MFT ga yetmasdan rad etiladi.
+                Write(Console.OpenStandardOutput(), [0, 0, 1, .. Convert.FromHexString(OversizeSps), 0, 0, 1, 0x68, 0xca, 0x83, 0xcb, 0x20, 0, 0, 1, 0x65, 0x88, 0x84, 0x0a]);
+                Console.OpenStandardInput().ReadByte();
+                return 0;
+            }
             await Run();
             return 0;
         }
@@ -81,12 +89,21 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     private static async Task RejectCodec()
     {
-        await Reject<NotSupportedException>(() => StudentWatchSession.RunAsync(Grant, (_, _, _) => { }, default, () =>
-            Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "WatchPipeCheck.exe"), ["--unsupported"])
+        foreach (var (mode, expected) in new[] { ("--unsupported", "exit=3"), ("--oversize", "in=1 held=0 raw=" + OversizeSps) })
+        {
+            var note = "";
+            try
             {
-                UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
-            })!));
-        Console.WriteLine("H.264 emas trek alohida xato bilan qaytdi.");
+                await StudentWatchSession.RunAsync(Grant, (_, _, _) => { }, default, () =>
+                    Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "WatchPipeCheck.exe"), [mode])
+                    {
+                        UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+                    })!, value => note = value);
+            }
+            catch (VideoStreamException e) when (e.Code == "codec" && note == expected) { continue; }
+            throw new InvalidDataException($"{mode}: `codec` va {expected} kutilgan, olingan {note}.");
+        }
+        Console.WriteLine("H.264 emas trek va katta SPS `codec` sababi va raqamlari bilan qaytdi.");
     }
 
     // Tomosha oynasi `publish` ruxsati bilan media jarayonini ishga tushirmaydi.
@@ -134,6 +151,8 @@ internal static class Program
         encoder.Drain(unit => Write(stream, unit));
     }
 
+    private const int TailFrames = 4;
+    private const string OversizeSps = "6742C033D9403C0043EC05A810100A000003000200000300781E3064B0";
     // Y yashil, R qizil, B ko'k, W oq.
     private static readonly string[] Frames = ["1280x720 YYY", "1920x1080 RRR", "1670x1080 RBW", "1670x1080 BRW"];
 
@@ -163,6 +182,8 @@ internal static class Program
             }
             var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var expected = 0;
+            var tail = 0;
+            var note = "";
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             var session = StudentWatchSession.RunAsync(Grant, (width, height, pixels) =>
             {
@@ -171,20 +192,25 @@ internal static class Program
                 var frame = $"{width}x{height} {Color(pixels, 0)}{Color(pixels, (height - 1) * width)}{Color(pixels, height * width - 1)}";
                 if (frame != Frames[expected] && (++expected == Frames.Length || frame != Frames[expected]))
                     throw new InvalidDataException($"Kadrlar tartibi, o'lchami yoki rangi xato: {frame}.");
-                if (expected == Frames.Length - 1) received.TrySetResult();
-            }, stop.Token);
+                // Oxirgi to'rt AU dan keyin oqim ochiq qoladi va `Drain` chaqirilmaydi: bitta kadrni ushlagan dekoder ham o'tmaydi.
+                if (expected == Frames.Length - 1 && ++tail == TailFrames) received.TrySetResult();
+            }, stop.Token, note: value => note = value);
             try
             {
                 if (await Task.WhenAny(received.Task, session) == session) await session;
                 await received.Task.WaitAsync(stop.Token);
             }
+            catch (Exception e) when (!received.Task.IsCompletedSuccessfully)
+            {
+                throw new InvalidDataException($"Kadrlar to'liq kelmadi: {Frames[Math.Min(expected, Frames.Length - 1)]}, oxirgi {TailFrames} tadan {tail} tasi ({note}).", e);
+            }
             finally
             {
                 await stop.CancelAsync();
                 try { await session.WaitAsync(TimeSpan.FromSeconds(6)); }
-                catch (IOException) when (received.Task.IsCompletedSuccessfully) { }
-                catch (OperationCanceledException) when (received.Task.IsCompletedSuccessfully) { }
+                catch (Exception e) when (e is IOException or OperationCanceledException) { } // To'xtatilgan sessiya; haqiqiy sabab yuqorida.
             }
+            Console.WriteLine($"Dekoder raqamlari: {note}");
             Console.WriteLine("Windows kanalida quvur ruxsati Media.exe ga yetdi, 720p yashil, 1080p qizil va Chromium 1670x1080 (Baseline, High) kadrlari dekodlandi, media jarayoni yopildi.");
         }
         finally { foreach (string path in paths) File.Delete(path); }

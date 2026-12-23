@@ -373,7 +373,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
                         ShowResume?.Invoke(resume.ShowId);
                         break;
                     case ShowFailedMessage showFailed:
-                        ShowLog?.Invoke($"show {showFailed.ShowId:D}: {Recorder.FailureCode(showFailed.Reason)}");
+                        ShowLog?.Invoke($"show {showFailed.ShowId:D}: {showFailed.LogText()}");
                         ShowFailed?.Invoke(showFailed.ShowId);
                         break;
                     case SaveReplyMessage saved:

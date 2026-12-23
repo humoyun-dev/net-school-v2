@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using NetSchool.Device;
 using NetSchool.Device.Ipc;
+using NetSchool.Media.Windows;
 using NetSchool.Student.Windows;
 
 // `--show`: xizmat `show` yuboradi, UI haqiqiy oyna (ko'ruvchi, belgi) ochadi; media va kodlash o'rniga soxta portlar. Tekshiruvlar: oyna butun ekranda va
@@ -22,7 +23,7 @@ internal static class ShowChecks
         private readonly List<(MediaGrant Grant, CancellationToken Token)> watches = [], presents = [];
         public PresentIndicator? Indicator;
         public volatile bool FailWatch, SilentWatch, FailPresent;
-        public volatile Exception? WrongFormat;
+        public volatile Exception? Fault;
         // Ketayotgan uzatishni sinov istalgan paytda uzadi.
         public volatile TaskCompletionSource PresentBroken = new();
 
@@ -60,17 +61,22 @@ internal static class ShowChecks
                 probe.Indicator.Painted += () => probe.Add("paint");
                 return probe.Indicator;
             },
-            async (grant, present, token) =>
+            async (grant, present, note, token) =>
             {
                 probe.AddWatch(grant, token);
                 if (probe.FailWatch) throw new IOException("media tugadi");
-                if (probe.WrongFormat is { } wrong) throw wrong;
+                if (probe.Fault is { } fault)
+                {
+                    note("in=3 held=1");
+                    throw fault;
+                }
                 try
                 {
                     // Kadrlar kelib turadi (har 0,2 s); `SilentWatch` da hech qachon.
                     while (true)
                     {
                         if (!probe.SilentWatch) present(16, 9, new byte[16 * 9 * 4]);
+                        else note("in=9 held=9");
                         await Task.Delay(200, token);
                     }
                 }
@@ -87,7 +93,7 @@ internal static class ShowChecks
                 catch (OperationCanceledException) { }
             },
             link.SendCurrentAsync,
-            () => probe.Add("unsupported")));
+            key => probe.Add("notice:" + key)));
         return CheckKit.Run(app, async () =>
         {
             try
@@ -287,17 +293,23 @@ internal static class ShowChecks
         CheckKit.Require(failed.ShowId == A && failed.Reason == "media", "showFailed{A, media}");
         probe.FailWatch = false;
 
-        // Kodek H.264 emas (`StudentWatchSession`) yoki dekoder oqimni ochmadi: 20 s kutilmaydi, sabab xizmat jurnaliga, matn o'quvchiga boradi.
-        foreach (var wrong in new Exception[] { new NotSupportedException("VP8"), new InvalidDataException("3840x2160") })
+        // Oqim ochilmadi: 20 s kutilmaydi, aniq sabab va raqamlar xizmat jurnaliga, holatga mos matn o'quvchiga boradi (`null`: bildirishnoma yo'q).
+        foreach (var (fault, reason, notice) in new (Exception, string, string?)[]
+                 {
+                     (new VideoStreamException("codec", "VP8"), "codec", "showUnsupported"), (new VideoStreamException("decoder_layout", "stride"), "decoder_layout", "showDecodeFailed"),
+                     (new VideoStreamException("decoder", "hr"), "decoder", "showDecodeFailed"), (new InvalidDataException("blok uzunligi"), "media_block", null),
+                 })
         {
-            var notices = probe.Events.Count(e => e == "unsupported");
-            probe.WrongFormat = wrong;
+            var notices = probe.Events.Count(e => e.StartsWith("notice:"));
+            probe.Fault = fault;
             await service.SendAsync(Open(A));
-            failed = await service.NextAsync<ShowFailedMessage>("format ochilmadi: showFailed");
-            await CheckKit.Until(() => Viewer() == null && probe.Events.Count(e => e == "unsupported") == notices + 1, "format ochilmasa oyna yopiladi va o'quvchiga aytiladi");
-            CheckKit.Require(failed.ShowId == A && failed.Reason == "codec", $"showFailed{{A, codec}} (sabab {failed.Reason})");
+            failed = await service.NextAsync<ShowFailedMessage>($"oqim ochilmadi: showFailed {reason}");
+            await CheckKit.Until(() => Viewer() == null, "oqim ochilmasa oyna yopiladi");
+            var shown = probe.Events.Where(e => e.StartsWith("notice:")).Skip(notices).SingleOrDefault();
+            CheckKit.Require(failed.ShowId == A && failed.Reason == reason && failed.Details == "in=3 held=1" && shown == (notice == null ? null : "notice:" + notice),
+                $"showFailed{{A, {reason}}} raqamlar bilan, o'quvchiga {notice ?? "matn yo'q"} (olingan {failed.Reason}, {failed.Details}, {shown})");
         }
-        probe.WrongFormat = null;
+        probe.Fault = null;
 
         // Dekodlangan kadr kelmadi (sinovda 2 s, haqiqatda 20 s).
         probe.SilentWatch = true;
@@ -319,7 +331,7 @@ internal static class ShowChecks
         failed = await service.NextAsync<ShowFailedMessage>("kadr kelmadi: showFailed", 8);
         await confirming.CancelAsync();
         await keepAlive;
-        CheckKit.Require(failed.ShowId == A && failed.Reason == "video" && Viewer() == null, $"kadr kelmasa oyna yopiladi, showFailed{{A, video}} (sabab {failed.Reason}, oyna {(Viewer() == null ? "yo'q" : "bor")})");
+        CheckKit.Require(failed.ShowId == A && failed.Reason == "video" && failed.Details == "in=9 held=9" && Viewer() == null, $"kadr kelmasa oyna yopiladi, showFailed{{A, video}} (sabab {failed.Reason}, oyna {(Viewer() == null ? "yo'q" : "bor")})");
         probe.SilentWatch = false;
 
         // Yaroqsiz ruxsat: begona host, token yo'q, juda uzun token. Oyna ochilmaydi, media ishga tushmaydi.

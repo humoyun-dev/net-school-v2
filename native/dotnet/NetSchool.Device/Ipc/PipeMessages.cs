@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace NetSchool.Device.Ipc;
 
@@ -214,11 +215,18 @@ public sealed record ShowConfirmMessage : PipeMessage
 }
 
 // UI -> xizmat: oyna ulanolmadi, video kelmadi yoki uzatish to'xtadi. Faqat joriy `ShowId` ga ta'sir qiladi (xizmat eski id ni e'tiborsiz qoldiradi);
-// xizmat shu ko'rsatuvni 60 s qayta ochmaydi. `Reason` - qisqa kod, matn emas.
-public sealed record ShowFailedMessage : PipeMessage
+// xizmat shu ko'rsatuvni 60 s qayta ochmaydi. `Reason` - qisqa kod, matn emas. `Details` - dekoder raqamlari (`sps=1670x1080 hr=C00D36B4`).
+public sealed partial record ShowFailedMessage : PipeMessage
 {
     public required Guid ShowId { get; init; }
     public required string Reason { get; init; }
+    public string? Details { get; init; }
+
+    // UI o'quvchi jarayoni: jurnalga faqat qisqa kod va `kalit=raqam` juftliklari o'tadi (matn, yo'l yoki token emas).
+    public string LogText() => Recorder.FailureCode(Reason) + (Details != null && Numbers().IsMatch(Details) ? " " + Details : "");
+
+    [GeneratedRegex(@"^[a-z]{1,8}=[0-9A-Fx]{1,128}(?: [a-z]{1,8}=[0-9A-Fx]{1,128}){0,15}\z")]
+    private static partial Regex Numbers();
 }
 
 // Xizmat -> UI: o'qituvchi faylini o'quvchi huquqi bilan saqla. UI `saveReply` bilan javob beradi: `next` - navbatdagi bo'lakni ber,

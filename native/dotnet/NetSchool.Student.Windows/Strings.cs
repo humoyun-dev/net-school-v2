@@ -8,7 +8,7 @@ namespace NetSchool.Student.Windows;
 internal sealed class Strings
 {
     // Companion'da bo'lmagan kalitlar (yozuv holati, band Ctrl+Alt+Y, topshiriq navbati, ochilmaydigan ko'rsatuv).
-    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken", "fileSend", "fileQueued", "fileSubmitLessonEnded", "showUnsupported"];
+    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken", "fileSend", "fileQueued", "fileSubmitLessonEnded", "showUnsupported", "showDecodeFailed"];
 
     private static readonly Dictionary<string, string> Uz = new()
     {
@@ -55,6 +55,7 @@ internal sealed class Strings
         ["fileQueued"] = "Topshiriq navbatga qo'yildi va yuboriladi",
         ["fileSubmitLessonEnded"] = "Topshiriq yuborilmadi: dars tugagan",
         ["showUnsupported"] = "O'qituvchi ekranini ochib bo'lmadi: video formati qo'llab-quvvatlanmaydi",
+        ["showDecodeFailed"] = "O'qituvchi ekranini bu kompyuterda ko'rsatib bo'lmadi — IT xizmatiga murojaat qiling",
     };
 
     private static readonly Dictionary<string, string> Ru = new()
@@ -102,6 +103,7 @@ internal sealed class Strings
         ["fileQueued"] = "Задание поставлено в очередь и будет отправлено",
         ["fileSubmitLessonEnded"] = "Задание не отправлено: урок закончился",
         ["showUnsupported"] = "Не удалось открыть экран преподавателя: формат видео не поддерживается",
+        ["showDecodeFailed"] = "Не удалось показать экран преподавателя на этом компьютере — обратитесь в ИТ-службу",
     };
 
     private static readonly Dictionary<string, string> En = new()
@@ -149,6 +151,7 @@ internal sealed class Strings
         ["fileQueued"] = "The assignment is queued and will be sent",
         ["fileSubmitLessonEnded"] = "The assignment was not sent: the lesson has ended",
         ["showUnsupported"] = "Could not open your teacher's screen: the video format is not supported",
+        ["showDecodeFailed"] = "Your teacher's screen could not be shown on this computer — contact IT support",
     };
 
     private readonly Dictionary<string, string> table;

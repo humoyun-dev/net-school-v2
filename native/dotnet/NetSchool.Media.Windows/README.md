@@ -46,6 +46,8 @@ SPS kadrlar tartibi almashmasligini bildirsa (Baseline, `pic_order_cnt_type` 2 y
 
 Satr qadami ko‘pi bilan 4096 bayt, mahalliy namuna buferi 8 MiB, bir vaqtda chiqishi kutiladigan AU soni 16 ta. 1080p uchun 1088 tagacha Y satri bo‘lishi mumkin. UV tekisligi joyi kelishilgan geometriya va bufer uzunligidan aniqlanadi. Kenglikda ham shunday: MFT ko‘rinadigan yoki kodlangan o‘lchamni e’lon qilishi mumkin. Tashqariga faqat ko‘rinadigan piksellar beriladi. `onFrame` qaytmaguncha keyingi kadrga o‘tilmaydi; interfeys o‘zida ushlab qolgan massivlar sonini cheklashi kerak.
 
+Ochilmagan oqim `VideoStreamException` beradi. `Code`: `codec` (SPS qo‘llab-quvvatlanmaydi), `decoder_stream` (buzuq AU), `decoder_layout` (MFT chiqishi SPS ga mos emas), `decoder_held` (kadrlar qaytmadi), `decoder` (Media Foundation xatosi). `Details` faqat raqamlar, masalan `sps=1670x1080 coded=1680x1088 idc=66 out=3231564E type=1680x1088 stride=1680 area=1670x1080 size=3655680 buf=2741760 in=4 held=0`. `out` — chiqish turining FOURCC kodi (`3231564E` = NV12), `stride=0` — MFT satr qadamini bermagan, `size` va `buf` — so‘ralgan va kelgan bufer, `in` va `held` — berilgan AU va qaytmagan kadrlar, `hr` — HRESULT, `raw` — rad etilgan SPS baytlari. `H264Decoder.Details` shu raqamlarni istalgan paytda beradi.
+
 Namoyish tugaganda `Drain` kechikkan kadrlarni chiqaradi. Ruxsat bekor bo‘lsa, `Drain`siz `Dispose` ishlatiladi. Buzilgan AU, kodek yoki callback xatosidan keyin nusxa yopiladi; qayta ulanish yangi dekoder va SPS/PPS li IDR bilan boshlanadi. Jarayon ichidagi sinxron Windows kodek chaqiruvi uchun qat’iy vaqt chegarasi yo‘q.
 
 ## Tekshiruv
@@ -60,7 +62,7 @@ dotnet publish checks/EncoderCheck.csproj -c Release -r win-x64 --self-contained
   -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o checks/bin/publish-b02-hardware
 ```
 
-184 ta portativ tekshiruv rang va H.264 formatini (Chromium va libx264 sarlavhalari bilan), apparat hodisalari tartibini, xatoda navbatdagi kodekka o‘tishni, yuborilgan kadr takrorlanmasligini va bekor qilingan uzatishning yopilishini qamraydi.
+186 ta portativ tekshiruv rang va H.264 formatini (Chromium va libx264 sarlavhalari bilan), apparat hodisalari tartibini, xatoda navbatdagi kodekka o‘tishni, yuborilgan kadr takrorlanmasligini va bekor qilingan uzatishning yopilishini qamraydi.
 
 Windows’da fayl turgan katalogdan ikkala sinovni bajaring. Oyna tanlash yoki dars ochish talab qilinmaydi.
 

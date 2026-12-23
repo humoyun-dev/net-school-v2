@@ -89,7 +89,7 @@ public sealed class H264Encoder : IDisposable
     }
 
     private static bool IsCodecError(Exception ex) => ex is SharpGenException or COMException or
-        InvalidDataException or TimeoutException or NotSupportedException;
+        InvalidDataException or VideoStreamException or TimeoutException or NotSupportedException;
 
     public bool TryRequestKeyFrame()
     {

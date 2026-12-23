@@ -5,29 +5,26 @@ internal readonly record struct Nv12Frame(DecoderProfile Profile, int StorageWid
 {
     internal int Width => Profile.Width;
     internal int Height => Profile.Height;
-    // MFT 1080 satr ko'rsatsa ham, makroblok balandligigacha joy ajratamiz.
-    internal int BufferSize => Stride * Profile.CodedRows * 3 / 2;
+    // MFT 1670x1080 ko'rsatsa ham, makrobloklar chegarasigacha (1680x1088) joy ajratamiz.
+    internal int BufferSize => Math.Max(Stride, Profile.CodedWidth) * Profile.CodedRows * 3 / 2;
 
     internal static Nv12Frame Layout(DecoderProfile profile, ulong frameSize, uint stride)
     {
         uint width = (uint)(frameSize >> 32), rows = (uint)frameSize;
         if ((width != profile.Width && width != profile.CodedWidth) || (rows != profile.Height && rows != profile.CodedRows) ||
             stride < width || stride > 4096 || (stride & 1) != 0)
-            throw new InvalidDataException("NV12 chiqish o'lchami yoki satr qadami yaroqsiz.");
+            throw new VideoStreamException("decoder_layout", "NV12 chiqish o'lchami yoki satr qadami yaroqsiz.");
         return new(profile, (int)width, (int)rows, (int)stride);
     }
 
     internal byte[] ToBgra(ReadOnlySpan<byte> input)
     {
         // IMFMediaBuffer.Lock zich nusxa ham berishi mumkin. UV tekisligi haqiqiy Y sirtidan keyin boshlanadi.
-        int stride = Stride;
-        int rows = PlaneRows(input.Length, stride);
-        if (rows == 0 && stride != StorageWidth)
-        {
-            stride = StorageWidth;
-            rows = PlaneRows(input.Length, stride);
-        }
-        if (rows == 0) throw new InvalidDataException("NV12 tekisliklarining uzunligi mos kelmadi.");
+        // Satr qadami e'lon qilinmasa yoki uzunlikka mos kelmasa, kodlangan kenglik ham sinab ko'riladi.
+        int stride = 0, rows = 0;
+        foreach (int candidate in (ReadOnlySpan<int>)[Stride, StorageWidth, Profile.CodedWidth])
+            if ((rows = PlaneRows(input.Length, stride = candidate)) != 0) break;
+        if (rows == 0) throw new VideoStreamException("decoder_layout", "NV12 tekisliklarining uzunligi mos kelmadi.");
 
         // YUV → RGB, 8 bitli kasr: SPS dagi matritsa va diapazon bo'yicha.
         var (black, scale, bu, gu, gv, rv) = (Profile.FullRange, Profile.Bt601) switch

@@ -74,10 +74,10 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         show = new ShowViewer(ui, showPorts?.Invoke(link) ?? new ShowPorts(
             frames => new WatchWindow(frames, strings),
             () => new PresentIndicator(strings),
-            (grant, present, token) => StudentWatchSession.RunAsync(grant, present, token),
+            (grant, present, note, token) => StudentWatchSession.RunAsync(grant, present, token, note: note),
             (grant, indicator, token) => PresentSession.RunAsync(grant, indicator, PresentPorts.Production, token),
             link.SendCurrentAsync,
-            () => NoticeWindow.Show(strings["showUnsupported"])));
+            key => NoticeWindow.Show(strings[key])));
         link.Show = show;
         files = new FileSaver(documents ?? FileSaver.Documents, link.SendCurrentAsync);
         link.Files = files;
