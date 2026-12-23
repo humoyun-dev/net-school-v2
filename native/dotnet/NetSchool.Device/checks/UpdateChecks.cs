@@ -593,7 +593,7 @@ internal static class UpdateChecks
         // Keyingi qadam Go helper'ni o'chiradi (qaytarib bo'lmaydi): boshqa har qanday javobda kutiladi.
         foreach (var (answer, reached, name) in new[]
         {
-            (TestReply.Json(200, "{}"), true, "2xx"),
+            (TestReply.Json(200, "{}"), false, "2xx (haqiqiy hub imzosizga bermaydi)"),
             (TestReply.Json(404, """{"error":{"code":"not_found","message":"x"}}"""), false, "404"),
             (TestReply.Json(500, """{"error":{"code":"internal","message":"x"}}"""), false, "500"),
             (new TestReply(502, "Bad Gateway"u8.ToArray()), false, "502 (proksi)"),

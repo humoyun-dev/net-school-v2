@@ -78,7 +78,7 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
     }
 
     // Go helper'dan o'tishdan oldin: shaxs o'qiladi va sog'lom hub shu CA bilan javob beradi. So'rov IMZOSIZ (Go helper turganda
-    // bu kalit bilan imzolanmaydi), shuning uchun kutilgan javob hubning o'z 401 `unauthenticated` konverti (yoki 2xx).
+    // bu kalit bilan imzolanmaydi), shuning uchun yagona qabul qilinadigan javob hubning o'z 401 `unauthenticated` konverti.
     // Avval healthz 200: imzosiz 401 ni hub bazasiz ham qaytaradi. false: TLS/tarmoq yoki boshqa har qanday javob;
     // keyingi qadam qaytarib bo'lmaydi.
     public async Task<bool> ReachableAsync()
@@ -92,7 +92,7 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
         try
         {
             await Get("/api/v1/device/helper/lock-state");
-            return true;
+            return false; // sog'lom hub imzosiz so'rovga 2xx bermaydi
         }
         catch (HubException e) { return e is { Status: 401, Code: "unauthenticated" }; }
     }
