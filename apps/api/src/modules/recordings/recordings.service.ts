@@ -1,10 +1,20 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, opendir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, opendir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { DeclareRecordingRequest, DeviceRecordings, LessonRecordings } from '@netschool/contracts';
+import type {
+  DeclareRecordingRequest,
+  DeviceRecordings,
+  ExamRecordingList,
+  ExamRecordingRequest,
+  ExamRecordingResult,
+  LessonRecordings,
+} from '@netschool/contracts';
+import { authorize } from '@netschool/domain';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
@@ -14,9 +24,19 @@ import { receiveFile } from '../../common/receive-file.ts';
 import type { RequestContext } from '../../common/request-context.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { devices, lessonDevices, lessonRecordingGrants, lessonRecordings, lessons, rooms } from '../../db/schema.ts';
+import {
+  deviceRecordings,
+  devices,
+  lessonDevices,
+  lessonRecordingGrants,
+  lessonRecordings,
+  lessons,
+  rooms,
+} from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import type { AuthenticatedDevice } from '../devices/device-auth.guard.ts';
+import { requireConfirmation, visibleSitesFilter } from '../power/power.service.ts';
+import { authorizeScope, resolveScope, scopeSummary } from '../power/power-scope.ts';
 
 // E'lon qilingan, lekin baytlari kelmagan segment.
 const PENDING_TTL_MS = 60 * 60_000;
@@ -47,8 +67,8 @@ export class RecordingsService {
     const { dir, maxSegmentBytes, quotaBytes } = this.#captureStore();
     if (input.size > Math.min(maxSegmentBytes, quotaBytes))
       throw new ApiError('validation_failed', 'Segment is too large');
-    // Imtihon (exam) rejimida lessonId yo'q — darssiz ruxsat (authorizedDevice) server ishida qo'shiladi.
-    const lesson = await this.#authorizedLesson(
+    // Imtihon (exam) rejimida lessonId yo'q — darssiz ruxsat (authorizedDevice).
+    const lesson = await this.#authorizedSegment(
       this.db,
       device.id,
       input.lessonId ?? null,
@@ -86,7 +106,8 @@ export class RecordingsService {
       .from(lessonRecordings)
       .where(
         and(
-          eq(lessonRecordings.lessonId, lesson.lessonId),
+          // Imtihon segmentida lesson_id NULL (qisman unique indeks device_id, seq WHERE lesson_id IS NULL).
+          lesson.lessonId ? eq(lessonRecordings.lessonId, lesson.lessonId) : isNull(lessonRecordings.lessonId),
           eq(lessonRecordings.deviceId, device.id),
           eq(lessonRecordings.seq, input.seq),
         ),
@@ -104,7 +125,7 @@ export class RecordingsService {
           .where(and(eq(lessonRecordings.id, id), eq(lessonRecordings.deviceId, device.id)))
       : [];
     if (!row) throw new ApiError('scope_denied');
-    await this.#authorizedLesson(this.db, device.id, row.lessonId, row.startedAt, row.durationMs);
+    await this.#authorizedSegment(this.db, device.id, row.lessonId, row.startedAt, row.durationMs);
     if (row.status === 'ready') return;
     if (row.status !== 'pending') throw new ApiError('upstream_unavailable');
     // Uzunlik oldindan aniq bo'lishi shart (chunked rad etiladi).
@@ -126,7 +147,7 @@ export class RecordingsService {
           if (current?.status === 'ready') return true;
           if (current?.status !== 'pending')
             throw new ApiError('upstream_unavailable', 'Recording declaration expired');
-          await this.#authorizedLesson(tx, device.id, row.lessonId, row.startedAt, row.durationMs);
+          await this.#authorizedSegment(tx, device.id, row.lessonId, row.startedAt, row.durationMs);
           if (await this.#queueOverQuota(tx, quotaBytes - row.size)) return false;
           await tx.update(lessonRecordings).set({ status: 'ready' }).where(eq(lessonRecordings.id, id));
           await rename(temp, join(dir, id));
@@ -302,6 +323,217 @@ export class RecordingsService {
     };
   }
 
+  // [from, to) oralig'idagi tayyor bo'laklarni (darsli va darssiz) bitta lossless MP4 ga ffmpeg stream-copy bilan birlashtiradi
+  // (qayta kodlamaydi — sifat o'zgarmaydi). Ruxsat ofDevice'nikidek (recording.view). Bo'lak yo'q — 404; ffmpeg xatosi — 500.
+  async merge(ctx: RequestContext, deviceId: string, from: Date, to: Date) {
+    const actor = this.access.actor(ctx);
+    const on = { targetType: 'device', targetId: deviceId };
+    const [device] = isUuid(deviceId)
+      ? await this.db
+          .select({ siteId: devices.siteId, hostname: devices.hostname })
+          .from(devices)
+          .where(and(eq(devices.id, deviceId), eq(devices.organizationId, actor.organizationId)))
+      : [];
+    if (!device) return this.access.deny(ctx, 'recording.view', on);
+    await this.access.require(
+      ctx,
+      'recording.view',
+      { organizationId: actor.organizationId, siteId: device.siteId },
+      on,
+    );
+    const { dir } = this.#store();
+    const rows = await this.db
+      .select({ id: lessonRecordings.id })
+      .from(lessonRecordings)
+      .where(
+        and(
+          eq(lessonRecordings.deviceId, deviceId),
+          eq(lessonRecordings.organizationId, actor.organizationId),
+          eq(lessonRecordings.status, 'ready'),
+          gte(lessonRecordings.startedAt, from),
+          lt(lessonRecordings.startedAt, to),
+        ),
+      )
+      .orderBy(asc(lessonRecordings.startedAt), asc(lessonRecordings.seq));
+    const paths: string[] = [];
+    for (const r of rows) {
+      const path = join(dir, r.id);
+      try {
+        await stat(path);
+        paths.push(path);
+      } catch {}
+    }
+    if (!paths.length) throw new ApiError('not_found');
+    // Vaqtinchalik fayllar arxiv katalogidan tashqarida (tozalash skaneri .merge- nomlarini bilmaydi).
+    // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
+    const listPath = join(tmpdir(), `ns-merge-${randomUUID()}`);
+    const out = join(tmpdir(), `ns-merge-${randomUUID()}.mp4`);
+    await writeFile(listPath, paths.map((p) => `file '${p.replaceAll("'", "'\\''")}'\n`).join(''));
+    try {
+      await this.#ffmpegConcat(listPath, out);
+    } catch {
+      await rm(out, { force: true });
+      await rm(listPath, { force: true });
+      throw new ApiError('internal', 'Recording merge failed');
+    }
+    await rm(listPath, { force: true });
+    const info = await stat(out);
+    // Audit faqat birlashma muvaffaqiyatli bo'lsa (haqiqiy ko'rish): metadata, baytsiz.
+    await this.audit.write(
+      this.db,
+      {
+        organizationId: actor.organizationId,
+        siteId: device.siteId,
+        actorUserId: actor.userId,
+        action: 'recording.view',
+        targetType: 'device',
+        targetId: deviceId,
+        result: 'succeeded',
+        details: { deviceId, from: from.toISOString(), to: to.toISOString(), segments: paths.length },
+      },
+      ctx.correlationId,
+    );
+    const stream = createReadStream(out);
+    const cleanup = () => {
+      rm(out, { force: true }).catch(() => {});
+    };
+    stream.on('close', cleanup);
+    stream.on('error', cleanup);
+    return { name: `${device.hostname ?? deviceId}.mp4`, size: info.size, stream };
+  }
+
+  #ffmpegConcat(listPath: string, out: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const proc = spawn(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          listPath,
+          '-c',
+          'copy',
+          '-movflags',
+          '+faststart',
+          out,
+        ],
+        { stdio: 'ignore' },
+      );
+      proc.on('error', reject);
+      proc.on('close', (codeNum) => (codeNum === 0 ? resolve() : reject(new Error(`ffmpeg exited ${codeNum}`))));
+    });
+  }
+
+  // Admin qamrovga imtihon yozuvini yoqadi/o'chiradi. Ruxsat va qurilmalar power moduli bilan (power.manage), ko'p qurilmada
+  // tasdiq soni (409) power/software kabi. Yoqilganda device_recordings qatori upsert (enabled_at=now), o'chirilganda o'chadi.
+  async setExam(ctx: RequestContext, input: ExamRecordingRequest): Promise<ExamRecordingResult> {
+    const actor = this.access.actor(ctx);
+    const siteIds = await authorizeScope(this.db, this.access, ctx, input.scope, {
+      targetType: 'recording_scope',
+      targetId: input.scope.kind,
+    });
+    const found = await resolveScope(this.db, actor.organizationId, input.scope);
+    requireConfirmation(found.length, input.confirmDeviceCount);
+    const now = new Date(this.now());
+    await this.db.transaction(async (tx) => {
+      if (found.length) {
+        if (input.enabled) {
+          await tx
+            .insert(deviceRecordings)
+            .values(
+              found.map((d) => ({
+                deviceId: d.id,
+                organizationId: actor.organizationId,
+                siteId: d.siteId,
+                enabledAt: now,
+                enabledBy: actor.userId,
+              })),
+            )
+            .onConflictDoUpdate({
+              target: deviceRecordings.deviceId,
+              set: {
+                organizationId: sql`excluded.organization_id`,
+                siteId: sql`excluded.site_id`,
+                enabledAt: sql`excluded.enabled_at`,
+                enabledBy: sql`excluded.enabled_by`,
+              },
+            });
+        } else {
+          await tx.delete(deviceRecordings).where(
+            and(
+              eq(deviceRecordings.organizationId, actor.organizationId),
+              inArray(
+                deviceRecordings.deviceId,
+                found.map((d) => d.id),
+              ),
+            ),
+          );
+        }
+      }
+      await this.audit.write(
+        tx,
+        {
+          organizationId: actor.organizationId,
+          siteId: siteIds.length === 1 ? siteIds[0] : null,
+          actorUserId: actor.userId,
+          action: 'recording.exam',
+          targetType: 'recording_scope',
+          targetId: input.scope.kind,
+          result: 'succeeded',
+          details: {
+            enabled: input.enabled,
+            scope: scopeSummary(input.scope),
+            deviceCount: found.length,
+            ...(ctx.centralActor ? { centralActor: ctx.centralActor } : {}),
+          },
+        },
+        ctx.correlationId,
+      );
+    });
+    return { enabled: input.enabled, devices: found.length };
+  }
+
+  // Hozir imtihon yozuvi yoqilgan qurilmalar (ruxsat power.manage, power.list kabi filtr).
+  async examRecordings(ctx: RequestContext): Promise<ExamRecordingList> {
+    const actor = this.access.actor(ctx);
+    const visible = visibleSitesFilter(actor); // null — org admin (hammasi)
+    if (visible !== null && visible.length === 0) return { devices: [] };
+    const rows = await this.db
+      .select({
+        deviceId: deviceRecordings.deviceId,
+        hostname: devices.hostname,
+        siteId: deviceRecordings.siteId,
+        enabledAt: deviceRecordings.enabledAt,
+      })
+      .from(deviceRecordings)
+      .innerJoin(devices, eq(devices.id, deviceRecordings.deviceId))
+      .where(
+        and(
+          eq(deviceRecordings.organizationId, actor.organizationId),
+          visible === null ? undefined : inArray(deviceRecordings.siteId, visible),
+        ),
+      )
+      .orderBy(asc(devices.hostname), asc(deviceRecordings.deviceId));
+    return {
+      devices: rows
+        // SQL filtri ustidan ikkinchi himoya (power.list `manageable` kabi).
+        .filter(
+          (r) => authorize(actor, 'power.manage', { organizationId: actor.organizationId, siteId: r.siteId }).allowed,
+        )
+        .map((r) => ({
+          deviceId: r.deviceId,
+          hostname: r.hostname,
+          siteId: r.siteId,
+          enabledAt: r.enabledAt.toISOString(),
+        })),
+    };
+  }
+
   async #authorizedLesson(db: Db, deviceId: string, lessonId: string | null, start: Date, durationMs: number) {
     const end = new Date(start.getTime() + durationMs);
     const now = this.now();
@@ -332,6 +564,29 @@ export class RecordingsService {
       .limit(1);
     if (!lesson) throw new ApiError('scope_denied');
     return lesson;
+  }
+
+  // Imtihon (darssiz) segmenti: device_recordings qatori bor, boshlanishi enabled_at dan keyin, [start, start+durationMs]
+  // hozirdan oshmaydi va saqlash muddatidan eski emas. org_id/site_id device_recordings qatoridan.
+  async #authorizedDevice(db: Db, deviceId: string, start: Date, durationMs: number) {
+    const end = new Date(start.getTime() + durationMs);
+    const now = this.now();
+    if (end.getTime() > now || start.getTime() < now - this.#store().retentionDays * 86_400_000)
+      throw new ApiError('scope_denied');
+    const [row] = await db
+      .select({ organizationId: deviceRecordings.organizationId, siteId: deviceRecordings.siteId })
+      .from(deviceRecordings)
+      .where(and(eq(deviceRecordings.deviceId, deviceId), lte(deviceRecordings.enabledAt, start)))
+      .limit(1);
+    if (!row) throw new ApiError('scope_denied');
+    return { lessonId: null as string | null, organizationId: row.organizationId, siteId: row.siteId };
+  }
+
+  // Darsli (lessonId) bo'lsa #authorizedLesson, aks holda darssiz #authorizedDevice.
+  #authorizedSegment(db: Db, deviceId: string, lessonId: string | null, start: Date, durationMs: number) {
+    return lessonId
+      ? this.#authorizedLesson(db, deviceId, lessonId, start, durationMs)
+      : this.#authorizedDevice(db, deviceId, start, durationMs);
   }
 
   // Avval o'chirish niyati commit qilinadi. Fayl yo'qolgani tasdiqlanmaguncha qator va hajm qoladi.

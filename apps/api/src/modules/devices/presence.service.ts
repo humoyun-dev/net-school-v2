@@ -11,7 +11,14 @@ import { canonical } from '../../common/canonical-json.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { deviceCapabilities, devices, lessonDevices, lessonRecordingGrants, lessons } from '../../db/schema.ts';
+import {
+  deviceCapabilities,
+  deviceRecordings,
+  devices,
+  lessonDevices,
+  lessonRecordingGrants,
+  lessons,
+} from '../../db/schema.ts';
 import { pendingAccountActionOf } from '../accounts/accounts.service.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { HelpRequestsService } from '../help-requests/help-requests.service.ts';
@@ -41,6 +48,9 @@ export const OVERLAY_LEASE_MS = 120_000;
 // xiralashtirardi. Haqiqiy oqim ~20 kbit/s (statik ekran, 2026-12-20 o'lchov); 600 — harakatli ekran uchun yuqori chegara.
 // Bo'lak 10 s: dars erta tugatilsa ochiq bo'lak saqlanmaydi, shuning uchun yo'qotish ham ko'pi bilan ~10 s (ADR 0030).
 export const RECORDING_DIRECTIVE = { segmentSeconds: 10, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
+
+// Imtihon yozuvi (darssiz doimiy): bo'lak 60 s (dars bo'lagi 10 s); darssiz uzilish xavfi kam.
+export const EXAM_RECORDING_DIRECTIVE = { segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
 
 @Injectable()
 export class PresenceService {
@@ -170,6 +180,9 @@ export class PresenceService {
       joined && visibleRecorder && this.config.recordings?.captureEnabled
         ? await this.#grantRecording(device.id, joined.lessonId)
         : undefined;
+    // Imtihon lease'i darsdan mustaqil: admin shu qurilmaga yoqqan bo'lsa, dars bo'lmasa ham beriladi (mijoz dars lease'ini afzal ko'radi).
+    const examLease =
+      visibleRecorder && this.config.recordings?.captureEnabled ? await this.#examLease(device.id, now) : undefined;
     return {
       heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000,
       lesson: joined
@@ -187,11 +200,27 @@ export class PresenceService {
             show: joined.show,
           }
         : null,
+      ...(examLease ? { recordingLease: examLease } : {}),
       // Darsda yo'riqnoma `lesson.thumbnails`da; darssiz faqat admin kuzatayotgan qurilmaga.
       ...(!joined && this.watch.isWatched(device.id)
         ? { thumbnails: { intervalMs: THUMBNAIL_INTERVAL_MS, maxWidth: THUMBNAIL_MAX_WIDTH } }
         : {}),
       policy: await this.policy.hintOf(device, joined?.lessonId ?? null),
+    };
+  }
+
+  // device_recordings qatori bo'lsa (admin yoqqan) imtihon lease'i; grant jadvalisiz, har heartbeat'da qayta beriladi.
+  async #examLease(deviceId: string, now: number) {
+    const [row] = await this.db
+      .select({ deviceId: deviceRecordings.deviceId })
+      .from(deviceRecordings)
+      .where(eq(deviceRecordings.deviceId, deviceId))
+      .limit(1);
+    if (!row) return undefined;
+    return {
+      ...EXAM_RECORDING_DIRECTIVE,
+      leaseMs: RECORDING_LEASE_MS,
+      expiresAt: new Date(now + RECORDING_LEASE_MS).toISOString(),
     };
   }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
+	"github.com/humoyun-dev/net-school/apps/hub-go/power"
 )
 
 // transferWindow katta segment yuklash va yuklab olish uchun server o‘qish/yozish muddati (standart 10 s dan uzoq).
@@ -122,7 +123,87 @@ func Routes(d Deps) []httpx.Route {
 			httpx.Stretch(c.W, transferWindow)
 			httpx.SendStream(c.W, c.R, f, meta)
 		}},
+		{Method: "POST", Pattern: "/api/v1/exam-recordings", Handle: func(c *httpx.Ctx) {
+			var b httpx.Body
+			in, ok := ExamInput{}, httpx.DecodeBody(c.R, httpx.BodyLimit, &b) == nil
+			if ok {
+				in, ok = parseExam(b)
+			}
+			if !ok {
+				httpx.Respond(c, httpx.Validation)
+				return
+			}
+			ctx, cancel := httpx.Work(c)
+			defer cancel()
+			out, err := s.SetExam(ctx, c.Actor, c.CorrelationID, in)
+			if err != nil {
+				httpx.Respond(c, err)
+				return
+			}
+			httpx.SendJSON(c.W, c.R, http.StatusOK, out)
+		}},
+		{Method: "GET", Pattern: "/api/v1/exam-recordings", Handle: func(c *httpx.Ctx) {
+			ctx, cancel := httpx.Work(c)
+			defer cancel()
+			out, err := s.ExamRecordings(ctx, c.Actor)
+			if err != nil {
+				httpx.Respond(c, err)
+				return
+			}
+			httpx.SendJSON(c.W, c.R, http.StatusOK, out)
+		}},
+		{Method: "GET", Pattern: "/api/v1/devices/{deviceId}/recording.mp4", Handle: func(c *httpx.Ctx) {
+			from, to, ok := parseRange(c.R)
+			if !ok {
+				httpx.Respond(c, httpx.Validation)
+				return
+			}
+			ctx, cancel := httpx.Work(c)
+			defer cancel()
+			// ffmpeg birlashmasi sekin bo‘lishi mumkin: yozish muddatini oldindan uzaytiramiz (yuklash yo‘llaridek).
+			httpx.Stretch(c.W, transferWindow)
+			file, err := s.Merge(ctx, c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), from, to)
+			if err != nil {
+				httpx.Respond(c, err)
+				return
+			}
+			defer os.Remove(file.Path)
+			// Bitta lossless MP4, yuklab olinadi.
+			meta := httpx.FileMeta{ContentType: "video/mp4", Disposition: httpx.Attachment(file.Name), Length: file.Size}
+			f, err := os.Open(file.Path)
+			if err != nil {
+				httpx.SendFileMissing(c.W, c.R, meta)
+				return
+			}
+			defer f.Close()
+			httpx.SendStream(c.W, c.R, f, meta)
+		}},
 	}
+}
+
+// parseExam contracts `examRecordingRequestSchema`: {scope, enabled, confirmDeviceCount?}.
+func parseExam(b httpx.Body) (ExamInput, bool) {
+	if !b.Exactly([]string{"scope", "enabled"}) && !b.Exactly([]string{"scope", "enabled", "confirmDeviceCount"}) {
+		return ExamInput{}, false
+	}
+	scope, ok := power.ParseScope(b["scope"])
+	if !ok {
+		return ExamInput{}, false
+	}
+	enabled, ok := b.Bool("enabled")
+	if !ok {
+		return ExamInput{}, false
+	}
+	in := ExamInput{Scope: scope, Enabled: enabled}
+	if raw, has := b["confirmDeviceCount"]; has {
+		n, ok := httpx.Int(raw)
+		if !ok || n < 0 {
+			return ExamInput{}, false
+		}
+		count := int(n)
+		in.Confirm = &count
+	}
+	return in, true
 }
 
 // zod `z.iso.datetime({ offset: true })` (4.6): sana (kabisa yil bilan), soniyali vaqt va `Z` yoki `±HH:MM`.
@@ -137,13 +218,18 @@ func parseRange(r *http.Request) (from, to time.Time, ok bool) {
 	return from, to, ok1 && ok2 && to.After(from) && to.Sub(from) <= rangeMax
 }
 
-// ParseDeclare contracts `declareRecordingRequestSchema` (qat’iy): faqat indikatorli Companion (`visible-lesson`); chegara — Postgres integer.
+// ParseDeclare contracts `declareRecordingRequestSchema` (qat’iy): `visible-lesson` (lessonId bor) yoki `exam` (lessonId yo‘q, darssiz
+// imtihon). lessonId faqat visible-lesson’da. Chegara — Postgres integer.
 func ParseDeclare(b httpx.Body) (DeclareInput, bool) {
 	var in DeclareInput
-	if !b.Exactly([]string{"lessonId", "captureMode", "seq", "startedAt", "durationMs", "size", "sha256"}) {
+	_, hasLesson := b["lessonId"]
+	allowed := []string{"captureMode", "seq", "startedAt", "durationMs", "size", "sha256"}
+	if hasLesson {
+		allowed = append(allowed, "lessonId")
+	}
+	if !b.Exactly(allowed) {
 		return in, false
 	}
-	lesson, ok1 := b.Str("lessonId")
 	mode, ok2 := b.Str("captureMode")
 	started, ok3 := b.Str("startedAt")
 	sha, ok4 := b.Str("sha256")
@@ -151,9 +237,19 @@ func ParseDeclare(b httpx.Body) (DeclareInput, bool) {
 	duration, ok6 := httpx.Int(b["durationMs"])
 	size, ok7 := httpx.Int(b["size"])
 	at, ok8 := httpx.ParseDateTime(started)
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !httpx.StrictUUID(lesson) || mode != "visible-lesson" ||
-		!httpx.IsSHA256Hex(sha) || seq < 0 || seq > int32Max || duration < 1 || duration > int32Max || size < 1 || size > int32Max {
+	// lessonId ⟺ visible-lesson (refine).
+	if !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || (mode != "visible-lesson" && mode != "exam") ||
+		(mode == "visible-lesson") != hasLesson || !httpx.IsSHA256Hex(sha) ||
+		seq < 0 || seq > int32Max || duration < 1 || duration > int32Max || size < 1 || size > int32Max {
 		return in, false
 	}
-	return DeclareInput{LessonID: lesson, SHA256: sha, Seq: seq, DurationMs: duration, Size: size, StartedAt: at}, true
+	if hasLesson {
+		lesson, ok1 := b.Str("lessonId")
+		if !ok1 || !httpx.StrictUUID(lesson) {
+			return in, false
+		}
+		in.LessonID = lesson
+	}
+	in.SHA256, in.Seq, in.DurationMs, in.Size, in.StartedAt = sha, seq, duration, size, at
+	return in, true
 }

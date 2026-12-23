@@ -119,8 +119,10 @@ type HeartbeatLesson struct {
 type Heartbeat struct {
 	HeartbeatIntervalSeconds int              `json:"heartbeatIntervalSeconds"`
 	Lesson                   *HeartbeatLesson `json:"lesson"`
-	Thumbnails               *Thumbnails      `json:"thumbnails,omitempty"`
-	Policy                   policy.Hint      `json:"policy"`
+	// Imtihon yozuvi lease’i (darssiz doimiy): admin shu qurilmaga yoqqan bo‘lsa, dars bo‘lmasa ham beriladi.
+	RecordingLease *RecordingLease `json:"recordingLease,omitempty"`
+	Thumbnails     *Thumbnails     `json:"thumbnails,omitempty"`
+	Policy         policy.Hint     `json:"policy"`
 }
 
 // Heartbeat POST /device/heartbeat: faol dars va overlay lease’i. Darsda miniatura yo‘riqnomasi `lesson.thumbnails` da,
@@ -161,10 +163,31 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 	} else if watched {
 		out.Thumbnails = &thumbnailDirective
 	}
+	// Imtihon lease’i darsdan mustaqil: faol dars bo‘lsa ham beriladi (mijoz dars lease’ini afzal ko‘radi).
+	if visibleRecorder && p.RecordingEnabled {
+		if out.RecordingLease, err = p.examLease(ctx, device.ID, now); err != nil {
+			return nil, err
+		}
+	}
 	if out.Policy, err = policy.HintOf(ctx, p.DB, device.OrganizationID, device.SiteID, lessonID); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// examLease device_recordings qatori bo‘lsa (admin yoqqan) imtihon lease’i; grant jadvalisiz, har heartbeat’da qayta beriladi.
+func (p *Presence) examLease(ctx context.Context, deviceID string, now time.Time) (*RecordingLease, error) {
+	var one int
+	switch err := p.DB.QueryRowContext(ctx, `SELECT 1 FROM device_recordings WHERE device_id = $1`, deviceID).Scan(&one); err {
+	case sql.ErrNoRows:
+		return nil, nil
+	case nil:
+		// Imtihon bo‘lagi 60 s (dars bo‘lagi 10 s): darssiz uzilish xavfi kam. Ekran o‘z o‘lchamida, 1080p qutisigacha.
+		return &RecordingLease{SegmentSeconds: 60, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: recordingLeaseMS,
+			ExpiresAt: httpx.Time(now.Add(recordingLeaseMS * time.Millisecond))}, nil
+	default:
+		return nil, err
+	}
 }
 
 // grantRecording `#grantRecording`: faqat tutash ruxsatlar uzaytiriladi, oflayn bo‘shliq bitta ruxsatga qo‘shilib ketmaydi.

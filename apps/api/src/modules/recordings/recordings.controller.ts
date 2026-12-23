@@ -12,7 +12,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { declareRecordingRequestSchema } from '@netschool/contracts';
+import { declareRecordingRequestSchema, examRecordingRequestSchema } from '@netschool/contracts';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { ApiError } from '../../common/errors.ts';
@@ -85,5 +85,28 @@ export class AdminRecordingsController {
   @Get('recordings/:id/content')
   async content(@Param('id') id: string, @Req() req: Request) {
     return attachment(await this.recordings.view(requestContext(req), id));
+  }
+
+  // Bitta lossless MP4 (video/mp4), yuklab olinadi.
+  @Get('devices/:deviceId/recording.mp4')
+  async merge(@Param('deviceId') deviceId: string, @Query() query: unknown, @Req() req: Request) {
+    const { from, to } = parseBody(rangeSchema, query);
+    const file = await this.recordings.merge(requestContext(req), deviceId, from, to);
+    return new StreamableFile(file.stream as never, {
+      type: 'video/mp4',
+      length: file.size,
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    });
+  }
+
+  @Post('exam-recordings')
+  @HttpCode(200)
+  setExam(@Body() body: unknown, @Req() req: Request) {
+    return this.recordings.setExam(requestContext(req), parseBody(examRecordingRequestSchema, body));
+  }
+
+  @Get('exam-recordings')
+  examRecordings(@Req() req: Request) {
+    return this.recordings.examRecordings(requestContext(req));
   }
 }
