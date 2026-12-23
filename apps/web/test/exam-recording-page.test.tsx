@@ -29,7 +29,7 @@ describe('exam recording page', () => {
   test('turning it on for the university shows the count and submits with confirmDeviceCount', async () => {
     const { sent } = renderPage(<ExamRecordingPage />, orgAdmin, fake);
     fireEvent.click(await screen.findByLabelText('Butun universitet'));
-    fireEvent.click(screen.getByRole('button', { name: 'Davom etish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yoqish' }));
     const dialog = await screen.findByRole('dialog');
     // Preview — ko'lam bo'yicha son (quvvat preview'idan), amal qo'llanmaydi.
     expect(sent[0]).toMatchObject({

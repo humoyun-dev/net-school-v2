@@ -169,6 +169,12 @@ export function Shell() {
                   </SidebarLink>
                   {isAdmin && (
                     <>
+                      <SidebarLink to="/admin/exam-recording" icon={<CircleDot />}>
+                        {t('nav.examRecording')}
+                      </SidebarLink>
+                      <SidebarLink to="/admin/recordings" icon={<Video />}>
+                        {t('nav.recordings')}
+                      </SidebarLink>
                       <SidebarLink to="/admin/sites" icon={<Building2 />}>
                         {t('nav.sites')}
                       </SidebarLink>
@@ -182,12 +188,6 @@ export function Shell() {
                       </SidebarLink>
                       <SidebarLink to="/admin/audit" icon={<History />}>
                         {t('nav.audit')}
-                      </SidebarLink>
-                      <SidebarLink to="/admin/recordings" icon={<Video />}>
-                        {t('nav.recordings')}
-                      </SidebarLink>
-                      <SidebarLink to="/admin/exam-recording" icon={<CircleDot />}>
-                        {t('nav.examRecording')}
                       </SidebarLink>
                     </>
                   )}

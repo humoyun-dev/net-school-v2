@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { RecordingsPage } from '../src/admin/recordings-page.tsx';
 import { type Fake, id, renderPage, SITE, siteAdmin, siteIt, sites } from './support/admin.tsx';
@@ -31,39 +31,34 @@ const fake: Fake = {
     return undefined;
   },
 };
+const computersFake = (): Fake => ({
+  get(path) {
+    if (path.endsWith('/rooms')) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
+    if (path.endsWith('/devices')) return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101' }] };
+    if (path.includes('/recordings?')) return { deviceId: id(50), hostname: 'PC-101', segments: [seg(1, T0, 60000)] };
+    return fake.get(path);
+  },
+});
 
 afterEach(cleanup);
 
 describe('recordings page', () => {
   // Yozuv har doim bitta birlashtirilgan video; bo'lak ro'yxati ko'rsatilmaydi (egasi qarori).
-  test('school admin sees a lesson as one merged video', async () => {
-    renderPage(<RecordingsPage />, siteAdmin, fake);
+  test('a lesson is shown as one merged video', async () => {
+    renderPage(<RecordingsPage />, siteAdmin, fake, '/?view=lessons');
     expect(await screen.findByText('Algebra darsi')).toBeTruthy();
     expect(screen.getByText('PC-101-01')).toBeTruthy();
     // Bo'lak vaqt tugmalari yo'q — faqat bitta video.
     expect(screen.queryByText(iso(T0))).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Bitta video' }));
     const src = document.querySelector('video')?.getAttribute('src') ?? '';
-    // Darsning [startedAt, endedAt) oralig'i bitta MP4 ga birlashtiriladi.
     expect(src).toContain(`/api/v1/devices/${id(50)}/recording.mp4?from=`);
   });
 
-  test('computers view merges a whole day into one video', async () => {
-    renderPage(
-      <RecordingsPage />,
-      siteAdmin,
-      {
-        get(path) {
-          if (path.endsWith('/rooms')) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
-          if (path.endsWith('/devices')) return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101' }] };
-          if (path.includes('/recordings?'))
-            return { deviceId: id(50), hostname: 'PC-101', segments: [seg(1, T0, 60000)] };
-          return fake.get(path);
-        },
-      },
-      '/?view=computers',
-    );
-    fireEvent.click(await screen.findByRole('button', { name: 'Bitta video' }));
+  // Standart ko'rinish — kompyuter; video darhol ochiladi (tugma bosmasdan).
+  test('the computers view auto-opens the whole day as one video', async () => {
+    renderPage(<RecordingsPage />, siteAdmin, computersFake());
+    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
     expect(document.querySelector('video')?.getAttribute('src') ?? '').toContain(
       `/api/v1/devices/${id(50)}/recording.mp4?`,
     );
@@ -91,15 +86,15 @@ describe('recordings page', () => {
       },
       '/?view=computers&day=invalid',
     );
-    expect(await screen.findByRole('button', { name: 'Bitta video' })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
     expect((screen.getByLabelText('Sana') as HTMLInputElement).value).toBe(new Date().toLocaleDateString('sv'));
     fireEvent.change(screen.getByLabelText('Xona'), { target: { value: emptyRoom } });
     expect(await screen.findByText("Bu xonada kompyuter yo'q")).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Bitta video' })).toBeNull();
+    expect(document.querySelector('video')).toBeNull();
   });
 
   test('it_support is denied', async () => {
-    const { gets } = renderPage(<RecordingsPage />, siteIt, fake);
+    const { gets } = renderPage(<RecordingsPage />, siteIt, fake, '/?view=lessons');
     expect(await screen.findByText(/ruxsat|Ruxsat/)).toBeTruthy();
     expect(screen.queryByText('Algebra darsi')).toBeNull();
     expect(gets.some((p) => p.includes('recordings'))).toBe(false);

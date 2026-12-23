@@ -46,8 +46,8 @@ function RecordingsPanel() {
     return rooms;
   });
   const room = rooms.data?.find((r) => r.id === params.get('room')) ?? rooms.data?.[0];
-  // Yozuv HAR DOIM bitta birlashtirilgan video bo'lib ko'rsatiladi (bo'lak ro'yxati yo'q): dars bo'yicha yoki kompyuter + kun bo'yicha.
-  const byComputer = params.get('view') === 'computers';
+  // Yozuv HAR DOIM bitta birlashtirilgan video (bo'lak ro'yxati yo'q). Standart — kompyuter ko'rinishi (asosiy holat: imtihon).
+  const byComputer = params.get('view') !== 'lessons';
   const lessons = useLoad(room && !byComputer ? `recordings:${room.id}` : null, (signal) =>
     api.get(`/api/v1/rooms/${room?.id}/recordings`, recordingsSchema, signal),
   );
@@ -144,6 +144,7 @@ function RecordingsPanel() {
                 from={dayRange(day).from}
                 to={dayRange(day).to}
                 name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
+                autoOpen
               />
             )}
           </section>
@@ -178,17 +179,19 @@ function RecordingsPanel() {
 
 // Yozuvni HAR DOIM bitta birlashtirilgan, yo'qotishsiz MP4 sifatida ko'rsatadi — bo'lak ro'yxati yo'q (egasi qarori 2026-12-23).
 // Server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulab, oqim qaytaradi. Kalit (deviceId:from) o'zgarsa qayta o'rnatiladi.
-function MergedVideo(props: { deviceId: string; from: string; to: string; name: string }) {
+function MergedVideo(props: { deviceId: string; from: string; to: string; name: string; autoOpen?: boolean }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.autoOpen ?? false);
   const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams({ from: props.from, to: props.to })}`;
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-44 truncate text-[13px] font-medium">{props.name}</span>
-        <Button size="sm" onClick={() => setOpen(true)}>
-          {t('recordings.oneVideo')}
-        </Button>
+        {!open && (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            {t('recordings.oneVideo')}
+          </Button>
+        )}
         <Button asChild size="sm" variant="secondary">
           <a href={url} download>
             {t('recordings.download')}
