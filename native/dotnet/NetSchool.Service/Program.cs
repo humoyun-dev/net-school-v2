@@ -163,10 +163,7 @@ internal static class StudentHost
                 startMaintenance: StartMaintenance, helper: helper, images: images, web: web, cutover: cutover);
         });
         using var host = builder.Build();
-        // DACL'ni o'rnatuvchi yozadi. Recovery'ni MSI yoza olmaydi, shuning uchun xizmat yo'q bo'lsa o'zi qo'yadi.
         var startupLog = host.Services.GetRequiredService<ILogger<StudentService>>();
-        ProcessSecurity.EnsureRecovery(() => ProcessSecurity.RecoveryConfigured(ServiceName), () => ProcessSecurity.WriteRecovery(ServiceName),
-            message => startupLog.LogWarning("{Message}", message));
         // O'rnatish manbasi SCM'ga "ishga tushdi" deyilishidan OLDIN ochiladi (msiexec hali kutib turibdi, fayl joyida), nusxa
         // esa keyin fonda: katta faylni nusxalash SCM'ning 30 s ida o'rnatishni yiqitmasin. Faqat administrator yoza
         // oladigan fayl olinadi: u keyin SYSTEM nomidan o'rnatiladi.
@@ -178,7 +175,11 @@ internal static class StudentHost
                 startupLog.LogWarning("O'rnatish manbasi tizim diskidagi faqat administrator yozadigan fayl emas, saqlanmadi (keyingi yangilanish qaytish nuqtasisiz): {Package}", package);
         }
         catch (Exception e) { startupLog.LogWarning("O'rnatish manbasi ochilmadi: {Error}", e.Message); }
-        await host.StartAsync();
+        // DACL'ni o'rnatuvchi yozadi. Recovery'ni MSI yoza olmaydi, shuning uchun xizmat yo'q bo'lsa o'zi qo'yadi: faqat
+        // Running bo'lgach va fonda, START_PENDING da SCM qulfida kutib qolib o'rnatishni yiqitmasin.
+        _ = await ProcessSecurity.AfterStartAsync(() => host.StartAsync(), () => ProcessSecurity.EnsureRecovery(
+            () => ProcessSecurity.RecoveryConfigured(ServiceName), () => ProcessSecurity.WriteRecovery(ServiceName),
+            message => startupLog.LogWarning("{Message}", message)));
         var root = Path.Combine(programData, "NetSchool");
         var keep = KeepSourceAsync();
         await host.WaitForShutdownAsync();

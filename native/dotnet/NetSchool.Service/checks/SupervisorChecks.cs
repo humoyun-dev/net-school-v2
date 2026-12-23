@@ -345,6 +345,7 @@ internal static class LegacyGateChecks
             "recovery yo'q yoki boshqacha bo'lsa ogohlantiriladi");
         Check.True(ProcessSecurity.RecoveryMatches(ProcessSecurity.RecoveryResetSeconds, ProcessSecurity.RecoveryActions), "xizmat yozadigan recovery o'zi tekshiruvdan o'tadi");
         RecoveryEnsureChecks();
+        RecoveryOrderCheck().GetAwaiter().GetResult();
     }
 
     private static void RecoveryEnsureChecks()
@@ -360,6 +361,22 @@ internal static class LegacyGateChecks
         ProcessSecurity.EnsureRecovery(() => false, () => throw new System.ComponentModel.Win32Exception(5), warnings.Add);
         ProcessSecurity.EnsureRecovery(() => throw new System.ComponentModel.Win32Exception(124), () => writes++, warnings.Add);
         Check.True(writes == 2 && warnings.Count == 3, "yozish yoki o'qish xatosi ogohlantirish, xizmat yiqilmaydi");
+    }
+
+    // Recovery SCM "Running" deyilgandan keyin yoziladi (START_PENDING da SCM qulfida kutib qolishi mumkin) va startni to'smaydi.
+    private static async Task RecoveryOrderCheck()
+    {
+        var started = new TaskCompletionSource();
+        using var release = new ManualResetEventSlim();
+        var ran = false;
+        var pending = ProcessSecurity.AfterStartAsync(() => started.Task, () => { ran = true; release.Wait(); });
+        Check.True(!ran && !pending.IsCompleted, "xizmat ishga tushmaguncha recovery chaqirilmaydi");
+        started.SetResult();
+        var recovery = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(!recovery.IsCompleted, "qotib qolgan recovery xizmat startini to'smaydi");
+        release.Set();
+        await recovery.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.True(ran, "start tugagach recovery chaqiriladi");
     }
 
     // `FakeCompanion` haqiqiy Program Files'dagi o'rnatilgan Companion'ni bosib ketmasin va o'chirmasin.

@@ -127,6 +127,13 @@ internal static partial class ProcessSecurity
         catch (Exception e) { warn($"Xizmat qulaganda qayta ishga tushmaydi, 1/1/5 s recovery o'rnatilmadi: {e.Message}"); }
     }
 
+    // `after` faqat `start` tugagach (SCM'da Running) va fonda yuradi: qaytgan vazifani kutish shart emas.
+    public static async Task<Task> AfterStartAsync(Func<Task> start, Action after)
+    {
+        await start();
+        return Task.Run(after);
+    }
+
     // SYSTEM tokeni Administrators a'zosi, shuning uchun DACL'ning BA ACE'si unga SERVICE_CHANGE_CONFIG beradi. Restart amali
     // uchun dastakda SERVICE_START ham shart (Windows Installer uni so'ramaydi, MSI jadvali shu sababdan ishlamaydi).
     [SupportedOSPlatform("windows")]

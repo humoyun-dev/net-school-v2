@@ -2,7 +2,7 @@
 
 `NetSchool-Student-Setup.exe` ichida `NetSchool-Student.msi` va fayllar manifesti bor. MSI talaba oynasi, media jarayoni va .NET 10 runtime’ini `%ProgramFiles%\NetSchool Student` ichiga o‘rnatadi. Umumiy Start menyusidan talaba oynasi oddiy foydalanuvchi sessiyasida ochiladi.
 
-`Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan `LocalSystem`, avtomatik start, DACL va 1/1/5 s recovery bilan qayd etiladi va o‘rnatishda ishga tushadi. Go helper turgan kompyuterda xizmat o‘zi o‘tishni bajaradi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md#go-helperdan-otish-va-ozini-yangilash-task-18) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
+`Service\NetSchool.Service.exe` SCM’da `NetSchoolStudent` nomi bilan `LocalSystem`, avtomatik start, DACL bilan qayd etiladi va o‘rnatishda ishga tushadi; 1/1/5 s recovery’ni xizmat Running bo‘lgach o‘zi qo‘yadi. Go helper turgan kompyuterda xizmat o‘zi o‘tishni bajaradi. [Xizmat](../../../native/dotnet/NetSchool.Service/README.md#go-helperdan-otish-va-ozini-yangilash-task-18) · [Talaba oynasi](../../../native/dotnet/NetSchool.Student.Windows/README.md)
 
 ### O‘zini yangilash uchun reliz
 
