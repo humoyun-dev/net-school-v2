@@ -126,3 +126,14 @@ func TestLostFragment(t *testing.T) {
 		t.Fatal("katta RTP birligi")
 	}
 }
+
+func TestRequireH264(t *testing.T) {
+	done := make(chan error, 1)
+	if !requireH264("video/h264", done) || len(done) != 0 {
+		t.Fatal("H.264 trek rad etildi")
+	}
+	// Ikkinchi xabar o'quvchisi band kanalda to'xtab qolmaydi.
+	if requireH264("video/VP8", done) || requireH264("video/VP8", done) || <-done != unsupportedCodec {
+		t.Fatal("H.264 bo‘lmagan trek sababi yetmadi")
+	}
+}

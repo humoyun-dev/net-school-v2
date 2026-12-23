@@ -220,6 +220,18 @@ func receive(src subscribedTrack, write func([]byte) error, progress chan<- stru
 	}
 }
 
+// Boshqa kodekdagi trek hech qachon ochilmaydi: jimlik muddatini kutmaymiz, ota jarayon sababni chiqish kodidan biladi.
+func requireH264(mime string, done chan<- error) bool {
+	if strings.EqualFold(mime, webrtc.MimeTypeH264) {
+		return true
+	}
+	select {
+	case done <- unsupportedCodec:
+	default:
+	}
+	return false
+}
+
 func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	cb := lk.NewRoomCallback()
@@ -234,12 +246,7 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 		if !ready.Load() || p.Kind() != lk.TrackKindVideo || p.Source() != livekit.TrackSource_SCREEN_SHARE {
 			return
 		}
-		if !strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) {
-			// Bu trek hech qachon ochilmaydi: jimlik muddatini kutmaymiz, ota jarayon sababni chiqish kodidan biladi.
-			select {
-			case done <- unsupportedCodec:
-			default:
-			}
+		if !requireH264(p.MimeType(), done) {
 			return
 		}
 		// Xonada bitta nashriyotchi: eng yangi nashr eskisining o'rnini oladi (u yoki biz qayta ulanganda).
@@ -252,8 +259,7 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 		if p != selected.Load() {
 			return // almashtirilgan eski nashr
 		}
-		if !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264) {
-			cancel()
+		if !requireH264(t.Codec().MimeType, done) {
 			return
 		}
 		select {
