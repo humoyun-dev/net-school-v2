@@ -299,7 +299,7 @@ Gateway miniatura uchun har device’da eng yangi bitta frame’ni saqlaydi, esk
 
 Hisoblash taxmini: 30 device × 20 KiB JPEG × 1 fps ≈ **4.9 Mbit/s** payload; 2 fps ≈ **9.8 Mbit/s**. Bunga transport overhead va boshqa oqimlar qo‘shiladi. JPEG hajmi kontentga qarab o‘zgaradi; bu benchmark emas. Base64 o‘rniga binary yuborish rejalashtiriladi.
 
-Teacher Show 2 Mbit/s bo‘lsa, bitta teacher upload taxminan 2 Mbit/s, SFU’dan 30 qabul qiluvchiga egress taxminan 60 Mbit/s bo‘ladi. SFU trafikni yo‘q qilmaydi; teacher encoder/uplink yukini markazlashtiradi. LAN’da lokal SFU, WAN’da kerakli TURN/fallback va firewall sozlamalari alohida sinovdan o‘tadi. [S12]
+Teacher Show panel’dan ko‘pi bilan 4 Mbit/s (H.264, 1080p, 15 kadr/s, ADR 0020): bitta teacher upload 4 Mbit/s gacha, SFU’dan 30 qabul qiluvchiga egress taxminan 120 Mbit/s gacha bo‘ladi (matn aylantirilganda; o‘zgarmagan ekranda ancha kam). SFU trafikni yo‘q qilmaydi; teacher encoder/uplink yukini markazlashtiradi. LAN’da lokal SFU, WAN’da kerakli TURN/fallback va firewall sozlamalari alohida sinovdan o‘tadi. [S12]
 
 Companion thumbnail va broadcast capture resursini o‘z ichida qayta ishlatadi. MeshAgent remote desktop ochilganda parallel capture yukini o‘lchaymiz; shu device tile fps’i pasaytirilishi mumkin. Kod yozishdan oldin eski MJPEG full-screen broadcast oqimi 30–60 student uchun production yechim deb qabul qilinmaydi.
 

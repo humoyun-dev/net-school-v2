@@ -22,6 +22,7 @@ internal static class ShowChecks
         private readonly List<(MediaGrant Grant, CancellationToken Token)> watches = [], presents = [];
         public PresentIndicator? Indicator;
         public volatile bool FailWatch, SilentWatch, FailPresent;
+        public volatile Exception? WrongFormat;
         // Ketayotgan uzatishni sinov istalgan paytda uzadi.
         public volatile TaskCompletionSource PresentBroken = new();
 
@@ -52,7 +53,7 @@ internal static class ShowChecks
         var service = new FakeService();
         var probe = new Probe();
         var app = new StudentApp(service.Connector, Strings.Uzbek, registerHotkey: false, showPorts: link => new ShowPorts(
-            frames => new WatchWindow(frames),
+            frames => new WatchWindow(frames, Strings.Uzbek),
             () =>
             {
                 probe.Indicator = new PresentIndicator(Strings.Uzbek);
@@ -63,6 +64,7 @@ internal static class ShowChecks
             {
                 probe.AddWatch(grant, token);
                 if (probe.FailWatch) throw new IOException("media tugadi");
+                if (probe.WrongFormat is { } wrong) throw wrong;
                 try
                 {
                     // Kadrlar kelib turadi (har 0,2 s); `SilentWatch` da hech qachon.
@@ -84,7 +86,8 @@ internal static class ShowChecks
                 try { await await Task.WhenAny(Task.Delay(Timeout.Infinite, token), broken.Task); }
                 catch (OperationCanceledException) { }
             },
-            link.SendCurrentAsync));
+            link.SendCurrentAsync,
+            () => probe.Add("unsupported")));
         return CheckKit.Run(app, async () =>
         {
             try
@@ -283,6 +286,18 @@ internal static class ShowChecks
         await CheckKit.Until(() => Viewer() == null, "media xatosida oyna yopiladi");
         CheckKit.Require(failed.ShowId == A && failed.Reason == "media", "showFailed{A, media}");
         probe.FailWatch = false;
+
+        // Kodek H.264 emas (`StudentWatchSession`) yoki dekoder oqimni ochmadi: 20 s kutilmaydi, sabab xizmat jurnaliga, matn o'quvchiga boradi.
+        foreach (var wrong in new Exception[] { new NotSupportedException("VP8"), new InvalidDataException("3840x2160") })
+        {
+            var notices = probe.Events.Count(e => e == "unsupported");
+            probe.WrongFormat = wrong;
+            await service.SendAsync(Open(A));
+            failed = await service.NextAsync<ShowFailedMessage>("format ochilmadi: showFailed");
+            await CheckKit.Until(() => Viewer() == null && probe.Events.Count(e => e == "unsupported") == notices + 1, "format ochilmasa oyna yopiladi va o'quvchiga aytiladi");
+            CheckKit.Require(failed.ShowId == A && failed.Reason == "codec", $"showFailed{{A, codec}} (sabab {failed.Reason})");
+        }
+        probe.WrongFormat = null;
 
         // Dekodlangan kadr kelmadi (sinovda 2 s, haqiqatda 20 s).
         probe.SilentWatch = true;

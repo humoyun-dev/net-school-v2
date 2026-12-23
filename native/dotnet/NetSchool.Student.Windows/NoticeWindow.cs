@@ -86,9 +86,11 @@ internal sealed class NoticeWindow : Form
     }
 
     // Eng ko'pi MaxOpen ta: eskisi yopiladi. Har biri oldingisining tepasida.
-    internal static NoticeWindow Show(Strings strings, NoticeMessage notice)
+    internal static NoticeWindow Show(Strings strings, NoticeMessage notice) => Show(Describe(strings, notice));
+
+    internal static NoticeWindow Show(string text)
     {
-        var window = new NoticeWindow(Describe(strings, notice));
+        var window = new NoticeWindow(text);
         while (Open.Count >= MaxOpen)
         {
             var oldest = Open[0];

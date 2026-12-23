@@ -24,7 +24,9 @@ internal sealed record ShowPorts(
     // `PresentSession.RunAsync`: belgi ko'rinib turgan paytda asosiy ekranni kodlab nashr qiladi.
     Func<MediaGrant, IRecordingIndicator, CancellationToken, Task> Present,
     // Xizmatga yuboradi; false: yetmadi.
-    Func<PipeMessage, byte[]?, Task<bool>> Send);
+    Func<PipeMessage, byte[]?, Task<bool>> Send,
+    // O'quvchiga: oqim formati bu kompyuterda ochilmaydi (oyna yopilgan).
+    Action Unsupported);
 
 // O'qituvchi ekrani va o'quvchi taqdimoti UI tomoni (ADR 0020). Bitta ko'rsatuv: yangi `show` eskisini yopadi. Oyna/uzatish quyidagi hollarda yopiladi:
 // xizmat `showClose` yubordi (lock, hub uzilishi, ko'rsatuv tugadi), `show` boshqa id bilan keldi, lock holati, quvur uzildi, 12 s `showConfirm`
@@ -183,8 +185,9 @@ internal sealed class ShowViewer : IShowHost
         var window = session.Window = ports.Window(frames);
         window.Show();
         var media = Task.Run(() => ports.Watch(grant, frames.Present, session.Cancel.Token));
-        // Birinchisi tugagan sabab: media jarayoni, kadr kelmadi (20 s), sessiya qulfi.
-        _ = Task.WhenAny(media, frames.Ended).ContinueWith(_ => Post(() => Fail(session, media.IsCompleted ? "media" : "video")), TaskScheduler.Default);
+        // Birinchisi tugagan sabab: kodek yoki o'lcham ochilmaydi, media jarayoni, kadr kelmadi (20 s), sessiya qulfi.
+        _ = Task.WhenAny(media, frames.Ended).ContinueWith(_ => Post(() => Fail(session, !media.IsCompleted ? "video" :
+            media.Exception?.InnerException is NotSupportedException or InvalidDataException ? "codec" : "media")), TaskScheduler.Default);
     }
 
     [SupportedOSPlatform("windows")]
@@ -233,6 +236,7 @@ internal sealed class ShowViewer : IShowHost
         }
         End(session);
         _ = ports.Send(new ShowFailedMessage { ShowId = session.Id, Reason = reason }, null);
+        if (reason == "codec") ports.Unsupported();
     }
 
     // Sokin yopish: xizmat so'ragan, lock yoki quvur uzildi.

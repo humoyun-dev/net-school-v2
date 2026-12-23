@@ -23,6 +23,8 @@ internal sealed record MediaGrant(Guid ShowId, string Role, string Origin, strin
 internal static class StudentWatchSession
 {
     private const int MaxAccessUnit = 2 << 20;
+    // Media.exe chiqish kodi (`native/media` README): xonadagi ekran treki H.264 emas.
+    private const int UnsupportedCodec = 3;
     // Media jarayoni yopilishi kutilgan muddat.
     private static readonly TimeSpan Exit = TimeSpan.FromSeconds(3);
 
@@ -45,7 +47,13 @@ internal static class StudentWatchSession
             await input.FlushAsync(token);
             CryptographicOperations.ZeroMemory(hello);
             // Media Foundation bitta MTA oqimida qoladi. Jarayon to'xtatilsa, bloklangan Read ham tugaydi.
-            await Task.Factory.StartNew(() => Decode(process.StandardOutput.BaseStream, present, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            try { await Task.Factory.StartNew(() => Decode(process.StandardOutput.BaseStream, present, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default); }
+            catch (EndOfStreamException) when (!token.IsCancellationRequested)
+            {
+                await process.WaitForExitAsync(token).WaitAsync(Exit, token);
+                if (process.ExitCode == UnsupportedCodec) throw new NotSupportedException("Namoyish kodeki H.264 emas.");
+                throw;
+            }
             token.ThrowIfCancellationRequested();
             throw new IOException("Media jarayoni videoni to'xtatdi.");
         }

@@ -1,14 +1,16 @@
 namespace NetSchool.Media.Windows;
 
-internal readonly record struct DecoderProfile(int Width, int Height, int Sps, int Pps)
-{
-    internal int Fps => Height == 720 ? 15 : 30;
-    internal int CodedRows => (Height + 15) & ~15;
-}
+// `Coded*`: makrobloklarga to'ldirilgan sirt; `Width`/`Height`: undan crop bilan ko'rinadigan qism (doim juft).
+// `Reorders`: kadrlar ko'rsatish tartibida kelmasligi mumkin (B-kadr), dekoder ularni ushlab turishi kerak.
+internal readonly record struct DecoderProfile(int Width, int Height, int CodedWidth, int CodedRows, int Idc, int Sps, int Pps,
+    bool Reorders = false, bool FullRange = false, bool Bt601 = false);
 
 internal static class DecoderHeaders
 {
-    // Bitstream MFT ga berilishidan oldin har bir SPS tekshiriladi: crop katta kodlangan sirtni yashira olmaydi.
+    private const int Baseline = 66, Main = 77, High = 100;
+
+    // Bitstream MFT ga berilishidan oldin har bir SPS tekshiriladi: chegara kodlangan sirtga (1920x1088) qo'yiladi, shuning uchun crop
+    // katta sirtni yashira olmaydi.
     internal static DecoderProfile Validate(ReadOnlySpan<byte> unit, DecoderProfile? active)
     {
         var picture = AnnexB.Inspect(unit, false);
@@ -34,9 +36,9 @@ internal static class DecoderHeaders
                 case 8:
                     if (!picture.Idr || nal.Length > 4096 || profile is not { } seq) throw Invalid();
                     int id = bits.Ue(255);
-                    if (bits.Ue(31) != seq.Sps || bits.Flag()) throw Invalid(); // Baseline: CAVLC.
+                    if (bits.Ue(31) != seq.Sps || (bits.Flag() && seq.Idc == Baseline)) throw Invalid(); // Baseline: CABAC yo'q.
                     bits.Flag();
-                    bits.Ue(0); // B02 FMO ishlatmaydi.
+                    bits.Ue(0); // Microsoft dekoderi FMO ni ochmaydi.
                     bits.Ue(31); // num_ref_idx_l0_default_active_minus1
                     bits.Ue(31);
                     bits.Flag();
@@ -47,7 +49,9 @@ internal static class DecoderHeaders
                     bits.Read(3);
                     if (!bits.AtTrailingBits())
                     {
-                        if (bits.Flag() || bits.Flag()) throw Invalid();
+                        bool transform8x8 = bits.Flag(), scaling = bits.Flag();
+                        if ((transform8x8 || scaling) && seq.Idc != High) throw Invalid();
+                        if (scaling) SkipScalingLists(ref bits, transform8x8 ? 8 : 6);
                         bits.Ue(24);
                     }
                     bits.EndRbsp();
@@ -56,9 +60,9 @@ internal static class DecoderHeaders
                     break;
                 case 1 or 5:
                     if (profile is not { } p) throw Invalid();
-                    int mb = bits.Ue(p.Width / 16 * (p.CodedRows / 16) - 1);
-                    int slice = bits.Ue(9) % 5;
-                    if ((lastMb < 0 ? mb != 0 : mb <= lastMb) || slice is not (0 or 2) ||
+                    int mb = bits.Ue(p.CodedWidth / 16 * (p.CodedRows / 16) - 1);
+                    int slice = bits.Ue(9) % 5; // P, B, I
+                    if ((lastMb < 0 ? mb != 0 : mb <= lastMb) || slice > 2 || (slice == 1 && p.Idc == Baseline) ||
                         (picture.Idr && slice != 2) || bits.Ue(255) != p.Pps) throw Invalid();
                     lastMb = mb;
                     break;
@@ -69,10 +73,19 @@ internal static class DecoderHeaders
 
     private static DecoderProfile ReadSps(ref Bits bits)
     {
-        if (bits.Read(8) != 66 || (bits.Read(8) & 3) != 0 || bits.Read(8) is 0 or > 51) throw Invalid();
+        int idc = (int)bits.Read(8);
+        if (idc is not (Baseline or Main or High) || (bits.Read(8) & 3) != 0 || bits.Read(8) is 0 or > 51) throw Invalid();
         int seq = bits.Ue(31);
+        if (idc == High)
+        {
+            if (bits.Ue(3) != 1) throw Invalid(); // Faqat 4:2:0,
+            bits.Ue(0); bits.Ue(0);               // 8 bit.
+            if (bits.Flag()) throw Invalid();
+            if (bits.Flag()) SkipScalingLists(ref bits, 8);
+        }
         bits.Ue(12); // log2_max_frame_num_minus4
-        switch (bits.Ue(2))
+        int order = bits.Ue(2); // pic_order_cnt_type: 2 da ko'rsatish tartibi dekodlash tartibining o'zi.
+        switch (order)
         {
             case 0: bits.Ue(12); break;
             case 1:
@@ -85,43 +98,58 @@ internal static class DecoderHeaders
         }
         bits.Ue(16); // max_num_ref_frames
         bits.Flag();
-        int width = (bits.Ue(119) + 1) * 16;
+        int codedWidth = (bits.Ue(119) + 1) * 16;
         int codedRows = (bits.Ue(67) + 1) * 16;
-        if (!bits.Flag()) throw Invalid(); // Faqat progressiv 4:2:0.
+        if (!bits.Flag()) throw Invalid(); // Faqat progressiv.
         bits.Flag();
-        int height = codedRows;
+        var result = new DecoderProfile(codedWidth, codedRows, codedWidth, codedRows, idc, seq, -1, Reorders: idc != Baseline && order != 2);
         if (bits.Flag())
         {
-            bits.Ue(0); bits.Ue(0); bits.Ue(0);
-            height -= 2 * bits.Ue(4);
+            // Kodlovchilar o'ng va pastni kesadi. Chap/yuqori crop'da MFT kadrni qayerdan boshlashi tekshirilmagan, shuning uchun rad etiladi.
+            bits.Ue(0);
+            int right = 2 * bits.Ue(codedWidth / 2 - 1);
+            bits.Ue(0);
+            int bottom = 2 * bits.Ue(codedRows / 2 - 1);
+            result = result with { Width = codedWidth - right, Height = codedRows - bottom };
         }
-        if ((width, codedRows, height) is not ((1280, 720, 720) or (1920, 1088, 1080))) throw Invalid();
-        var result = new DecoderProfile(width, height, seq, -1);
-        if (bits.Flag()) ReadVui(ref bits, result.Fps);
+        if (bits.Flag()) ReadVui(ref bits, ref result);
         bits.EndRbsp();
         return result;
     }
 
-    private static void ReadVui(ref Bits bits, int fps)
+    // Matritsalar MFT ga kerak, bu yerda faqat uzunligi (keyingi maydonlar joyi) muhim.
+    private static void SkipScalingLists(ref Bits bits, int count)
+    {
+        for (int list = 0; list < count; list++)
+        {
+            if (!bits.Flag()) continue;
+            for (int i = 0, scale = 8; i < (list < 6 ? 16 : 64) && scale != 0; i++)
+            {
+                int code = bits.Ue(256);
+                scale = (scale + ((code & 1) != 0 ? (code + 1) / 2 : -code / 2)) & 255;
+            }
+        }
+    }
+
+    private static void ReadVui(ref Bits bits, ref DecoderProfile profile)
     {
         if (bits.Flag() && bits.Read(8) == 255) bits.Read(32);
         if (bits.Flag()) bits.Flag();
         if (bits.Flag())
         {
             bits.Read(3);
-            if (bits.Flag()) throw Invalid(); // To'liq diapazonli luma qabul qilinmaydi.
+            profile = profile with { FullRange = bits.Flag() };
             if (bits.Flag())
             {
                 bits.Read(16);
-                if (bits.Read(8) is not (1 or 2)) throw Invalid(); // BT.709 yoki ko'rsatilmagan.
+                profile = profile with { Bt601 = bits.Read(8) is 5 or 6 }; // Qolgani (ko'rsatilmagan ham) BT.709 deb olinadi.
             }
         }
         if (bits.Flag()) { bits.Ue(5); bits.Ue(5); }
         if (bits.Flag())
         {
-            uint tick = bits.Read(32), scale = bits.Read(32);
-            if (tick == 0 || scale != 2UL * (uint)fps * tick) throw Invalid();
-            bits.Flag();
+            // Kadr tezligi oqimda o'zgaruvchan: kadr kelishi bilan chiziladi, vaqt bazasi ishlatilmaydi.
+            bits.Read(32); bits.Read(32); bits.Flag();
         }
         bool nalHrd = bits.Flag();
         if (nalHrd) SkipHrd(ref bits);
@@ -132,7 +160,9 @@ internal static class DecoderHeaders
         if (bits.Flag())
         {
             bits.Flag();
-            for (int i = 0; i < 6; i++) bits.Ue(16);
+            for (int i = 0; i < 4; i++) bits.Ue(16);
+            if (bits.Ue(16) == 0) profile = profile with { Reorders = false }; // max_num_reorder_frames
+            bits.Ue(16);
         }
     }
 
@@ -203,5 +233,5 @@ internal static class DecoderHeaders
         }
     }
 
-    private static InvalidDataException Invalid() => new("H.264 sarlavhasi B02 profiliga mos kelmadi.");
+    private static InvalidDataException Invalid() => new("H.264 sarlavhasi yaroqsiz yoki qo'llab-quvvatlanmaydi (4:2:0, 8 bit, progressiv, ko'pi bilan 1920x1088).");
 }

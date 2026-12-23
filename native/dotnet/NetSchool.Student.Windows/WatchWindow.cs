@@ -20,7 +20,7 @@ internal sealed partial class WatchWindow : Form
     private bool releasing;
 
     // `area`: sinov uchun (Xvfb'da bitta displey); berilmasa asosiy displey.
-    internal WatchWindow(WatchFrames frames, Rectangle? area = null)
+    internal WatchWindow(WatchFrames frames, Strings strings, Rectangle? area = null)
     {
         this.frames = frames;
         target = area ?? Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1280, 720);
@@ -35,7 +35,7 @@ internal sealed partial class WatchWindow : Form
         StartPosition = FormStartPosition.Manual;
         Bounds = target;
         BackColor = Color.Black;
-        Controls.Add(new VideoSurface(frames) { Dock = DockStyle.Fill });
+        Controls.Add(new VideoSurface(frames, strings["showConnecting"]) { Dock = DockStyle.Fill });
     }
 
     // Fokus olinmaydi: o'quvchi yozayotgan bo'lsa tasodifiy tugma bosilmasin va xabar oynalari ustida qolsin.
