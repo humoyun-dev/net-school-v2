@@ -48,9 +48,10 @@ internal static class WindowCheck
                     var locked = why is "qulf" or "RDP" or "konsol";
                     SessionState.Usable = () => !locked;
                     await using var frames = new WatchFrames();
-                    using var viewer = new WatchWindow(frames);
+                    using var viewer = new WatchWindow(frames, Strings.Russian);
                     viewer.Show(form);
                     var surface = viewer.Controls.OfType<VideoSurface>().Single();
+                    CheckKit.Equal(surface.Text, Strings.Russian["showConnecting"], "birinchi kadrgacha matn o'quvchi tilida");
                     var (width, height) = why == "Escape" ? (1920, 1080) : (1280, 720);
                     var pixels = TwoColorFrame(width, height);
                     await Task.Run(() => frames.Present(width, height, pixels));
@@ -115,7 +116,7 @@ internal static class WindowCheck
     private static int RepaintCheck()
     {
         var frames = new WatchFrames();
-        using var viewer = new WatchWindow(frames);
+        using var viewer = new WatchWindow(frames, Strings.Uzbek);
         int result = 1;
         viewer.Shown += async (_, _) =>
         {

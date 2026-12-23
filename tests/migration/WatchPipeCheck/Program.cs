@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -11,9 +12,19 @@ internal static class Program
     private static readonly MediaGrant Grant = new(Guid.Parse("a0000000-0000-4000-8000-00000000000a"), "watch", "https://hub.school.lan:8443",
         "wss://hub.school.lan:8443", "pipe-token-123");
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
-        try { await Run(); return 0; }
+        try
+        {
+            if (args is ["--unsupported"])
+            {
+                // Media.exe xonada H.264 emas trek ko'rganda (native/media README): kanal bo'sh yopiladi, chiqish kodi 3.
+                await StudentWatchSession.ReadBlockAsync(Console.OpenStandardInput(), 16 << 10, default);
+                return 3;
+            }
+            await Run();
+            return 0;
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine(ex);
@@ -62,7 +73,20 @@ internal static class Program
         if (!(await StudentWatchSession.ReadBlockAsync(fragments, Block.Length, default)).SequenceEqual(Block))
             throw new InvalidDataException("Kanal bloki o‘qilmadi.");
         Console.WriteLine("Tomosha ruxsati va kanal chegaralari tekshirildi.");
-        if (OperatingSystem.IsWindows()) await WindowsPipe();
+        if (!OperatingSystem.IsWindows()) return;
+        await WindowsPipe();
+        await RejectCodec();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static async Task RejectCodec()
+    {
+        await Reject<NotSupportedException>(() => StudentWatchSession.RunAsync(Grant, (_, _, _) => { }, default, () =>
+            Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "WatchPipeCheck.exe"), ["--unsupported"])
+            {
+                UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            })!));
+        Console.WriteLine("H.264 emas trek alohida xato bilan qaytdi.");
     }
 
     // Tomosha oynasi `publish` ruxsati bilan media jarayonini ishga tushirmaydi.
@@ -92,6 +116,12 @@ internal static class Program
         var stream = Console.OpenStandardOutput();
         SendProfile(stream, 1280, 720, 15, 0xff00dc00);
         SendProfile(stream, 1920, 1080, 30, 0xffdc0000);
+        // Chromium 156 dan yozib olingan sun'iy tasvir (1670x1080, kodlangan 1680x1088), Media.exe bloklari ko'rinishida: 8 AU WebRTC orqali
+        // (OpenH264, Baseline; tepasi qizil, pasti ko'k), so'ng 4 AU macOS VideoToolbox (High, CABAC, 8x8; tepasi ko'k, pasti qizil).
+        // O'ng chekkada 38 px oq ustun.
+        using var chromium = typeof(Program).Assembly.GetManifestResourceStream("chromium-1670x1080.blocks")!;
+        chromium.CopyTo(stream);
+        stream.Flush();
     }
 
     [SupportedOSPlatform("windows")]
@@ -102,6 +132,18 @@ internal static class Program
         MemoryMarshal.Cast<byte, uint>(image.AsSpan()).Fill(color);
         for (int i = 0; i < 20; i++) encoder.Encode(image, width * 4, unit => Write(stream, unit));
         encoder.Drain(unit => Write(stream, unit));
+    }
+
+    // Y yashil, R qizil, B ko'k, W oq.
+    private static readonly string[] Frames = ["1280x720 YYY", "1920x1080 RRR", "1670x1080 RBW", "1670x1080 BRW"];
+
+    private static char Color(byte[] pixels, int index)
+    {
+        var (b, g, r) = (pixels[index * 4] >= 160, pixels[index * 4 + 1] >= 160, pixels[index * 4 + 2] >= 160);
+        return (b, g, r, pixels[index * 4 + 3]) switch
+        {
+            (false, true, false, 255) => 'Y', (false, false, true, 255) => 'R', (true, false, false, 255) => 'B', (true, true, true, 255) => 'W', _ => '?',
+        };
     }
 
     [SupportedOSPlatform("windows")]
@@ -120,17 +162,16 @@ internal static class Program
                 paths.Add(path);
             }
             var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            bool sawGreen = false;
+            var expected = 0;
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             var session = StudentWatchSession.RunAsync(Grant, (width, height, pixels) =>
             {
-                if (pixels.Length != width * height * 4 || pixels[0] > 50 || pixels[3] != 255)
-                    throw new InvalidDataException("Dekodlangan BGRA sinov kadri mos kelmadi.");
-                if ((width, height) == (1280, 720) && pixels[1] >= 160 && pixels[2] <= 50 && !received.Task.IsCompleted)
-                    sawGreen = true;
-                else if ((width, height) == (1920, 1080) && pixels[2] >= 160 && pixels[1] <= 50 && sawGreen)
-                    received.TrySetResult();
-                else throw new InvalidDataException("720p yashil va 1080p qizil kadrlarning tartibi yoki rangi xato.");
+                if (pixels.Length != width * height * 4) throw new InvalidDataException("Dekodlangan BGRA uzunligi mos kelmadi.");
+                // Chap yuqori, chap pastki va o'ng pastki burchak ranglari.
+                var frame = $"{width}x{height} {Color(pixels, 0)}{Color(pixels, (height - 1) * width)}{Color(pixels, height * width - 1)}";
+                if (frame != Frames[expected] && (++expected == Frames.Length || frame != Frames[expected]))
+                    throw new InvalidDataException($"Kadrlar tartibi, o'lchami yoki rangi xato: {frame}.");
+                if (expected == Frames.Length - 1) received.TrySetResult();
             }, stop.Token);
             try
             {
@@ -144,7 +185,7 @@ internal static class Program
                 catch (IOException) when (received.Task.IsCompletedSuccessfully) { }
                 catch (OperationCanceledException) when (received.Task.IsCompletedSuccessfully) { }
             }
-            Console.WriteLine("Windows kanalida quvur ruxsati Media.exe ga yetdi, 720p yashil va 1080p qizil kadrlar dekodlandi, media jarayoni yopildi.");
+            Console.WriteLine("Windows kanalida quvur ruxsati Media.exe ga yetdi, 720p yashil, 1080p qizil va Chromium 1670x1080 (Baseline, High) kadrlari dekodlandi, media jarayoni yopildi.");
         }
         finally { foreach (string path in paths) File.Delete(path); }
     }

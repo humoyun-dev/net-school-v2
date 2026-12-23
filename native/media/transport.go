@@ -20,6 +20,8 @@ import (
 
 const idle = 20 * time.Second
 
+var unsupportedCodec = errors.New("ekran treki H.264 emas")
+
 func publish(ctx context.Context, r io.Reader, out io.Writer, room *lk.Room, h hello, onAir *atomic.Bool, done chan<- error) error {
 	width, height, level := 1280, 720, "1f"
 	if h.FPS == 30 {
@@ -226,14 +228,24 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	var ready atomic.Bool
 	var selected atomic.Pointer[lk.RemoteTrackPublication]
 	stream := make(chan subscribedTrack, 1)
+	// Nashrda media o‘quvchisi va boshqaruv yozuvchisi bir-birini kutmasdan tugashi mumkin.
+	done := make(chan error, 2)
 	cb.OnTrackPublished = func(p *lk.RemoteTrackPublication, _ *lk.RemoteParticipant) {
-		if ready.Load() && p.Kind() == lk.TrackKindVideo && p.Source() == livekit.TrackSource_SCREEN_SHARE &&
-			strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) {
-			// Xonada bitta nashriyotchi: eng yangi nashr eskisining o'rnini oladi (u yoki biz qayta ulanganda).
-			selected.Store(p)
-			if err := p.SetSubscribed(true); err != nil {
-				cancel()
+		if !ready.Load() || p.Kind() != lk.TrackKindVideo || p.Source() != livekit.TrackSource_SCREEN_SHARE {
+			return
+		}
+		if !strings.EqualFold(p.MimeType(), webrtc.MimeTypeH264) {
+			// Bu trek hech qachon ochilmaydi: jimlik muddatini kutmaymiz, ota jarayon sababni chiqish kodidan biladi.
+			select {
+			case done <- unsupportedCodec:
+			default:
 			}
+			return
+		}
+		// Xonada bitta nashriyotchi: eng yangi nashr eskisining o'rnini oladi (u yoki biz qayta ulanganda).
+		selected.Store(p)
+		if err := p.SetSubscribed(true); err != nil {
+			cancel()
 		}
 	}
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lk.RemoteTrackPublication, peer *lk.RemoteParticipant) {
@@ -274,8 +286,6 @@ func session(ctx context.Context, h hello, in io.Reader, out io.Writer) error {
 	if ctx.Err() != nil || room.Name() != h.Room {
 		return invalid
 	}
-	// Nashrda media o‘quvchisi va boshqaruv yozuvchisi bir-birini kutmasdan tugashi mumkin.
-	done := make(chan error, 2)
 	if h.Role == "publish" {
 		go func() { done <- publish(ctx, in, out, room, h, &onAir, done) }()
 		select {

@@ -70,3 +70,13 @@ Go brokeri (`NetSchool.Watch.exe`) Windows paketidan chiqdi. Ruxsatni qurilmanin
 - Chegara: so'rov yo'lda turganda tab yopilsa yoki hub uni bajarib javobi yo'qolsa, panel yangi id'ni bilmaydi va u ko'rsatuv 30 s lik ijara tugashi bilan yopiladi. Javob yo'qolganda ko'rsatuv o'zi qayta boshlanmaydi (o'qituvchi qayta bosadi).
 - Faqat hub ishlab turgandagi media uzilishi: hub ham 30 s dan uzoq yo'q bo'lsa ko'rsatuv ijarasi tugaydi.
 - Lab (2026-12-23, macOS, haqiqiy LiveKit + Electron Companion, NestJS hub, media TCP): server darhol qayta yoqilganda o'quvchida rasm ~60 s da qaytdi (bitta o'lchov, `apps/companion/e2e/show.e2e.ts`). Uzoq uzilish, Go hub bilan, UDP va haqiqiy Windows kompyuterida bu yerda sinalmagan.
+
+## Panel kodeki va sifati (2026-12-23)
+
+Haqiqiy PC sinovida panel (Chrome, Retina Mac) 3456×2234 VP8 ni 2,5 Mbit/s bilan nashr qildi. .NET o‘quvchi faqat H.264 ga obuna bo‘ladi va faqat 1280×720/1920×1080 ni ochardi, shuning uchun oynada kadr chiqmadi.
+
+- **Panel faqat H.264 nashr qiladi:** ko‘pi bilan 1920×1080 (nisbat saqlanadi, kichik ekran kattalashtirilmaydi), 15 kadr/s, 4 Mbit/s gacha. Tarmoq yetmasa o‘lcham emas, kadr tezligi pasayadi (`maintain-resolution`). 30 tomoshabinda SFU chiqishi ≈ 120 Mbit/s gacha.
+- **Zaxira kodek yo‘q** (`backupCodec: false`): SDK sukutda VP8 ni ham taklif qiladi va mos kelmagan bitta tomoshabin butun sinfni unga o‘tkazib, .NET o‘quvchilarni uzardi. Brauzer H.264 kodlay olmasa ekran tanlash oynasi ochilmaydi, panel Chrome yoki Edge’ni taklif qiladi.
+- **.NET dekoderi** kodlangan sirti 1920×1088 dan oshmaydigan progressiv 4:2:0 Baseline/Main/High ni ochadi. Kattasi va boshqa formatlar MFT ga yetmasdan rad etiladi.
+- **Ochilmaydigan namoyish kutilmaydi:** boshqa kodekdagi trekda Media.exe darhol 3-kod bilan chiqadi, oyna yopiladi, xizmat jurnaliga `codec` yoziladi, o‘quvchiga bildirishnoma chiqadi. Xizmat 60 s dan keyin qayta urinadi.
+- **Cheklovlar.** Electron Companion taqdimoti hali VP8: .NET sinfdosh uni ocholmaydi (`codec`). Safari’da o‘lcham chegarasi sinalmagan. Chromium butun ekranni BT.601 da kodlab, buni SPS da ko‘rsatmaydi: .NET oynasida to‘yingan ranglar biroz siljiydi (qizil 204,0,0 → 223,21,0), matnga ta’siri yo‘q. Haqiqiy Windows dekoderi va haqiqiy sinf tarmog‘ida sinalmagan.

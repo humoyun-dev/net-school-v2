@@ -8,9 +8,11 @@ internal sealed class VideoSurface : Control
     private readonly WatchFrames frames;
     private IDisposable? repaint;
 
-    internal VideoSurface(WatchFrames frames)
+    // `waiting`: birinchi kadrgacha ko'rinadigan matn.
+    internal VideoSurface(WatchFrames frames, string waiting)
     {
         this.frames = frames;
+        Text = waiting;
         BackColor = Color.Black;
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -36,7 +38,7 @@ internal sealed class VideoSurface : Control
         if (Disposing || IsDisposed || frames.Token.IsCancellationRequested) return;
         if (frame is null)
         {
-            TextRenderer.DrawText(e.Graphics, "Birinchi kadr kutilmoqda…", Font, ClientRectangle, Color.White,
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }

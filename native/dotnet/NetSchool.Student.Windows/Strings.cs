@@ -7,8 +7,8 @@ namespace NetSchool.Student.Windows;
 // uch tilda ham bir xil to'plam. Matn hech qachon HTML emas: oynalarda faqat `Label.Text` ga beriladi.
 internal sealed class Strings
 {
-    // Companion'da bo'lmagan kalitlar (yozuv holati, band Ctrl+Alt+Y, topshiriq navbati).
-    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken", "fileSend", "fileQueued", "fileSubmitLessonEnded"];
+    // Companion'da bo'lmagan kalitlar (yozuv holati, band Ctrl+Alt+Y, topshiriq navbati, ochilmaydigan ko'rsatuv).
+    internal static readonly string[] Extra = ["recordingOn", "recordingUploading", "recordingUnsupported", "hotkeyTaken", "fileSend", "fileQueued", "fileSubmitLessonEnded", "showUnsupported"];
 
     private static readonly Dictionary<string, string> Uz = new()
     {
@@ -54,6 +54,7 @@ internal sealed class Strings
         ["fileSend"] = "Topshiriq yuborish",
         ["fileQueued"] = "Topshiriq navbatga qo'yildi va yuboriladi",
         ["fileSubmitLessonEnded"] = "Topshiriq yuborilmadi: dars tugagan",
+        ["showUnsupported"] = "O'qituvchi ekranini ochib bo'lmadi: video formati qo'llab-quvvatlanmaydi",
     };
 
     private static readonly Dictionary<string, string> Ru = new()
@@ -100,6 +101,7 @@ internal sealed class Strings
         ["fileSend"] = "Отправить задание",
         ["fileQueued"] = "Задание поставлено в очередь и будет отправлено",
         ["fileSubmitLessonEnded"] = "Задание не отправлено: урок закончился",
+        ["showUnsupported"] = "Не удалось открыть экран преподавателя: формат видео не поддерживается",
     };
 
     private static readonly Dictionary<string, string> En = new()
@@ -146,6 +148,7 @@ internal sealed class Strings
         ["fileSend"] = "Send assignment",
         ["fileQueued"] = "The assignment is queued and will be sent",
         ["fileSubmitLessonEnded"] = "The assignment was not sent: the lesson has ended",
+        ["showUnsupported"] = "Could not open your teacher's screen: the video format is not supported",
     };
 
     private readonly Dictionary<string, string> table;

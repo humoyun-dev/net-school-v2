@@ -72,11 +72,12 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
             () => SystemInformation.PrimaryMonitorSize.Width), recordingLog);
         link.Recording = recording;
         show = new ShowViewer(ui, showPorts?.Invoke(link) ?? new ShowPorts(
-            frames => new WatchWindow(frames),
+            frames => new WatchWindow(frames, strings),
             () => new PresentIndicator(strings),
             (grant, present, token) => StudentWatchSession.RunAsync(grant, present, token),
             (grant, indicator, token) => PresentSession.RunAsync(grant, indicator, PresentPorts.Production, token),
-            link.SendCurrentAsync));
+            link.SendCurrentAsync,
+            () => NoticeWindow.Show(strings["showUnsupported"])));
         link.Show = show;
         files = new FileSaver(documents ?? FileSaver.Documents, link.SendCurrentAsync);
         link.Files = files;

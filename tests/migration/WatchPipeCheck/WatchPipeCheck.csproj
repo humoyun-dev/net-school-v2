@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../native/dotnet/NetSchool.Student.Windows/StudentWatchSession.cs" />
+    <EmbeddedResource Include="chromium-1670x1080.blocks" LogicalName="chromium-1670x1080.blocks" />
     <ProjectReference Include="../../../native/dotnet/NetSchool.Media.Windows/NetSchool.Media.Windows.csproj" />
   </ItemGroup>
 </Project>

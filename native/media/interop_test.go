@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -27,6 +28,8 @@ import (
 	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
 	lk "github.com/livekit/server-sdk-go/v2"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 // Tashqi LiveKit sinovida (classroom) o'sha serverning kalit nomi.
@@ -241,6 +244,81 @@ func TestSyntheticLiveKit(t *testing.T) {
 			publish.Role = "publish"
 			publish.Token = testToken(t, key, "publish", room)
 			checkStream(t, ctx, filepath.Join(dir, "ca.pem"), watch, publish)
+		})
+	}
+}
+
+// Boshqa kodekdagi ekran treki (masalan, brauzer VP8 si) 20 soniyalik jimlikni kutmasdan, o‘z chiqish kodi bilan tugaydi:
+// nashr tomoshabindan oldin ham, keyin ham boshlangan bo‘lsa.
+func TestUnsupportedCodec(t *testing.T) {
+	dir := os.Getenv("B02_TEST_DIR")
+	if dir == "" {
+		t.Skip("alohida LiveKit va sinov CA talab qilinadi")
+	}
+	gateway, admin, key := syntheticHub(t, dir, nil)
+	for _, watchFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("oldin-tomoshabin=%v", watchFirst), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			room := uuid.NewString()
+			if _, err := admin.CreateRoom(ctx, &livekit.CreateRoomRequest{Name: room}); err != nil {
+				t.Fatal("sinov xonasi yaratilmadi")
+			}
+			defer admin.DeleteRoom(context.WithoutCancel(ctx), &livekit.DeleteRoomRequest{Room: room})
+			h := hello{Origin: gateway.URL, URL: "wss" + strings.TrimPrefix(gateway.URL, "https"), Room: room, Role: "watch", FPS: 15, Token: testToken(t, key, "watch", room)}
+			participants := func(n int, tracks int) {
+				t.Helper()
+				for ; ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
+					list, err := admin.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: room})
+					if err != nil || len(list.Participants) != n {
+						continue
+					}
+					published := 0
+					for _, p := range list.Participants {
+						published += len(p.Tracks)
+					}
+					if published == tracks {
+						return
+					}
+				}
+				t.Fatal("xona kutilgan holatga kelmadi")
+			}
+			var viewer *sidecar
+			if watchFirst {
+				viewer = startChild(t, ctx, os.Getenv("B02_TEST_BIN"), filepath.Join(dir, "ca.pem"), h)
+				participants(1, 0)
+			}
+			publisher, err := lk.ConnectToRoomWithToken("ws://b02-sfu:7880", testToken(t, key, "publish", room), lk.NewRoomCallback(), lk.WithAutoSubscribe(false))
+			if err != nil {
+				t.Fatal("VP8 nashriyotchisi ulanmadi")
+			}
+			defer publisher.Disconnect()
+			track, err := lk.NewLocalTrack(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer track.Close()
+			if _, err = publisher.LocalParticipant.PublishTrack(track, &lk.TrackPublicationOptions{Name: "screen", Source: livekit.TrackSource_SCREEN_SHARE, VideoWidth: 16, VideoHeight: 16}); err != nil {
+				t.Fatal("VP8 nashri rad etildi")
+			}
+			// SFU trekni birinchi RTP paketidan keyin e’lon qiladi. Tasvir dekodlanmaydi, 16×16 VP8 kalit kadr sarlavhasi yetarli.
+			go func() {
+				for ctx.Err() == nil {
+					_ = track.WriteSample(media.Sample{Data: []byte{0x10, 0, 0, 0x9d, 0x01, 0x2a, 16, 0, 16, 0, 0, 0}, Duration: 50 * time.Millisecond}, nil)
+					time.Sleep(50 * time.Millisecond)
+				}
+			}()
+			if !watchFirst {
+				participants(1, 1)
+				viewer = startChild(t, ctx, os.Getenv("B02_TEST_BIN"), filepath.Join(dir, "ca.pem"), h)
+			}
+			started := time.Now()
+			output, err := io.ReadAll(viewer.out)
+			var exit *exec.ExitError
+			if wait := viewer.cmd.Wait(); err != nil || len(output) != 0 || !errors.As(wait, &exit) || exit.ExitCode() != 3 {
+				t.Fatalf("kodek mos emasligi 3-kod bilan tugashi kerak: %v, %d bayt (%v)", wait, len(output), err)
+			}
+			t.Logf("VP8 namoyishi %s da rad etildi", time.Since(started).Round(time.Millisecond))
 		})
 	}
 }

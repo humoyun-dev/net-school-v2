@@ -78,6 +78,9 @@ func main() {
 	lk.SetLogger(logger.GetDiscardLogger())
 	if err := run(); err != nil && !errors.Is(err, context.Canceled) && err != io.EOF {
 		fmt.Fprintln(diagnostics, failure)
+		if err == unsupportedCodec {
+			os.Exit(3) // Ota jarayon buni boshqa uzilishlardan ajratadi (README).
+		}
 		os.Exit(1)
 	}
 }
