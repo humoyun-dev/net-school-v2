@@ -14,8 +14,17 @@ export type Publish = (
   onLost: (closed: boolean) => void,
 ) => Promise<{ close(): Promise<void> }>;
 
-// Ekran 15 kadr/s: matn va sichqoncha uchun yetarli, sinf tarmog'ini kam yuklaydi (spec §11: ~2 Mbit/s).
-const captureScreen: Capture = () => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+// Ekran 15 kadr/s: matn va sichqoncha uchun yetarli, sinf tarmog'ini kam yuklaydi (spec §11). Nisbat saqlanib 1080p gacha
+// kichraytiriladi: .NET o'quvchi kattasini ochmaydi, Retina ekran esa shu bitreytda xira chiqadi.
+const captureScreen: Capture = () =>
+  navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: 15, width: { max: 1920 }, height: { max: 1080 } },
+    audio: false,
+  });
+
+// .NET o'quvchi (`native/media`) faqat H.264 ni ochadi. SDK brauzer uni kodlay olishini tekshirmaydi.
+const canEncodeH264 = () =>
+  RTCRtpSender.getCapabilities('video')?.codecs.some((c) => c.mimeType.toLowerCase() === 'video/h264') ?? false;
 
 // livekit-client faqat ko'rsatuv boshlanganda yuklanadi.
 const publishScreen: Publish = async (access, track, onLost) => {
@@ -25,7 +34,16 @@ const publishScreen: Publish = async (access, track, onLost) => {
   room.on(RoomEvent.Disconnected, (reason) => onLost(reason === DisconnectReason.ROOM_DELETED));
   // iceServers bo'sh: ommaviy STUN serverlariga so'rov ketmaydi.
   await room.connect(access.url, access.token, { rtcConfig: { iceServers: [] } });
-  await room.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare, simulcast: false });
+  await room.localParticipant.publishTrack(track, {
+    source: Track.Source.ScreenShare,
+    simulcast: false,
+    videoCodec: 'h264',
+    // Sukutda SDK VP8 zaxirasini ham taklif qiladi: bitta mos kelmagan tomoshabin butun sinfni unga o'tkazardi.
+    backupCodec: false,
+    // Tarmoq yetmasa matn xiralashmaydi, kadr tezligi pasayadi.
+    degradationPreference: 'maintain-resolution',
+    screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 15 },
+  });
   return { close: () => room.disconnect() };
 };
 
@@ -70,6 +88,7 @@ export function ShowControl(props: {
   }, []);
 
   const start = async () => {
+    if (!canEncodeH264()) return setFailed(t('show.noH264'));
     setFailed(null);
     setState('starting');
     let track: MediaStreamTrack | undefined;

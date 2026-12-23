@@ -1,19 +1,27 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ShowControl } from '../src/classroom/show-control.tsx';
 import { id, orgAdmin, renderPage } from './support/admin.tsx';
 import { calls, gate, LESSON, rejection, showHub } from './support/show-hub.ts';
 
+const senderCodecs = (...names: string[]) =>
+  vi.stubGlobal('RTCRtpSender', {
+    getCapabilities: () => ({ codecs: names.map((n) => ({ mimeType: `video/${n}` })) }),
+  });
+
+beforeEach(() => senderCodecs('VP8', 'H264'));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   delete window.netschoolDesktop;
 });
 
 // Faqat `publish` berilmagan test ishlatadi: haqiqiy publishScreen SDK'ni qanday sozlashini tekshirish uchun.
 const sdk = vi.hoisted(() => ({
   options: undefined as unknown,
+  publish: vi.fn(async (_track: unknown, _options: unknown) => {}),
   disconnected: (_reason?: number) => {},
 }));
 vi.mock('livekit-client', () => ({
@@ -21,7 +29,7 @@ vi.mock('livekit-client', () => ({
   RoomEvent: { Disconnected: 'disconnected' },
   Track: { Source: { ScreenShare: 'screen_share' } },
   Room: class {
-    localParticipant = { publishTrack: async () => {} };
+    localParticipant = { publishTrack: sdk.publish };
     constructor(options: unknown) {
       sdk.options = options;
     }
@@ -88,6 +96,39 @@ describe('show my screen', () => {
     const button = await screen.findByRole('button', { name: "Ekranni ko'rsatish" });
     fireEvent.click(button);
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(sent).toEqual([]);
+  });
+
+  // O'quvchining .NET ilovasi faqat ko'pi bilan 1920x1080 H.264 ni ochadi; zaxira kodek hamma tomoshabinni VP8 ga o'tkazardi.
+  test('captures at most 1080p and publishes a single H.264 stream', async () => {
+    const { track, capture } = screenStream();
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getDisplayMedia: capture } });
+    renderPage(<ShowControl lessonId={LESSON} />, orgAdmin, { get: () => ({ enabled: true }), send: () => access });
+    fireEvent.click(await screen.findByRole('button', { name: "Ekranni ko'rsatish" }));
+    await screen.findByRole('button', { name: "Ko'rsatishni to'xtatish" });
+    expect(capture).toHaveBeenCalledWith({
+      video: { frameRate: 15, width: { max: 1920 }, height: { max: 1080 } },
+      audio: false,
+    });
+    expect(sdk.publish).toHaveBeenCalledWith(track, {
+      source: 'screen_share',
+      simulcast: false,
+      videoCodec: 'h264',
+      backupCodec: false,
+      degradationPreference: 'maintain-resolution',
+      screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 15 },
+    });
+  });
+
+  test('a browser that cannot encode H.264 says so and starts nothing', async () => {
+    senderCodecs('VP8', 'VP9');
+    const { capture } = screenStream();
+    const { sent } = renderPage(<ShowControl lessonId={LESSON} capture={capture} />, orgAdmin, {
+      get: () => ({ enabled: true }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: "Ekranni ko'rsatish" }));
+    expect((await screen.findByRole('alert')).textContent).toContain('H.264');
+    expect(capture).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
   });
 
