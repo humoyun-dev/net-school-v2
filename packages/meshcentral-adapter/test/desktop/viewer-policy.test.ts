@@ -645,7 +645,7 @@ describe('relay protocol gate', () => {
       expect(up('2', false)).toEqual({ ok: true, data: '2' });
       const frame = relayFrame(6, 4, 4);
       expect(up(frame, true)).toEqual({ ok: true, data: frame });
-      const settings = relayFrame(5, 10, 10);
+      const settings = Buffer.from('0005000a044b04000032', 'hex');
       expect(up(settings, true)).toEqual({ ok: true, data: settings });
     }
   });
@@ -704,9 +704,28 @@ describe('relay frames after protocol 2', () => {
   });
 
   test('non-input desktop commands pass in view mode', () => {
-    for (const cmd of [6, 5]) {
-      const frame = relayFrame(cmd);
-      expect(desktopFilter('view')(frame, true)).toEqual({ ok: true, data: frame });
+    const frame = relayFrame(6);
+    expect(desktopFilter('view')(frame, true)).toEqual({ ok: true, data: frame });
+  });
+
+  // cmd 5 (siqish): uzunlik 10, tur, sifat, masshtab (2), kadr oralig'i (2).
+  test('compression settings are rewritten to the readable quality within bounds', () => {
+    for (const mode of MODES) {
+      for (const [sent, forwarded] of [
+        ['0005000a042804000032', '0005000a044b04000032'], // upstream standarti: 40 -> 75
+        ['0005000a016408000001', '0005000a014b04000032'], // yuqori chegaralar
+      ] as const) {
+        const verdict = desktopFilter(mode)(Buffer.from(sent, 'hex'), true);
+        expect(verdict.ok && (verdict.data as Buffer).toString('hex')).toBe(forwarded);
+      }
+    }
+  });
+
+  test('a compression frame of another length or image type is dropped', () => {
+    for (const mode of MODES) {
+      for (const hex of ['0005000804280400', '0005000a024b04000032', '0005000a004b04000032']) {
+        expect(desktopFilter(mode)(Buffer.from(hex, 'hex'), true)).toEqual({ ok: false, reason: 'relay_malformed' });
+      }
     }
   });
 

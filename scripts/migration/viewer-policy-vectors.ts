@@ -278,6 +278,20 @@ for (const mode of ['view', 'control'] as const) {
         { hex: '00ff', dir: 'down' },
       ],
     },
+    {
+      // cmd 5 (siqish): upstream standarti, chegaradan tashqari, past qiymatlar, qisqa kadr, noma’lum tur.
+      mode,
+      frames: [
+        { text: '2' },
+        ...[
+          '0005000a042804000032',
+          '0005000a016408000001',
+          '0005000a040102000064',
+          '0005000804280400',
+          '0005000a024b04000032',
+        ].map((hex) => ({ hex })),
+      ],
+    },
   );
 }
 

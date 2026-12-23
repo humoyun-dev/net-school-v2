@@ -529,7 +529,30 @@ func filterDesktopBinary(data []byte, mode string) gateway.FrameVerdict {
 	if mode == "view" && ViewOnlyInputCommands[cmd] {
 		return denyFrame("relay_input")
 	}
+	if cmd == compressionCommand {
+		return boundedCompression(data)
+	}
 	return okFrame(data)
+}
+
+const (
+	compressionCommand = 5
+	viewQuality        = 75
+	maxScaling         = 1024
+	minFrameTimerMs    = 50
+)
+
+// boundedCompression cmd 5: tur (1 JPEG, 4 WebP), sifat, masshtab (1024 = 100%), kadr oralig‘i (ms). Upstream sahifasi
+// sifat 40 yuboradi — matn xira, shuning uchun sifat shlyuzda qat’iy belgilanadi, qolgani chegaralanadi.
+func boundedCompression(data []byte) gateway.FrameVerdict {
+	if len(data) != 10 || data[4] != 1 && data[4] != 4 {
+		return denyFrame("relay_malformed")
+	}
+	out := append([]byte(nil), data...)
+	out[5] = viewQuality
+	binary.BigEndian.PutUint16(out[6:], min(binary.BigEndian.Uint16(out[6:]), maxScaling))
+	binary.BigEndian.PutUint16(out[8:], max(binary.BigEndian.Uint16(out[8:]), minFrameTimerMs))
+	return okFrame(out)
 }
 
 var (
