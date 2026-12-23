@@ -82,6 +82,7 @@ SignerChecks.Run();
 ProfileChecks.Run();
 await HubClientChecks.RunAsync();
 BackoffChecks.Run();
+VersionChecks.Run();
 CapabilityChecks.Run();
 I18nChecks.Run();
 OverlayChecks.Run();

@@ -199,6 +199,8 @@ internal sealed partial class OverlayWindow : Form
         Row(note, 12f, muted: true);
         if (reason != "") Row(reason, 18f);
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        // Elementsiz oxirgi qator RowCount siz hisobga olinmaydi va blok ekran pastiga tushadi.
+        layout.RowCount = layout.RowStyles.Count;
         Controls.Add(layout);
     }
 

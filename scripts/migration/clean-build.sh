@@ -95,9 +95,9 @@ for pass in 1 2; do
       export PATH="/work/goroot/bin:$PATH"
       mkdir /tmp/src
       tar -C /work/src -cf - native packaging scripts/poc/applocker/rules.xml | tar -C /tmp/src -xf -
-      sh /tmp/src/packaging/windows/student/publish-student.sh "/work/out/student-$1"
+      NETSCHOOL_VERSION="$2" sh /tmp/src/packaging/windows/student/publish-student.sh "/work/out/student-$1"
       dotnet publish /tmp/src/native/dotnet/NetSchool.Teacher/NetSchool.Teacher.csproj -c Release -r win-x64 \
-        --self-contained true -p:PathMap=/tmp/src=/_/src -o "/work/out/teacher-$1"' sh "$pass"
+        --self-contained true -p:PathMap=/tmp/src=/_/src -o "/work/out/teacher-$1"' sh "$pass" "$student"
 done
 
 echo "== MSI: student va teacher, ikki martadan"
