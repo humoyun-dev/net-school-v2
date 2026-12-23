@@ -150,6 +150,7 @@ msi() {
     mode=$1
     phase=$2
     log=$3
+    code=0
     shift 3
     source="$packages/$phase/NetSchool-Student.msi"
     # check-build.sh yasagan Wine nusxasi (xizmatni ishga tushirmaydi) bo‘lsa, shu ishlatiladi.
@@ -158,8 +159,14 @@ msi() {
     # O‘chirishda MSI `NetSchool.Service.exe uninstall` ni chaqiradi: .NET uchun Wine’ning mscoree’si kerak (o‘chiq bo‘lsa
     # "Module not found"). winedbg o‘chiq: yiqilgan amal tekshiruvni osib qo‘ymasin. eventlog kanali: amalning sababi shu yerda.
     WINEDEBUG=-all,err+eventlog WINEDLLOVERRIDES='mshtml=;mscoree=b;winedbg.exe=d' \
-        "$wine" msiexec "$mode" "$path" "$@" /qn /norestart '/L*v' "C:\\$log.log" > "$work/$log.trace" 2>&1 ||
-        { code=$?; tail -n 5 "$work/$log.trace" >&2; return "$code"; }
+        "$wine" msiexec "$mode" "$path" "$@" /qn /norestart '/L*v' "C:\\$log.log" > "$work/$log.trace" 2>&1 || code=$?
+    # Mac'dagi Rosetta ba'zan jarayonni yiqitadi. Wine 10 RemoveExistingProducts ichki msiexec kodini o'qimaydi: ichki o'chirish
+    # yarmida uzilsa ham tashqi msiexec 0 qaytaradi va ikkala mahsulot qaydda qoladi. Bu yurishdan xulosa chiqarilmaydi.
+    if grep -aq 'rosetta error' "$work/$log.trace"; then
+        grep -a 'rosetta error' "$work/$log.trace" >&2
+        die "$log: Rosetta jarayonni yiqitdi (muhit xatosi, paket natijasi emas): sinovni boshidan qayta yurgizing."
+    fi
+    [ "$code" = 0 ] || { tail -n 5 "$work/$log.trace" >&2; return "$code"; }
 }
 # Wine’da LocalSystem yo‘q (xizmat jarayonlari ham oddiy foydalanuvchida yuradi), shuning uchun haqiqiy o‘chirish amali bu yerda
 # har doim rad etadi. Hayot sikli qadamlarida (yangilash va o‘chirish) u hech narsa qilmaydigan dastur bilan almashtiriladi,
