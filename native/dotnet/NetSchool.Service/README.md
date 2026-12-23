@@ -93,7 +93,7 @@ Go helper panelning P2g «o‘rnatish» amali bilan talaba MSI’sini o‘rnatad
 
 1. Tekshiruv: `%ProgramData%\NetSchool\helper` dagi `device.json` va `helper.key` o‘qiladi. Bo‘lmasa hech narsaga tegilmaydi. So‘ng `companion` profili faqat o‘qib tekshiriladi (ega va ACL: `TightenInPlace` yozmasdan, keyin `DeviceProfile.Load`): yangi agent uni «buzilgan» deydigan bo‘lsa, eski stek qoladi. Profil yo‘qligi (ro‘yxatdan o‘tilmagan) to‘smaydi. `NetSchoolHelper` allaqachon disabled bo‘lsa (uzilgan urinish), tekshiruv faqat qayd olingandan keyin, qoldiqlarni o‘chirishdan oldin takrorlanadi.
 2. Windows Installer (`Global\_MSIExecute`) bo‘shagach yana 30 s kutiladi: Go o‘rnatish natijasini jurnalga yozib yuboradi.
-3. Hub pinlangan CA bilan javob berishi tekshiriladi (imzosiz so‘rov). Javob bo‘lmasa Go helper boshqarishda davom etadi.
+3. Sog‘lom hub pinlangan CA bilan javob berishi tekshiriladi: imzosiz `GET /api/v1/device/helper/lock-state`. NestJS va Go hub unga `401` (`error.code` = `unauthenticated`) qaytaradi; shu javob yoki `2xx` «yetildi» sanaladi. TLS yoki tarmoq xatosida va boshqa har qanday javobda (`404`, `429`, `5xx`, boshqa kodlar, hubniki bo‘lmagan `401`) Go helper boshqarishda davom etadi va tekshiruv 60 s da qaytariladi. `NetSchoolHelper` allaqachon disabled bo‘lsa (uzilgan urinish), hub tekshirilmaydi.
 4. `NetSchoolHelper`: disabled, to‘xtatish (90 s da to‘xtamasa jarayon tugatiladi), `%ProgramFiles%\NetSchool` jarayonlari tugatiladi, qayd olib tashlanadi.
 5. Tozalash: Go jurnali bo‘yicha bloklash siyosati, Electron’ning HKCU qiymatlari (kirmagan foydalanuvchilar ham), HKLM `Run\NetSchool Companion`, eski brauzer manifesti, `D:\NetSchool[\yozuvlar]` egaligi, `companion` profili (`TightenInPlace`), `%ProgramFiles%\NetSchool`.
 
@@ -118,7 +118,7 @@ N−1 nusxasi: MSI `[OriginalDatabase]` ni `HKLM\SOFTWARE\NetSchool\StudentInsta
 
 | Belgi | Sabab va amal |
 | --- | --- |
-| EventLog: «hubga TLS bilan yetib bo‘lmadi», Go helper ishlayapti | Hub yoki `hub-ca.pem`. Tuzatilgach o‘tish 60 s ichida davom etadi |
+| EventLog: «sog‘lom hub javobi olinmadi», Go helper ishlayapti | Hub ishlamayapti yoki xato beryapti (`404`, `429`, `5xx`), tarmoq yoki `hub-ca.pem`. Tuzatilgach o‘tish 60 s ichida davom etadi |
 | EventLog: «companion profili yaroqsiz», Go helper yoki Electron ishlayapti | `companion` ishonchsiz yoki fayllari buzilgan. Qurilmani qayta ro‘yxatdan o‘tkazing; o‘tish 60 s ichida davom etadi |
 | EventLog: «helper katalogida device.json yoki helper.key o‘qilmadi» | Helper ro‘yxatdan o‘tmagan yoki katalog ishonchsiz. Go helper qoladi |
 | Qayd «o‘chirish uchun belgilangan» bo‘lib qoldi | `services.msc` yoki boshqa dastak ochiq. Kompyuterni qayta yuklang |

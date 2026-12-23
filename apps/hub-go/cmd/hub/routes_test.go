@@ -69,6 +69,25 @@ func TestRouteCoverage(t *testing.T) {
 	}
 }
 
+// .NET o‘tishi (Cutover) imzosiz lock-state javobi 401 `unauthenticated` bo‘lsagina hubni sog‘lom deb sanaydi va Go helper’ni o‘chiradi.
+func TestUnsignedLockStateIsUnauthenticated(t *testing.T) {
+	db, err := sql.Open("postgres", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	svc, err := newServices(db, settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	buildRoutes(db, &commands.Channels{}, settings{}, nil, svc).
+		ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/device/helper/lock-state", nil))
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"code":"unauthenticated"`) {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body.String())
+	}
+}
+
 // difference ikki tartiblangan ro‘yxatning farqi: xato xabari uchun.
 func difference(got, want []string) string {
 	only := func(a, b []string) (out []string) {

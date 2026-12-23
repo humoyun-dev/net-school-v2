@@ -569,11 +569,14 @@ internal static class UpdateChecks
         Check.Eq(hives.Registry.Values.Count, 0, "qolgan foydalanuvchilar baribir tozalanadi");
     }
 
-    // O'tishdan oldingi tekshiruv: helper shaxsi o'qiladi va hub shu CA bilan javob beradi, so'rov imzosiz.
+    // O'tishdan oldingi tekshiruv: helper shaxsi o'qiladi va sog'lom hub shu CA bilan javob beradi, so'rov imzosiz.
     private static async Task Reachable()
     {
         var ca = TestCa.Create("update-ca");
-        await using var server = new TestHub(ca.Issue("localhost"), _ => TestReply.Json(401, """{"error":{"code":"unauthorized","message":"x"}}"""));
+        // NestJS va Go hub imzosiz so'rovga qaytaradigan javob.
+        var unsigned = TestReply.Json(401, """{"error":{"code":"unauthenticated","message":"x"}}""");
+        var reply = unsigned;
+        await using var server = new TestHub(ca.Issue("localhost"), _ => reply);
         var dir = Temp();
         File.WriteAllText(Path.Combine(dir, "device.json"), $$"""{"hubOrigin":"{{server.Origin.GetLeftPart(UriPartial.Authority)}}","deviceId":"{{Id}}"}""");
         File.WriteAllText(Path.Combine(dir, "helper.key"), DeviceKey.Generate().Key.ToPem());
@@ -585,6 +588,24 @@ internal static class UpdateChecks
         Check.True(await hub.ReachableAsync(), "hub javobi (401) yetarli");
         Check.True(server.Requests.Count == 1 && !server.Seen.First().Headers.Keys.Any(k => k.StartsWith("x-ns-signature", StringComparison.Ordinal)),
             "so'rov imzosiz");
+        // Keyingi qadam Go helper'ni o'chiradi (qaytarib bo'lmaydi): boshqa har qanday javobda kutiladi.
+        foreach (var (answer, reached, name) in new[]
+        {
+            (TestReply.Json(200, "{}"), true, "2xx"),
+            (TestReply.Json(404, """{"error":{"code":"not_found","message":"x"}}"""), false, "404"),
+            (TestReply.Json(500, """{"error":{"code":"internal","message":"x"}}"""), false, "500"),
+            (new TestReply(502, "Bad Gateway"u8.ToArray()), false, "502 (proksi)"),
+            (TestReply.Json(503, """{"error":{"code":"upstream_unavailable","message":"x"}}"""), false, "503"),
+            (TestReply.Json(429, """{"error":{"code":"rate_limited","message":"x"}}"""), false, "429"),
+            (new TestReply(302, []), false, "302"),
+            (TestReply.Json(403, """{"error":{"code":"scope_denied","message":"x"}}"""), false, "403"),
+            (new TestReply(401, "Authorization Required"u8.ToArray()), false, "hubniki bo'lmagan 401"),
+        })
+        {
+            reply = answer;
+            Check.Eq(await hub.ReachableAsync(), reached, "hub javobi " + name);
+        }
+        reply = unsigned;
         File.Delete(Path.Combine(dir, "helper.key"));
         await Check.ThrowsAsync<FileNotFoundException>(() => hub.ReachableAsync(), "kalit yo'q: istisno (o'tish boshlanmaydi)");
     }

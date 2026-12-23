@@ -21,7 +21,7 @@ internal interface ICutoverHost
     bool HasIdentity();
     // Companion profili yangi agentni to'smaydi: yo'q (ro'yxatdan o'tilmagan) yoki ishonchli va o'qiladi. Hech narsa yozilmaydi.
     bool ProfileUsable();
-    // Hub pinlangan CA bilan javob beradi (imzosiz so'rov).
+    // Sog'lom hub pinlangan CA bilan javob beradi (imzosiz so'rov).
     Task<bool> HubReachableAsync();
     // Windows Installer o'rnatish bajarmoqda (`Global\_MSIExecute`).
     bool InstallerBusy();
@@ -99,7 +99,7 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
             {
                 if (!await host.HubReachableAsync())
                 {
-                    Note("o'tish kutmoqda: hubga TLS bilan yetib bo'lmadi, Go helper boshqarishda davom etadi");
+                    Note("o'tish kutmoqda: sog'lom hub javobi olinmadi, Go helper boshqarishda davom etadi");
                     return CutoverState.Blocked;
                 }
                 host.DisableHelper();

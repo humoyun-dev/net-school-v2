@@ -145,7 +145,7 @@ internal static class CutoverChecks
         {
             ("helper kaliti yoki device.json yo'q", new FakeCutover { Identity = false }),
             ("companion profili buzilgan yoki ishonchsiz", new FakeCutover { Profile = false }),
-            ("hubga TLS bilan yetib bo'lmaydi", new FakeCutover { Reachable = false }),
+            ("sog'lom hub javobi yo'q", new FakeCutover { Reachable = false }),
         })
         {
             var log = new List<string>();

@@ -159,6 +159,13 @@ describe('helper lock state', () => {
     });
   });
 
+  // .NET o'tishi (Cutover) aynan shu javobni "sog'lom hub" deb sanaydi va keyin Go helper'ni o'chiradi.
+  test('unsigned lock-state gets 401 unauthenticated', async () => {
+    const res = await app.request('GET', LOCK_STATE);
+    expect(res.status).toBe(401);
+    expect(res.json.error.code).toBe('unauthenticated');
+  });
+
   test('lock-state mirrors the active lesson overlay', async () => {
     const lessonId = (await startLesson(app, teacher, roomId)).json.id;
     expect((await asHelper('GET', LOCK_STATE)).json).toEqual({
