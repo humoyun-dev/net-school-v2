@@ -47,10 +47,11 @@ export class RecordingsService {
     const { dir, maxSegmentBytes, quotaBytes } = this.#captureStore();
     if (input.size > Math.min(maxSegmentBytes, quotaBytes))
       throw new ApiError('validation_failed', 'Segment is too large');
+    // Imtihon (exam) rejimida lessonId yo'q — darssiz ruxsat (authorizedDevice) server ishida qo'shiladi.
     const lesson = await this.#authorizedLesson(
       this.db,
       device.id,
-      input.lessonId,
+      input.lessonId ?? null,
       new Date(input.startedAt),
       input.durationMs,
     );

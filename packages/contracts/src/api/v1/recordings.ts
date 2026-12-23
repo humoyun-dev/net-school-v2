@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { powerScopeSchema } from './power.ts';
 
 const timestamp = z.iso.datetime({ offset: true });
 
@@ -17,18 +18,23 @@ export const recordingLeaseSchema = recordingDirectiveSchema.extend({
 export type RecordingDirective = z.infer<typeof recordingDirectiveSchema>;
 
 // Qurilma segmentni e'lon qiladi (seq bo'yicha idempotent); baytlar keyin yuklanadi.
-// Faqat indikatorli Companion, ruxsat berilgan faol dars va a'zolik uchun.
-// Chegara — Postgres `integer` (int32): noto'g'ri qiymat 500 emas, aniq 400 bo'lsin.
+// `visible-lesson`: ruxsatli faol dars va a'zolik (lessonId bor). `exam`: darssiz doimiy yozuv (imtihon rejimi,
+// admin qurilmaga yoqadi) — lessonId yo'q. Chegara — Postgres `integer` (int32): noto'g'ri qiymat 500 emas, aniq 400 bo'lsin.
 const INT32_MAX = 2_147_483_647;
-export const declareRecordingRequestSchema = z.strictObject({
-  lessonId: z.uuid(),
-  captureMode: z.literal('visible-lesson'),
-  seq: z.int().nonnegative().max(INT32_MAX),
-  startedAt: timestamp,
-  durationMs: z.int().positive().max(INT32_MAX),
-  size: z.int().positive().max(INT32_MAX),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-});
+export const declareRecordingRequestSchema = z
+  .strictObject({
+    lessonId: z.uuid().optional(),
+    captureMode: z.enum(['visible-lesson', 'exam']),
+    seq: z.int().nonnegative().max(INT32_MAX),
+    startedAt: timestamp,
+    durationMs: z.int().positive().max(INT32_MAX),
+    size: z.int().positive().max(INT32_MAX),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  // lessonId faqat darsli yozuvda, imtihon (exam) yozuvida yo'q.
+  .refine((v) => (v.captureMode === 'visible-lesson') === (v.lessonId !== undefined), {
+    error: 'lessonId is required for visible-lesson and forbidden for exam',
+  });
 export type DeclareRecordingRequest = z.infer<typeof declareRecordingRequestSchema>;
 
 // E'lon javobi: baytlar `PUT /api/v1/device/recordings/:id/content`ga yuklanadi.
@@ -66,3 +72,28 @@ export const deviceRecordingsSchema = z.object({
   segments: z.array(recordingSegmentSchema.extend({ lessonId: z.uuid().nullable() })),
 });
 export type DeviceRecordings = z.infer<typeof deviceRecordingsSchema>;
+
+// Imtihon yozuvi (doimiy, darssiz): admin qamrovga (bino/xona/kompyuter) yoqadi yoki o'chiradi.
+// Yoqilgan qurilma foydalanuvchi kirgan butun vaqt ekranni yozadi (dars shart emas); belgisiz.
+export const examRecordingRequestSchema = z.strictObject({
+  scope: powerScopeSchema,
+  enabled: z.boolean(),
+  confirmDeviceCount: z.int().min(0).optional(),
+});
+export type ExamRecordingRequest = z.infer<typeof examRecordingRequestSchema>;
+
+export const examRecordingResultSchema = z.object({
+  enabled: z.boolean(),
+  devices: z.int().min(0),
+});
+export type ExamRecordingResult = z.infer<typeof examRecordingResultSchema>;
+
+// Hozir imtihon yozuvi yoqilgan qurilmalar (admin ko'rinishi).
+export const examRecordingDeviceSchema = z.object({
+  deviceId: z.uuid(),
+  hostname: z.string().nullable(),
+  siteId: z.uuid(),
+  enabledAt: timestamp,
+});
+export const examRecordingListSchema = z.object({ devices: z.array(examRecordingDeviceSchema) });
+export type ExamRecordingList = z.infer<typeof examRecordingListSchema>;

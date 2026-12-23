@@ -337,6 +337,13 @@
       "when": 1797861696077,
       "tag": "0047_thumbnail_watches",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798030229329,
+      "tag": "0048_handy_speed",
+      "breakpoints": true
     }
   ]
 }

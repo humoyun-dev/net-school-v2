@@ -495,6 +495,24 @@ export const lessonRecordingGrants = pgTable(
   ],
 );
 
+// Imtihon yozuvi (doimiy, darssiz): qator bor ⟺ shu qurilmada yozuv yoqilgan. Admin qamrovga yoqadi (qator qo'shiladi),
+// o'chiradi (qator o'chadi). Yoqilganda heartbeat darssiz yozuv ruxsatini (lease) beradi; bo'lak `enabled_at` dan keyin
+// ro'yxatga olinsa, darssiz (`lesson_id` null) qabul qilinadi (recordings.service `authorizedDevice`).
+export const deviceRecordings = pgTable(
+  'device_recordings',
+  {
+    deviceId: uuid('device_id').primaryKey(),
+    organizationId: uuid('organization_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    enabledAt: timestamp('enabled_at', { withTimezone: true }).notNull(),
+    enabledBy: uuid('enabled_by').notNull(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.deviceId], foreignColumns: [devices.id] }).onDelete('cascade'),
+    index('device_recordings_site').on(t.siteId),
+  ],
+);
+
 export const commands = pgTable(
   'commands',
   {

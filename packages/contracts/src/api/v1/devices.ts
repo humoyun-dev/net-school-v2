@@ -142,6 +142,8 @@ export type HeartbeatLesson = z.infer<typeof heartbeatLessonSchema>;
 export const heartbeatResponseSchema = z.object({
   heartbeatIntervalSeconds: z.literal(10),
   lesson: heartbeatLessonSchema.nullable(),
+  // Imtihon yozuvi (darssiz doimiy): admin shu qurilmaga yoqqan bo'lsa, dars bo'lmagan paytda ham yoziladi (eski klient tanimaydi).
+  recordingLease: recordingLeaseSchema.optional(),
   // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi).
   thumbnails: thumbnailDirectiveSchema.optional(),
   // P2c: siyosat versiyalari ishorasi (eski hub yubormaydi).
