@@ -2469,6 +2469,53 @@
       ]
     },
     {
+      "mode": "view",
+      "frames": [
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "hex": "0005000a042804000032",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a044b04000032"
+          }
+        },
+        {
+          "hex": "0005000a016408000001",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a014b04000032"
+          }
+        },
+        {
+          "hex": "0005000a040100000064",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a044b00800064"
+          }
+        },
+        {
+          "hex": "0005000804280400",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "0005000a024b04000032",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        }
+      ]
+    },
+    {
       "mode": "control",
       "frames": [
         {
@@ -2685,6 +2732,53 @@
           "verdict": {
             "ok": true,
             "hex": "00ff"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "control",
+      "frames": [
+        {
+          "text": "2",
+          "verdict": {
+            "ok": true,
+            "text": "2"
+          }
+        },
+        {
+          "hex": "0005000a042804000032",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a044b04000032"
+          }
+        },
+        {
+          "hex": "0005000a016408000001",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a014b04000032"
+          }
+        },
+        {
+          "hex": "0005000a040100000064",
+          "verdict": {
+            "ok": true,
+            "hex": "0005000a044b00800064"
+          }
+        },
+        {
+          "hex": "0005000804280400",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
+          }
+        },
+        {
+          "hex": "0005000a024b04000032",
+          "verdict": {
+            "ok": false,
+            "reason": "relay_malformed"
           }
         }
       ]

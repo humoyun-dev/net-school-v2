@@ -254,6 +254,11 @@ const LOCK_CHANNEL = '102938';
 const LOCK_TYPES = new Set(['lock', 'autolock']);
 const HEADER_BYTES = 4;
 const MAX_DESKTOP_COMMAND = 0xff;
+const COMPRESSION_COMMAND = 5;
+const VIEW_QUALITY = 75;
+const MIN_SCALING = 128;
+const MAX_SCALING = 1024;
+const MIN_FRAME_TIMER_MS = 50;
 
 // Relay matn kadrlari: '{' bilan boshlanuvchi options yoki (faqat control) lock/autolock; qolgani rad.
 function filterRelayText(text: string, data: string | Buffer, mode: RemoteMode, desktop: boolean): FrameVerdict {
@@ -279,7 +284,20 @@ function filterDesktopBinary(data: Buffer, mode: RemoteMode): FrameVerdict {
   const cmd = data.readUInt16BE(0);
   if (cmd > MAX_DESKTOP_COMMAND) return deny('relay_malformed');
   if (mode === 'view' && VIEW_ONLY_INPUT_COMMANDS.has(cmd)) return deny('relay_input');
+  if (cmd === COMPRESSION_COMMAND) return boundedCompression(data);
   return { ok: true, data };
+}
+
+// cmd 5 (siqish): tur (1 JPEG, 4 WebP), sifat, masshtab (1024 = 100%), kadr oralig'i (ms). Upstream sahifasi sifat 40
+// yuboradi — matn xira, shuning uchun sifat shlyuzda qat'iy belgilanadi, qolgani chegaralanadi.
+function boundedCompression(data: Buffer): FrameVerdict {
+  const type = data[4];
+  if (data.length !== 10 || (type !== 1 && type !== 4)) return deny('relay_malformed');
+  const out = Buffer.from(data);
+  out[5] = VIEW_QUALITY;
+  out.writeUInt16BE(Math.min(Math.max(out.readUInt16BE(6), MIN_SCALING), MAX_SCALING), 6);
+  out.writeUInt16BE(Math.max(out.readUInt16BE(8), MIN_FRAME_TIMER_MS), 8);
+  return { ok: true, data: out };
 }
 
 const AUTH_LINE = /var authCookie = '([^']*)';/g;

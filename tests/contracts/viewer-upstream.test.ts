@@ -173,6 +173,57 @@ describe('MeshCentralViewerUpstream against pinned upstream', () => {
     expect(session.rewriteHtml(new URL('/scripts/x.js', `https://${PUBLIC_HOST}`), page.html)).toBe(page.html);
   });
 
+  // Haqiqiy agent yo'q: sahifaning o'z standartlari va upstream skriptining o'zi yasagan cmd 5 kadri filtrdan o'tkaziladi.
+  test('the filter raises the compression frame built by the real viewer script to readable quality', async () => {
+    const session = await open();
+    await session.attach(CLIENT_IP);
+    const page = await fetchPage(session, session.entryPath);
+    const script = await fetchPage(session, '/scripts/agent-desktop-0.0.2.js');
+    expect(script.status).toBe(200);
+    const defaults = /var desktopsettings = (\{[^}]*\});/.exec(page.html)?.[1] ?? '';
+    const settings = new Function(`return ${defaults}`)() as Record<string, number>;
+    expect(settings.quality).toBe(40);
+
+    // Konstruktor DOM'ga tegadi: har qanday xossa va chaqiruvni yutadigan bo'sh o'rinbosar.
+    const stub: unknown = new Proxy(() => stub, {
+      get: (_t, key) => (key === Symbol.toPrimitive ? () => 0 : stub),
+    });
+    const create = new Function(
+      'Q',
+      'window',
+      'document',
+      'navigator',
+      `${script.html}\nreturn CreateAgentRemoteDesktop;`,
+    )(() => stub, stub, stub, { userAgent: '', platform: '' }) as (canvas: unknown) => {
+      send(data: string): void;
+      SendCompressionLevel(type: number, level: number, scaling: number, timer: number): void;
+    };
+    const desktop = create(stub);
+    let frame = Buffer.alloc(0);
+    desktop.send = (data) => {
+      frame = Buffer.from(data, 'latin1');
+    };
+    desktop.SendCompressionLevel(
+      settings.agentencoding ?? 0,
+      settings.quality ?? 0,
+      settings.scaling ?? 0,
+      settings.framerate ?? 0,
+    );
+
+    const url = new URL(session.entryPath, `https://${PUBLIC_HOST}`);
+    const handle = /var authCookie = '(nsh_[^']+)';/.exec(session.rewriteHtml(url, page.html))?.[1] ?? '';
+    const nodeId = `node//${url.searchParams.get('gotonode') ?? ''}`;
+    const relay = session.routeWs(
+      new URL(
+        `wss://${PUBLIC_HOST}/meshrelay.ashx?browser=1&p=2&nodeid=${encodeURIComponent(nodeId)}&id=abc&auth=${handle}`,
+      ),
+    );
+    if (!relay.ok) throw new Error(relay.reason);
+    relay.filter('up', '2', false);
+    const verdict = relay.filter('up', frame, true);
+    expect(verdict.ok && (verdict.data as Buffer).toString('hex')).toBe('0005000a044b04000032');
+  });
+
   test('real authCookie opens meshrelay directly but its handle does not', async () => {
     const session = await open();
     await session.attach(CLIENT_IP);
