@@ -34,6 +34,9 @@ const publishScreen: Publish = async (access, track, onLost) => {
   room.on(RoomEvent.Disconnected, (reason) => onLost(reason === DisconnectReason.ROOM_DELETED));
   // iceServers bo'sh: ommaviy STUN serverlariga so'rov ketmaydi.
   await room.connect(access.url, access.token, { rtcConfig: { iceServers: [] } });
+  // Sukutdagi "ekran" rejimida Chromium H.264 kodlovchisi QP 26 dan pastga tushmaydi: to'xtab turgan matn atrofida shovqin qoladi.
+  // O'lchangan (1080p, matn): PSNR 34 dan 42 dB ga, aylantirishda farq yo'q. 1 Mbit/s dan past tarmoqda esa kadr tezligi yomonroq.
+  track.contentHint = 'motion';
   await room.localParticipant.publishTrack(track, {
     source: Track.Source.ScreenShare,
     simulcast: false,

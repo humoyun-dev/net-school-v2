@@ -118,6 +118,7 @@ describe('show my screen', () => {
       degradationPreference: 'maintain-resolution',
       screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 15 },
     });
+    expect(track).toMatchObject({ contentHint: 'motion' });
   });
 
   test('a browser that cannot encode H.264 says so and starts nothing', async () => {
