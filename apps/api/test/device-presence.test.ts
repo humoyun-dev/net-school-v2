@@ -206,7 +206,7 @@ describe('heartbeat recording directive', () => {
     expect(legacy.lesson.recordingLease ?? legacy.lesson.recording ?? legacy.recording).toBeUndefined();
     expect((await beat()).json.lesson.recordingLease).toMatchObject({
       leaseMs: 20_000,
-      segmentSeconds: 60,
+      segmentSeconds: 10,
       fps: 2,
       maxWidth: 1920,
       bitrateKbps: 600,

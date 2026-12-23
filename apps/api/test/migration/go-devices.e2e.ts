@@ -915,7 +915,7 @@ migration.extend({ recordings: true }).skipIf(!binary)(
       headers: idem(),
     });
     expect(lesson.status).toBe(201);
-    const shape = { segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 };
+    const shape = { segmentSeconds: 10, fps: 2, maxWidth: 1920, bitrateKbps: 600 };
     for (const endpoint of [hub.nest, hub.go]) {
       expect(await beat(endpoint, false), endpoint.origin).toBeUndefined();
       const lease = await beat(endpoint);

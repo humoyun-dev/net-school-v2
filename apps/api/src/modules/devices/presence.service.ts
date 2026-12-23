@@ -39,7 +39,8 @@ export const OVERLAY_LEASE_MS = 120_000;
 
 // Ekran yozuvi (darsda ham, darssiz ham bir xil). Ekran o'z o'lchamida, 1080p qutisigacha: 720p'ga kichraytirish matnni
 // xiralashtirardi. Haqiqiy oqim ~20 kbit/s (statik ekran, 2026-12-20 o'lchov); 600 — harakatli ekran uchun yuqori chegara.
-export const RECORDING_DIRECTIVE = { segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
+// Bo'lak 10 s: dars erta tugatilsa ochiq bo'lak saqlanmaydi, shuning uchun yo'qotish ham ko'pi bilan ~10 s (ADR 0030).
+export const RECORDING_DIRECTIVE = { segmentSeconds: 10, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
 
 @Injectable()
 export class PresenceService {

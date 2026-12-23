@@ -209,8 +209,8 @@ func (p *Presence) grantRecording(ctx context.Context, deviceID, lessonID string
 	if err != nil {
 		return nil, err
 	}
-	// RECORDING_DIRECTIVE: ekran o‘z o‘lchamida, 1080p qutisigacha.
-	lease := &RecordingLease{SegmentSeconds: 60, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: expires - now.UnixMilli(), ExpiresAt: httpx.Time(expiresAt)}
+	// RECORDING_DIRECTIVE: ekran o‘z o‘lchamida, 1080p qutisigacha; bo‘lak 10 s, erta tugagan darsda ko‘pi bilan shuncha yo‘qoladi (ADR 0030).
+	lease := &RecordingLease{SegmentSeconds: 10, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: expires - now.UnixMilli(), ExpiresAt: httpx.Time(expiresAt)}
 	return lease, tx.Commit()
 }
 
