@@ -125,3 +125,14 @@ Yozuv Electron Companion'dan `NetSchoolStudent` xizmatiga va o'quvchi sessiyasid
 - **D: ishonchi.** Zanjir (`D:\NetSchool\yozuvlar\service\...`) har yozish, arxivlash va tozalashdan oldin qayta tekshiriladi. Ildiz (`D:\`) DACL'i administrator/SYSTEM/TrustedInstaller bo'lmagan SID'ga ildizning o'ziga DELETE_CHILD, WRITE_DAC yoki WRITE_OWNER bersa (masalan, «Everyone: Full control») D: tanlanmaydi: o'quvchi `D:\NetSchool` ni qayta nomlab o'rniga junction qo'ya oladi. Fizik runbook'ga qo'shiladi.
 - **Qora kadr.** Qulflangan seans, ekran saqlagich yoki himoyalangan oyna qora kadr beradi: bunday kadr yozilmaydi va miniatura sifatida yuborilmaydi. Faqat qora tekshiriladi (kanal <= 8): bir rangli, lekin qora bo'lmagan to'liq ekranli slayd haqiqiy kadr.
 - **Hub qoldig'i (C bosqichi).** Hub MP4 baytlarini qabul qiladi (tur tekshirmaydi), lekin yuklab olish nomi `.webm` va panel pleyeri bo'laklarni ketma-ket ulaydi (WebM'da shunday ishlaydi; MP4 bo'laklarini ulab bo'lmaydi). Go hubda bo'lak turi magic baytlar bo'yicha (`ftyp` yoki EBML) aniqlanib, nom va `Content-Type` shunga qarab berilishi, panel esa MP4 bo'laklarini alohida ijro etishi kerak.
+
+## Qo'shimcha: o'quvchiga yozuv ko'rsatilmaydi (.NET mijozi)
+
+Sana: 2026-12-23 · Egasi qarori (birinchi haqiqiy Windows sinovidan keyin)
+
+Birinchi fizik sinovda «Ekraningiz yozib olinmoqda» belgisi ekranda chiqqach, egasi o'quvchiga yozuv to'g'risida **hech qanday bildirish bo'lmasligini** so'radi — Electron davridagidek (u paytda o'quvchi uchun yozuv UI'si yo'q edi). Bu yuqoridagi «Ko'rinadigan belgi chetlashuvi» va dastlabki egasi pozitsiyasiga (foydalanuvchi qoidasi / kirish ekrani ogohlantirishi) qaytish.
+
+- **Suzuvchi belgi olib tashlandi.** `NetSchool.Student.Windows` da yozuv uchun `RecordingIndicator` o'rniga ko'rinmas `NullRecordingIndicator` ulandi (`Program.cs`). Kadr olish endi belgi chizilishiga bog'lanmaydi (`RecordingCapture` dagi `IsShownNow`/`ShowAsync` gate no-op bo'ladi).
+- **Holat oynasidagi yozuv qatori olib tashlandi** (`StatusWindow`): o'quvchi Ctrl+Alt+Y panelida ham yozuv holatini ko'rmaydi.
+- **O'zgarmaydi:** dars ruxsati + ijara (lease) baribir shart; hub `classroom.recording` holati, admin «Yozuvlar» sahifasi va audit izlari o'zgarmaydi; «Ekraningiz sinfga ko'rsatilmoqda» belgisi (ADR 0020) ko'rinadigan qoladi.
+- **Huquqiy asos:** o'quvchi monitoring haqida foydalanish qoidasi orqali ogohlantiriladi — bu **tashkilot javobgarligi**, hub tekshirmaydi.

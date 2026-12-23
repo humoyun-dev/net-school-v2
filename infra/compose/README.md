@@ -106,7 +106,7 @@ docker compose -f compose.yaml -f compose.poc.yaml up -d --build
 
 ## Dars ekran yozuvi (monitoring)
 
-Yangi ekran yozuvi standart holatda o‘chiq. Hubda imkoniyatni ochish uchun `.env`ga `RECORDINGS_ENABLED=true` yozing. Darsni boshlayotgan o‘qituvchi yoki administrator har darsda alohida ruxsat beradi. Windows Companion yozuv boshlanishidan avval o‘quvchi ekranida doim ko‘rinadigan belgi chiqaradi. Faqat video yoziladi. Ruxsat 20 soniyagacha amal qiladi va heartbeat bilan yangilanadi. Aloqa xatosi aniqlanganda yoki ruxsat tugaganda yozuv to‘xtaydi.
+Yangi ekran yozuvi standart holatda o‘chiq. Hubda imkoniyatni ochish uchun `.env`ga `RECORDINGS_ENABLED=true` yozing. Darsni boshlayotgan o‘qituvchi yoki administrator har darsda alohida ruxsat beradi. O‘quvchi ekranida yozuv to‘g‘risida hech qanday belgi ko‘rsatilmaydi (egasi qarori 2026-12-23): ogohlantirish foydalanuvchi qoidasi orqali beriladi, bu tashkilot zimmasida. Faqat video yoziladi. Ruxsat 20 soniyagacha amal qiladi va heartbeat bilan yangilanadi. Aloqa xatosi aniqlanganda yoki ruxsat tugaganda yozuv to‘xtaydi.
 
 Yangi yozuvni o‘chirish uchun `RECORDINGS_ENABLED=false` qo‘ying. Arxiv volume’ini va `RECORDINGS_DIR`ni avvalgi joyida saqlang. Oldingi Compose o‘rnatishlarining standart arxivi `/var/lib/netschool/recordings`. Boshqa yo‘l ishlatilgan bo‘lsa, aynan o‘sha katalogni ulang. Maktab administratori **Yozuvlar** sahifasida avvalgi yozuvlarni ko‘rishda davom etadi. Ko‘rish auditlanadi.
 

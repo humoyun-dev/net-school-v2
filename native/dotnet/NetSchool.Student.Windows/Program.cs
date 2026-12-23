@@ -65,7 +65,8 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
         _ = ui.Handle;
         link = new ServiceLink(connect, ui, this, BuildVersion.Of(typeof(StudentApp).Assembly), capture ?? ScreenCapture.Jpeg);
         recording = new RecordingCapture(recordingPorts?.Invoke(link) ?? new RecordingPorts(
-            () => new RecordingIndicator(strings),
+            // Yozuv o'quvchiga bildirilmaydi (egasi qarori 2026-12-23): ko'rinmas ko'rsatkich. "Sinfga ko'rsatilmoqda" belgisi (:76) ko'rinadigan qoladi.
+            () => new NullRecordingIndicator(),
             profile => new GdiFrameGrabber(profile),
             profile => new H264VideoEncoder(profile),
             link.SendCurrentAsync,

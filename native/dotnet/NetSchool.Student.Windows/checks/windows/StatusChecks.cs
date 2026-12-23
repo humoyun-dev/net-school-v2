@@ -97,12 +97,12 @@ internal static class StatusChecks
         // Dars, overlay darajasi, miniatura, yozuv.
         await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson, locked: true, enforcement: Enforcement.Hard, thumbnails: "on", recording: "on") });
         await CheckKit.Until(() => window.Texts.Contains(s["overlayNoteHard"]), "qattiq overlay darajasi");
-        CheckKit.Require(window.Texts.Contains(s["lessonActive"]) && window.Texts.Contains(s["overlayTitle"]) && window.Texts.Contains(s["thumbnailsOn"]) && window.Texts.Contains(s["recordingOn"]),
-            "dars, overlay sarlavhasi, miniatura va yozuv holati");
+        CheckKit.Require(window.Texts.Contains(s["lessonActive"]) && window.Texts.Contains(s["overlayTitle"]) && window.Texts.Contains(s["thumbnailsOn"]) && !window.Texts.Contains(s["recordingOn"]),
+            "dars, overlay sarlavhasi, miniatura; yozuv holati o'quvchiga ko'rsatilmaydi");
         await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson, locked: true, thumbnails: "requires_permission", recording: "uploading") });
         await CheckKit.Until(() => window.Texts.Contains(s["overlayNote"]), "yumshoq overlay darajasi");
-        CheckKit.Require(!window.Texts.Contains(s["overlayNoteHard"]) && window.Texts.Contains(s["thumbnailsNeedPermission"]) && window.Texts.Contains(s["recordingUploading"]),
-            "yumshoq daraja, ruxsat kerak, yozuv yuklanmoqda");
+        CheckKit.Require(!window.Texts.Contains(s["overlayNoteHard"]) && window.Texts.Contains(s["thumbnailsNeedPermission"]) && !window.Texts.Contains(s["recordingUploading"]),
+            "yumshoq daraja, ruxsat kerak; yozuv holati o'quvchiga ko'rsatilmaydi");
 
         // Yordam: tugma so'rov yuboradi, ko'rinish faqat xizmat holatidan o'zgaradi.
         await service.SendAsync(new StatusMessage { Status = Status(HubState.Online, Lesson) });

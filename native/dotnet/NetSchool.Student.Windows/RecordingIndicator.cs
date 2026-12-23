@@ -20,6 +20,17 @@ internal interface IRecordingIndicator
     void Close();
 }
 
+// Ko'rinmas ko'rsatkich: yozuv uchun o'quvchi ekranida hech narsa chizilmaydi (egasi qarori 2026-12-23, Electron bazasiga qaytish —
+// o'quvchiga yozuv to'g'risida bildirish yo'q). Kadr olish bu bilan to'xtamaydi; ogohlantirish foydalanuvchi qoidasi orqali (ADR 0030).
+// `PresentIndicator` ("sinfga ko'rsatilmoqda") bundan foydalanmaydi: u ko'rinadigan bo'lib qoladi.
+internal sealed class NullRecordingIndicator : IRecordingIndicator
+{
+    public Task<bool> ShowAsync(CancellationToken ct) => Task.FromResult(true);
+    public string LastReason => "";
+    public bool IsShownNow() => true;
+    public void Close() { }
+}
+
 internal partial class RecordingIndicator : Form, IRecordingIndicator
 {
     private const int WmNchittest = 0x0084, Httransparent = -1;

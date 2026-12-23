@@ -253,12 +253,7 @@ internal sealed class StatusWindow : Form
         if (s.Thumbnails == "on" && s.Hub == HubState.Online) column.Controls.Add(Theme.Label(strings["thumbnailsOn"], muted: true, size: 8.5f));
         else if (s.Thumbnails == "requires_permission") column.Controls.Add(Wrap(Theme.Label(strings["thumbnailsNeedPermission"], muted: true, size: 8.5f)));
         else if (s.Thumbnails == "unsupported") column.Controls.Add(Wrap(Theme.Label(strings["thumbnailsUnsupported"], muted: true, size: 8.5f)));
-        switch (s.Recording)
-        {
-            case "on": column.Controls.Add(Theme.Label(strings["recordingOn"], muted: true, size: 8.5f)); break;
-            case "uploading" or "buffering": column.Controls.Add(Theme.Label(strings["recordingUploading"], muted: true, size: 8.5f)); break;
-            case "unsupported": column.Controls.Add(Wrap(Theme.Label(strings["recordingUnsupported"], muted: true, size: 8.5f))); break;
-        }
+        // Yozuv holati o'quvchiga ko'rsatilmaydi (egasi qarori 2026-12-23): hub tomoni (`classroom.recording`) va admin paneli o'zgarmaydi.
         if (s.LessonId == null) return;
         if (s.Help != null) column.Controls.Add(Theme.Label(strings["helpSent"]));
         var action = s.Help != null ? HelpAction.Withdraw : HelpAction.Raise;
