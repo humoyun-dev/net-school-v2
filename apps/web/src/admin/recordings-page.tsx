@@ -1,11 +1,5 @@
-import {
-  deviceRecordingsSchema,
-  deviceSchema,
-  lessonRecordingsSchema,
-  type RecordingSegment,
-  roomSchema,
-} from '@netschool/contracts';
-import { Fragment, useEffect, useState } from 'react';
+import { deviceRecordingsSchema, deviceSchema, lessonRecordingsSchema, roomSchema } from '@netschool/contracts';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
@@ -30,13 +24,6 @@ const dayRange = (day: string) => {
   return { from: from.toISOString(), to: to.toISOString() };
 };
 
-// Bo'laklar orasidagi uzilish VAQT bo'yicha aniqlanadi (seq — epoch soniya, hisoblagich emas).
-// shortcut: bo'lak davomiyligi taxminiy, shuning uchun 3 s bardosh; kerak bo'lsa agentdan aniq vaqt oling.
-const GAP_TOLERANCE_MS = 3000;
-const byStart = (a: RecordingSegment, b: RecordingSegment) => Date.parse(a.startedAt) - Date.parse(b.startedAt);
-const gapMs = (a: RecordingSegment, b: RecordingSegment) =>
-  Date.parse(b.startedAt) - (Date.parse(a.startedAt) + a.durationMs);
-
 export function RecordingsPage() {
   return (
     <RequireRole anyOf={['school_admin']}>
@@ -44,8 +31,6 @@ export function RecordingsPage() {
     </RequireRole>
   );
 }
-
-type Playlist = { label: string; segments: RecordingSegment[]; index: number };
 
 function RecordingsPanel() {
   const api = useApi();
@@ -61,7 +46,7 @@ function RecordingsPanel() {
     return rooms;
   });
   const room = rooms.data?.find((r) => r.id === params.get('room')) ?? rooms.data?.[0];
-  // Doimiy yozuv: dars bo'yicha yoki kompyuter + kun bo'yicha (darsdagi va darssiz bo'laklar birga).
+  // Yozuv HAR DOIM bitta birlashtirilgan video bo'lib ko'rsatiladi (bo'lak ro'yxati yo'q): dars bo'yicha yoki kompyuter + kun bo'yicha.
   const byComputer = params.get('view') === 'computers';
   const lessons = useLoad(room && !byComputer ? `recordings:${room.id}` : null, (signal) =>
     api.get(`/api/v1/rooms/${room?.id}/recordings`, recordingsSchema, signal),
@@ -78,16 +63,12 @@ function RecordingsPanel() {
     const q = new URLSearchParams({ from, to });
     return api.get(`/api/v1/devices/${device?.id}/recordings?${q}`, deviceRecordingsSchema, signal);
   });
-  const [playing, setPlaying] = useState<(Playlist & { selection: string }) | null>(null);
-  const selection = JSON.stringify([site?.id, room?.id, byComputer, device?.id, day]);
-  const play = (playlist: Playlist) => setPlaying({ ...playlist, selection });
   const loadError = sitesError ?? rooms.error ?? lessons.error ?? devices.error ?? dayRecordings.error;
   const problem = loadError ? errorText(loadError) : null;
   const set = (over: Record<string, string>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(over)) next.set(k, v);
     setParams(next);
-    setPlaying(null);
   };
   const sorted = lessons.data && [...lessons.data].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   return (
@@ -96,10 +77,7 @@ function RecordingsPanel() {
         <Select
           aria-label={t('users.site')}
           value={site?.id ?? ''}
-          onChange={(e) => {
-            setParams({ site: e.target.value });
-            setPlaying(null);
-          }}
+          onChange={(e) => setParams({ site: e.target.value })}
         >
           {sites?.map((s) => (
             <option key={s.id} value={s.id}>
@@ -110,10 +88,9 @@ function RecordingsPanel() {
         <Select
           aria-label={t('recordings.room')}
           value={room?.id ?? ''}
-          onChange={(e) => {
-            setParams({ site: site?.id ?? '', room: e.target.value, view: byComputer ? 'computers' : 'lessons' });
-            setPlaying(null);
-          }}
+          onChange={(e) =>
+            setParams({ site: site?.id ?? '', room: e.target.value, view: byComputer ? 'computers' : 'lessons' })
+          }
         >
           {rooms.data?.map((r) => (
             <option key={r.id} value={r.id}>
@@ -155,35 +132,19 @@ function RecordingsPanel() {
         {problem && <Notice tone="error">{problem}</Notice>}
         {!manage && site && <Notice>{t('common.forbidden')}</Notice>}
         {rooms.data?.length === 0 && <Notice>{t('recordings.noRooms')}</Notice>}
-        {playing && playing.selection === selection && (
-          <Player
-            playlist={playing}
-            onEnded={() =>
-              setPlaying((p) => (p && p.index + 1 < p.segments.length ? { ...p, index: p.index + 1 } : null))
-            }
-          />
-        )}
         {byComputer && roomDevices?.length === 0 && <Notice>{t('recordings.noDevices')}</Notice>}
         {byComputer && dayRecordings.data && (
           <section className="group-box">
             {dayRecordings.data.segments.length === 0 ? (
               <Notice>{t('recordings.emptyDay')}</Notice>
             ) : (
-              <>
-                {/* Butun kunni bitta birlashtirilgan MP4 sifatida ijro/yuklash (qayta kodlashsiz, sifat saqlanadi). */}
-                <WholeDayVideo
-                  key={`${dayRecordings.data.deviceId}:${day}`}
-                  deviceId={dayRecordings.data.deviceId}
-                  day={day}
-                />
-                <ul>
-                  <SegmentRow
-                    name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
-                    segments={dayRecordings.data.segments}
-                    onPlay={play}
-                  />
-                </ul>
-              </>
+              <MergedVideo
+                key={`${dayRecordings.data.deviceId}:${day}`}
+                deviceId={dayRecordings.data.deviceId}
+                from={dayRange(day).from}
+                to={dayRange(day).to}
+                name={dayRecordings.data.hostname ?? t('recordings.unknownDevice')}
+              />
             )}
           </section>
         )}
@@ -197,16 +158,17 @@ function RecordingsPanel() {
                   {new Date(lesson.startedAt).toLocaleString()}
                 </span>
               </h2>
-              <ul>
-                {lesson.devices.map((d) => (
-                  <SegmentRow
+              {lesson.devices
+                .filter((d) => d.segments.length > 0)
+                .map((d) => (
+                  <MergedVideo
                     key={d.deviceId}
+                    deviceId={d.deviceId}
+                    from={lesson.startedAt}
+                    to={lesson.endedAt ?? new Date().toISOString()}
                     name={d.hostname ?? t('recordings.unknownDevice')}
-                    segments={d.segments}
-                    onPlay={play}
                   />
                 ))}
-              </ul>
             </section>
           ))}
       </div>
@@ -214,15 +176,16 @@ function RecordingsPanel() {
   );
 }
 
-// Butun kun bitta birlashtirilgan, yo'qotishsiz MP4: server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulab, oqim qaytaradi.
-// Kalit (deviceId:day) o'zgarsa qayta o'rnatiladi, shuning uchun ochilgan holat tozalanadi.
-function WholeDayVideo(props: { deviceId: string; day: string }) {
+// Yozuvni HAR DOIM bitta birlashtirilgan, yo'qotishsiz MP4 sifatida ko'rsatadi — bo'lak ro'yxati yo'q (egasi qarori 2026-12-23).
+// Server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulab, oqim qaytaradi. Kalit (deviceId:from) o'zgarsa qayta o'rnatiladi.
+function MergedVideo(props: { deviceId: string; from: string; to: string; name: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams(dayRange(props.day))}`;
+  const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams({ from: props.from, to: props.to })}`;
   return (
     <div className="flex flex-col gap-2 p-3">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-44 truncate text-[13px] font-medium">{props.name}</span>
         <Button size="sm" onClick={() => setOpen(true)}>
           {t('recordings.oneVideo')}
         </Button>
@@ -233,107 +196,8 @@ function WholeDayVideo(props: { deviceId: string; day: string }) {
         </Button>
       </div>
       {open && (
-        // Baytlar oqim sifatida keladi: blob'ga yig'ilmaydi (butun kun xotiraga sig'masligi mumkin).
+        // Baytlar oqim sifatida keladi: blob'ga yig'ilmaydi (uzun yozuv xotiraga sig'masligi mumkin).
         <video className="max-h-[85vh] w-full rounded-md bg-black" src={url} controls autoPlay muted />
-      )}
-    </div>
-  );
-}
-
-// Bitta kompyuterning bo'laklari: vaqt tugmalari, uzilishlar va hammasini ketma-ket ijro.
-function SegmentRow(props: { name: string; segments: RecordingSegment[]; onPlay: (p: Playlist) => void }) {
-  const t = useT();
-  const { name } = props;
-  const segments = [...props.segments].sort(byStart);
-  const time = (iso: string) => new Date(iso).toLocaleTimeString();
-  return (
-    <li className="group-row flex-wrap items-start">
-      <span className="w-44 truncate text-[13px] font-medium">{name}</span>
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-        {segments.map((s, i) => {
-          const gap = i > 0 ? gapMs(segments[i - 1] as RecordingSegment, s) : 0;
-          return (
-            <Fragment key={s.id}>
-              {gap > GAP_TOLERANCE_MS && (
-                <span className="text-[11px] text-warning">{t('recordings.gap', { sec: Math.round(gap / 1000) })}</span>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`${name} ${time(s.startedAt)}`}
-                onClick={() => props.onPlay({ label: name, segments, index: i })}
-              >
-                {time(s.startedAt)}
-              </Button>
-            </Fragment>
-          );
-        })}
-      </span>
-      <Button size="sm" onClick={() => props.onPlay({ label: name, segments, index: 0 })}>
-        {t('recordings.play')}
-      </Button>
-    </li>
-  );
-}
-
-// Segment `attachment` bilan keladi, shuning uchun blob qilib olib object URL beramiz.
-function Player(props: { playlist: Playlist; onEnded: () => void }) {
-  const t = useT();
-  const { playlist } = props;
-  const segment = playlist.segments[playlist.index];
-  const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const segmentId = segment?.id;
-  useEffect(() => {
-    if (!segmentId) return;
-    const abort = new AbortController();
-    let url: string | null = null;
-    setSrc(null);
-    setFailed(false);
-    fetch(`/api/v1/recordings/${segmentId}/content`, { credentials: 'same-origin', signal: abort.signal })
-      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(String(res.status)))))
-      .then((blob) => {
-        // Tozalashdan keyin kelgan blob uchun URL yaratilmasin (revoke qilinmay qolardi).
-        if (abort.signal.aborted) return;
-        url = URL.createObjectURL(blob);
-        setSrc(url);
-      })
-      .catch(() => {
-        // Segment almashganda/yopilganda abort normal holat; xato ko'rsatilmaydi.
-        if (!abort.signal.aborted) setFailed(true);
-      });
-    return () => {
-      abort.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [segmentId]);
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="text-[12px] text-muted-foreground">
-        {t('recordings.playing')}: {playlist.label} ({playlist.index + 1}/{playlist.segments.length})
-      </span>
-      {failed && (
-        <div className="flex items-center gap-2">
-          <Notice tone="error" className="p-0 text-left">
-            {t('recordings.playError')}
-          </Notice>
-          {playlist.index + 1 < playlist.segments.length && (
-            <Button size="sm" onClick={props.onEnded}>
-              {t('recordings.next')}
-            </Button>
-          )}
-        </div>
-      )}
-      {src && (
-        <video
-          className="max-h-[85vh] w-full rounded-md bg-stage"
-          src={src}
-          controls
-          autoPlay
-          // Ovoz yo'q: muted bo'lmasa brauzer avtomatik ijroni bloklashi mumkin.
-          muted
-          onEnded={props.onEnded}
-        />
       )}
     </div>
   );
