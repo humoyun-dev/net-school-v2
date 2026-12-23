@@ -44,17 +44,21 @@ internal static class MfSoftware
         finally { StopPlatform(); }
     }
 
-    // Media turlarini berishdan oldin faqat kodlovchida chaqiriladi. Ikkala sozlama ham ixtiyoriy.
-    internal static unsafe void TrySetEncoderLowLatency(IMFTransform transform)
+    // Media turlarini berishdan oldin chaqiriladi, ixtiyoriy: MFT sozlamani bilmasa odatdagidek ishlaydi.
+    internal static void TrySetLowLatency(IMFTransform transform)
     {
-        var key = SinkWriterAttributeKeys.LowLatency;
         try
         {
             using var attributes = transform.Attributes;
-            _ = attributes?.Set(key, 1u); // MF_LOW_LATENCY: BOOL qiymati UINT32 sifatida saqlanadi.
+            _ = attributes?.Set(SinkWriterAttributeKeys.LowLatency, 1u); // MF_LOW_LATENCY: BOOL qiymati UINT32 sifatida saqlanadi.
         }
         catch (SharpGenException) { /* Ayrim MFT larda atributlar ombori yo‘q. */ }
+    }
 
+    internal static unsafe void TrySetEncoderLowLatency(IMFTransform transform)
+    {
+        TrySetLowLatency(transform);
+        var key = SinkWriterAttributeKeys.LowLatency;
         if (transform.QueryInterface(CodecApi, out var codec).Failure || codec == 0) return;
         try
         {

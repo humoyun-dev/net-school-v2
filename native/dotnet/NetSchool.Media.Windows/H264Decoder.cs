@@ -12,6 +12,8 @@ public sealed class H264Decoder : IDisposable
     private const int NeedMoreInput = unchecked((int)0xC00D6D72);
     private const int StreamChange = unchecked((int)0xC00D6D61);
     private const int AttributeMissing = unchecked((int)0xC00D36E6);
+    // Faqat nominal: MFT vaqt tamg'alarini o'zgartirmay qaytaradi, kadr esa ochilishi bilan chiziladi.
+    private const int Fps = 30;
     private readonly int owner = Environment.CurrentManagedThreadId;
     private IMFTransform? transform;
     private DecoderProfile? active;
@@ -54,9 +56,9 @@ public sealed class H264Decoder : IDisposable
             {
                 CopyInput(annexB, buffer);
                 sample.AddBuffer(buffer);
-                long time = checked(index * TimeSpan.TicksPerSecond) / profile.Fps;
+                long time = checked(index * TimeSpan.TicksPerSecond) / Fps;
                 sample.SampleTime = time;
-                sample.SampleDuration = checked((index + 1) * TimeSpan.TicksPerSecond) / profile.Fps - time;
+                sample.SampleDuration = checked((index + 1) * TimeSpan.TicksPerSecond) / Fps - time;
                 transform!.ProcessInput(0, sample, 0);
             }
             index++;
@@ -77,11 +79,13 @@ public sealed class H264Decoder : IDisposable
 
     private void Configure(DecoderProfile profile)
     {
+        // Brauzer o'zgarmagan ekranda 1-2 soniyada bitta kadr yuboradi: dekoder bir nechtasini ushlasa, yangi sahifa soniyalab kechikardi.
+        if (!profile.Reorders) MfSoftware.TrySetLowLatency(transform!);
         using var type = MFCreateMediaType();
         type.Set(Keys.MajorType, MediaTypeGuids.Video).CheckError();
         type.Set(Keys.Subtype, VideoFormatGuids.H264).CheckError();
         type.Set(Keys.FrameSize, ((ulong)profile.Width << 32) | (uint)profile.Height).CheckError();
-        type.Set(Keys.FrameRate, ((ulong)profile.Fps << 32) | 1).CheckError();
+        type.Set(Keys.FrameRate, ((ulong)Fps << 32) | 1).CheckError();
         type.Set(Keys.InterlaceMode, 2u).CheckError();
         type.Set(Keys.PixelAspectRatio, (1UL << 32) | 1).CheckError();
         transform!.SetInputType(0, type, 0);
@@ -114,10 +118,11 @@ public sealed class H264Decoder : IDisposable
 
     private static Nv12Frame ReadLayout(IMFMediaType type, DecoderProfile profile)
     {
+        ulong size = type.GetUInt64(Keys.FrameSize);
         var status = type.GetUInt32(Keys.DefaultStride, out uint stride);
-        if (status.Code == AttributeMissing) stride = (uint)profile.Width;
+        if (status.Code == AttributeMissing) stride = (uint)(size >> 32);
         else status.CheckError();
-        var frame = Nv12Frame.Layout(profile, type.GetUInt64(Keys.FrameSize), stride);
+        var frame = Nv12Frame.Layout(profile, size, stride);
         CheckAperture(type, Keys.MinimumDisplayAperture, frame);
         CheckAperture(type, Keys.GeometricAperture, frame);
         return frame;
@@ -131,9 +136,9 @@ public sealed class H264Decoder : IDisposable
         if (size != 16) throw new InvalidDataException("MFVideoArea uzunligi yaroqsiz.");
         Span<byte> area = stackalloc byte[16];
         type.GetBlob(key, area).CheckError();
-        int rows = BinaryPrimitives.ReadInt32LittleEndian(area[12..]);
+        int width = BinaryPrimitives.ReadInt32LittleEndian(area[8..]), rows = BinaryPrimitives.ReadInt32LittleEndian(area[12..]);
         if (BinaryPrimitives.ReadInt64LittleEndian(area) != 0 ||
-            BinaryPrimitives.ReadInt32LittleEndian(area[8..]) != frame.Width ||
+            (width != frame.Width && width != frame.StorageWidth) ||
             (rows != frame.Height && rows != frame.StorageRows))
             throw new InvalidDataException("NV12 ko'rinadigan sohasi SPS ga mos kelmadi.");
     }

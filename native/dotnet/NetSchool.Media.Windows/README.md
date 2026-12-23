@@ -40,9 +40,11 @@ using var decoder = new NetSchool.Media.Windows.H264Decoder();
 decoder.Decode(annexB, onFrame); // Har bir qabul qilingan to'liq AU uchun.
 ```
 
-Birinchi kadr hamda har bir IDR o‘z SPS/PPS juftini olib keladi. Mahalliy kodlovchi uchun progressiv Baseline 4:2:0, I/P kesimlari, 720p/15 va 1080p/30 qabul qilinadi. SPS dagi kodlangan o‘lcham, crop, tayanch kadrlar, VUI va PPS bog‘lanishi MFT ga uzatishdan oldin tekshiriladi. VUI vaqt bazasini bermasa, kadr tezligi B02 o‘lcham profilidan olinadi. MFT chiqish turini o‘zgartirsa, NV12 qayta kelishiladi. Yangi IDR boshqa B02 profilini boshlasa, avvalgi kadrlar chiqarilib, transform yangidan ochiladi. [Microsoft H.264 dekoderi](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)
+Birinchi kadr hamda har bir IDR o‘z SPS/PPS juftini olib keladi. Manba o‘qituvchi ilovasi ham, brauzer paneli ham bo‘lishi mumkin: progressiv 4:2:0, 8 bitli Baseline, Main va High, kodlangan sirti 1920×1088 dan oshmaydigan har qanday o‘lcham (masalan, 1680×1088 dan kesilgan 1670×1080) va istalgan kadr tezligi qabul qilinadi. SPS dagi kodlangan o‘lcham, o‘ng/pastki crop, tayanch kadrlar, VUI va PPS bog‘lanishi MFT ga uzatishdan oldin tekshiriladi. Bitta IDR da bitta SPS va bitta PPS bo‘ladi; chapdan yoki yuqoridan kesilgan kadr rad etiladi. Rang SPS dagi matritsa (BT.709 yoki BT.601) va diapazon bo‘yicha o‘giriladi, ko‘rsatilmagan bo‘lsa BT.709 deb olinadi. MFT chiqish turini o‘zgartirsa, NV12 qayta kelishiladi. Yangi IDR boshqa o‘lcham yoki profilni boshlasa, avvalgi kadrlar chiqarilib, transform yangidan ochiladi.
 
-Satr qadami ko‘pi bilan 4096 bayt, mahalliy namuna buferi 8 MiB, bir vaqtda chiqishi kutiladigan AU soni 16 ta. 1080p uchun 1088 tagacha Y satri bo‘lishi mumkin. UV tekisligi joyi kelishilgan geometriya va bufer uzunligidan aniqlanadi. Tashqariga faqat ko‘rinadigan 1920×1080 piksel cheklangan diapazonli BT.709 bo‘yicha o‘girib beriladi. `onFrame` qaytmaguncha keyingi kadrga o‘tilmaydi; interfeys o‘zida ushlab qolgan massivlar sonini cheklashi kerak.
+SPS kadrlar tartibi almashmasligini bildirsa (Baseline, `pic_order_cnt_type` 2 yoki `max_num_reorder_frames` 0), dekoderda `MF_LOW_LATENCY` yoqiladi: har AU o‘z kadrini darhol beradi. Brauzer o‘zgarmagan ekranda 1–2 soniyada bitta kadr yuboradi, shuning uchun dekoder ushlab qolgan har bir kadr shuncha kechikish bo‘lardi. [Microsoft H.264 dekoderi](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)
+
+Satr qadami ko‘pi bilan 4096 bayt, mahalliy namuna buferi 8 MiB, bir vaqtda chiqishi kutiladigan AU soni 16 ta. 1080p uchun 1088 tagacha Y satri bo‘lishi mumkin. UV tekisligi joyi kelishilgan geometriya va bufer uzunligidan aniqlanadi. Kenglikda ham shunday: MFT ko‘rinadigan yoki kodlangan o‘lchamni e’lon qilishi mumkin. Tashqariga faqat ko‘rinadigan piksellar beriladi. `onFrame` qaytmaguncha keyingi kadrga o‘tilmaydi; interfeys o‘zida ushlab qolgan massivlar sonini cheklashi kerak.
 
 Namoyish tugaganda `Drain` kechikkan kadrlarni chiqaradi. Ruxsat bekor bo‘lsa, `Drain`siz `Dispose` ishlatiladi. Buzilgan AU, kodek yoki callback xatosidan keyin nusxa yopiladi; qayta ulanish yangi dekoder va SPS/PPS li IDR bilan boshlanadi. Jarayon ichidagi sinxron Windows kodek chaqiruvi uchun qat’iy vaqt chegarasi yo‘q.
 
@@ -58,7 +60,7 @@ dotnet publish checks/EncoderCheck.csproj -c Release -r win-x64 --self-contained
   -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o checks/bin/publish-b02-hardware
 ```
 
-153 ta portativ tekshiruv rang va H.264 formatini, apparat hodisalari tartibini, xatoda navbatdagi kodekka o‘tishni, yuborilgan kadr takrorlanmasligini va bekor qilingan uzatishning yopilishini qamraydi.
+184 ta portativ tekshiruv rang va H.264 formatini (Chromium va libx264 sarlavhalari bilan), apparat hodisalari tartibini, xatoda navbatdagi kodekka o‘tishni, yuborilgan kadr takrorlanmasligini va bekor qilingan uzatishning yopilishini qamraydi.
 
 Windows’da fayl turgan katalogdan ikkala sinovni bajaring. Oyna tanlash yoki dars ochish talab qilinmaydi.
 
