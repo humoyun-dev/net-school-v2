@@ -359,6 +359,9 @@ internal static class ShowChecks
         Check.True(!PipeMessages.FromUi(open) && !PipeMessages.FromUi(new ShowCloseMessage { ShowId = A }) && !PipeMessages.FromUi(new ShowConfirmMessage { ShowId = A }),
             "UI show, showClose va showConfirm yubora olmaydi (soxta tasdiq/ruxsat)");
         Check.True(PipeMessages.FromUi(new ShowFailedMessage { ShowId = A, Reason = "x" }), "UI showFailed yubora oladi");
+        var bare = new MemoryStream();
+        await PipeFrame.WriteAsync(bare, new ShowFailedMessage { ShowId = A, Reason = "x" }, ReadOnlyMemory<byte>.Empty);
+        Check.True(!System.Text.Encoding.UTF8.GetString(bare.ToArray()).Contains("details"), "raqamsiz showFailed da `details` yo'q (eski xizmat noma'lum maydonni rad etadi)");
         Check.Eq(PipeMessages.MaxBytes(open), 0, "show xabari bayt tashimaydi");
     }
 

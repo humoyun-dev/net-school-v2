@@ -124,7 +124,14 @@ internal static class StudentWatchSession
     [SupportedOSPlatform("windows")]
     private static void Decode(Stream stream, Action<int, int, byte[]> present, Action<string>? note, CancellationToken token)
     {
-        using var decoder = new H264Decoder();
+        H264Decoder opened;
+        try { opened = new(); }
+        catch (VideoStreamException e)
+        {
+            note?.Invoke(e.Details);
+            throw;
+        }
+        using var decoder = opened;
         var header = new byte[4];
         var unit = Array.Empty<byte>();
         void Present(int width, int height, byte[] pixels)

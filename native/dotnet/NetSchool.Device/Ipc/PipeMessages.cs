@@ -220,6 +220,7 @@ public sealed partial record ShowFailedMessage : PipeMessage
 {
     public required Guid ShowId { get; init; }
     public required string Reason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Details { get; init; }
 
     // UI o'quvchi jarayoni: jurnalga faqat qisqa kod va `kalit=raqam` juftliklari o'tadi (matn, yo'l yoki token emas).

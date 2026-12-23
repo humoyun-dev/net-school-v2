@@ -208,7 +208,8 @@ internal static class Program
             {
                 await stop.CancelAsync();
                 try { await session.WaitAsync(TimeSpan.FromSeconds(6)); }
-                catch (Exception e) when (e is IOException or OperationCanceledException) { } // To'xtatilgan sessiya; haqiqiy sabab yuqorida.
+                // To'xtatilgan yoki yiqilgan sessiya; haqiqiy sabab yuqorida. Kadrlar kelmagan bo'lsa raqamli xabarni almashtirmaydi.
+                catch (Exception e) when (!received.Task.IsCompletedSuccessfully || e is IOException or OperationCanceledException) { }
             }
             Console.WriteLine($"Dekoder raqamlari: {note}");
             Console.WriteLine("Windows kanalida quvur ruxsati Media.exe ga yetdi, 720p yashil, 1080p qizil va Chromium 1670x1080 (Baseline, High) kadrlari dekodlandi, media jarayoni yopildi.");
