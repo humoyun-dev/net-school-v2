@@ -477,7 +477,7 @@ describe('companion agent', () => {
       await eventually(() => recorder.start.mock.calls.length > 0);
       expect(recorder.start).toHaveBeenCalledWith({
         lessonId,
-        segmentSeconds: 60,
+        segmentSeconds: 10,
         fps: 2,
         maxWidth: 1920,
         bitrateKbps: 600,
