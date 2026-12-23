@@ -440,6 +440,8 @@ Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi.
 | 2. Bitta PC, operator | N olib tashlanadi va imzolangan N−1 Setup o'rnatiladi | o'chirish va N−1 MSI ni o'rnatish (`check-wine.sh rollback`) | Setup.exe oynasi, imzo zanjiri, xizmatning ishga tushishi |
 | 3. Butun park | N−1 manbasidan versiyasi N dan katta reliz yig'ilib tarqatiladi | `prepare` tartib raqami (`release-gates.test.ts`), MSI yangilash (`check-wine.sh release`) | paneldan tarqatish, PC dagi o'z-o'zini yangilash |
 
+**Fizik Windows'da majburiy tekshiruv (1-yo'l):** `NETSCHOOLROLLBACK=1` bilan qaytgandan keyin `msiexec` kodi, to'liq jurnal va Uninstall qaydi yig'ilsin: faqat N−1 qolishi kerak. `check-windows.ps1` bu yo'lni yurgizmaydi; Mac'dagi Wine yurishi Rosetta tufayli buni isbotlamaydi.
+
 ### Park bo'yicha qaytarish (3-yo'l)
 
 N−1 manbasi o'zini yangilaydigan (D18 va keyingi) bo'lishi shart. Versiya N nikidan katta bo'ladi (masalan, N `0.9.1` bo'lsa `0.9.2`).
