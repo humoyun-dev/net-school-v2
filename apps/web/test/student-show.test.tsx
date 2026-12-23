@@ -4,13 +4,15 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { StudentShow } from '../src/classroom/student-show.tsx';
 import { id, orgAdmin, renderPage } from './support/admin.tsx';
+import { calls, gate, LESSON, rejection, showHub, SHOW_URL as URL } from './support/show-hub.ts';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
-const LESSON = id(21);
 const DEVICE = id(31);
 const access = { showId: id(42), url: 'wss://hub', token: 't', role: 'watch' };
-const URL = `/api/v1/lessons/${LESSON}/show`;
 
 describe('show a student screen to the class', () => {
   test('asks the hub for that computer, watches it, and stops when closed', async () => {
@@ -53,5 +55,62 @@ describe('show a student screen to the class', () => {
     );
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(sent.map((s) => s.method)).toEqual(['POST', 'DELETE']);
+  });
+
+  async function watching() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const hub = showHub('watch');
+    const drop: ((closed: boolean) => void)[] = [];
+    const watch = vi.fn(async (_a: unknown, _v: unknown, onLost: (closed: boolean) => void) => {
+      drop.push(onLost);
+      return { close: async () => {} };
+    });
+    const page = renderPage(
+      <StudentShow lessonId={LESSON} deviceId={DEVICE} hostname="PC-1" watch={watch} onClose={() => {}} />,
+      orgAdmin,
+      { get: () => undefined, send: (method, path) => hub.send(method, path) },
+    );
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    return { ...page, hub, watch, drop, calls: () => calls(page.sent) };
+  }
+  const tick = (times = 1) => vi.advanceTimersByTimeAsync(10_000 * times);
+
+  test('watches again under the new show id, but not after the hub closes the room', async () => {
+    const s = await watching();
+    s.drop[0]?.(false);
+    await tick();
+    expect(s.watch).toHaveBeenCalledTimes(2);
+    expect(s.sent.at(-1)).toMatchObject({ method: 'POST', path: URL, body: { deviceId: DEVICE } });
+    await tick();
+    expect(s.calls().slice(3)).toEqual(['POST/renew?showId=2']);
+    s.drop[1]?.(true);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(s.calls().slice(4)).toEqual(['DELETE?showId=2']);
+    expect(s.hub.live).toBeNull();
+  });
+
+  // Kompyuter darsdan chiqarilgan yoki boshqa ko'rsatuv boshlangan: qayta olinmaydi.
+  test('a refused new show says why and stops asking', async () => {
+    const s = await watching();
+    s.hub.refuse = rejection(409);
+    s.drop[0]?.(false);
+    await tick(4);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(s.calls()).toEqual(['POST', 'POST/renew?showId=1', 'POST', 'DELETE?showId=1']);
+  });
+
+  test('closing it while the new show is being asked for leaves none on the hub', async () => {
+    const s = await watching();
+    const answer = gate();
+    s.hub.startGate = answer;
+    s.drop[0]?.(false);
+    await tick();
+    s.unmount();
+    answer.pass();
+    await tick(3);
+    expect(s.calls()).toEqual(['POST', 'POST/renew?showId=1', 'POST', 'DELETE?showId=1', 'DELETE?showId=2']);
+    expect(s.hub.live).toBeNull();
+    expect(s.watch).toHaveBeenCalledTimes(1);
   });
 });

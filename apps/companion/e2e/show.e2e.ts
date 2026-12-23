@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Browser, chromium, type ElectronApplication, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { auditEvents, lessons } from '../../api/src/db/schema.ts';
 import { startTestApp, type TestApp } from '../../api/test/support/app.ts';
 import { loginAs } from '../../api/test/support/login.ts';
 import { PASSWORD, seedOrg, seedRoom, seedUser } from '../../api/test/support/seed.ts';
@@ -31,7 +32,7 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
   let panel: Page;
   let container: string | undefined;
 
-  beforeAll(async () => {
+  const startMedia = async () => {
     container = execFileSync(
       'docker',
       [
@@ -53,6 +54,13 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
       { encoding: 'utf8' },
     ).trim();
     await eventually(async () => (await fetch('http://127.0.0.1:17880').catch(() => null))?.ok);
+  };
+  const stopMedia = () => {
+    if (container) execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
+  };
+
+  beforeAll(async () => {
+    await startMedia();
     app = await startTestApp({
       workers: true,
       webDistDir: join(import.meta.dirname, '..', '..', 'web', 'dist'),
@@ -118,7 +126,7 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
     await electron?.close().catch(() => {});
     await browser?.close().catch(() => {});
     await app?.close();
-    if (container) execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
+    stopMedia();
   });
 
   test('the student sees the picture, and it closes when the teacher stops', async () => {
@@ -156,5 +164,80 @@ describe.skipIf(!process.env.NETSCHOOL_LIVEKIT_E2E)('teacher screen reaches the 
     expect(windowsOf(electron, 'show.html')).toHaveLength(0);
     await panel.getByRole('dialog').getByRole('button', { name: "Ko'rsatishni to'xtatish" }).click();
     await eventually(() => windowsOf(electron, 'present.html').length === 0, 30_000);
+  }, 120_000);
+
+  // Media server qayta ishga tushsa xonalar yo'qoladi (auto_create: false): panel yangi ko'rsatuv ochadi, Companion uni
+  // heartbeat'da ko'radi. O'qituvchi hech narsa bosmaydi. SDK uzilishni ~50 s da tan oladi.
+  const restartMedia = async () => {
+    stopMedia();
+    await startMedia();
+  };
+  const playing = (viewer: Page | undefined) =>
+    viewer
+      ?.evaluate(() => {
+        const video = document.getElementById('screen') as HTMLVideoElement;
+        return video.videoWidth === 640 && video.currentTime > 0.5;
+      })
+      .catch(() => false);
+  // Berilgan oynadan boshqa (yangi ochilgan) oyna.
+  const reopened = (page: string, old: Page) => windowsOf(electron, page).find((w) => w !== old);
+  const liveShowId = async () => (await app.db.db.select().from(lessons))[0]?.showId;
+
+  test('the student screen gets the picture back after the media server restarts', async () => {
+    await panel.getByRole('button', { name: "Ekranni ko'rsatish" }).click();
+    const first = await eventually(() => windowsOf(electron, 'show.html')[0], 30_000);
+    await eventually(() => playing(first), 30_000);
+    const before = await liveShowId();
+    const restarted = Date.now();
+    await restartMedia();
+    await eventually(() => playing(reopened('show.html', first)), 150_000);
+    console.info(`show picture back ${Math.round((Date.now() - restarted) / 1000)} s after the media restart`);
+    expect(await liveShowId()).not.toBe(before);
+    // Yangi ko'rsatuv yangi id bilan yangilanadi: ijara (30 s) o'tgach ham tirik.
+    await new Promise((r) => setTimeout(r, 35_000));
+    expect(windowsOf(electron, 'show.html')).toHaveLength(1);
+    await panel.getByRole('button', { name: "Ko'rsatishni to'xtatish" }).click();
+    await eventually(() => windowsOf(electron, 'show.html').length === 0, 30_000);
+    expect(await liveShowId()).toBeNull();
+  }, 300_000);
+
+  test("a student's presentation comes back after the media server restarts", async () => {
+    await panel.getByRole('button', { name: /^Sinfga ko'rsatish:/ }).click();
+    const first = await eventually(() => windowsOf(electron, 'present.html')[0], 30_000);
+    const frames = () =>
+      panel.evaluate(
+        () =>
+          document.querySelector<HTMLVideoElement>('[role="dialog"] video')?.getVideoPlaybackQuality().totalVideoFrames,
+      );
+    const moving = async () => {
+      const before = (await frames()) ?? 0;
+      await new Promise((r) => setTimeout(r, 500));
+      return ((await frames()) ?? 0) > before;
+    };
+    await eventually(moving, 40_000);
+    await restartMedia();
+    await eventually(() => reopened('present.html', first), 150_000);
+    await eventually(moving, 40_000);
+    await panel.getByRole('dialog').getByRole('button', { name: "Ko'rsatishni to'xtatish" }).click();
+    await eventually(() => windowsOf(electron, 'present.html').length === 0, 30_000);
+    await eventually(async () => (await liveShowId()) === null, 10_000);
+  }, 300_000);
+
+  // Hub xonani ataylab o'chirsa panel qayta ulanmaydi, aks holda ikki panel ko'rsatuvni bir-biridan tortib olaverardi.
+  test('a show replaced from another session is not taken back', async () => {
+    await panel.getByRole('button', { name: "Ekranni ko'rsatish" }).click();
+    const first = await eventually(() => windowsOf(electron, 'show.html')[0], 30_000);
+    await eventually(() => playing(first), 30_000);
+    const starts = async () =>
+      (await app.db.db.select().from(auditEvents)).filter((e) => e.action === 'lesson.show_start').length;
+    const before = await starts();
+    const [lesson] = await app.db.db.select().from(lessons);
+    const cookie = await loginAs(app, 'teacher1');
+    const other = await app.request('POST', `/api/v1/lessons/${lesson?.id}/show`, { cookie, body: {} });
+    await panel.getByRole('button', { name: "Ekranni ko'rsatish" }).waitFor({ timeout: 15_000 });
+    // Eski panelning to'xtatishi yangi ko'rsatuvga tegmagan.
+    expect(await liveShowId()).toBe(other.json.showId);
+    await new Promise((r) => setTimeout(r, 12_000));
+    expect(await starts()).toBe(before + 1);
   }, 120_000);
 });

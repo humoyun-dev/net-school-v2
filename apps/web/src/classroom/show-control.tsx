@@ -3,28 +3,26 @@ import { ScreenShare, ScreenShareOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLoad } from '../admin/common.tsx';
 import { useApi } from '../api/api-context.tsx';
-import { ApiFailure } from '../api/client.ts';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Button } from '../ui/button.tsx';
+import { endShow, holdShow } from './hold-show.ts';
 
 export type Capture = () => Promise<MediaStream>;
 export type Publish = (
   access: ShowAccess,
   track: MediaStreamTrack,
-  onLost: () => void,
+  onLost: (closed: boolean) => void,
 ) => Promise<{ close(): Promise<void> }>;
-
-// Hub ko'rsatuvni 30 s yangilanmasa tugatadi.
-const RENEW_MS = 10_000;
 
 // Ekran 15 kadr/s: matn va sichqoncha uchun yetarli, sinf tarmog'ini kam yuklaydi (spec §11: ~2 Mbit/s).
 const captureScreen: Capture = () => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
 
 // livekit-client faqat ko'rsatuv boshlanganda yuklanadi.
 const publishScreen: Publish = async (access, track, onLost) => {
-  const { Room, RoomEvent, Track } = await import('livekit-client');
-  const room = new Room();
-  room.on(RoomEvent.Disconnected, onLost);
+  const { DisconnectReason, Room, RoomEvent, Track } = await import('livekit-client');
+  // Ekran oqimi ulanishdan uzoq yashaydi: SDK uni uzilganda to'xtatmasin (qayta ulanishda shu oqim uzatiladi).
+  const room = new Room({ stopLocalTrackOnUnpublish: false });
+  room.on(RoomEvent.Disconnected, (reason) => onLost(reason === DisconnectReason.ROOM_DELETED));
   // iceServers bo'sh: ommaviy STUN serverlariga so'rov ketmaydi.
   await room.connect(access.url, access.token, { rtcConfig: { iceServers: [] } });
   await room.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare, simulcast: false });
@@ -84,8 +82,6 @@ export function ShowControl(props: {
     }
     if (!track) return setState('idle');
     const screen = track;
-    const end = () =>
-      api.send('DELETE', `${url}?showId=${showId}`, undefined, null, { keepalive: true }).catch(() => {});
     let showId: string | undefined;
     let lost = false;
     try {
@@ -94,34 +90,32 @@ export function ShowControl(props: {
       let stop = () => {
         lost = true;
       };
-      const session = await (props.publish ?? publishScreen)(access, screen, () => stop());
-      let renew: ReturnType<typeof setInterval> | undefined;
+      const release = await holdShow({
+        api,
+        url,
+        body: {},
+        access,
+        connect: (next, onLost) => (props.publish ?? publishScreen)(next, screen, onLost),
+        ended: () => stop(),
+      });
       stop = () => {
         if (running.current !== stop) return;
         running.current = null;
-        clearInterval(renew);
+        release();
         screen.stop();
-        void session.close().catch(() => {});
-        void end();
         setState('idle');
       };
       running.current = stop;
-      // Ulanish davomida sahifadan chiqilgan yoki aloqa uzilgan bo'lsa hech narsa uzatilmay qolsin.
+      // Ulanish davomida sahifadan chiqilgan yoki ko'rsatuv yopilgan bo'lsa hech narsa uzatilmay qolsin.
       if (!alive.current || lost) {
         stop();
         return;
       }
       screen.onended = stop;
-      renew = setInterval(() => {
-        // Hub ko'rsatuvni tugatgan bo'lsa (eskirgan, dars yopilgan) panel ham to'xtaydi.
-        api.send('POST', `${url}/renew?showId=${access.showId}`, {}, null).catch((err: unknown) => {
-          if (err instanceof ApiFailure && err.status < 500) stop();
-        });
-      }, RENEW_MS);
       setState('showing');
     } catch (err) {
       screen.stop();
-      if (showId) void end();
+      if (showId) endShow(api, url, showId);
       setFailed(errorText(err));
       setState('idle');
     }

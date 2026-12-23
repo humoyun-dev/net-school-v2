@@ -2,22 +2,23 @@ import { type ShowAccess, startedShowSchema } from '@netschool/contracts';
 import { ScreenShareOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
-import { ApiFailure } from '../api/client.ts';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
 import { Button } from '../ui/button.tsx';
+import { endShow, holdShow } from './hold-show.ts';
 
-export type Watch = (access: ShowAccess, video: HTMLVideoElement, onLost: () => void) => Promise<{ close(): unknown }>;
-
-// Hub ko'rsatuvni 30 s yangilanmasa tugatadi.
-const RENEW_MS = 10_000;
+export type Watch = (
+  access: ShowAccess,
+  video: HTMLVideoElement,
+  onLost: (closed: boolean) => void,
+) => Promise<{ close(): unknown }>;
 
 const watchScreen: Watch = async (access, video, onLost) => {
-  const { Room, RoomEvent, Track } = await import('livekit-client');
+  const { DisconnectReason, Room, RoomEvent, Track } = await import('livekit-client');
   const room = new Room();
   room.on(RoomEvent.TrackSubscribed, (track) => {
     if (track.kind === Track.Kind.Video) track.attach(video);
   });
-  room.on(RoomEvent.Disconnected, onLost);
+  room.on(RoomEvent.Disconnected, (reason) => onLost(reason === DisconnectReason.ROOM_DELETED));
   // iceServers bo'sh: ommaviy STUN serverlariga so'rov ketmaydi.
   await room.connect(access.url, access.token, { rtcConfig: { iceServers: [] } });
   return { close: () => room.disconnect() };
@@ -43,18 +44,16 @@ export function StudentShow(props: {
 
   useEffect(() => {
     const url = `/api/v1/lessons/${lessonId}/show`;
-    let session: { close(): unknown } | null = null;
-    let renew: ReturnType<typeof setInterval> | undefined;
+    let release: (() => void) | undefined;
     let showId: string | undefined;
     let over = false;
     const stop = () => {
       if (over) return;
       over = true;
       clearTimeout(begin);
-      clearInterval(renew);
-      void session?.close();
-      if (showId)
-        void api.send('DELETE', `${url}?showId=${showId}`, undefined, null, { keepalive: true }).catch(() => {});
+      // Hali ulanayotgan bo'lsa hub'dagi ko'rsatuv shu yerda to'xtatiladi, keyin ushlab turuvchi o'zi to'xtatadi.
+      if (release) release();
+      else if (showId) endShow(api, url, showId);
     };
     const fail = (err: unknown) => {
       if (over) return;
@@ -67,17 +66,19 @@ export function StudentShow(props: {
         const access = await api.send('POST', url, { deviceId }, startedShowSchema);
         showId = access.showId;
         // Javob kelguncha oyna yopilgan: hub'dagi ko'rsatuv ham to'xtaydi.
-        if (over) return void api.send('DELETE', `${url}?showId=${showId}`, undefined, null).catch(() => {});
+        if (over) return endShow(api, url, showId);
         const element = video.current;
         if (!element) return;
-        const opened = await watch.current(access, element, () => fail(new Error('media lost')));
-        if (over) return void opened.close();
-        session = opened;
-        renew = setInterval(() => {
-          api.send('POST', `${url}/renew?showId=${access.showId}`, {}, null).catch((err: unknown) => {
-            if (err instanceof ApiFailure && err.status < 500) fail(err);
-          });
-        }, RENEW_MS);
+        const held = await holdShow({
+          api,
+          url,
+          body: { deviceId },
+          access,
+          connect: (next, onLost) => watch.current(next, element, onLost),
+          ended: fail,
+        });
+        if (over) return void held();
+        release = held;
       } catch (err) {
         fail(err);
       }
