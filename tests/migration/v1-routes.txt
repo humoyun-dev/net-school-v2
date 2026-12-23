@@ -140,3 +140,6 @@ PUT /api/v1/lessons/:lessonId/policy
 PUT /api/v1/policies/baseline
 PUT /api/v1/rooms/:roomId/teachers/:userId
 PUT /api/v1/sites/:siteId/mesh-domain
+GET /api/v1/devices/:deviceId/recording.mp4
+GET /api/v1/exam-recordings
+POST /api/v1/exam-recordings

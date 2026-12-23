@@ -95,7 +95,8 @@ export class AdminRecordingsController {
     return new StreamableFile(file.stream as never, {
       type: 'video/mp4',
       length: file.size,
-      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      // Inline: panel imtihon videosini joyida ijro etadi; yuklab olish havolasi `download` atributi bilan ishlaydi.
+      disposition: `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     });
   }
 

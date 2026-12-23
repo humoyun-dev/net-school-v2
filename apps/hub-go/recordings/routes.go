@@ -168,8 +168,8 @@ func Routes(d Deps) []httpx.Route {
 				return
 			}
 			defer os.Remove(file.Path)
-			// Bitta lossless MP4, yuklab olinadi.
-			meta := httpx.FileMeta{ContentType: "video/mp4", Disposition: httpx.Attachment(file.Name), Length: file.Size}
+			// Bitta lossless MP4: panelda joyida ijro etiladi (inline); yuklab olish havolasi `download` bilan ishlaydi.
+			meta := httpx.FileMeta{ContentType: "video/mp4", Disposition: httpx.Inline(file.Name), Length: file.Size}
 			f, err := os.Open(file.Path)
 			if err != nil {
 				httpx.SendFileMissing(c.W, c.R, meta)

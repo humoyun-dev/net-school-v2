@@ -140,3 +140,6 @@ POST /api/v1/campus-hubs/:id/revoke
 POST /api/v1/campus-hubs/pairings
 POST /api/v1/campus/claim
 POST /api/v1/campus/sync
+GET /api/v1/devices/:deviceId/recording.mp4
+GET /api/v1/exam-recordings
+POST /api/v1/exam-recordings

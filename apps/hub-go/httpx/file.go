@@ -72,6 +72,12 @@ func Attachment(name string) string {
 	return "attachment; filename*=UTF-8''" + EncodeURIComponent(name)
 }
 
+// Inline: brauzerda joyida ko‘rsatiladi (panel imtihon videosini `<video>`da ijro etadi). Yuklab olish havolasi
+// `download` atributi bilan baribir yuklaydi, shuning uchun ikkala holat ham ishlaydi.
+func Inline(name string) string {
+	return "inline; filename*=UTF-8''" + EncodeURIComponent(name)
+}
+
 // FileMeta oqim sarlavhalari (Nest `StreamableFile` options). Disposition bo‘sh bo‘lsa yuborilmaydi.
 type FileMeta struct {
 	ContentType, Disposition string
