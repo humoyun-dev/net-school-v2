@@ -576,7 +576,9 @@ internal static class UpdateChecks
         // NestJS va Go hub imzosiz so'rovga qaytaradigan javob.
         var unsigned = TestReply.Json(401, """{"error":{"code":"unauthenticated","message":"x"}}""");
         var reply = unsigned;
-        await using var server = new TestHub(ca.Issue("localhost"), _ => reply);
+        var healthy = TestReply.Json(200, """{"status":"ok","db":"ok","mesh":"down","central":"disabled"}""");
+        var health = healthy;
+        await using var server = new TestHub(ca.Issue("localhost"), r => r.Path == "/api/v1/healthz" ? health : reply);
         var dir = Temp();
         File.WriteAllText(Path.Combine(dir, "device.json"), $$"""{"hubOrigin":"{{server.Origin.GetLeftPart(UriPartial.Authority)}}","deviceId":"{{Id}}"}""");
         File.WriteAllText(Path.Combine(dir, "helper.key"), DeviceKey.Generate().Key.ToPem());
@@ -586,8 +588,8 @@ internal static class UpdateChecks
         Check.True(!await hub.ReachableAsync(), "begona CA: yetilmadi");
         File.WriteAllText(Path.Combine(dir, "hub-ca.pem"), ca.Pem);
         Check.True(await hub.ReachableAsync(), "hub javobi (401) yetarli");
-        Check.True(server.Requests.Count == 1 && !server.Seen.First().Headers.Keys.Any(k => k.StartsWith("x-ns-signature", StringComparison.Ordinal)),
-            "so'rov imzosiz");
+        Check.True(server.Requests.Count == 2 && !server.Seen.Any(r => r.Headers.Keys.Any(k => k.StartsWith("x-ns-signature", StringComparison.Ordinal))),
+            "healthz va lock-state, ikkalasi imzosiz");
         // Keyingi qadam Go helper'ni o'chiradi (qaytarib bo'lmaydi): boshqa har qanday javobda kutiladi.
         foreach (var (answer, reached, name) in new[]
         {
@@ -606,6 +608,21 @@ internal static class UpdateChecks
             Check.Eq(await hub.ReachableAsync(), reached, "hub javobi " + name);
         }
         reply = unsigned;
+        // healthz ham 200 bo'lishi shart: lock-state 401 ni hub bazasiz ham qaytaradi.
+        foreach (var (answer, name) in new[]
+        {
+            (TestReply.Json(503, """{"status":"degraded","db":"down","mesh":"disabled","central":"disabled"}"""), "503 (baza o'chgan)"),
+            (TestReply.Json(500, "{}"), "500"),
+            (TestReply.Json(404, """{"error":{"code":"not_found","message":"x"}}"""), "404"),
+            (TestReply.Json(429, "{}"), "429"),
+            (new TestReply(204, []), "204"),
+            (unsigned, "401 unauthenticated"),
+        })
+        {
+            health = answer;
+            Check.True(!await hub.ReachableAsync(), "healthz " + name + ": kutiladi");
+        }
+        health = healthy;
         File.Delete(Path.Combine(dir, "helper.key"));
         await Check.ThrowsAsync<FileNotFoundException>(() => hub.ReachableAsync(), "kalit yo'q: istisno (o'tish boshlanmaydi)");
     }

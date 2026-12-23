@@ -21,7 +21,7 @@ internal interface ICutoverHost
     bool HasIdentity();
     // Companion profili yangi agentni to'smaydi: yo'q (ro'yxatdan o'tilmagan) yoki ishonchli va o'qiladi. Hech narsa yozilmaydi.
     bool ProfileUsable();
-    // Sog'lom hub pinlangan CA bilan javob beradi (imzosiz so'rov).
+    // Sog'lom hub pinlangan CA bilan javob beradi (imzosiz healthz va lock-state).
     Task<bool> HubReachableAsync();
     // Windows Installer o'rnatish bajarmoqda (`Global\_MSIExecute`).
     bool InstallerBusy();
