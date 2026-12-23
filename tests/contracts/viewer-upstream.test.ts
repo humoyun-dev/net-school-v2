@@ -174,7 +174,7 @@ describe('MeshCentralViewerUpstream against pinned upstream', () => {
   });
 
   // Haqiqiy agent yo'q: sahifaning o'z standartlari va upstream skriptining o'zi yasagan cmd 5 kadri filtrdan o'tkaziladi.
-  test('the compression frame built by the real viewer script reaches the agent at readable quality', async () => {
+  test('the filter raises the compression frame built by the real viewer script to readable quality', async () => {
     const session = await open();
     await session.attach(CLIENT_IP);
     const page = await fetchPage(session, session.entryPath);

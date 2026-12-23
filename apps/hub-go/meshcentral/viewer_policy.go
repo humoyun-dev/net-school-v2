@@ -538,6 +538,7 @@ func filterDesktopBinary(data []byte, mode string) gateway.FrameVerdict {
 const (
 	compressionCommand = 5
 	viewQuality        = 75
+	minScaling         = 128
 	maxScaling         = 1024
 	minFrameTimerMs    = 50
 )
@@ -550,7 +551,7 @@ func boundedCompression(data []byte) gateway.FrameVerdict {
 	}
 	out := append([]byte(nil), data...)
 	out[5] = viewQuality
-	binary.BigEndian.PutUint16(out[6:], min(binary.BigEndian.Uint16(out[6:]), maxScaling))
+	binary.BigEndian.PutUint16(out[6:], min(max(binary.BigEndian.Uint16(out[6:]), minScaling), maxScaling))
 	binary.BigEndian.PutUint16(out[8:], max(binary.BigEndian.Uint16(out[8:]), minFrameTimerMs))
 	return okFrame(out)
 }

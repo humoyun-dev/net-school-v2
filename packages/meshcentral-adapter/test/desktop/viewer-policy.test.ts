@@ -714,6 +714,7 @@ describe('relay frames after protocol 2', () => {
       for (const [sent, forwarded] of [
         ['0005000a042804000032', '0005000a044b04000032'], // upstream standarti: 40 -> 75
         ['0005000a016408000001', '0005000a014b04000032'], // yuqori chegaralar
+        ['0005000a040100000064', '0005000a044b00800064'], // past masshtab
       ] as const) {
         const verdict = desktopFilter(mode)(Buffer.from(sent, 'hex'), true);
         expect(verdict.ok && (verdict.data as Buffer).toString('hex')).toBe(forwarded);

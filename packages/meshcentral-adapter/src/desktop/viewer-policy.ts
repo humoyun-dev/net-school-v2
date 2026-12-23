@@ -256,6 +256,7 @@ const HEADER_BYTES = 4;
 const MAX_DESKTOP_COMMAND = 0xff;
 const COMPRESSION_COMMAND = 5;
 const VIEW_QUALITY = 75;
+const MIN_SCALING = 128;
 const MAX_SCALING = 1024;
 const MIN_FRAME_TIMER_MS = 50;
 
@@ -294,7 +295,7 @@ function boundedCompression(data: Buffer): FrameVerdict {
   if (data.length !== 10 || (type !== 1 && type !== 4)) return deny('relay_malformed');
   const out = Buffer.from(data);
   out[5] = VIEW_QUALITY;
-  out.writeUInt16BE(Math.min(out.readUInt16BE(6), MAX_SCALING), 6);
+  out.writeUInt16BE(Math.min(Math.max(out.readUInt16BE(6), MIN_SCALING), MAX_SCALING), 6);
   out.writeUInt16BE(Math.max(out.readUInt16BE(8), MIN_FRAME_TIMER_MS), 8);
   return { ok: true, data: out };
 }
