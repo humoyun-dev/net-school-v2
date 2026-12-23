@@ -243,7 +243,7 @@ internal static class StudentHost
         Action<string> warn = message => log.LogWarning("{Message}", message);
         var dirReady = HelperDir(directory, log);
         var bootId = RegistryPolicy.BootId(clock.UptimeMs, clock.WallMs);
-        var version = typeof(StudentHost).Assembly.GetName().Version?.ToString() ?? "0";
+        var version = BuildVersion.Of(typeof(StudentHost).Assembly);
         var registry = new RegistryPolicy();
         var policy = new PolicyJournal(registry, Path.Combine(directory, "policy-journal.json"));
         var browser = BrowserRestore.Journal(directory);

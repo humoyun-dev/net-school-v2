@@ -63,7 +63,7 @@ internal sealed class StudentApp : ApplicationContext, IStudentSurface
     {
         this.strings = strings;
         _ = ui.Handle;
-        link = new ServiceLink(connect, ui, this, typeof(StudentApp).Assembly.GetName().Version?.ToString() ?? "0", capture ?? ScreenCapture.Jpeg);
+        link = new ServiceLink(connect, ui, this, BuildVersion.Of(typeof(StudentApp).Assembly), capture ?? ScreenCapture.Jpeg);
         recording = new RecordingCapture(recordingPorts?.Invoke(link) ?? new RecordingPorts(
             () => new RecordingIndicator(strings),
             profile => new GdiFrameGrabber(profile),

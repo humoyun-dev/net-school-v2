@@ -110,6 +110,8 @@ describe('clean-build.sh', () => {
     expect(publishes).toHaveLength(2);
     for (const call of publishes)
       expect(call).toMatch(/netschool-gomod:\/modules:ro.*GOPROXY=off.*sdk:10\.0\.405.*NetSchool\.Teacher\.csproj/);
+    // Talaba publish'i MSI versiyasini oladi (xizmat hubga shuni yuboradi); takroriy yig'ishda ham bir xil.
+    for (const call of publishes) expect(call).toMatch(/NETSCHOOL_VERSION="\$2" sh .*publish-student\.sh.* 1\.0\.1$/);
     expect(step('sha256sum')[0]).toMatch(/--network none .*--role student.* sh 1\.0\.1 1\.0\.2$/);
     volumeRemoved();
   });

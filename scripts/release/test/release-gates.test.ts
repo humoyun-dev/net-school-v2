@@ -634,6 +634,10 @@ describe('the update sequence', () => {
     }
   });
 
+  test('prepare hands the package version to the publish, so the service reports it', () => {
+    expect(prepare().publish).toContain('-e NETSCHOOL_VERSION=0.2.0 ');
+  });
+
   test('without an update key neither variable is passed', () => {
     const { publish, recorded } = prepare();
     expect(publish).not.toContain('NETSCHOOL_UPDATE');

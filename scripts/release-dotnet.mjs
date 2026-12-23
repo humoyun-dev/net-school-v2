@@ -464,6 +464,8 @@ function prepare(values) {
         // Tarmoqsiz yig'ishda audit ma'lumoti yo'q: audit yuqorida tarmoqli restore bilan o'tgan (yoki --no-audit berilgan).
         env: {
           NuGetAudit: 'false',
+          // Talaba xizmati hubga MSI versiyasini yuborsin (o'qituvchi publish'i buni o'qimaydi).
+          NETSCHOOL_VERSION: values.version,
           ...(pubkey ? { NETSCHOOL_UPDATE_PUBLIC_KEY: pubkey, NETSCHOOL_UPDATE_SEQUENCE: sequence } : {}),
         },
       },

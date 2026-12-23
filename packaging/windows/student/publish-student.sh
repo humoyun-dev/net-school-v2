@@ -2,6 +2,7 @@
 # Repo ichidagi manbadan ikki mustaqil win-x64 publish yig‘adi. Bitta bo‘sh yoki yangi chiqish katalogi kerak.
 # O‘zini yangilash (ADR 0021): NETSCHOOL_UPDATE_PUBLIC_KEY va NETSCHOOL_UPDATE_SEQUENCE ikkalasi birga. Raqam publish
 # DAN OLDIN tanlanadi va aynan shu qiymat `.nsu` manifestiga yoziladi (bundle.mjs).
+# NETSCHOOL_VERSION (X.Y.Z): MSI versiyasi, xizmat va oyna hubga shuni yuboradi; berilmasa 1.0.0.
 set -eu
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     echo "Foydalanish: sh publish-student.sh OUTPUT" >&2
@@ -9,6 +10,10 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 fi
 key=${NETSCHOOL_UPDATE_PUBLIC_KEY:-}
 sequence=${NETSCHOOL_UPDATE_SEQUENCE:-}
+version=${NETSCHOOL_VERSION:-}
+if [ -n "$version" ]; then
+    printf '%s' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "NETSCHOOL_VERSION X.Y.Z bo‘lishi kerak." >&2; exit 2; }
+fi
 if [ -n "$key$sequence" ]; then
     if [ -z "$key" ] || [ -z "$sequence" ]; then
         echo "NETSCHOOL_UPDATE_PUBLIC_KEY va NETSCHOOL_UPDATE_SEQUENCE birga beriladi." >&2
@@ -44,10 +49,11 @@ tar -C "$root" --exclude=bin --exclude=obj --exclude=dist -cf "$work/source.tar"
 tar -C "$work/src" -xf "$work/source.tar"
 cd "$work/src/native/dotnet"
 dotnet publish NetSchool.Student.Windows/NetSchool.Student.Windows.csproj \
-    -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" -o "$stage"
+    -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" \
+    ${version:+"-p:InformationalVersion=$version"} -o "$stage"
 dotnet publish NetSchool.Service/NetSchool.Service.csproj \
     -c Release -r win-x64 --self-contained true "-p:PathMap=$work/src=/_/src" \
-    "-p:UpdatePublicKey=$key" "-p:UpdateSequence=$sequence" -o "$stage/Service"
+    "-p:UpdatePublicKey=$key" "-p:UpdateSequence=$sequence" ${version:+"-p:InformationalVersion=$version"} -o "$stage/Service"
 # build.py shu fayldan MSI ga NETSCHOOLSEQUENCE yozadi.
 if [ -n "$sequence" ]; then printf '%s' "$sequence" > "$stage/Service/update.sequence"; fi
 
