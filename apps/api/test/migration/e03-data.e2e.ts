@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { makeCert } from '@netschool/test-support';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -13,6 +13,8 @@ import { connectPg, type Db } from '../../src/db/client.ts';
 import { migrationsFolder } from '../../src/db/migrate.ts';
 import {
   auditEvents,
+  campusActions,
+  campusHubs,
   lessonFiles,
   lessonRecordings,
   lessons,
@@ -179,47 +181,59 @@ async function seed(db: Db, root: string) {
     retiredAt: at,
   });
 
-  // Ro'yxatdan olingan, lekin kompyuter hali kutayotgan reliz: hub uni tozalamaydi, fayli shart.
-  const waiting = randomBytes(2048);
-  const waitingSha = createHash('sha256').update(waiting).digest('hex');
-  const [release] = await db
-    .insert(softwarePackages)
-    .values({
-      ...(await put(root, `packages/${waitingSha}.msi`, waiting)),
-      organizationId: one.orgId,
-      name: 'NetSchool',
-      version: '0.2.0',
-      fileName: 'n.nsu',
-      format: 'nsu',
-      createdBy: adminId,
-      createdAt: at,
-      retiredAt: at,
-    })
+  // Ro'yxatdan olingan, lekin hali kerak relizlar: hub ularni tozalamaydi, fayli shart.
+  const [hub] = await db
+    .insert(campusHubs)
+    .values({ organizationId: one.orgId, name: 'k', publicKey: randomBytes(44), createdBy: adminId })
     .returning();
-  const [action] = await db
-    .insert(softwareActions)
-    .values({
-      organizationId: one.orgId,
-      packageId: release?.id as string,
-      type: 'update',
-      scope: {},
-      siteIds: [],
-      batchSize: 1,
-      status: 'completed',
-      requestedBy: adminId,
-      createdAt: at,
-      updatedAt: at,
-    })
-    .returning();
-  await db.insert(softwareActionTargets).values({
-    actionId: action?.id as string,
-    deviceId: device,
-    organizationId: one.orgId,
-    siteId: one.siteId,
-    batch: 0,
-    status: 'pending',
-    updatedAt: at,
-  });
+  const neededKeys: string[] = [];
+  for (const need of ['pending', 'paused', 'campus']) {
+    const bytes = randomBytes(2048);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    neededKeys.push(`packages/${sha256}.msi`);
+    const [release] = await db
+      .insert(softwarePackages)
+      .values({
+        ...(await put(root, `packages/${sha256}.msi`, bytes)),
+        organizationId: one.orgId,
+        name: 'NetSchool',
+        version: '0.2.0',
+        fileName: 'n.nsu',
+        format: 'nsu',
+        createdBy: adminId,
+        createdAt: at,
+        retiredAt: at,
+      })
+      .returning();
+    const common = { organizationId: one.orgId, requestedBy: adminId, createdAt: at, updatedAt: at };
+    if (need === 'campus') {
+      await db.insert(campusActions).values({
+        ...common,
+        hubId: hub?.id as string,
+        kind: 'software',
+        payload: { package: { sha256 } },
+        expiresAt: new Date(at.getTime() + 86_400_000),
+        status: 'delivered',
+      });
+      continue;
+    }
+    const [action] = await db
+      .insert(softwareActions)
+      .values({
+        ...common,
+        packageId: release?.id as string,
+        type: 'update',
+        scope: {},
+        siteIds: [],
+        batchSize: 1,
+        status: need === 'paused' ? 'paused' : 'completed',
+      })
+      .returning();
+    await db.insert(softwareActionTargets).values({
+      ...{ actionId: action?.id as string, deviceId: device, organizationId: one.orgId, siteId: one.siteId },
+      ...{ batch: 0, status: need === 'paused' ? 'queued' : 'pending', updatedAt: at },
+    });
+  }
 
   const image = randomBytes(512);
   const imageSha = createHash('sha256').update(image).digest('hex');
@@ -249,7 +263,7 @@ async function seed(db: Db, root: string) {
     fileKeys,
     recordingKey: `recordings/${recording}`,
     packageKey: `packages/${sha}.msi`,
-    waitingKey: `packages/${waitingSha}.msi`,
+    neededKeys,
     wallpaperKey: `files/wallpapers/${imageSha}.png`,
   };
 }
@@ -361,7 +375,7 @@ run(
         status: 'partial',
         value: 0,
         limit: 0,
-        details: { withinLimit: true, lostRows: 0, lostFiles: 0, orphans: 0, files: 7 },
+        details: { withinLimit: true, lostRows: 0, lostFiles: 0, orphans: 0, files: 9 },
       });
       expect(passed.expected).toBeGreaterThan(20);
       expect(passed.observed).toBe(passed.expected);
@@ -438,18 +452,19 @@ run(
       await rm(join(srcRoot, gone));
       await rm(join(dstRoot, data.packageKey));
       await rm(join(dstRoot, data.wallpaperKey));
-      const waiting = await readFile(join(srcRoot, data.waitingKey));
-      await rm(join(srcRoot, data.waitingKey));
-      await rm(join(dstRoot, data.waitingKey));
+      for (const key of data.neededKeys) {
+        await rename(join(srcRoot, key), join(work, basename(key)));
+        await rm(join(dstRoot, key));
+      }
       const broken = check(verify);
       expect(broken.status, broken.stderr).toBe(1);
-      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, data.waitingKey])
+      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, ...data.neededKeys])
         expect(broken.stderr).toContain(key);
-      expect((await broken.step()).value).toBe(6);
+      expect((await broken.step()).value).toBe(8);
       await writeFile(join(srcRoot, gone), original);
-      await writeFile(join(srcRoot, data.waitingKey), waiting);
+      for (const key of data.neededKeys) await rename(join(work, basename(key)), join(srcRoot, key));
       await rm(join(dstRoot, linked));
-      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, data.waitingKey])
+      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, ...data.neededKeys])
         await cp(join(srcRoot, key), join(dstRoot, key));
       const repaired = check(verify);
       expect(repaired.status, repaired.stderr).toBe(0);
