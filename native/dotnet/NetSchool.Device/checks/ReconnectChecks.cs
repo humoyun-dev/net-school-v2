@@ -353,6 +353,8 @@ internal static class ReconnectChecks
         {
             again.Agent.Start();
             await Checks.Eventually(() => again.Sim.Statuses(pending).Count == 1, "yozilgan natija qayta ishga tushganda yuborildi");
+            // Hub qabul qilgani yetmaydi: belgi diskka undan keyin yoziladi, oldinroq to'xtatilsa kvitansiya qayta ketadi (at-least-once).
+            await Checks.Eventually(() => !again.Outcomes.Pending().Any(), "yuborilgan kvitansiya diskda belgilandi");
             await again.Agent.StopAsync();
             Check.Eq(again.Sim.Statuses(pending).Count, 1, "kvitansiya hubga yetdi (at-least-once, hub idempotent): bitta");
         }

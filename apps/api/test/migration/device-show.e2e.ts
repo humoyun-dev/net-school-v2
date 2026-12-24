@@ -129,7 +129,12 @@ test.skipIf(!deviceHost)(
       expect(shows(a.run, 'close')).toHaveLength(closesBefore);
       expect(shows(a.run, 'open').filter((l) => l.showId === x2.showId)).toHaveLength(1);
       // B xonasi A ning boshqa ko'rsatuvidan ta'sirlanmadi.
-      expect(shows(b.run, 'open').map((l) => l.showId)).toEqual([y.showId]);
+      // Aloqa uzilsa oyna yopilib qayta ochiladi: sinov yiqilsa sabab B ning hub holatida ko'rinadi.
+      const hubB = JSON.stringify(b.run.lines.filter((l) => l.type === 'status').map((l) => l.hub));
+      expect(
+        shows(b.run, 'open').map((l) => l.showId),
+        hubB,
+      ).toEqual([y.showId]);
       expect((await renew(lessonB, otherTeacher, y.showId)).status).toBe(204);
 
       // 3) O'qituvchi to'xtatdi: qurilma oynani yopadi.
