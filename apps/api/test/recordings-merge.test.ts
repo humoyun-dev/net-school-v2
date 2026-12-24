@@ -30,12 +30,13 @@ const hold = join(root, 'hold');
 const realPath = process.env.PATH;
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
-// Soxta ffmpeg: har ishga tushishni qayd qiladi, `hold` fayli turganda kutadi va bo'laklarni oddiy ulab yozadi.
+// Soxta ffmpeg: har ishga tushishni (chiqish fayli paydo bo'lgach) qayd qiladi, `hold` fayli turganda kutadi va bo'laklarni oddiy ulab yozadi.
 // `BROKEN` bo'lagi bo'lsa haqiqiysidek xato bilan tugaydi.
 const FAKE = `#!/bin/sh
-echo "$@" >> '${runs}'
+args="$*"
 while [ $# -gt 1 ]; do [ "$1" = -i ] && list=$2; shift; done
 echo partial > "$1"
+echo "$args" >> '${runs}'
 while [ -e '${hold}' ]; do sleep 0.02; done
 sed "s/^file '\\(.*\\)'$/\\1/" "$list" | while read -r piece; do cat "$piece"; done > "$1"
 ! grep -q BROKEN "$1"
