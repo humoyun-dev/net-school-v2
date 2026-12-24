@@ -63,8 +63,7 @@ describe('wallpaper image', () => {
     await writeFile(join(dir, 'wallpaper-lock.json'), '{}');
     const t = make(bytes);
     t.images.target(image);
-    await settle();
-    expect((await readdir(dir)).sort()).toEqual([`${sha}.jpg`, 'wallpaper-lock.json']);
+    await vi.waitFor(async () => expect((await readdir(dir)).sort()).toEqual([`${sha}.jpg`, 'wallpaper-lock.json']));
   });
 
   test('a verified file from a previous run is reused without downloading, a tampered one is replaced', async () => {

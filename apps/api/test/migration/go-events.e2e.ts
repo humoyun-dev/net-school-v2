@@ -146,6 +146,8 @@ withRtc.skipIf(!binary)(
     const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.username, 'admin'));
     const scope = { organizationId: c.orgId, siteId: c.siteId, roomId: c.room, lessonId: lesson.json.id };
     const at = (ms: number) => new Date(Date.parse('2026-12-01T09:00:00.000Z') + ms);
+    // Muddati o'tgan seansni fon ishchisi yopadi va snapshot ikki so'rov orasida o'zgarib qolardi.
+    const later = new Date(Date.now() + 3_600_000);
     await db.insert(helpRequests).values([
       { ...scope, deviceId: device.id, raisedAt: at(123) },
       { ...scope, deviceId: quiet.id, raisedAt: at(0), clearedAt: at(500), clearReason: 'teacher' },
@@ -160,7 +162,7 @@ withRtc.skipIf(!binary)(
           mode: 'control',
           status: 'active',
           openedAt: at(10),
-          expiresAt: at(60_000),
+          expiresAt: later,
         },
         {
           ...scope,
@@ -169,7 +171,7 @@ withRtc.skipIf(!binary)(
           mode: 'view',
           status: 'opening',
           openedAt: at(20),
-          expiresAt: at(60_000),
+          expiresAt: later,
         },
       ])
       .returning({ id: remoteSessions.id });
@@ -180,7 +182,7 @@ withRtc.skipIf(!binary)(
       mode: 'view',
       status: 'closed',
       openedAt: at(5),
-      expiresAt: at(60_000),
+      expiresAt: later,
       closedAt: at(30),
       closeReason: 'teacher',
     });
@@ -190,7 +192,7 @@ withRtc.skipIf(!binary)(
       sessionId: leased?.id as string,
       fencing: sql`nextval('control_fencing_seq')`,
       acquiredAt: at(10),
-      expiresAt: at(30_000),
+      expiresAt: later,
     });
     expect(bare?.id).toBeTruthy();
 
@@ -590,9 +592,9 @@ migration.skipIf(!binary)(
     const viewer = view();
     await once(viewer.ws, 'open', { signal: AbortSignal.timeout(5000) });
     await expect.poll(async () => (await beat(b)).thumbnails, { timeout: 5000, interval: 50 }).toEqual(directive);
-    // Qator ~75 s yashaydi (qayta tekshiruv 30 s).
+    // Qator ~75 s yashaydi (qayta tekshiruv 30 s). Muddat hub soatida, qoldiq baza soatida: ular bir necha ms farq qiladi.
     expect((await watchRow())?.left).toBeGreaterThan(60);
-    expect((await watchRow())?.left).toBeLessThanOrEqual(75);
+    expect((await watchRow())?.left).toBeLessThan(76);
     expect((await beat(hub.go)).thumbnails).toEqual(directive);
     expect((await beat(hub.nest)).thumbnails).toBeUndefined();
     // Darsda yo'riqnoma `lesson.thumbnails` da, yuqori darajada emas.
