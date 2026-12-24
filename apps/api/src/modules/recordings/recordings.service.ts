@@ -353,7 +353,7 @@ export class RecordingsService {
     );
     const { dir } = this.#store();
     const pieces = await this.db
-      .select({ id: lessonRecordings.id })
+      .select({ id: lessonRecordings.id, durationMs: lessonRecordings.durationMs })
       .from(lessonRecordings)
       .where(
         and(
@@ -369,7 +369,7 @@ export class RecordingsService {
     if (!pieces.length) throw new ApiError('not_found');
     const ids = pieces.map((p) => p.id);
     const key = createHash('sha256').update(ids.join('\n')).digest('hex');
-    const video = (await this.merged.find(key)) ?? (await this.#join(dir, ids, key, signal));
+    const video = (await this.merged.find(key)) ?? (await this.#join(dir, pieces, key, signal));
     // Audit faqat birlashma muvaffaqiyatli bo'lsa (haqiqiy ko'rish): metadata, baytsiz.
     let audited = video.viewers.get(actor.userId);
     if (!audited) {
@@ -400,16 +400,25 @@ export class RecordingsService {
   }
 
   // MP4 va WebM bitta faylga qayta kodlashsiz sig'maydi, shuning uchun aralash oraliq (navbat kutmasdan) rad etiladi.
-  async #join(dir: string, ids: string[], key: string, signal: AbortSignal): Promise<MergedVideo> {
-    const paths: string[] = [];
+  async #join(
+    dir: string,
+    pieces: { id: string; durationMs: number }[],
+    key: string,
+    signal: AbortSignal,
+  ): Promise<MergedVideo> {
+    let list = '';
     const kinds = new Set<MediaKind>();
     let size = 0;
-    for (const id of ids) {
+    for (const { id, durationMs } of pieces) {
       const path = join(dir, id);
       try {
-        kinds.add(await kindOf(path));
-        paths.push(path);
+        const kind = await kindOf(path);
         size += (await stat(path)).size;
+        kinds.add(kind);
+        // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
+        list += `file '${path.replaceAll("'", "'\\''")}'\n`;
+        // Davomiyliksiz ffmpeg har bo'lakning oxirgi kadrini deyarli 0 ms qiladi: video qisqaradi (5:31 o'rniga 5:10).
+        if (kind === 'mp4') list += `duration ${(durationMs / 1000).toFixed(3)}\n`;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
@@ -421,16 +430,14 @@ export class RecordingsService {
         'capability_unavailable',
         'Recordings in this range use different video formats and cannot be joined',
       );
-    // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
-    const pieces = paths.map((p) => `file '${p.replaceAll("'", "'\\''")}'\n`).join('');
     const limit = AbortSignal.any([signal, AbortSignal.timeout(MERGE_MAX_MS)]);
     return this.merged.add(key, kind, size, limit, async (out) => {
-      const list = `${out}.txt`;
+      const listFile = `${out}.txt`;
       try {
-        await writeFile(list, pieces);
-        await this.#ffmpegConcat(list, out, kind, limit);
+        await writeFile(listFile, list);
+        await this.#ffmpegConcat(listFile, out, kind, limit);
       } finally {
-        await rm(list, { force: true });
+        await rm(listFile, { force: true });
       }
     });
   }

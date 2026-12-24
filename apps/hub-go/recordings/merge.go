@@ -163,19 +163,21 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(work, `SELECT id FROM lesson_recordings WHERE device_id = $1 AND organization_id = $2 AND status = 'ready'
+	rows, err := s.DB.QueryContext(work, `SELECT id, duration_ms FROM lesson_recordings WHERE device_id = $1 AND organization_id = $2 AND status = 'ready'
 		AND started_at >= $3 AND started_at < $4 AND lesson_id IS NOT DISTINCT FROM $5::uuid ORDER BY started_at, seq`, deviceID, a.OrganizationID, from, to, lessonID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var ids []string
+	var durations []int64 // ms, ids tartibida
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var ms int64
+		if err := rows.Scan(&id, &ms); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		ids, durations = append(ids, id), append(durations, ms)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -184,7 +186,7 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 	key := hex.EncodeToString(sum[:])
 	j, file := s.joins.open(key)
 	if file == nil {
-		if j, file, err = s.join(ctx, store.Dir, key, ids); err != nil {
+		if j, file, err = s.join(ctx, store.Dir, key, ids, durations); err != nil {
 			return nil, err
 		}
 	}
@@ -216,11 +218,11 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 
 // join bo‘laklarni bitta faylga birlashtirib keshga qo‘yadi. MP4 (H.264, .NET) va WebM (VP8, Companion) o‘z konteynerida qoladi:
 // MP4 VP8 ni qabul qilmaydi.
-func (s *Service) join(ctx context.Context, dir, key string, ids []string) (*joined, *os.File, error) {
+func (s *Service) join(ctx context.Context, dir, key string, ids []string, durations []int64) (*joined, *os.File, error) {
 	// concat demuxer ro‘yxati: har yo‘l bitta qo‘shtirnoqda, ichidagi ' ekranlanadi.
 	var list strings.Builder
 	extension, size := "", int64(0)
-	for _, id := range ids {
+	for i, id := range ids {
 		path := filepath.Join(dir, id)
 		info, err := os.Stat(path)
 		if err != nil {
@@ -233,6 +235,10 @@ func (s *Service) join(ctx context.Context, dir, key string, ids []string) (*joi
 		}
 		extension = kind
 		fmt.Fprintf(&list, "file '%s'\n", strings.ReplaceAll(path, "'", `'\''`))
+		// Davomiyliksiz ffmpeg har bo‘lakning oxirgi kadrini deyarli 0 ms qiladi: video qisqaradi (5:31 o‘rniga 5:10).
+		if kind == MP4.Extension {
+			fmt.Fprintf(&list, "duration %d.%03d\n", durations[i]/1000, durations[i]%1000)
+		}
 	}
 	if extension == "" {
 		return nil, nil, &httpx.APIError{Code: "not_found"}

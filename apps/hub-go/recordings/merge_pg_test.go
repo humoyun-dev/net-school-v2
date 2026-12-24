@@ -43,7 +43,8 @@ echo "start $*" >> '` + log + `'
 while [ $# -gt 1 ]; do [ "$1" = -i ] && list=$2; shift; done
 : > "$1"
 sleep ` + seconds + `
-sed "s/^file '//; s/'$//" "$list" | while read -r piece; do cat "$piece" >> "$1"; done
+cp "$list" "${0%/*}/list"
+sed -n "s/^file '\(.*\)'$/\1/p" "$list" | while read -r piece; do cat "$piece" >> "$1"; done
 echo end >> '` + log + `'
 `
 	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil {
@@ -137,6 +138,11 @@ func TestMergedVideoIsSeekableCachedAndAuditedOnce(t *testing.T) {
 	}
 	if !strings.Contains(runs()[0], "-c copy -movflags +faststart ") {
 		t.Fatalf("ffmpeg: %s", runs()[0])
+	}
+	// Har bo‘lakning davomiyligi aniq beriladi: aks holda oxirgi kadri yo‘qolib, video qisqaradi.
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
+	if list, err := os.ReadFile(filepath.Join(bin, "list")); err != nil || strings.Count(string(list), "\nduration 60.000\n") != 2 {
+		t.Fatalf("davomiylik: %q %v", list, err)
 	}
 	if part, body := fetch(t, client, "GET", video, "bytes=4-7"); part.StatusCode != 206 || body != want[4:8] || part.Header.Get("ETag") != h.Get("ETag") ||
 		part.Header.Get("Content-Range") != fmt.Sprintf("bytes 4-7/%d", len(want)) {

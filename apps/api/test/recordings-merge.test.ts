@@ -40,7 +40,8 @@ while [ $# -gt 1 ]; do [ "$1" = -i ] && list=$2; shift; done
 echo partial > "$1"
 echo "$args" >> '${runs}'
 while [ -e '${hold}' ]; do sleep 0.02; done
-sed "s/^file '\\(.*\\)'$/\\1/" "$list" | while read -r piece; do cat "$piece"; done > "$1"
+cp "$list" '${runs}.list'
+sed -n "s/^file '\\(.*\\)'$/\\1/p" "$list" | while read -r piece; do cat "$piece"; done > "$1"
 ! grep -q BROKEN "$1"
 `;
 
@@ -157,6 +158,8 @@ describe('merged video of one computer', () => {
 
     expect(started()).toHaveLength(1);
     expect(started()[0]).toContain('-c copy -movflags +faststart -f mp4');
+    // Har bo'lakning davomiyligi aniq beriladi: aks holda oxirgi kadri yo'qolib, video qisqaradi.
+    expect(readFileSync(`${runs}.list`, 'utf8').match(/^duration .*$/gm)).toEqual(['duration 1.000', 'duration 1.000']);
   });
 
   // Egasi qarori (2026-12-25): har dars alohida video, imtihon alohida video.
@@ -218,6 +221,7 @@ describe('merged video of one computer', () => {
     );
     expect(started()[0]).toContain('-c copy -fflags +bitexact -f webm');
     expect(started()[0]).not.toContain('faststart');
+    expect(readFileSync(`${runs}.list`, 'utf8')).not.toContain('duration');
   });
 
   test('MP4 and WebM pieces in one range are refused without running ffmpeg', async () => {
