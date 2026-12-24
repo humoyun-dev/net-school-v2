@@ -14,6 +14,7 @@ start /wait "" NetSchool-Student-Setup.exe --hub https://<hub> --token nsk_... -
 
 - Dastur va xizmatni o'rnatadi, kompyuterni ro'yxatdan o'tkazadi, MeshAgent'ni qo'yib bog'laydi. Token `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Bayroqlar `setup.cmd` dagidek: `--force`, `--no-meshagent`, `--quiet`.
 - Chiqish kodlari pastdagi [jadvaldagidek](#chiqish-kodlari). Qo'shimcha `3010`: hammasi tayyor, kompyuterni qayta yuklash kerak.
+- **Birinchi yangilanish.** Administrator qo'lda o'rnatgan kompyuterda oldingi versiya saqlanmaydi, shuning uchun birinchi `.nsu` yangilanishi `no_rollback_package` bilan yiqiladi. Yo `Setup.exe` ni SYSTEM nomidan yurgizing (GPO startup skripti, [talaba paketi](../../packaging/windows/student/README.md)), yo birinchi marta yangi relizning MSI faylini **Dasturlar → O'rnatish** bilan qo'ying. Ikkalasi ham haqiqiy Windows'da hali tekshirilmagan ([18.14](../poc/migration-d-windows.md)).
 - Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa fayllarni `%ProgramFiles%` ostidagi papkadan ishga tushiring.
 - **Eski NetSchool turgan kompyuterda ishlatmang.** Go helper bo'lsa Setup hech narsani o'zgartirmaydi, faqat Companion bo'lsa dasturni qo'yadi-yu ro'yxatdan o'tkazmaydi: ikkalasida kod 6. Go helper'li kompyuter yangi mijozga paneldan (**Dasturlar**) o'tadi.
 - Faylni reliz mas'uli beradi: [talaba paketi](../../packaging/windows/student/README.md). Qayta ro'yxatdan o'tkazish: [tiklash, 7-bo'lim](../handover/tiklash.md). Fizik sinov qatorlari hali ochiq ([D runbook'i](../poc/migration-d-windows.md)).

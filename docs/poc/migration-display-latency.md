@@ -2,7 +2,7 @@
 
 O‘qituvchi monitordagi raqam o‘zgargan paytdan talaba monitorida shu raqam birinchi ko‘ringuncha vaqt olinadi. Ikki ekran bitta o‘zgarmas kadr tezligidagi kameraga sig‘ishi kerak. Sinov oynalarini yonma-yon va taxminan bir balandlikda joylang. Kamera faqat sintetik raqamlarni ko‘rsin.
 
-1. Windows o‘qituvchi kompyuterida oddiy foydalanuvchi sifatida `./scripts/migration/show-markers.ps1 -Count 60` ni PowerShell’dan ishga tushiring. Faol sinov darsida shu oynani tanlang, oluvchilarni tekshiring va namoyishni tasdiqlang.
+1. Windows o‘qituvchi kompyuterida oddiy foydalanuvchi sifatida `powershell -ExecutionPolicy Bypass -File scripts\migration\show-markers.ps1 -Count 60` ni PowerShell’dan ishga tushiring. Faol sinov darsida shu oynani tanlang, oluvchilarni tekshiring va namoyishni tasdiqlang.
 2. Talaba kompyuterlarida namoyishni oching. Ikkala monitorda `0000` ko‘ringach kamerani boshlang va manba oynasida **Boshlash**ni bosing. Raqamlar turli vaqt oralig‘ida almashadi. Bir va 30 ta faol oluvchi bilan 720p/15 va 1080p/30 profillarining har birini alohida o‘lchang. O‘qituvchi oynasida ko‘rsatilgan apparat yoki dasturiy enkoderni, grafik adapter va drayver versiyasini, monitor chastotalari va paket versiyalarini qayd eting. Enkoder almashsa, shu nuqtadan boshlab alohida o‘lchov yozing.
 3. Har bir raqam uchun manbada va talaba oynasida to‘liq raqam birinchi ko‘ringan kamera kadrining indeksini belgilang. Har bir o‘lchangan qurilma uchun ikkala indeks bir yozuvga tegishli bo‘lsin. Ko‘rinmagan raqam uchun oxirgi ustunni bo‘sh qoldiring. 30 ta faol oluvchidan bittasi o‘lchansa, hisobotga bitta o‘lchangan oluvchi kiriting.
 

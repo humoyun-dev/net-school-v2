@@ -85,7 +85,7 @@ Laboratoriya mashqi (Mac, Docker, vaqtinchalik «NetSchool LAB — not for relea
 Windows x64 sinov kompyuterini tarmoqdan uzing. Reliz egasidan paketlarga bog‘liq bo‘lmagan kanal orqali uchta SHA-256 qiymatini oling. Bular yakuniy Setup.exe, MSI va noshirning DER shaklidagi barg sertifikatiga tegishli. Repozitoriy ildizidan tekshiruvni ishga tushiring. Skript ikkala faylning xeshi va Authenticode imzosini tekshiradi. So‘ng Setup chiqaradigan ichki MSI xeshi va ikkala noshir izini solishtiradi. Muvaffaqiyat xabaridagi uchta xeshni qabul bayonnomasiga kiriting. [PowerShell imzo tekshiruvi](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1)
 
 ```powershell
-.\packaging\windows\teacher\check-signed.ps1 -Role Teacher `
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\teacher\check-signed.ps1 -Role Teacher `
   -Setup "$release\NetSchool-Teacher-Setup.exe" -Msi "$release\NetSchool-Teacher.msi" `
   -SetupSha256 $setupSha256 -MsiSha256 $msiSha256 -PublisherSha256 $publisherSha256
 ```

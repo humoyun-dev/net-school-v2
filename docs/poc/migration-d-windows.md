@@ -103,6 +103,8 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 7.10 | O'qituvchi yozuvli darsni muddatidan oldin tugatadi | Hozirgi xatti-harakat: dars tugashidan keyin tugaydigan bo'lakni hub `403` bilan rad etadi va u PC'dan ham o'chadi (lab D09 da ko'rilgan). Yo'qolgan vaqt yoziladi | yo'qolgan yozuv, s (bo'lak 10 s, kutilgan ≤ ~10 s) | ochiq |
 | 7.11 | Imtihon yozuvi yoqilgan, kamida 1 soat; o'rtasida 2 marta tok tugmasi bilan o'chirib yoqiladi. Keyin `archive\<sana>_imtihon.mp4` Windows'ning o'z pleyerida ochiladi (videoni boshqa papkaga nusxalab) | Papkada shu kunga bitta video, bo'lak fayllari yo'q; ochiladi, oldinga/orqaga suriladi, uzilishdan oldingi qism joyida, sifat paneldagi bilan bir xil | hajmi, davomiyligi | ochiq |
 | 7.12 | Yozuv D: da; `%ProgramData%\NetSchool\service\recordings\archive` da (hamma daraja faqat SYSTEM va Administrators'niki, merossiz) 8 kunlik va 1 kunlik `<sana>_imtihon.mp4` turibdi, xizmat qayta ishga tushiriladi. Keyin shu `archive` ga meros yoqilib, 8 kunlik fayl qayta qo'yiladi va xizmat yana qayta ishga tushiriladi | Birinchisida 8 kunligi o'chadi, 1 kunligi qoladi, jurnalda ogohlantirish yo'q. Ikkinchisida hech narsa o'chmaydi, jurnalda bitta `recording: old disk prune failed` | — | ochiq |
+| 7.13 | Imtihon yozuvi yoqilgan. PC soati 5 daqiqa oldinga suriladi, 2 daqiqadan keyin to'g'rilanadi. Keyin sana 30 kun oldinga qo'yilib xizmat qayta ishga tushiriladi va 15 daqiqa kutiladi, so'ng sana qaytariladi | Hubdagi video uzluksiz, `403` yo'q. Sana xato bo'lganda ham `archive` dagi oxirgi 7 kunlik videolar joyida | — | ochiq |
+| 7.14 | Imtihon yozuvi yoqilgan; o'quvchi chiqib, qayta kiradi | Yozuv o'quvchi kirgach darhol davom etadi, keyingi heartbeat kutilmaydi | kirishdan birinchi bo'lakkacha, s | ochiq |
 
 ## O'qituvchi WPF oynasi (Task 8)
 
@@ -218,6 +220,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 17.7 | Administrator `browser-restore` | Ishlaydi (`Access denied` yo'q) | — | ochiq |
 | 17.8 | NetSchool o'rnatilmagan PC (`%SystemRoot%\System32\AppLocker\MDM` bo'sh), ko'tarilgan administrator: to'g'ri himoyalangan ildiz, deny-DACL li papka, standart foydalanuvchi oldindan yaratgan papka. Havola sinovi (`cmd`): `mkdir C:\ns-j\target\helper`, `echo x > C:\ns-j\target\helper\keep`, `mklink /J C:\ns-j\link C:\ns-j\target`, so'ng `ServiceCheck.exe --junction C:\ns-j` | To'g'ri ildiz saqlanadi, ishonchsizi chetga olinadi. `--junction` kod 0: havola ishonchsiz sanaladi, o'chirish qadamlari havola orqali `target\helper\keep` ga tegmaydi | — | ochiq |
 | 17.9 | [Tiklash yo'riqnomasi](../handover/tiklash.md)dagi qayta ro'yxatdan o'tkazish (`Setup --force`, token muhit o'zgaruvchisida) | Qurilma qayta ulanadi; token buyruq qatorida va jurnalda yo'q | — | ochiq |
+| 17.10 | `Setup.exe` administrator `cmd` da (`start /wait`), so'ng natijasi faylga yo'naltirilgan holda (`> log.txt 2>&1`); xato token bilan ham | Xabarlar shu oynada va faylda o'qiladi, chiqish kodi hujjatdagidek | — | ochiq |
 
 ## Yangilash va Go helper'dan o'tish (Task 18)
 
@@ -225,7 +228,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 
 | № | Sinov sharti | Kutilgan natija | O'lchov (mezon) | Natija |
 | --- | --- | --- | --- | --- |
-| 18.2 | Go + Electron PC'ga paneldan .NET o'rnatiladi; `Global\_MSIExecute` SYSTEM da ochiladi; `scripts/migration/legacy-scan.ps1` | Qurilma ID si saqlanadi; lock darhol ishlaydi; Electron va Go helper jarayoni ham, fayli ham yo'q | M13 (.NET xizmati `legacy` belgisini hali yubormaydi) | ochiq |
+| 18.2 | Go + Electron PC'ga paneldan .NET o'rnatiladi; `Global\_MSIExecute` SYSTEM da ochiladi; `scripts/migration/legacy-scan.ps1` | Qurilma ID si saqlanadi; lock darhol ishlaydi; Electron va Go helper jarayoni ham, fayli ham yo'q | M13: `legacy-report.sql` da shu PC `legacy_none` | ochiq |
 | 18.3 | Tarqatiladigan MSI: `sc.exe qc`, `qfailure`, `sdshow`; o'rnatish paytida start (Wine xizmatni hech ishga tushirmagan) | Jadval sozlamalari qo'llangan; xizmat ishga tushadi | — | ochiq |
 | 18.4 | O'z-o'zini yangilash: PowerShell 5.1, Task Scheduler, ~9 KB `-EncodedCommand`; ataylab buzilgan reliz | Sog' reliz o'rnatiladi; buzilgani 3 daqiqada `rolled_back`, hamma fayl joyida | ≤ 3 daqiqa | ochiq |
 | 18.5 | O'rnatish va tasdiqlash paytida tok uziladi; xizmat kaliti yetim qolgan holat | N−1 o'rnatiladi va fayllar to'liq; Installer nima talab qilgani yoziladi | — | ochiq |

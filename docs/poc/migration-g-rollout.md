@@ -22,7 +22,9 @@ Quyidagilar hammasi bajarilmaguncha G01 boshlanmaydi. Bu ro'yxatdagi hech bir ba
   **Ochiq tekshiruv:** reja Task 15 `pcReleaseEnabled(env)` va `NETSCHOOL_AUTO_UPDATE_PC` (standart `false`) nomlarini beradi, lekin ular faqat lokal `prep/f07-rollout` shoxida bo'lishi kerak. Bu shoxda (`scripts/auto-update/`) ular yo'q. Nomlar va yoqadigan qiymat birinchi to'lqin oldidan prep shoxining `lib.mjs` matnidan o'qib tasdiqlanadi, bu hujjatga taxmin bilan yozilmaydi. Tasdiq bayonnomaga yoziladi: sana, kim, 1–4 natijalari.
 - [ ] Ikkita imzolangan .NET relizi panelda: «Dasturlar» → «Katalog» da N−1 va N (student). Imzo tashkilot sertifikati bilan, vaqt tamg'asi bilan (`--release`, egasi token bilan). Lab imzosi yoki TSA'siz reliz katalogga qo'yilmaydi.
 - [ ] Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan): [E05](migration-e-release.md) 3-yo'li. Joriy eng yuqori versiyadan katta versiya bilan, N−1 manbasidan yig'iladi va imzolanadi:
-  `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --update-pubkey <hub .env dagi UPDATE_PUBLIC_KEY>`, so'ng `sign`, `stage`, `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
+  `node scripts/release-dotnet.mjs prepare --role student --version <X.Y.Z> --source-rev <N−1 rev> --update-pubkey <hub .env dagi UPDATE_PUBLIC_KEY>`, so'ng `sign`, `stage`, yana `sign` (endi `Setup.exe` ham bor), `verify`, `bundle`. Imzolash egasi ishtirokida, PIN faqat token oynasida. Tayyor `.nsu` «Katalogga yuklash» bilan panelga qo'yiladi, hali tarqatilmaydi.
+- [ ] Hub `.env` da `SOFTWARE_PUBLISHERS` ga imzo sertifikatining izi yozilgan ([compose README](../../infra/compose/README.md)): bo'sh bo'lsa hub MSI o'rnatishni rad etadi va Go helper'dan o'tish boshlanmaydi.
+- [ ] Eski Companion'ning yuborilmagan yozuvlari kerak bo'lsa, mijoz yangilanishidan **oldin** `recordings-spool` papkalari nusxalangan: yangi mijoz ularni yubormaydi ([compose README](../../infra/compose/README.md), «Dars ekran yozuvi»).
 - [ ] O'rnatish darsdan tashqari vaqtga belgilangan (kechqurun yoki dars bo'lmagan kun).
 - [ ] IT bilan aloqa belgilangan: bayonnomada faqat **rol** (IT navbatchisi, hub mas'uli, ega) yoziladi. Ism va telefon repoga yozilmaydi, ular repodan tashqarida saqlanadi. To'lqin kuni IT xonalar kalitlari va kommutatorga kirish bilan yetib kelishi mumkin.
 - [ ] O'qituvchilar to'lqin oldidan xabardor qilingan: shu kuni sinov xabarlari («Tarmoq sinovi»), qisqa uzilish (kabel sinovi) va tarmoq o'lchovlari bo'ladi. `fanout` xabarlari va «Tarmoq sinovi» o'quvchilar ekranida ko'rinadi, NetProbe esa tarmoqni yuklaydi (video faol paytida), shuning uchun ular dars bloklari orasida yoki o'qituvchi ruxsati bilan yuboriladi.
@@ -87,7 +89,7 @@ Xonalarni tanlash:
 5. «Bir partiyada nechta kompyuter» ni kichik qoldiring (xonadagi PC sonining yarmidan oshmasin). Partiya yiqilsa tarqatish o'zi «To'xtatilgan» bo'ladi.
 6. Tarqatishni boshlang va «Tarqatishlar» ro'yxatida kuzating. Hamma qurilma «Bajarildi» bo'lishi kerak. «Yiqildi» va «Muddati o'tdi» qurilmalarining ID si va xato kodi bayonnomaga yoziladi. Sababi tushuntirilmaguncha keyingi xonaga o'tilmaydi. Sabab noma'lum yoki bir nechta xonada takrorlansa, §6 bo'yicha to'xtatiladi.
 7. Go helper'dan .NET xizmatiga o'tish D18 bo'yicha avtomatik bo'ladi. Qaytaruvchi relizni tayyorlash (§1) shu bosqichdan oldin tugagan bo'lishi shart. PC'larning har biri 3 daqiqada hubga yetishi kerak, aks holda N−1 o'zi qaytadi (`rolled_back`).
-8. Keyingi xonaga o'ting. Hammasi tugagach `legacy-report.sql` (H01 bo'limidagi buyruq) bilan yangi xonalarning har birida `legacy_found = 0` va `unreported = 0` ekanini ko'ring. Belgi yubormagan qurilma toza deb sanalmaydi. .NET mijozlari `legacy:*` belgisini yubormaguncha (D oqimi, hozir bajarilmagan) hech bir to'lqin bu shartdan o'tmaydi; Go helper bunday belgi yubormaydi.
+8. Keyingi xonaga o'ting. Hammasi tugagach `legacy-report.sql` (H01 bo'limidagi buyruq) bilan yangi xonalarning har birida `legacy_found = 0` va `unreported = 0` ekanini ko'ring. Belgi yubormagan qurilma toza deb sanalmaydi. Belgini .NET talaba xizmati yuboradi (`NetSchoolHelper` qaydi, HKLM autostart yoki `%ProgramFiles%\NetSchool` qolmagan bo'lsa `legacy:none`), Go helper bunday belgi yubormaydi.
 
 ### 4.2. To'lqin kuni ertalab (dars boshlanishidan oldin)
 
@@ -111,7 +113,7 @@ Har to'lqinda: dars vaqtida har xonaga kamida 20 ta xabar `fanout` bilan yuboril
 | G05 | Barcha kampus ssenariylari: yuqoridagilar hammasi, shuningdek K05 (xona kabeli) va K06 (hub qayta ishga tushishi). | `reconnect_watch.py watch … --scope campus` |
 
 **Oraliq hisobot.** Har dars blokidan keyin (juft dars tugagach, kamida kuniga 3 marta) operator oraliq natijani yuritadi, shunda xato manzil butun kunga cho'zilmaydi:
-`psql --csv -f scripts/migration/campus-report.sql -v from=<kun boshi> -v to=<hozir>` (ulanish `sslmode=verify-full`, CA fayl bilan), so'ng `campus_report.py … --wave G0n --rooms-file <fayl> --out <katalog>/G0n-oraliq-<soat>.json`. TODO (F oqimi): `campus_report.py --interim` (qisman xonalar uchun aniq rejim, K dalili yozilmaydi) hali F shoxida commit qilinmagan; commit qilingach oraliq buyruq shu bayroq bilan yuritiladi va shu yerda yangilanadi. Oraliq hisobot fayl solishtiruvini o'z ichiga olmaydi (u faqat kun oxirida, §4.4). Oraliq natija faqat tezkor tekshiruv: u dalilga kirmaydi va `results/` ga yozilmaydi. Kod 3 («TARQATISH TO'XTATILSIN») bo'lsa §6 ga o'tiladi, kunning qolgan qismi kutilmaydi. Kod 2 oraliq oynada bo'lishi mumkin (jurnal yetmaydi) va bu to'xtatish emas, lekin sababi yoziladi.
+`psql --csv -f scripts/migration/campus-report.sql -v from=<kun boshi> -v to=<hozir>` (ulanish `sslmode=verify-full`, CA fayl bilan), so'ng `campus_report.py … --interim --wave G0n --rooms-file <fayl> --out <katalog>/G0n-oraliq-<soat>.json` (`--interim`: hali o'lchanmagan xonalar ruxsat, K dalili yozilmaydi). Oraliq hisobot fayl solishtiruvini o'z ichiga olmaydi (u faqat kun oxirida, §4.4). Oraliq natija faqat tezkor tekshiruv: u dalilga kirmaydi va `results/` ga yozilmaydi. Kod 3 («TARQATISH TO'XTATILSIN») bo'lsa §6 ga o'tiladi, kunning qolgan qismi kutilmaydi. Kod 2 oraliq oynada bo'lishi mumkin (jurnal yetmaydi) va bu to'xtatish emas, lekin sababi yoziladi.
 
 **K06 (hub qayta ishga tushishi, G05).** Egasi ruxsati bilan, hamma xonada faol dars bo'lgan daqiqada (`--mark healthz:<origin>`, aks holda skript kod 2 bilan to'xtaydi). Oldin: baza zaxirasi bor, faol darslar soni yozilgan, hub mas'uli joyida. Bekor qilish: hub 3 daqiqada `/api/v1/healthz` 200 (`status=ok`, `db=ok`) bermasa, K06 o'lchovi bekor qilinadi va dalilga yozilmaydi, tarqatish §6 bo'yicha to'xtatiladi, hub mas'uli hubni tiklaydi (ADR 0032 dagi tiklash tartibi). Dars paytida hub qayta ishga tushishi darsni uzadi: shu uchun bu qadam to'lqin kunining oxirgi dars bloklarida o'tkaziladi va o'qituvchilar oldindan ogohlantiriladi.
 
@@ -147,7 +149,7 @@ G01 kuzatuv kunidan keyin, darsdan tashqari vaqtda, G01 xonasida qaytish bir mar
 `G0n` qadami «bajarilmagan shartlar soni»: `stat: "count"`, `unit: "ta"`, `value`, `limit: 0`. Qadam [`templates/migration-evidence.json`](templates/migration-evidence.json) nusxasidan qo'lda to'ldiriladi (`id: "G0n"`, `environment: "campus"`). Raqamlar `details` ga yoziladi: xonalar, PC soni, kuzatilgan kun, har xona p95 va p99, oxirgi javob, javobsiz qurilmalar, `offlineAtIssue`. Shartlar (har bajarilmagani `value` ni 1 ga oshiradi):
 
 1. Tarqatish oldidan «Mos qurilmalar» soni har xonada PC soniga teng bo'lgan.
-2. Hamma qurilma .NET relizida va `legacy-report.sql` da to'lqin xonalarining har birida `legacy_found = 0` va `unreported = 0` (§7). .NET mijozlari belgi yubormaguncha bu shart bajarilmaydi.
+2. Hamma qurilma .NET relizida va `legacy-report.sql` da to'lqin xonalarining har birida `legacy_found = 0` va `unreported = 0` (§7).
 3. Kamida bir to'liq ish kuni dars bilan kuzatilgan.
 4. `campus_report.py` va `wave-day.sh` kod 0 bilan tugagan (kod 2 va 3 emas). Kod 2 yoki 3 bo'lsa `G0n` `passed` bo'lmaydi.
 5. K10, K11, K12 (to'lqin miqyosida) 0, va `observed == expected` (kvitansiyasi yo'q nishon yo'qotish hisoblanadi, `offlineAtIssue` maxrajga kirmaydi).
@@ -208,7 +210,7 @@ G05 da K01–K12 har biri alohida dalil qatori sifatida yoziladi. Qoidalar `migr
 
 Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolmaganini ko'rsatish. Natija `H01`, `M13`, `M14` qatorlariga kiradi. `gate H01` M13 va M14 ham `passed` bo'lganda yopiladi.
 
-**Shart (hozir bajarilmagan):** talaba PC'sidagi .NET xizmati `PUT /device/helper/status` ning mavjud `features` ro'yxatida `legacy:none` yoki `legacy:found` yuborishi kerak. Bu D oqimidagi ish. Belgi kelmaguncha hamma qurilma «hisobotsiz» chiqadi va M13 hamda H01 yopilmaydi.
+**Shart:** talaba PC'sidagi .NET xizmati `PUT /device/helper/status` ning `features` ro'yxatida `legacy:none` yoki `legacy:found` yuboradi. Belgi yo'q qurilma «hisobotsiz» chiqadi va M13 hamda H01 yopilmaydi: Go helper hali ishlayapti, xizmat holatni aniqlay olmadi yoki mijoz relizi belgi qo'shilishidan eski. Belgi har foydalanuvchining o'z papkasi, yorliqlar va rejali vazifalarni qamramaydi, ularni pastdagi skan ko'rsatadi.
 
 1. Hub bazasidan, PC'lar yoniq paytda (90 soniyadan eski hisobot «hisobotsiz» sanaladi):
 
@@ -221,9 +223,11 @@ Maqsad: NetSchool bilan kelgan Electron jarayoni, yangilovchi yoki o'rnatma qolm
 2. IT har xonadagi kamida bitta talaba PC'sida va barcha 100 o'qituvchi PC'sida skanni ishga tushiradi. Foydalanuvchi kirgan paytda, administrator sifatida (dars paytida qo'lda) yoki IT'ning SYSTEM vazifasi bilan. GPO startup skripti (hali hech kim kirmagan) va logon skripti (administrator emas) mos kelmaydi: natija «to'liq emas» chiqadi.
 
    ```
-   powershell.exe -NoProfile -File legacy-scan.ps1 -Role Student -Out <katalog>\<PC nomi>.json
-   powershell.exe -NoProfile -File legacy-scan.ps1 -Role Teacher -Out <katalog>\<PC nomi>.json
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File legacy-scan.ps1 -Role Student -Out <katalog>\<PC nomi>.json
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File legacy-scan.ps1 -Role Teacher -Out <katalog>\<PC nomi>.json
    ```
+
+   Dastur taqiqi yoqilgan talaba PC'sida skriptni `%ProgramFiles%` ostidagi papkadan yoki SYSTEM vazifasi bilan yurgizing: AppLocker boshqa joydagi skriptni to'sadi (Windows'da tekshirilmagan).
 
    64 bitli Windows'da 64 bitli PowerShell kerak: 32 bitlisida natija «to'liq emas» chiqadi (32 bitli agentdan `%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe`).
 

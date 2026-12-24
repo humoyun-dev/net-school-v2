@@ -29,7 +29,7 @@ Jami taxminan 3 ish kuni. `gate E07` kod 0 bermaguncha F bosqichi boshlanmaydi.
 
 1. `E07.p1` barcha 11 P1 `yopiq (dalil)` bo'lishini talab qiladi. 10 va 11 (ikkalasi P1) ning fizik qadami esa S3 va `prep/f07-rollout` ga bog'langan, S3 esa `gate E07` dan keyin: hozirgi matn bo'yicha E07 yopilmaydi. 13, 16, 23, 24 uchun S1 qadamlari hali taklif.
 2. Rejaning S1 qamrovida E03 yo'q, lekin `gate E07` `E07.migratsiya` ni talab qiladi. Shu sabab u 8-qadamga qo'shildi.
-3. 2-qadamning 4–6 soati runbook yozilishidan oldin qo'yilgan. Runbook'da 124 qator bor, 4 tasi 30 PC talab qiladi va S1 ning 1–3 PC'siga sig'maydi: vaqt va joyni qayta belgilash kerak.
+3. 2-qadamning 4–6 soati runbook yozilishidan oldin qo'yilgan. Runbook'da 129 qator bor, 4 tasi 30 PC talab qiladi va S1 ning 1–3 PC'siga sig'maydi: vaqt va joyni qayta belgilash kerak.
 
 ## E01 · Funksiyalar va audit kamchiliklari
 
@@ -54,9 +54,9 @@ source ~/.netschool/migration-lab/env.sh
 REPO=<daraxt> ~/.netschool/migration-lab/go-build.sh <nom>
 export MIGRATION_GO_HUB=~/.netschool/migration-lab/bin/hub-<nom>
 export MIGRATION_DEVICE_HOST=<.NET DeviceHost binari>   # band 18 uchun, bo'lmasa o'tkazilmaydi (ochiq)
-# DeviceHost: sh scripts/migration/build-device-host.sh <katalog>, so'ng MIGRATION_DEVICE_HOST=<katalog>/NetSchool.DeviceHost
+# DeviceHost: sh scripts/migration/build-device-host.sh <katalog>, keyin MIGRATION_DEVICE_HOST=<katalog>/NetSchool.DeviceHost
 REPO=<daraxt> python3 scripts/migration/e01_audit.py run --apply
-scripts/migration/e01-band12.sh                         # band 12 (docker, nsmig-e01), run'dan oldin
+scripts/migration/e01-band12.sh                         # band 12 (docker, nsmig-e01), run dan oldin
 python3 scripts/migration/e01_audit.py check            # hujjat va test nomlari mosligi
 ```
 

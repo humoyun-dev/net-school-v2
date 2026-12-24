@@ -7,7 +7,7 @@ Bir xil Windows x64 sinov mashinasida `NetSchool.Service` ning self-contained va
 Bir martalik Windows x64 muhitida .NET 10 SDK, Visual Studio C++ x64 yig‘ish vositalari va PowerShell 7.2+ kerak. SCM sinov xizmatini yaratish uchun PowerShell’ni mahalliy administrator sifatida oching. Repo ildizidan har safar yangi natija katalogini bering.
 
 ```powershell
-./scripts/migration/measure-service.ps1 -OutputDirectory ./b03-run-01
+pwsh -ExecutionPolicy Bypass -File ./scripts/migration/measure-service.ps1 -OutputDirectory ./b03-run-01
 ```
 
 Skript ikkita Release yig‘ilmasida mahalliy tekshiruvni bajaradi, har birini qo‘lda ishga tushiriladigan `NetSchoolB03Idle` xizmati sifatida o‘lchaydi va olib tashlaydi. Oldindan shu nomdagi xizmat mavjud bo‘lsa ish boshlanmaydi. Natijalar `self-contained.json` va `native-aot.json` fayllariga yoziladi.

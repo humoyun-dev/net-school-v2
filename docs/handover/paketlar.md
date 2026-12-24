@@ -79,7 +79,7 @@ shasum -a 256 "$d/release-manifest.json"
 2. Har rol va versiya uchun imzo va xeshlarni tekshiring. `$release` shu relizning tashuvchidagi katalogi, uchta xesh jadvaldan, `-Role` `Student` yoki `Teacher`:
 
 ```powershell
-.\packaging\windows\teacher\check-signed.ps1 -Role Teacher `
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\teacher\check-signed.ps1 -Role Teacher `
   -Setup "$release\setup\NetSchool-Teacher-Setup.exe" -Msi "$release\staged\NetSchool-Teacher.msi" `
   -SetupSha256 $setupSha256 -MsiSha256 $msiSha256 -PublisherSha256 $publisherSha256
 ```

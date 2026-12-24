@@ -11,7 +11,7 @@ Maktab yoki universitet IT mas'uli uchun. Reja: [E–H bosqichlari](../superpowe
 | [`tarmoq.md`](tarmoq.md) | Segmentlar, portlar, soat sinxronligi |
 | [`qabul-bayonnomasi.md`](qabul-bayonnomasi.md) | Imzolanadigan bayonnoma |
 
-Buyruqlar migratsiya daraxtida (`integration/migration` shoxi, `main` ga merge qilinmagan). `main` da `scripts/migration/` va `scripts/release-dotnet.mjs` hali yo'q.
+Buyruqlar migratsiya relizining commit'ida ishlaydi: undan oldingi checkout'da `scripts/migration/` va `scripts/release-dotnet.mjs` yo'q.
 
 Hujjatlarda faqat rollar yoziladi: **egasi**, **IT mas'uli**, **hub mas'uli**, **QA**. Ism, telefon, parol va kalit repoga yozilmaydi.
 
@@ -30,16 +30,14 @@ Bu bandlar yopilmaguncha topshirish to'liq emas. Hujjatlarda ular o'rniga taxmin
 | Nima | Sabab | Kim |
 | --- | --- | --- |
 | .NET ro'yxatdan o'tkazish, yangilanish (`.nsu`), Go helper'dan o'tish va PC'ning o'zi N−1 ga qaytishi haqiqiy PC'da | Kod birlashgan (D Task 17 va 18), faqat Mac va Wine'da sinalgan | QA, IT mas'uli |
-| .NET talaba xizmatining `legacy:none` yoki `legacy:found` belgisi | Yuborilmaydi, shuning uchun M13 va `H01` yopilmaydi ([G runbook, 9-bo'lim](../poc/migration-g-rollout.md)) | D oqimi |
 | D bosqichining fizik sinovlari ([runbook](../poc/migration-d-windows.md)) | Hech bir qatori o'tkazilmagan; egasi vaqtini aytadi | QA, IT mas'uli |
 | Hubni N−1 ga qaytarish haqiqiy hubda | [E05](../poc/migration-e-release.md) va lab sinovi bor, haqiqiy hubda yurgizilmagan | hub mas'uli |
 | Zaxira va tiklashni haqiqiy hubda (Windows, WSL2) mashq qilish | Buyruqlar [tiklash](tiklash.md) da, faqat Mac lab'ida yurgizilgan | IT mas'uli, hub mas'uli |
 | Rejali zaxira: davriylik va mas'ul | Repoda jadvalli zaxira vazifasi yo'q | egasi, hub mas'uli |
-| TLS sertifikatini qayta chiqarish buyrug'i | `init.sh` faqat yangi hubda ishlaydi | hub mas'uli |
 | Internetsiz hubni qayta yig'ish | Yig'ish Docker imijlari va paketlarni tarmoqdan oladi | egasi |
 | Tashkilot code signing sertifikati va imzolangan N, N−1 | Egasining xaridi va qarori | egasi |
-| Media portlari o'zgarishi `main` va maktab hubida | `integration/migration` da bor (7882–7897/udp); `main` va pilot hub hali 50000–50100/udp ni ochadi. Alohida `fix/media-udp-ports` shoxi faqat lokal: push va merge qilinmagan ([tarmoq](tarmoq.md)) | egasi |
-| Dars erta tugaganda yozuvning oxiri yo'qolishi | Chora tanlanmagan ([ADR 0030](../adr/0030-screen-recording.md), [D runbook](../poc/migration-d-windows.md) 7.10) | egasi |
+| Media portlari maktab hubida | Bu reliz 7882–7897/udp ni ishlatadi, undan oldin o'rnatilgan hub esa 50000–50100/udp ni. Yangi portlar tarmoqda deploy'dan oldin ochiladi ([tarmoq](tarmoq.md)) | IT mas'uli |
+| Dars erta tugaganda yozuvning oxiri yo'qolishi | Bo'lak 10 s ga qisqartirilgan (egasi, 2026-12-23), haqiqiy PC'da o'lchanmagan ([ADR 0030](../adr/0030-screen-recording.md), [D runbook](../poc/migration-d-windows.md) 7.10) | egasi |
 | NTP manbai | Repoda sozlanmagan | IT mas'uli |
 | Xona segmentlari (A01 varag'i) | Joyida sanalmagan | IT mas'uli |
 | Oflayn saqlash joyi | Tanlanmagan | egasi, IT mas'uli |

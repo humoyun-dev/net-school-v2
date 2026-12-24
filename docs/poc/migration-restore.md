@@ -25,7 +25,7 @@ cd infra/compose
 # 1. Bir martalik bo‘sh nusxa bazasi (jonli bazaga tegmaydi)
 docker compose exec -T postgres psql -U postgres -c 'create database ns_restore_check owner netschool'
 
-# 2. Tekshiruv. Parol DSN'da emas, muhitda (ps ko‘rsatmasligi uchun)
+# 2. Tekshiruv. Parol DSN ichida emas, muhitda (ps ko‘rsatmasligi uchun)
 export PGPASSWORD="$(cat secrets/netschool_db_password)"
 RESTORE_CHECK_DOCKER_NETWORK=container:$(docker compose ps -q postgres) \
   bash ../../scripts/migration/restore-check.sh \

@@ -118,6 +118,8 @@ test('runbook keeps owners, per-wave rollback, observation day, mixed state and 
     'butunlay N−1 ga qaytariladi',
     "Qaytaruvchi reliz tayyor (har to'lqin oldidan yangidan)",
     'kamida bir ish kuni',
+    '`SOFTWARE_PUBLISHERS`', // bo'sh bo'lsa Go helper'dan o'tish boshlanmaydi
+    '-ExecutionPolicy Bypass -File legacy-scan.ps1', // standart siyosat skriptni ishga tushirmaydi
     'qaytaruvchi relizdan **yuqori**',
     "Hub mas'uli",
     'QA va egasi',
