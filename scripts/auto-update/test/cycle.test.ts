@@ -152,8 +152,18 @@ describe.skipIf(process.platform === 'win32')('hub update cycle', () => {
       path = 'infra/meshcentral/upstream';
     const local = ['-c', 'protocol.file.allow=always'];
     mkdirSync(mesh);
+    // Har buyruq o'sha paytdagi pin bilan yoziladi: yig'ish eski manbadan bo'lsa ko'rinadi.
+    const pin = `require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{cwd:${JSON.stringify(join(f.hub, path))},encoding:'utf8'}).trim()`;
+    const note = (what: string) => `require('node:fs').appendFileSync(process.env.TRACE,'${what} '+${pin}+'\\n');`;
     f.git(mesh, 'init', '-b', 'main');
-    f.git(mesh, 'commit', '--allow-empty', '-m', 'old');
+    mkdirSync(join(mesh, 'agents'));
+    writeFileSync(
+      join(mesh, 'agents', 'check-releases.js'),
+      `if(process.argv.slice(2).join(' ')!=='--output infra/meshcentral/agent-cache') process.exit(9);
+      ${note('agents')} if((process.env.FAIL_AGENTS||'').split(' ').includes(${pin})) process.exit(1);`,
+    );
+    f.git(mesh, 'add', '.');
+    f.git(mesh, 'commit', '-m', 'old');
     f.git(origin, ...local, 'submodule', 'add', mesh, path);
     f.git(origin, 'commit', '-m', 'add MeshCentral');
     f.git(f.hub, 'pull', '-q', '--ff-only');
@@ -165,14 +175,6 @@ describe.skipIf(process.platform === 'win32')('hub update cycle', () => {
     f.git(origin, 'commit', '-am', 'bump MeshCentral');
     const before = f.git(f.hub, 'rev-parse', 'HEAD'),
       sha = f.git(origin, 'rev-parse', 'HEAD');
-    // Har buyruq o'sha paytdagi pin bilan yoziladi: yig'ish eski manbadan bo'lsa ko'rinadi.
-    const pin = `require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{cwd:${JSON.stringify(join(f.hub, path))},encoding:'utf8'}).trim()`;
-    const note = (what: string) => `require('node:fs').appendFileSync(process.env.TRACE,'${what} '+${pin}+'\\n');`;
-    f.tool(
-      'pnpm',
-      `if(process.argv[2]!=='meshcentral:agents') process.exit(9);
-      ${note('agents')} if(process.env.FAIL_AGENTS && ${pin}==='${newPin}') process.exit(1);`,
-    );
     f.tool(
       'docker',
       `const args=process.argv.slice(2);
@@ -180,7 +182,12 @@ describe.skipIf(process.platform === 'win32')('hub update cycle', () => {
       if(args.includes('pg_dump')) console.log('-- PostgreSQL database dump complete');
       if(args.includes('--build')) { ${note('build')} }`,
     );
-    f.tool('curl', `console.log('{"db":"ok","status":"ok"}\\n200 application/json');`);
+    // Yangi pin'dagi hub SICK_HUB bilan sog'lom bo'lmaydi.
+    f.tool(
+      'curl',
+      `console.log(process.env.SICK_HUB && ${pin}==='${newPin}' ? '{"db":"down","status":"degraded"}' : '{"db":"ok","status":"ok"}');
+      console.log('200 application/json');`,
+    );
     const cycle = (extra: Record<string, string> = {}) =>
       f.cycle({
         GIT_CONFIG_COUNT: '1',
@@ -210,12 +217,25 @@ describe.skipIf(process.platform === 'win32')('hub update cycle', () => {
   }, 30_000);
   test('a failed agent refresh rolls back to the old pin and its agents', () => {
     const f = pinBump();
-    expect(f.cycle({ FAIL_AGENTS: '1' }).status).toBe(0);
+    expect(f.cycle({ FAIL_AGENTS: f.newPin }).status).toBe(0);
     expect(f.calls()).toEqual([`agents ${f.newPin}`, `agents ${f.oldPin}`, `build ${f.oldPin}`]);
     expect(f.git(f.hub, 'rev-parse', 'HEAD')).toBe(f.before);
     expect(f.saved()).toMatchObject({ failedSha: f.sha });
     expect(f.saved().pendingDeploy).toBeUndefined();
     expect(f.dirty()).toBe('');
+  }, 30_000);
+  // Agentlar serveri javob bermasa eski hub umuman ko'tarilmay, har 5 daqiqada shu qadamda qotib qolardi.
+  test('a rollback starts the old hub even when its agents cannot be downloaded', () => {
+    const f = pinBump();
+    const clock = join(f.dir, 'clock.cjs');
+    writeFileSync(clock, 'let now = Date.now(); Date.now = () => (now += 60_000);');
+    const env = { FAIL_AGENTS: f.oldPin, SICK_HUB: '1', NODE_OPTIONS: `--require="${clock}"` };
+    expect(f.cycle(env).status).toBe(0);
+    expect(f.calls()).toEqual([`agents ${f.newPin}`, `build ${f.newPin}`, `agents ${f.oldPin}`, `build ${f.oldPin}`]);
+    expect(f.git(f.hub, 'rev-parse', 'HEAD')).toBe(f.before);
+    expect(f.saved()).toMatchObject({ failedSha: f.sha });
+    expect(f.saved().pendingDeploy).toBeUndefined();
+    expect(readFileSync(join(f.state, 'auto-update.log'), 'utf8')).toContain('pnpm meshcentral:agents');
   }, 30_000);
   test('a deploy cut off between the merge and the submodule update resumes', () => {
     const f = pinBump();

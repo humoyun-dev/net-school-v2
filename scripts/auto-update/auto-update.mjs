@@ -163,12 +163,28 @@ function backup(sha) {
   return file;
 }
 
+// package.json dagi `meshcentral:agents`. pnpm orqali emas: u avval ishlab turgan checkout'da `install` qilib yuborishi mumkin.
+const MESH_AGENTS = [
+  'infra/meshcentral/upstream/agents/check-releases.js',
+  '--output',
+  'infra/meshcentral/agent-cache',
+];
+
 // Yig'ish xatosi ham "sog'lom emas" hisoblanadi: orqaga qaytish ishlashi kerak.
-function safeRebuild(pinChanged) {
+function safeRebuild(pinChanged, rollback = false) {
   try {
     // `git merge` va `git reset` submodule faylini almashtirmaydi, image esa MeshCentral va agentlarni shu papkalardan oladi.
     run('git', ['submodule', 'update', '--init']);
-    if (pinChanged) run('pnpm', ['meshcentral:agents']);
+    if (pinChanged)
+      try {
+        run(process.execPath, MESH_AGENTS);
+      } catch (err) {
+        if (!rollback) throw err;
+        // Tarmoq yo'qligi eski hubni ko'tarishga to'siq bo'lmasin: agentlarsiz ham panel va darslar ishlaydi.
+        log(
+          `eski MeshCentral agentlari olinmadi (${err.message.split('\n')[0]}): "pnpm meshcentral:agents" ni bajarib, hubni qo'lda qayta yig'ing`,
+        );
+      }
     compose(['up', '-d', '--build']);
   } catch (err) {
     log(`yig'ish xatosi: ${err.message.split('\n')[0]}`);
@@ -196,7 +212,7 @@ function finishDeploy(state) {
   }
   // Qaytish ham uzilishi mumkin: eski konteyner sog'lom bo'lguncha bosqich saqlanadi.
   run('git', ['reset', '--keep', prev]);
-  if (!safeRebuild(pinChanged)) throw new Error('oldingi hub tiklanmadi');
+  if (!safeRebuild(pinChanged, true)) throw new Error('oldingi hub tiklanmadi');
   state.failedSha = sha;
   delete state.pendingDeploy;
   writeState(state);
