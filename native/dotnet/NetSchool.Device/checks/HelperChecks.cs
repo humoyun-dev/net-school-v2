@@ -601,15 +601,26 @@ internal static class HelperChecks
         rig = new Rig();
         var broken = Path.Combine(Temp(), "software-journal.json");
         File.WriteAllText(broken, "{buzuq");
+        string? legacy = null;
+        rig.Legacy = () => legacy;
         var (fetches, runs) = (hub.Fetches, installer.Runs.Count);
         rig.Software = () => new SoftwareAgent(hub, installer, () => Path.GetDirectoryName(broken)!, broken);
         rig.Hub.State = new HelperLockState { Locked = false, Sequence = null, LeaseSeconds = 120, SoftwareAction = action };
         rig.Start();
         await Steps(10, 30_000);
         Check.True(rig.Hub.Sent[^1].Features == null && hub.Fetches == fetches && installer.Runs.Count == runs, "buzilgan jurnal: features'da `software` yo'q");
+        legacy = "legacy:found";
+        await Steps(3, 30_000);
+        Check.True(rig.Hub.Sent[^1].Features is ["legacy:found"], "eski stek belgisi dastur jurnalisiz ham boradi");
+        legacy = null;
+        await Steps(3, 30_000);
+        Check.True(rig.Hub.Sent[^1].Features == null, "holat noma'lum bo'lsa belgi yuborilmaydi");
         File.Delete(broken);
         await Steps(3, 30_000);
         Check.True(rig.Hub.Sent[^1].Features is ["software"], "jurnal ochilgach `software` qayta e'lon qilinadi");
+        legacy = "legacy:none";
+        await Steps(3, 30_000);
+        Check.True(rig.Hub.Sent[^1].Features is ["software", "legacy:none"], "eski stek qolmagani `software` bilan birga e'lon qilinadi");
     }
 
     private sealed class Released(Action release) : IDisposable
@@ -850,6 +861,7 @@ internal static class HelperChecks
         public Func<AccountAgent>? Accounts { get; set; }
         public IMeshService? Mesh { get; set; }
         public Func<IDisposable>? KeepAwake { get; set; }
+        public Func<string?>? Legacy { get; set; }
         public List<string> Log { get; } = [];
 
         // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
@@ -859,7 +871,7 @@ internal static class HelperChecks
             Processes = new FakeProcesses(this);
             Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
                 new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, log: Log.Add, os: Os, software: Software?.Invoke(), accounts: Accounts?.Invoke(),
-                mesh: Mesh, keepAwake: KeepAwake);
+                mesh: Mesh, keepAwake: KeepAwake, legacy: Legacy);
             Loop.Start();
         }
     }

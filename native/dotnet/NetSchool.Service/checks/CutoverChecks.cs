@@ -15,7 +15,7 @@ using NetSchool.Service;
 internal sealed class FakeCutover : ICutoverHost
 {
     public bool? Registered = true;
-    public bool Running = true, Disabled, Identity = true, Profile = true, Reachable = true, Busy, Electron = true, StopHangs;
+    public bool Running = true, Disabled, Identity = true, Profile = true, Reachable = true, Busy, Electron = true, StopHangs, LeftoversFail;
     public readonly List<string> Calls = [];
     public int FailAt = -1, FileFailures;
     private int _mutations;
@@ -27,7 +27,7 @@ internal sealed class FakeCutover : ICutoverHost
     }
 
     public bool? HelperRegistered() => Registered;
-    public bool Leftovers() => Electron;
+    public bool Leftovers() => LeftoversFail ? throw new UnauthorizedAccessException("reyestr") : Electron;
     public bool HasIdentity() => Identity;
     public bool ProfileUsable() => Profile;
     public Task<bool> HubReachableAsync()
@@ -81,6 +81,17 @@ internal static class CutoverChecks
         await Refusals();
         await PowerCuts();
         await Service();
+        Marker();
+    }
+
+    // G to'lqini hisoboti: noma'lum javob hech qachon "toza" deb yuborilmaydi.
+    private static void Marker()
+    {
+        Check.Eq(Cutover.LegacyMarker(new FakeCutover { Electron = false }), "legacy:found", "Go helper qaydi bor: legacy:found");
+        Check.Eq(Cutover.LegacyMarker(new FakeCutover { Registered = false }), "legacy:found", "Electron qoldig'i bor: legacy:found");
+        Check.Eq(Cutover.LegacyMarker(new FakeCutover { Registered = false, Electron = false }), "legacy:none", "hech narsa qolmagan: legacy:none");
+        Check.True(Cutover.LegacyMarker(new FakeCutover { Registered = null, Electron = false }) == null
+            && Cutover.LegacyMarker(new FakeCutover { Registered = false, LeftoversFail = true }) == null, "SCM yoki reyestr o'qilmadi: belgi yo'q");
     }
 
     private static async Task<CutoverState> Drive(Cutover cutover, FakeClock clock, int steps)

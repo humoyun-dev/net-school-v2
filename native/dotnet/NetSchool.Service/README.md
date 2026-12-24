@@ -103,7 +103,7 @@ Eski fayllar band bo‘lsa, .NET baribir ishlaydi va o‘chirish har 60 s da qay
 
 ### O‘zini yangilash
 
-Faqat `-p:UpdatePublicKey` va `-p:UpdateSequence` bilan yig‘ilgan xizmat `features` da `update` ni e’lon qiladi. Paket — `.nsu` (`NSUPDATE1`), zip ichida faqat `NetSchool-Student.msi`.
+Faqat `-p:UpdatePublicKey` va `-p:UpdateSequence` bilan yig‘ilgan xizmat `features` da `update` ni e’lon qiladi (`legacy:none|found` esa har build’da: G to‘lqini hisoboti, `Cutover.LegacyMarker`). Paket — `.nsu` (`NSUPDATE1`), zip ichida faqat `NetSchool-Student.msi`.
 
 1. Xizmat paketni `helper\packages` ga yuklaydi, imzo, maqsad, arch (shu build’niki, mashinaniki emas), OS, `sequence`, hajm va SHA-256 ni tekshiradi.
 2. MSI `service\update\msi\<sequence>.msi` ga chiqariladi; oilasi, mashina doirasi va `NETSCHOOLSEQUENCE` tekshiriladi. Hozirgi versiya paketi (N−1) saqlanmagan bo‘lsa, yangilanmaydi (`no_rollback_package`).

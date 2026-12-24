@@ -41,7 +41,8 @@ public interface IShell
 // Step'da olinadi): osilgan hub yoki sekin filtr lease muddatini ham, chaqiruvchi siklni ham kechiktirmaydi.
 public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, IKeyboardGuard guard, IProcessGuard processes, IShell shell,
     CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null, OsPolicyAgent? os = null,
-    SoftwareAgent? software = null, AccountAgent? accounts = null, IMeshService? mesh = null, Func<IDisposable>? keepAwake = null)
+    SoftwareAgent? software = null, AccountAgent? accounts = null, IMeshService? mesh = null, Func<IDisposable>? keepAwake = null,
+    Func<string?>? legacy = null)
 {
     private const long PollMs = 5_000, DriftMs = 10_000, CleanupMs = 30_000, StatusMs = 30_000;
     // Yangi sessiyada process guard baseline'i explorer paydo bo'lguncha, lekin ko'pi bilan shuncha kechiktiriladi.
@@ -67,6 +68,8 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     private bool _meshRestart, _awakeTried;
     private long _nextMesh;
     private string _meshState = "running";
+    // `legacy:none` | `legacy:found` | null (noma'lum: yuborilmaydi, hisobotda "unreported").
+    private string? _legacy;
     private IDisposable? _awake;
     private readonly CancellationTokenSource _cadStop = new();
     private Task? _cadTask;
@@ -121,6 +124,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         {
             _nextCleanup = now + CleanupMs;
             _cadRetry = true;
+            _legacy = legacy?.Invoke();
             // Faqat yiqilgan Start qayta uriniladi: ishlayotgan skaner hech qachon qayta baseline olmaydi.
             if (locked && _session != null && _guardFailed) StartGuard(_session.Value.Id);
             else if (!locked && _ready && policy.Pending) RestorePolicy();
@@ -428,6 +432,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
     {
         Reported();
         if (_report != null || now < _reportRetryAt) return;
+        string[] features = [.. software is { Ready: true } ? software.Features : [], .. _legacy is { } tag ? new[] { tag } : []];
         var status = new HelperStatus
         {
             Version = version,
@@ -437,7 +442,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
             Cad = cad.State,
             Companion = _session == null ? "no_session" : companionRunning ? "running" : "restarting",
             MeshAgent = _meshState,
-            Features = software is { Ready: true } ? software.Features : null,
+            Features = features.Length > 0 ? features : null,
             Inventory = accounts?.Inventory,
         };
         var text = JsonSerializer.Serialize(status, JsonSerializerOptions.Web);

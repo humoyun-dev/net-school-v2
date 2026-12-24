@@ -46,8 +46,8 @@
 #
 # Ketma-ketlik: campus-report.sql (psql, faqat o'qish) -> campus_report.py -> sample_host.py summarize -> legacy-report.sql.
 # Legacy qoidasi (lab va campus): rooms-file dagi har xona legacy hisobotida bo'lishi va legacy_found = 0, unreported = 0
-# bo'lishi shart, aks holda kod 2 (to'xtatish emas, yozuv yozilmaydi). .NET mijozlari legacy:* belgisini yubormaguncha har
-# yurish shu bilan tugaydi. Belgi 90 soniya yashaydi: skript to'lqin xonalarining PC'lari yoniq paytda yurgiziladi.
+# bo'lishi shart, aks holda kod 2 (to'xtatish emas, yozuv yozilmaydi). Belgini .NET talaba xizmati yuboradi (Go helper
+# yubormaydi) va u 90 soniya yashaydi: skript to'lqin xonalarining PC'lari yoniq paytda yurgiziladi.
 # Natijalar avval vaqtinchalik `.stage-*` nomlarga yoziladi va faqat hamma tekshiruv o'tgach joyiga ko'chiriladi: kod 2 da
 # katalogda hech narsa qolmaydi. Natijalar <katalog>/<sana>-<g0n>-{campus,reconnect-N,host}.json, -campus-rooms.csv,
 # -legacy.csv, bayonnoma skeleti <sana>-<g0n>-manual.md (g-wave-day.md nusxasi; mavjud fayl ustidan yozilmaydi).

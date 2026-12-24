@@ -132,6 +132,17 @@ internal sealed class Cutover(ICutoverHost host, IClock clock, Action<string> lo
         return CutoverState.Done;
     }
 
+    // Helper statusidagi belgi (`legacy-report.sql`, G to'lqinlari). Noma'lum bo'lsa null: kompyuter "toza" deb hisoblanmaydi.
+    public static string? LegacyMarker(ICutoverHost host)
+    {
+        try
+        {
+            if (host.HelperRegistered() is not { } registered) return null;
+            return registered || host.Leftovers() ? "legacy:found" : "legacy:none";
+        }
+        catch (Exception) { return null; }
+    }
+
     private void Note(string message)
     {
         if (message != _noted) log(message);

@@ -143,7 +143,7 @@ internal static class StudentHost
                 var spool = new RecordingSpool(paths.Spool, paths.Archive, paths.UploadTmp, paths.Verify);
                 // Tekshiruv yiqilsa spool ajratiladi (yozuv boshlanmaydi), tiklansa qayta ulanadi.
                 var attachment = new SpoolAttachment(spools, spool);
-                var maintenance = new RecordingMaintenance(spool, log: message => log.LogWarning("{Message}", message), trust: attachment.Trust, leftovers: paths.Leftovers);
+                var maintenance = new RecordingMaintenance(spool, RecordingRetention.Clock(() => device.Signer?.KnownHubTimeMs(), () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), log: message => log.LogWarning("{Message}", message), trust: attachment.Trust, leftovers: paths.Leftovers);
                 maintenance.Start();
                 // Avval ulanish yopiladi (ishlab turgan o'tish keyinroq qayta ulay olmaydi), so'ng tozalagich to'xtatiladi.
                 return new Cleanup(() =>
@@ -153,10 +153,11 @@ internal static class StudentHost
                 });
             }
             var launcher = new SessionLauncher(uiExe);
-            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, log);
-            var cutover = new Cutover(new CutoverHost("NetSchoolHelper", Path.Combine(programData, "NetSchool"),
+            var legacy = new CutoverHost("NetSchoolHelper", Path.Combine(programData, "NetSchool"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), new DeviceClock(),
-                message => log.LogWarning("{Message}", message)), new DeviceClock(), message => log.LogWarning("{Message}", message));
+                message => log.LogWarning("{Message}", message));
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, () => Cutover.LegacyMarker(legacy), log);
+            var cutover = new Cutover(legacy, new DeviceClock(), message => log.LogWarning("{Message}", message));
             var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
             var images = new WallpaperImages(device.DownloadAsync, wallpaper, new DeviceClock(), message => log.LogWarning("{Message}", message));
             return new StudentService(new LegacyStack(), launcher, ui => CreateAgent(ui, companion, state, spools, helper, device, web, log, (ui as PipeStudentUi)!.Enrollment), new DeviceClock(), log: log,
@@ -238,7 +239,7 @@ internal static class StudentHost
     }
 
     // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
-    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, SelfUpdate update, ILogger log)
+    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, SelfUpdate update, Func<string?> legacy, ILogger log)
     {
         var clock = new DeviceClock();
         Action<string> warn = message => log.LogWarning("{Message}", message);
@@ -288,7 +289,7 @@ internal static class StudentHost
                 new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, dirReady, warn, Os(),
                 new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog, update),
                 new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
-                new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi")),
+                new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi"), legacy),
             dirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
     }
@@ -304,7 +305,7 @@ internal static class StudentHost
             // Quvur agentdan uzoq yashaydi: to'xtagan agentning controller'iga chaqiruv ketmasin.
             (pipe.ShowFailed, pipe.ShowResume, pipe.ViewerLost, pipe.ShowLog) = (null, null, null, null);
             web.Policy = null;
-            (device.Client, device.Agent) = (null, null);
+            (device.Client, device.Agent, device.Signer) = (null, null, null);
             network.Dispose();
             thumbnails.Dispose();
             hub.Dispose();
@@ -362,7 +363,7 @@ internal static class StudentHost
         var clock = new DeviceClock();
         var signer = new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs);
         var hub = new HubClient(profile.HubOrigin, profile.CaPem, signer);
-        device.Client = hub;
+        (device.Client, device.Signer) = (hub, signer);
         var overlay = new OverlayLease(clock, Path.Combine(state, "overlay.json"), _ => { }, message => log.LogWarning("{Message}", message));
         // Fayllar: xizmat yuklab tekshiradi, UI saqlaydi. Topshiriqlar: UI baytlarni beradi, xizmat navbatga yozib hubga yuklaydi.
         var pipe = (PipeStudentUi)ui;
@@ -399,6 +400,8 @@ internal sealed class DeviceHub(string wallpaperDirectory)
     public volatile HubClient? Client;
     // Yangilanish (`SelfUpdate`) shu agentning heartbeat'i o'tayotganini so'raydi.
     public volatile Agent? Agent;
+    // Yozuv muddati (`RecordingRetention.Clock`) hub vaqtini shundan oladi.
+    public volatile RequestSigner? Signer;
 
     public async Task DownloadAsync(string path, string tempFile, long size, CancellationToken ct)
     {
