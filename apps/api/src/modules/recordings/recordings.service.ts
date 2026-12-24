@@ -635,7 +635,8 @@ export class RecordingsService {
       .where(
         and(
           eq(deviceRecordings.deviceId, deviceId),
-          lte(deviceRecordings.enabledAt, start),
+          // Soati shuncha orqada qolgan kompyuterning birinchi bo'lagi yo'qolmasin.
+          lte(deviceRecordings.enabledAt, new Date(start.getTime() + SIGNATURE_WINDOW_MS)),
           or(isNull(deviceRecordings.disabledAt), gte(deviceRecordings.disabledAt, start)),
         ),
       )

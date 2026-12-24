@@ -308,6 +308,28 @@ func TestMergeStopsWhenTheClientLeaves(t *testing.T) {
 	}
 }
 
+// Hub to‘xtayotganda so‘rov konteksti bekor bo‘ladi, mijoz esa hali ulangan: 0 baytli "muvaffaqiyatli" video emas, xato oladi.
+func TestInterruptedMergeAnswersAnError(t *testing.T) {
+	f := newFixture(t)
+	f.piece(t, f.device.ID, 0, lessonStart, mp4())
+	joinSlot <- struct{}{}
+	defer func() { <-joinSlot }()
+	ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer stop()
+	q := url.Values{"from": {lessonStart.Format(time.RFC3339)}, "to": {clock.Format(time.RFC3339)}}
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/devices/"+f.device.ID+"/recording.mp4?"+q.Encode(), nil)
+	r.SetPathValue("deviceId", f.device.ID)
+	w := httptest.NewRecorder()
+	for _, route := range Routes(Deps{DB: f.DB, Now: f.svc.Now, Store: f.svc.Store}) {
+		if strings.HasSuffix(route.Pattern, "/recording.mp4") {
+			route.Handle(&httpx.Ctx{W: w, R: r, DB: f.DB, Actor: f.admin(), CorrelationID: "corr"})
+		}
+	}
+	if w.Code != http.StatusInternalServerError || w.Body.Len() == 0 {
+		t.Fatalf("%d %q", w.Code, w.Body)
+	}
+}
+
 func TestMergeRunsOneAtATimeAndOnlyOnce(t *testing.T) {
 	f := newFixture(t)
 	runs := fakeFFmpeg(t, "0.3")

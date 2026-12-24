@@ -163,9 +163,8 @@ func Routes(d Deps) []httpx.Route {
 			httpx.Stretch(c.W, transferWindow+time.Minute)
 			video, err := s.Merge(c.R.Context(), c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), from, to)
 			if err != nil {
-				if c.R.Context().Err() == nil {
-					httpx.Respond(c, err)
-				}
+				// Kontekst hub to‘xtayotganda ham bekor bo‘ladi, mijoz esa hali ulangan: javobsiz qolsa bo‘sh 200 olardi.
+				httpx.Respond(c, err)
 				return
 			}
 			defer video.File.Close()

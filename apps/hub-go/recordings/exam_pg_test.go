@@ -46,7 +46,8 @@ func TestExamDeclareAuthorization(t *testing.T) {
 		in   DeclareInput
 		want string
 	}{
-		"yoqilishdan oldin": {examDeclare(1, lessonStart.Add(-time.Second), time.Minute, webm), "scope_denied"},
+		"yoqilishdan oldin": {examDeclare(1, lessonStart.Add(-30*time.Second-time.Millisecond), time.Minute, webm), "scope_denied"},
+		"soati 30 s orqada": {examDeclare(4, lessonStart.Add(-30*time.Second), time.Minute, webm), ""},
 		"kelajak":           {examDeclare(2, clock, 30*time.Second+time.Millisecond, webm), "scope_denied"},
 		"soati 30 s oldin":  {examDeclare(3, clock, 30*time.Second, webm), ""},
 	} {

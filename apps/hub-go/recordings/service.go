@@ -27,8 +27,8 @@ import (
 const (
 	// maxLessons saqlash muddati ichidagi darslar ko‘rsatiladi; bu — xonaga bitta so‘rovda qaytadigan darslarning yuqori chegarasi.
 	maxLessons = 200
-	// futureSkew qurilma imzosi oynasi bilan bir xil: soati bir necha soniya oldinda bo‘lgan kompyuterning bo‘lagi 403 bilan yo‘qolmasin.
-	futureSkew = 30 * time.Second
+	// clockSkew qurilma imzosi oynasi bilan bir xil: soati shuncha oldinda yoki orqada bo‘lgan kompyuterning bo‘lagi 403 bilan yo‘qolmasin.
+	clockSkew = 30 * time.Second
 	// examConfirm contracts `EXAM_CONFIRM_MS`.
 	examConfirm = 180 * time.Second
 )
@@ -93,12 +93,12 @@ type lessonOf struct{ lessonID, organizationID, siteID string }
 
 // authorizedLesson recordings.service.ts `#authorizedLesson`: segment [start, start+durationMs] to‘liq ruxsat oynasida bo‘lishi shart —
 // dars (boshlanish, rejalangan tugash, haqiqiy tugash), a’zolik (qo‘shilish, chiqish) va yozuv ruxsati (grant) oralig‘ida, hozirgidan
-// keyin emas (futureSkew aniqlikda) va saqlash muddatidan eski emas. Dars holati emas, vaqt oynasi tekshiriladi.
+// keyin emas (clockSkew aniqlikda) va saqlash muddatidan eski emas. Dars holati emas, vaqt oynasi tekshiriladi.
 func (s *Service) authorizedLesson(ctx context.Context, q queryRower, deviceID string, lessonID *string, start time.Time, durationMs int64) (*lessonOf, error) {
 	end := start.Add(time.Duration(durationMs) * time.Millisecond)
 	now := s.now()
 	denied := &httpx.APIError{Code: "scope_denied"}
-	if lessonID == nil || end.After(now.Add(futureSkew)) {
+	if lessonID == nil || end.After(now.Add(clockSkew)) {
 		return nil, denied
 	}
 	store, err := s.store()
@@ -124,13 +124,13 @@ func (s *Service) authorizedLesson(ctx context.Context, q queryRower, deviceID s
 }
 
 // authorizedDevice imtihon (darssiz) segmenti: boshlanishi qurilmaning device_recordings oynalaridan birida (yopilgan oyna ham: Stop
-// paytida ochiq qolgan bo‘lak va navbatdagi bo‘laklar keyin keladi), tugashi hozirgidan (futureSkew aniqlikda) oshmaydi va saqlash
+// paytida ochiq qolgan bo‘lak va navbatdagi bo‘laklar keyin keladi), tugashi hozirgidan oshmaydi (ikkalasi clockSkew aniqlikda) va saqlash
 // muddatidan eski emas. org_id/site_id shu oynadan.
 func (s *Service) authorizedDevice(ctx context.Context, q queryRower, deviceID string, start time.Time, durationMs int64) (*lessonOf, error) {
 	end := start.Add(time.Duration(durationMs) * time.Millisecond)
 	now := s.now()
 	denied := &httpx.APIError{Code: "scope_denied"}
-	if end.After(now.Add(futureSkew)) {
+	if end.After(now.Add(clockSkew)) {
 		return nil, denied
 	}
 	store, err := s.store()
@@ -142,7 +142,7 @@ func (s *Service) authorizedDevice(ctx context.Context, q queryRower, deviceID s
 	}
 	var l lessonOf // lessonID bo‘sh qoladi (darssiz).
 	err = q.QueryRowContext(ctx, `SELECT organization_id, site_id FROM device_recordings
-		WHERE device_id = $1 AND enabled_at <= $2 AND (disabled_at IS NULL OR disabled_at >= $2) ORDER BY enabled_at DESC LIMIT 1`, deviceID, start).Scan(&l.organizationID, &l.siteID)
+		WHERE device_id = $1 AND enabled_at <= $3 AND (disabled_at IS NULL OR disabled_at >= $2) ORDER BY enabled_at DESC LIMIT 1`, deviceID, start, start.Add(clockSkew)).Scan(&l.organizationID, &l.siteID)
 	if err == sql.ErrNoRows {
 		return nil, denied
 	}

@@ -142,8 +142,8 @@ describe('exam recording segment declare', () => {
     const enabledAt = now;
     await enablePc();
     now += 5_000;
-    // Ruxsat yo'q: enabled_at dan oldin boshlangan.
-    expect((await declareExam(enabledAt - 1_000, 1)).status).toBe(403);
+    // Ruxsat yo'q: enabled_at dan 30 s (soat farqi bardoshi) dan ham oldin boshlangan.
+    expect((await declareExam(enabledAt - 30_001, 1)).status).toBe(403);
     const ok = await declareExam(enabledAt, 0);
     expect(ok.status).toBe(201);
     const [row] = await app.db.db.select().from(lessonRecordings);
@@ -183,14 +183,16 @@ describe('exam recording segment declare', () => {
     expect((await declareExam(stopped, 3)).status).toBe(201);
     expect((await declareExam(second, 4)).status).toBe(201);
     // Oynadan oldin, oynalar orasida va oxirgi to'xtatishdan keyin boshlanganlari.
-    expect((await declareExam(first - 1, 5)).status).toBe(403);
+    expect((await declareExam(first - 30_001, 5)).status).toBe(403);
     expect((await declareExam(stopped + 1, 6)).status).toBe(403);
-    expect((await declareExam(second - 1, 7)).status).toBe(403);
+    expect((await declareExam(second - 30_001, 7)).status).toBe(403);
     expect((await declareExam(second + 60_001, 8)).status).toBe(403);
   });
 
-  test('a PC clock up to 30 seconds ahead of the hub does not lose its piece', async () => {
+  test('a PC clock up to 30 seconds ahead of or behind the hub does not lose its piece', async () => {
+    const enabledAt = now;
     await enablePc();
+    expect((await declareExam(enabledAt - 30_000, 2)).status).toBe(201);
     // declareExam soatni 1 ms suradi: tugash hub vaqtidan aynan 30 s va 30 s + 1 ms keyin.
     expect((await declareExam(now + 1, 0, randomBytes(200), 30_000)).status).toBe(201);
     expect((await declareExam(now + 1, 1, randomBytes(200), 30_001)).status).toBe(403);
