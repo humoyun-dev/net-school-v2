@@ -23,7 +23,9 @@ type DeviceSnapshot struct {
 	MeshGroupID   string
 	OSDescription *string
 	AgentOnline   bool
-	PowerState    string // on | sleep | off | unknown
+	// AgentConnectedAt agentning hozirgi ulanishi boshlangan vaqt (ms); oflayn yoki noma’lum bo‘lsa nil.
+	AgentConnectedAt *float64
+	PowerState       string // on | sleep | off | unknown
 }
 
 // DeviceBinding admin tasdiqlagan Companion qurilma ↔ MeshAgent node.
@@ -286,7 +288,7 @@ func toPowerState(pwr *float64) string {
 	return "unknown"
 }
 
-// node map-nodes.ts nodeSchema; offline qurilmada conn/pwr/osdesc umuman kelmaydi.
+// node map-nodes.ts nodeSchema; offline qurilmada conn/agct/pwr/osdesc umuman kelmaydi.
 type node struct {
 	ID     *string  `json:"_id"`
 	Name   *string  `json:"name"`
@@ -294,6 +296,7 @@ type node struct {
 	RName  *string  `json:"rname"`
 	OSDesc *string  `json:"osdesc"`
 	Conn   *float64 `json:"conn"`
+	Agct   *float64 `json:"agct"` // agent ulangan vaqt (MeshCentral soati, ms)
 	Pwr    *float64 `json:"pwr"`
 }
 
@@ -332,7 +335,7 @@ func MapNodes(msg json.RawMessage, scope SiteScope) ([]DeviceSnapshot, error) {
 				return nil, err
 			}
 			snapshots = append(snapshots, DeviceSnapshot{Upstream: up, Name: *n.Name, Hostname: n.Host, ComputerName: n.RName,
-				MeshGroupID: group, OSDescription: n.OSDesc, AgentOnline: isAgentOnline(n.Conn), PowerState: toPowerState(n.Pwr)})
+				MeshGroupID: group, OSDescription: n.OSDesc, AgentOnline: isAgentOnline(n.Conn), AgentConnectedAt: n.Agct, PowerState: toPowerState(n.Pwr)})
 		}
 	}
 	return snapshots, nil

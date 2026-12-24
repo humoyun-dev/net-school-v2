@@ -159,6 +159,42 @@
       "sentAt": 1000000,
       "offlineSeenAt": null,
       "forcedAt": null,
+      "observation": { "agentOnline": true, "agentConnectedAt": 1000001, "powerState": "on" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "agentConnectedAt": 1000001, "powerState": "on" },
+      "now": 1060000,
+      "want": false
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "agentConnectedAt": 1000000, "powerState": "on" },
+      "now": 1060000,
+      "want": true
+    },
+    {
+      "type": "reboot",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
+      "observation": { "agentOnline": true, "agentConnectedAt": 400000, "powerState": "on" },
+      "now": 1060000,
+      "want": true
+    },
+    {
+      "type": "shutdown",
+      "sentAt": 1000000,
+      "offlineSeenAt": null,
+      "forcedAt": null,
       "observation": { "agentOnline": true, "powerState": "on" },
       "now": 1059999,
       "want": false

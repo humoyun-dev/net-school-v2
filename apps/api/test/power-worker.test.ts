@@ -131,7 +131,10 @@ describe('power worker', () => {
   test('a shutdown still online after 60 s is forced once, recorded and audited', async () => {
     const d = await bound();
     const node = mesh.nodes.get(d.nodeId);
-    if (node) node.os = 'Microsoft Windows 11 Pro - 23H2/22631';
+    if (node) {
+      node.os = 'Microsoft Windows 11 Pro - 23H2/22631';
+      node.connectedAt = T0 - 3_600_000;
+    }
     const id = await act('shutdown', 1);
     await worker().tick(T0);
     await worker().tick(T0 + 59_000);
@@ -163,6 +166,21 @@ describe('power worker', () => {
     await worker().tick(T0 + 70_000);
     expect(await target(id)).toMatchObject({ status: 'succeeded', forcedAt: null });
     expect(mesh.forcedRequests).toEqual([]);
+  });
+
+  // Hub o'chiq turganda kompyuter buyruqni bajarib qaytgan: oflayn holati ko'rilmagan.
+  test.each(['shutdown', 'reboot'])('a PC that came back while nobody watched is not forced (%s)', async (type) => {
+    const d = await bound();
+    const node = mesh.nodes.get(d.nodeId);
+    if (node) node.connectedAt = T0 - 3_600_000;
+    const id = await act(type, 1);
+    await worker().tick(T0);
+    if (node) node.connectedAt = T0 + 45_000;
+    await worker().tick(T0 + 90_000);
+    expect(mesh.forcedRequests).toEqual([]);
+    expect(await target(id)).toMatchObject({ status: 'sent', forcedAt: null });
+    await worker().tick(T0 + 600_000);
+    expect(await target(id)).toMatchObject({ status: 'unknown', forcedAt: null });
   });
 
   test('sleep and devices with an unknown OS are never forced', async () => {

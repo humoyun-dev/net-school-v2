@@ -39,6 +39,7 @@ export const POWER_MAX_LEAD_MS = 30 * 86_400_000;
 
 export interface PowerObservation {
   agentOnline: boolean;
+  agentConnectedAt: number | null;
   powerState: PowerState;
 }
 
@@ -77,6 +78,8 @@ export function shouldForcePowerTarget(
   if (type !== 'shutdown' && type !== 'reboot') return false;
   if (target.forcedAt !== null || now - target.sentAt < POWER_FORCE_AFTER_MS) return false;
   if (!observation?.agentOnline || observation.powerState === 'off') return false;
+  // Agent buyruqdan keyin ulangan: hub kuzatmagan paytda kompyuter o'chib yongan bo'lishi mumkin, ikkinchi marta uzilmaydi.
+  if ((observation.agentConnectedAt ?? 0) > target.sentAt) return false;
   return type === 'shutdown' || target.offlineSeenAt === null;
 }
 

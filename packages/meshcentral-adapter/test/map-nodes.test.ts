@@ -20,6 +20,7 @@ describe('mapNodesResponse', () => {
         meshGroupId: 'mesh//IrL4Iqw7lFbyeRtiOg7qnBteq1NL$svszKS@Wcl@lUDAggQ06oRVXjlo$xtNMSc6',
         osDescription: null,
         agentOnline: false,
+        agentConnectedAt: null,
         powerState: 'unknown',
       },
     ]);
@@ -36,8 +37,9 @@ describe('mapNodesResponse', () => {
   });
 
   test('maps an online, powered agent', () => {
-    const [snap] = mapNodesResponse(node({ conn: 1, pwr: 1, osdesc: 'Windows 11' }), scope);
+    const [snap] = mapNodesResponse(node({ conn: 1, agct: 1_798_000_000_123, pwr: 1, osdesc: 'Windows 11' }), scope);
     expect(snap).toMatchObject({ agentOnline: true, powerState: 'on', osDescription: 'Windows 11', hostname: null });
+    expect(snap?.agentConnectedAt).toBe(1_798_000_000_123);
   });
 
   test.each([

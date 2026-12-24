@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AdapterError } from './errors.ts';
 import { parseNodeId, type SiteMeshScope } from './node-id.ts';
 
-// Offline qurilmada conn/pwr/osdesc umuman kelmaydi (probe fixture).
+// Offline qurilmada conn/agct/pwr/osdesc umuman kelmaydi (probe fixture).
 const nodeSchema = z.object({
   _id: z.string(),
   name: z.string(),
@@ -11,6 +11,7 @@ const nodeSchema = z.object({
   rname: z.string().nullish(),
   osdesc: z.string().optional(),
   conn: z.number().optional(),
+  agct: z.number().optional(), // agent ulangan vaqt (MeshCentral soati, ms)
   pwr: z.number().optional(),
 });
 
@@ -53,6 +54,7 @@ export function mapNodesResponse(msg: unknown, scope: SiteMeshScope): DeviceSnap
       meshGroupId,
       osDescription: node.osdesc ?? null,
       agentOnline: isAgentOnline(node.conn),
+      agentConnectedAt: node.agct ?? null,
       powerState: toPowerState(node.pwr),
     });
   }

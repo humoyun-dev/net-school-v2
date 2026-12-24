@@ -434,7 +434,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
       // Kuzatib bo'lmasa (snapshot null) ham muddat hisoblanadi: observation null.
       const snap = await snapshots.get(r.siteId);
       const node = snap && r.nodeId !== null ? snap.get(r.nodeId) : undefined;
-      const observation = node ? { agentOnline: node.agentOnline, powerState: node.powerState } : null;
+      const observation = node ?? null;
       const prevOffline = r.offlineSeenAt?.getTime() ?? null;
       const judged = judgePowerTarget(
         r.type as PowerActionType,

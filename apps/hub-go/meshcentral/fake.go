@@ -15,7 +15,8 @@ type FakeNode struct {
 	Host         *string // nil: Name + ".lan"
 	RName        *string // nil: Name
 	Group        string  // bo‘sh: mesh//g1
-	NoOS         bool    // true: osDescription null
+	ConnectedAt  *float64
+	NoOS         bool // true: osDescription null
 }
 
 // Fake apps/api/test/support/mesh.ts FakeMesh: site scope bo‘yicha node’lar, soxta guruhlar va yozib olinadigan quvvat
@@ -122,7 +123,7 @@ func (p *fakePort) ListDevices(_ context.Context, siteID string) ([]DeviceSnapsh
 			continue
 		}
 		s := DeviceSnapshot{Upstream: UpstreamRef{InstanceID: scope.InstanceID, DomainID: n.Domain, NodeID: id}, Name: n.Name,
-			Hostname: n.Host, ComputerName: n.RName, MeshGroupID: n.Group, OSDescription: n.OS, AgentOnline: n.Online, PowerState: n.PowerState}
+			Hostname: n.Host, ComputerName: n.RName, MeshGroupID: n.Group, OSDescription: n.OS, AgentOnline: n.Online, AgentConnectedAt: n.ConnectedAt, PowerState: n.PowerState}
 		if s.Hostname == nil {
 			h := n.Name + ".lan"
 			s.Hostname = &h

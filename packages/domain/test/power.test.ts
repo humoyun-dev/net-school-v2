@@ -10,23 +10,25 @@ import {
 } from '../src/index.ts';
 
 const T0 = 1_000_000;
-const online: PowerObservation = { agentOnline: true, powerState: 'on' };
-const offline: PowerObservation = { agentOnline: false, powerState: 'unknown' };
+const online: PowerObservation = { agentOnline: true, agentConnectedAt: null, powerState: 'on' };
+const offline: PowerObservation = { agentOnline: false, agentConnectedAt: null, powerState: 'unknown' };
 const fresh = { sentAt: T0, offlineSeenAt: null };
 
 describe('judgePowerTarget', () => {
   test('shutdown succeeds when the agent goes offline', () => {
     expect(judgePowerTarget('shutdown', fresh, online, T0 + 5_000).status).toBe('sent');
     expect(judgePowerTarget('shutdown', fresh, offline, T0 + 5_000).status).toBe('succeeded');
-    expect(judgePowerTarget('shutdown', fresh, { agentOnline: true, powerState: 'off' }, T0 + 5_000).status).toBe(
-      'succeeded',
-    );
+    expect(
+      judgePowerTarget('shutdown', fresh, { agentOnline: true, agentConnectedAt: null, powerState: 'off' }, T0 + 5_000)
+        .status,
+    ).toBe('succeeded');
   });
 
   test('sleep succeeds on powerState sleep while still connected', () => {
-    expect(judgePowerTarget('sleep', fresh, { agentOnline: true, powerState: 'sleep' }, T0 + 1).status).toBe(
-      'succeeded',
-    );
+    expect(
+      judgePowerTarget('sleep', fresh, { agentOnline: true, agentConnectedAt: null, powerState: 'sleep' }, T0 + 1)
+        .status,
+    ).toBe('succeeded');
     expect(judgePowerTarget('sleep', fresh, offline, T0 + 1).status).toBe('succeeded');
     expect(judgePowerTarget('sleep', fresh, online, T0 + 1).status).toBe('sent');
   });
@@ -108,7 +110,21 @@ describe('shouldForcePowerTarget', () => {
     expect(shouldForcePowerTarget('wake', pending, online, late)).toBe(false);
     expect(shouldForcePowerTarget('shutdown', pending, offline, late)).toBe(false);
     expect(shouldForcePowerTarget('shutdown', pending, null, late)).toBe(false);
-    expect(shouldForcePowerTarget('shutdown', pending, { agentOnline: true, powerState: 'off' }, late)).toBe(false);
+    expect(
+      shouldForcePowerTarget(
+        'shutdown',
+        pending,
+        { agentOnline: true, agentConnectedAt: null, powerState: 'off' },
+        late,
+      ),
+    ).toBe(false);
+  });
+
+  test('an agent that connected after the command is not forced: the PC may already have restarted', () => {
+    for (const type of ['shutdown', 'reboot'] as const) {
+      expect(shouldForcePowerTarget(type, pending, { ...online, agentConnectedAt: T0 + 1 }, late)).toBe(false);
+      expect(shouldForcePowerTarget(type, pending, { ...online, agentConnectedAt: T0 }, late)).toBe(true);
+    }
   });
 
   test('a reboot that already went offline is not forced', () => {

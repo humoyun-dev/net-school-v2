@@ -247,6 +247,14 @@ func (f *fakeRequester) OnResync(h func()) func() { f.resync = h; return func() 
 
 var scope = SiteScope{InstanceID: "mc-test", DomainID: ""}
 
+func TestMapNodesOnline(t *testing.T) {
+	list, err := MapNodes(json.RawMessage(`{"nodes":{"mesh//m1":[{"_id":"node//a","name":"on","conn":1,"agct":1798000000123,"pwr":1},{"_id":"node//b","name":"off"}]}}`), scope)
+	if err != nil || len(list) != 2 || !list[0].AgentOnline || list[0].PowerState != "on" || list[0].AgentConnectedAt == nil ||
+		*list[0].AgentConnectedAt != 1798000000123 || list[1].AgentConnectedAt != nil {
+		t.Fatalf("%+v %v", list, err)
+	}
+}
+
 func TestDeviceManagement(t *testing.T) {
 	nodes, _ := os.ReadFile("testdata/nodes.json")
 	var reply map[string]any

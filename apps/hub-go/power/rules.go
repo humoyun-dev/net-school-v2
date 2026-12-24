@@ -40,8 +40,9 @@ func ValidType(t string) bool { return slices.Contains(types, t) }
 
 // Observation MeshCentral kuzatuvi; nil — node ro‘yxatda yo‘q (ma’lumot yo‘q).
 type Observation struct {
-	AgentOnline bool   `json:"agentOnline"`
-	PowerState  string `json:"powerState"`
+	AgentOnline      bool     `json:"agentOnline"`
+	AgentConnectedAt *float64 `json:"agentConnectedAt"` // agent ulangan vaqt (ms); noma’lum bo‘lsa nil
+	PowerState       string   `json:"powerState"`
 }
 
 // Judge `judgePowerTarget`: kuzatuvdan natija ("sent", "succeeded" yoki "unknown") va offline ko‘ringan vaqt.
@@ -72,6 +73,10 @@ func ShouldForce(kind string, sentAt time.Time, offlineSeenAt, forcedAt *time.Ti
 		return false
 	}
 	if forcedAt != nil || now.Sub(sentAt) < ForceAfter || o == nil || !o.AgentOnline || o.PowerState == "off" {
+		return false
+	}
+	// Agent buyruqdan keyin ulangan: hub kuzatmagan paytda kompyuter o‘chib yongan bo‘lishi mumkin, ikkinchi marta uzilmaydi.
+	if o.AgentConnectedAt != nil && *o.AgentConnectedAt > float64(sentAt.UnixMilli()) {
 		return false
 	}
 	return kind == "shutdown" || offlineSeenAt == nil

@@ -179,7 +179,8 @@ func TestPowerForced(t *testing.T) {
 	const windows = "Microsoft Windows 11 Pro - 23H2/22631"
 	f := newPower(t)
 	d := f.bound(true, f.Site)
-	f.node(d, true, windows)
+	system, before := windows, float64(sec(-3600).UnixMilli())
+	f.mesh.SetNode(d.node, meshcentral.FakeNode{Name: d.node, Online: true, OS: &system, ConnectedAt: &before})
 	id := f.act("shutdown", f.siteScope(f.Site), nil)
 	f.step(t0)
 	f.step(sec(59))
@@ -210,6 +211,29 @@ func TestPowerForced(t *testing.T) {
 	f.step(sec(1070))
 	eq(t, "majburlanmadi", f.count(`SELECT 1 FROM power_action_targets WHERE action_id IN ($1, $2) AND forced_at IS NOT NULL`, sleep, shutdown), 0)
 	eq(t, "buyruq soni", len(f.mesh.ForcedRequests()), 1)
+}
+
+// Hub o‘chiq turganda kompyuter buyruqni bajarib qaytgan: oflayn holati ko‘rilmagan, ikkinchi marta uzilmaydi.
+func TestPowerNotForcedAfterReconnect(t *testing.T) {
+	for _, kind := range []string{"shutdown", "reboot"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newPower(t)
+			d := f.bound(true, f.Site)
+			connected := func(at time.Time) {
+				ms := float64(at.UnixMilli())
+				f.mesh.SetNode(d.node, meshcentral.FakeNode{Name: d.node, Online: true, ConnectedAt: &ms})
+			}
+			connected(sec(-3600))
+			id := f.act(kind, f.siteScope(f.Site), nil)
+			f.step(t0)
+			connected(sec(45))
+			f.step(sec(90))
+			eq(t, "majburlanmadi", len(f.mesh.ForcedRequests()), 0)
+			eq(t, "kutilyapti", f.target(id, d), "sent")
+			f.step(sec(600))
+			eq(t, "natija", f.one(`SELECT status || '/' || (forced_at IS NULL)::text FROM power_action_targets WHERE action_id = $1`, id), "unknown/true")
+		})
+	}
 }
 
 func TestPowerForcedOnceEvenOnFailure(t *testing.T) {

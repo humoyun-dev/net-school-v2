@@ -17,6 +17,8 @@ export interface DeviceSnapshot {
   meshGroupId: string | null;
   osDescription: string | null;
   agentOnline: boolean;
+  // Agentning hozirgi ulanishi boshlangan vaqt (ms); oflayn yoki noma'lum bo'lsa null.
+  agentConnectedAt: number | null;
   powerState: PowerState;
 }
 

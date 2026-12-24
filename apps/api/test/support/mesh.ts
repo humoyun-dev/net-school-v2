@@ -12,6 +12,8 @@ export interface FakeNode {
   domain: string;
   name: string;
   online: boolean;
+  // MeshCentral `agct` (agent ulangan vaqt, ms); berilmasa kelmagan.
+  connectedAt?: number;
   // Berilmasa online ? 'on' : 'unknown'.
   powerState?: PowerState;
   // MeshCentral osDescription; berilmasa 'Linux'.
@@ -80,6 +82,7 @@ export class FakeMesh {
           meshGroupId: n.group ?? 'mesh//g1',
           osDescription: n.os === undefined ? 'Linux' : n.os,
           agentOnline: n.online,
+          agentConnectedAt: n.connectedAt ?? null,
           powerState: n.powerState ?? (n.online ? 'on' : 'unknown'),
         }));
     };

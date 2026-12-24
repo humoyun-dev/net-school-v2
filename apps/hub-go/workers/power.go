@@ -464,7 +464,7 @@ func (p *Power) reconcile(ctx context.Context, now time.Time, snap *snapshots) e
 		}
 		var observation *power.Observation
 		if node != nil {
-			observation = &power.Observation{AgentOnline: node.AgentOnline, PowerState: node.PowerState}
+			observation = &power.Observation{AgentOnline: node.AgentOnline, AgentConnectedAt: node.AgentConnectedAt, PowerState: node.PowerState}
 		}
 		sentAt := now
 		if r.sentAt != nil {
