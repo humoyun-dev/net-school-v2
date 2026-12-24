@@ -73,6 +73,8 @@ if (args is ["--mp4-sample", var samplePath])
     Mp4Checks.WriteSample(samplePath);
     return 0;
 }
+// `--join`: papkadagi haqiqiy bo'laklarni yaxlit videoga birlashtiradi (ffmpeg bilan qo'lda solishtirish uchun).
+if (args is ["--join", var joinDir]) return VideoChecks.Join(joinDir);
 if (args is not ["--portable"])
 {
     Console.Error.WriteLine("Ishlatilishi: DeviceCheck --portable | --thumbnails | --recording | --reconnect | --files | --helper | --duties | --web | --setup | --update | --show");

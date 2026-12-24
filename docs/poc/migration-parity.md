@@ -26,7 +26,7 @@ Hozircha hech bir qator haqiqiy qurilmada o‘lchanmagan, shuning uchun hammasi 
 | Overlay oynalari, qayta yuklash cheklovi (o‘rniga supervisor) · D5, D3 | not_tested |
 | Kuchli bloklash: o‘rta IL hook, HKCU `LockPolicy` (o‘rniga SYSTEM guard va HKU siyosati) · D12 | not_tested |
 | Miniatura (JPEG, WS, 4409/4000 yopish kodlari) · D6 | not_tested |
-| Ekran yozuvi: ijara, belgi, spool, yuklash, D: katalogi, 7 kun va 2 GiB chegarasi · D7 | not_tested |
+| Ekran yozuvi: ijara, belgi, spool, yuklash, D: katalogi, kompyuterdagi yaxlit video, 7 kun va 2–15 GiB chegarasi · D7 | not_tested |
 | O‘qituvchi ekranini ko‘rish · D9 | not_tested |
 | O‘quvchi ekranini sinfga ko‘rsatish va uning belgisi · D9 | not_tested |
 | Dars faylini qabul qilish va topshiriq yuborish · D11 | not_tested |

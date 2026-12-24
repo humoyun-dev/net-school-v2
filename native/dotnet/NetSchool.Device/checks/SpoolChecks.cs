@@ -166,13 +166,13 @@ internal static class SpoolChecks
         Directory.CreateDirectory(spool.ArchiveDir);
         var ownOld = Seg(spool.ArchiveDir, Now - 8 * 86_400_000L, 10);
         var ownYoung = Seg(spool.ArchiveDir, Now - 3_600_000L, 10);
-        var maintenance = new RecordingMaintenance(spool, () => Now, logs.Add);
+        var maintenance = new RecordingMaintenance(spool, () => Now, logs.Add, free: () => 0);
         Check.True(maintenance.RunOnce(), "tozalash o'tishi bajarildi");
         Check.True(!File.Exists(ownOld) && File.Exists(ownYoung), "o'z arxivida 7 kundan eskisi o'chdi, yoshi qoldi");
-        Check.True(File.Exists(oldArchive) && File.Exists(unsent) && File.Exists(canaryFile) && Directory.Exists(junction) && logs.Count == 0,
+        Check.True(File.Exists(oldArchive) && File.Exists(unsent) && File.Exists(canaryFile) && Directory.Exists(junction) && logs is ["recording: 2 archived pieces unreadable, not joined"],
             "eski papkalardagi eski fayl, yuborilmagan bo'lak va havola ortidagi canary xizmat tozalashidan keyin ham butun");
 
-        // O'z arxivi 2 GiB hisobi alohida: o'quvchi papkasidagi katta yosh fayllar bizning arxivni o'chirtirmaydi.
+        // O'z arxivi hisobi alohida (bo'sh joy 0: chegara 2 GiB): o'quvchi papkasidagi katta yosh fayllar bizning arxivni o'chirtirmaydi.
         var big = Path.Combine(legacyArchive, $"{Now - 500}_1_1_{Checks.Lesson}.webm");
         using (var f = new FileStream(big, FileMode.Create)) f.SetLength(3L << 30);
         Check.True(maintenance.RunOnce() && File.Exists(ownYoung) && File.Exists(big), "o'quvchi papkasidagi 3 GiB fayl bizning arxiv byudjetiga kirmaydi");

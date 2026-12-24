@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 
 namespace NetSchool.Device;
@@ -12,7 +13,7 @@ public interface ISpoolStore
     IReadOnlyList<SpoolEntry> List();
     Stream OpenRead(string key);
     void Remove(string key);
-    // Hub qabul qilgan bo'lakni kompyuterdagi 7 kunlik arxivga ko'chiradi (egasi qarori, 2026-12-20).
+    // Hub qabul qilgan bo'lakni kompyuterdagi 7 kunlik arxivga ko'chiradi va yaxlit videoga qo'shadi (egasi qarorlari, 2026-12-20 va 2026-12-24).
     void Archive(string key);
     long TotalBytes();
     // false: spool vaqtincha ajratilgan (ishonchsiz zanjir); `List()` bo'sh qaytadi, lekin bo'laklar yo'qolgani yo'q.
@@ -24,7 +25,7 @@ public interface ISpoolStore
 // Yozuv avval `upload-tmp\*.part` ga (bir xil disk), keyin atomar rename: ro'yxat yarim yozilgan faylni ko'rmaydi.
 public sealed partial class RecordingSpool(string spoolDir, string archiveDir, string tmpDir, Action? verify = null) : ISpoolStore
 {
-    private readonly Lock _gate = new();
+    private readonly Lock _gate = new(), _join = new();
     private long _lastSeq = -1;
 
     public string SpoolDir { get; } = spoolDir;
@@ -148,6 +149,53 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         Directory.CreateDirectory(ArchiveDir);
         try { Move(PathOf(key), Path.Combine(ArchiveDir, key), overwrite: true); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { } // evict bilan poyga: fayl allaqachon yo'q
+        // Bo'lak arxivda, yuklash navbati to'xtamasin: video band bo'lsa (kimdir ko'ryapti) keyingi bo'lak yoki soatlik tozalash qayta ulaydi.
+        try { Join(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // Arxivdagi bo'laklarni eng eskisidan boshlab dars/kun videosiga qo'shadi va o'chiradi (`RecordingVideo`). 0.9.10 va undan oldingi
+    // versiyadan qolgan bo'laklar ham shu yerda birlashadi. Video band yoki disk xatosi bo'lsa faqat o'sha videoning qolgan bo'laklari kutadi (tartib buzilmasin),
+    // boshqalari ulanadi; birinchi xato oxirida qaytariladi.
+    // Qaytadi: o'qib bo'lmagani uchun bo'lakligicha qolgan fayllar soni (ular ham 7 kunda o'chadi).
+    public int Join()
+    {
+        lock (_join)
+        {
+            Verify();
+            var unreadable = 0;
+            Exception? first = null;
+            var stuck = new HashSet<string>();
+            if (!Directory.Exists(ArchiveDir)) return 0;
+            var pieces = new List<(string Path, long StartedAt, long Seq, long DurationMs, Guid? Lesson)>();
+            foreach (var path in Directory.EnumerateFiles(ArchiveDir, "*.mp4"))
+                if (TryParse(Path.GetFileName(path), out var startedAt, out var seq, out var duration, out var lesson, out _)) pieces.Add((path, startedAt, seq, duration, lesson));
+            foreach (var piece in pieces.OrderBy(p => p.StartedAt).ThenBy(p => p.Seq))
+            {
+                var name = RecordingVideo.BaseName(ArchiveDir, piece.Lesson, piece.StartedAt);
+                // Darsning videosi hali yaratilmagan bo'lsa nomi bo'lak vaqtiga bog'liq: kalit darsning o'zi.
+                var key = piece.Lesson?.ToString() ?? name;
+                if (stuck.Contains(key)) continue;
+                try
+                {
+                    var video = RecordingVideo.Append(ArchiveDir, tmpDir, name, piece.Path, piece.StartedAt, piece.Seq);
+                    // Saqlash muddati shu vaqtdan sanaladi: videoning oxirgi lahzasi.
+                    File.SetLastWriteTimeUtc(video, DateTimeOffset.FromUnixTimeMilliseconds(piece.StartedAt + piece.DurationMs).UtcDateTime);
+                    File.Delete(piece.Path);
+                }
+                catch (InvalidDataException)
+                {
+                    unreadable++;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    first ??= e;
+                    stuck.Add(key);
+                }
+            }
+            if (first != null) ExceptionDispatchInfo.Capture(first).Throw();
+            return unreadable;
+        }
     }
 
     // Spool hajmi, yozilayotgan `.part` lar bilan (ular ham diskda joy egallaydi va chegaraga kiradi).

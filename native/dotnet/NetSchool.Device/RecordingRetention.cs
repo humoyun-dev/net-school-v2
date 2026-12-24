@@ -2,7 +2,8 @@ using System.Runtime.ExceptionServices;
 
 namespace NetSchool.Device;
 
-// Yozuv saqlash muddati (ADR 0030 qo'shimchasi, A05): boshlanganiga 7 kundan oshgan bo'laklar o'chiriladi, so'ng jami 2 GiB dan oshsa eng eskilari.
+// Yozuv saqlash muddati (ADR 0030 qo'shimchasi, A05): 7 kundan oshgan fayllar o'chiriladi (bo'lak boshlanganidan, yaxlit video oxirgi lahzasidan), so'ng jami
+// chaqiruvchi bergan hajmdan oshsa eng eskilari. Eng yangi yaxlit video hajm uchun o'chirilmaydi: u bugun yozilayotgan kun bo'lishi mumkin.
 // XAVFSIZLIK: SYSTEM xizmati bu funksiyani faqat o'zi egalik qiladigan (SYSTEM/BA, himoyalangan DACL, `RecordingDirs` tekshirgan) arxiv
 // papkasiga chaqiradi. O'quvchi yoza oladigan papkaga (eski Companion papkalari) SYSTEM hech qachon tegmaydi: yo'l tekshiruvi faqat oxirgi
 // komponentni qamraydi, qolgan yo'ldagi junction/object-manager havolasi SYSTEM'ni boshqa faylga yo'naltira oladi. Eski papkalarni o'quvchi
@@ -43,7 +44,7 @@ public static partial class RecordingRetention
                 bytes[path] = 0;
                 foreach (var file in dir.EnumerateFiles())
                 {
-                    if (!SpoolName(file.Name, out var startedAt) || IsLink(file)) continue;
+                    if (!RecordedAt(file, out var startedAt) || IsLink(file)) continue;
                     files.Add((dir, file, startedAt));
                     bytes[path] += file.Length;
                     total += file.Length;
@@ -52,10 +53,11 @@ public static partial class RecordingRetention
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail(e); }
         }
 
+        var newest = files.Where(f => RecordingVideo.IsName(f.File.Name)).OrderBy(f => f.StartedAt).LastOrDefault().File;
         var removed = 0;
         foreach (var (dir, file, startedAt) in files.OrderBy(f => f.StartedAt))
         {
-            if (startedAt >= nowMs - (long)maxAge.TotalMilliseconds && total <= maxBytes) break;
+            if (startedAt >= nowMs - (long)maxAge.TotalMilliseconds && (total <= maxBytes || file == newest)) break;
             var key = dir.FullName;
             if (gone.Contains(key)) continue;
             try
@@ -86,18 +88,28 @@ public static partial class RecordingRetention
         return removed;
     }
 
-    private static bool SpoolName(string name, out long startedAt)
+    // Bo'lak vaqti nomida; yaxlit videoniki (`RecordingVideo`) faylning o'zgargan vaqti: oxirgi bo'lak tugagan payt qo'yiladi.
+    private static bool RecordedAt(FileInfo file, out long at)
     {
-        startedAt = 0;
-        var m = RecordingSpool.SegmentName().Match(name);
-        return m.Success && long.TryParse(m.Groups[1].Value, out startedAt);
+        at = 0;
+        if (RecordingVideo.IsName(file.Name))
+        {
+            at = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+            return true;
+        }
+        var m = RecordingSpool.SegmentName().Match(file.Name);
+        return m.Success && long.TryParse(m.Groups[1].Value, out at);
     }
+
+    // Arxivga ruxsat etilgan hajm: `free` (diskdagi bo'sh joy) va arxivning o'zi egallagan joydan zaxira ayriladi.
+    public static long Limit(long free, long archived) =>
+        Math.Clamp(free + archived - RecordingLimits.DiskReserveBytes, RecordingLimits.ArchiveMaxBytes, RecordingLimits.VideoMaxBytes);
 }
 
 // Ishga tushganda va keyin har soatda: yozuv papkasi hamon ishonchli ekani qayta tekshiriladi (`spool.Verify`), qolib ketgan `.part` fayllar
-// tozalanadi va xizmatning O'Z arxivi (alohida 2 GiB / 7 kun hisobi) tozalanadi. O'quvchi yoza oladigan eski Companion papkalariga tegilmaydi:
+// tozalanadi va xizmatning O'Z arxivi yaxlit videoga ulanadi va (alohida hisob: 7 kun, `RecordingRetention.Limit`) tozalanadi. O'quvchi yoza oladigan eski Companion papkalariga tegilmaydi:
 // ularni o'quvchi sessiyasidagi UI tozalaydi. Agent (profil) holatiga bog'liq emas. Xatolar faqat qisqa kod bilan `log` ga yoziladi.
-public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null, Action<bool>? trust = null) : IDisposable
+public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null, Action<bool>? trust = null, Func<long>? free = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _gate = new();
@@ -131,7 +143,7 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
                 log?.Invoke($"recording: maintenance failed ({e.GetType().Name})");
                 return true;
             }
-            // Qolgan ikki ish bir-biriga bog'liq emas: biri yiqilsa (masalan, upload-tmp o'qilmaydi) ikkinchisi baribir bajariladi.
+            // Qolgan ishlar bir-biriga bog'liq emas: biri yiqilsa (masalan, upload-tmp o'qilmaydi) boshqalari baribir bajariladi.
             try
             {
                 // Birinchi o'tishda (xizmat endi ishga tushdi, yozuvchi yo'q) hamma qolgan `.part` o'chiriladi.
@@ -144,8 +156,18 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             _ran = true;
             try
             {
+                if (spool.Join() is > 0 and var unreadable) log?.Invoke($"recording: {unreadable} archived pieces unreadable, not joined");
+            }
+            catch (Exception e)
+            {
+                log?.Invoke($"recording: join failed ({e.GetType().Name})");
+            }
+            try
+            {
+                var dir = new DirectoryInfo(spool.ArchiveDir);
+                var archived = dir.Exists ? dir.EnumerateFiles().Sum(f => f.Length) : 0;
                 RecordingRetention.Prune([spool.ArchiveDir], now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    RecordingLimits.ArchiveMaxAge, RecordingLimits.ArchiveMaxBytes);
+                    RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
             }
             catch (Exception e)
             {
@@ -157,6 +179,13 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
         {
             lock (_gate) _running = false;
         }
+    }
+
+    // Bo'sh joy noma'lum bo'lsa 0: eng kichik chegara (2 GiB).
+    private long Free()
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(spool.ArchiveDir))!).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return 0; }
     }
 
     public void Start() => _loop = Task.Run(async () =>

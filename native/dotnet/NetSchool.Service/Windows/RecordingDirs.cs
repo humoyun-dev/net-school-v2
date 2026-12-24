@@ -2,7 +2,8 @@ using System.Runtime.Versioning;
 
 namespace NetSchool.Service;
 
-// Yozuv papkalari: `spool` (hubga yuboriladigan), `archive` (hub qabul qilgan bo'laklarning 7 kunlik nusxasi), `upload-tmp` (yarim yozilgan `.part`).
+// Yozuv papkalari: `spool` (hubga yuboriladigan), `archive` (dars/kun videolari, 7 kun), `upload-tmp` (yarim yozilgan `.part` va
+// ulanayotgan videoning `.moov` nusxasi: usiz tok uzilgan video tiklanmaydi).
 // `Verify`: zanjir hamon ishonchli ekanini qayta tekshiradi (har yozish, arxivlash va tozalashdan oldin; ishonchsiz bo'lsa istisno).
 internal sealed record RecordingPaths(string Root, string Spool, string Archive, string UploadTmp, bool OnDDrive, Action Verify);
 

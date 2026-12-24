@@ -136,3 +136,15 @@ Birinchi fizik sinovda «Ekraningiz yozib olinmoqda» belgisi ekranda chiqqach, 
 - **Holat oynasidagi yozuv qatori olib tashlandi** (`StatusWindow`): o'quvchi Ctrl+Alt+Y panelida ham yozuv holatini ko'rmaydi.
 - **O'zgarmaydi:** dars ruxsati + ijara (lease) baribir shart; hub `classroom.recording` holati, admin «Yozuvlar» sahifasi va audit izlari o'zgarmaydi; «Ekraningiz sinfga ko'rsatilmoqda» belgisi (ADR 0020) ko'rinadigan qoladi.
 - **Huquqiy asos:** o'quvchi monitoring haqida foydalanish qoidasi orqali ogohlantiriladi — bu **tashkilot javobgarligi**, hub tekshirmaydi.
+
+## Qo'shimcha: kompyuterda ham bitta yaxlit video (.NET mijozi)
+
+Sana: 2026-12-24 · Egasi qarori ("PC'ning o'zida ham, hubda ham 1 ta fayl", bo'lak-bo'lak yozuv hech qayerda bo'lmasin, sifat o'zgarmasin) · Holat: Mac'da tekshirilgan, fizik Windows qatori ochiq ([7.11](../poc/migration-d-windows.md))
+
+- **Natija.** Kompyuterdagi arxivda har dars uchun bitta `<sana>_<soat-daqiqa>_dars_<id>.mp4`, darssiz (imtihon) yozuvda har kun uchun bitta `<sana>_imtihon.mp4` (kompyuterning mahalliy vaqti). Bo'laklar faqat spool'da, hub qabul qilguncha turadi (hub shartnomasi o'zgarmadi); hub rad etgan bo'lak avvalgidek kompyuterda ham qolmaydi.
+- **Qanday.** Hub bo'lakni qabul qilgach uning namuna baytlari video oxiriga o'zgarishsiz qo'shiladi va indeks (`moov`) qayta yoziladi (`RecordingVideo`). Qayta kodlash yo'q. O'lchov: sinov kompyuterining 239 haqiqiy bo'lagi 3 ta videoga birlashdi, dekodlangan har bir kadr hubdagi `ffmpeg concat` natijasi bilan bir xil. Eski versiyadan qolgan bo'laklar birinchi tozalashda birlashadi.
+- **Tok uzilishi.** Eski `moov` ning nusxasi avval `upload-tmp` ga yoziladi. Yozish yarim qolsa video o'sha holatga qaytariladi va bo'lak qaytadan qo'shiladi; bo'lak video diskka tushgandan keyingina o'chiriladi. Disk to'lib qolsa ham eski indeks joyiga qaytariladi, video ochiladigan holda qoladi.
+- **Istisnolar.** Ekran formati kun o'rtasida o'zgarsa (720p/1080p) yoki video buzilgan bo'lsa davomi `_2` faylida: bitta trekdagi ikki format hamma pleyerda ochilmaydi. Video band bo'lsa (kimdir ko'ryapti) faqat shu videoning yangi bo'laklari arxivda kutadi va bo'shagach ulanadi.
+- **Muddat va joy.** Video oxirgi lahzasidan 7 kun turadi. Hajm 15 GiB gacha (o'lchangan ~230 MB/soat, 7 kun × 8 soat ≈ 13 GB), diskda 10 GiB bo'sh qolishi uchun kamayadi, lekin 2 GiB dan kam emas; hajm uchun eng eski videodan boshlab o'chiriladi, eng yangi video esa faqat muddati bilan o'chadi. Eski Companion papkasi uchun 2 GiB o'zgarmadi.
+- **Rad etilgan variantlar.** Fragmentli MP4 (faqat oxiriga qo'shish, nusxa kerak emas): Windows pleyerida davomiylik va surish tekshirilmagan, oddiy MP4 esa hubdagi video bilan bir xil turda. Kun oxirida birlashtirish: kun davomida bo'laklar ko'rinib turardi va kun oxirida katta fayl qayta yozilardi.
+- **Ma'lum chegaralar.** Tok uzilishi va disk to'lishi Linux'da sinalgan, NTFS'da emas (7.11). Yozuv diski almashsa (masalan, C: dan D: ga o'tilsa) eski diskdagi arxiv avvalgidek o'zi tozalanmaydi. N−1 versiyaga qaytilsa u yaxlit videolarni tanimaydi: [E05](../poc/migration-e-release.md#e05--n1-ga-qaytish).

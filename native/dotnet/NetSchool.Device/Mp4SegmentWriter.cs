@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 
 namespace NetSchool.Device;
 
@@ -9,7 +8,6 @@ namespace NetSchool.Device;
 // ko'rsatish tartibi dekodlash tartibi. Birinchi kadr SPS, PPS va IDR bo'lishi shart (avcC shundan).
 public sealed class Mp4SegmentWriter(int width, int height)
 {
-    private const int Timescale = 1000;
     private readonly MemoryStream _mdat = new();
     private readonly List<(long At, int Size, bool Sync)> _samples = [];
     private byte[]? _sps, _pps;
@@ -49,60 +47,35 @@ public sealed class Mp4SegmentWriter(int width, int height)
     public byte[] Finish(long endMs)
     {
         if (_samples.Count == 0 || _sps is null || _pps is null) throw new InvalidOperationException("bo'lakda kadr yo'q");
-        var durations = new uint[_samples.Count];
-        for (var i = 0; i < durations.Length; i++)
-            durations[i] = (uint)Math.Max(1, (i + 1 < durations.Length ? _samples[i + 1].At : endMs) - _samples[i].At);
-        var total = (uint)durations.Sum(d => (long)d);
-
-        var ftyp = Box("ftyp", A("isom"), U32(512), A("isomiso2avc1mp41"));
+        var track = new Mp4Track
+        {
+            Stsd = Stsd(_sps, _pps),
+            Durations = [.. _samples.Select((s, i) => (uint)Math.Max(1, (i + 1 < _samples.Count ? _samples[i + 1].At : endMs) - s.At))],
+            Sizes = [.. _samples.Select(s => (uint)s.Size)],
+            Sync = [.. Enumerable.Range(0, _samples.Count).Where(i => _samples[i].Sync).Select(i => (uint)i + 1)],
+            Chunks = [(0, (uint)_samples.Count)],
+        };
+        var ftyp = Mp4Track.Ftyp();
         // moov hajmi chunk offset'siz ham aniq: offset 32-bit maydon, avval nol bilan yoziladi, so'ng to'g'rilanadi.
-        var moov = Moov(durations, total, 0, _sps, _pps);
-        var offset = (uint)(ftyp.Length + moov.Length + 8);
-        moov = Moov(durations, total, offset, _sps, _pps);
+        track.Chunks[0] = (ftyp.Length + track.Moov().Length + 8, (uint)_samples.Count);
+        var moov = track.Moov();
 
         using var file = new MemoryStream(ftyp.Length + moov.Length + 8 + (int)_mdat.Length);
         file.Write(ftyp);
         file.Write(moov);
-        file.Write(U32((uint)(8 + _mdat.Length)));
+        file.Write(Mp4Track.U32((uint)(8 + _mdat.Length)));
         file.Write("mdat"u8);
         _mdat.Position = 0;
         _mdat.CopyTo(file);
         return file.ToArray();
     }
 
-    private byte[] Moov(uint[] durations, uint total, uint chunkOffset, byte[] sps, byte[] pps)
+    private byte[] Stsd(byte[] sps, byte[] pps)
     {
-        var count = (uint)_samples.Count;
-        var matrix = new byte[] { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0 };
-        var mvhd = Full("mvhd", 0, 0, U32(0), U32(0), U32(Timescale), U32(total), U32(0x00010000), [1, 0], new byte[10], matrix, new byte[24], U32(2));
-        var tkhd = Full("tkhd", 0, 3, U32(0), U32(0), U32(1), U32(0), U32(total), new byte[8], new byte[8], matrix, U32((uint)width << 16), U32((uint)height << 16));
-        var mdhd = Full("mdhd", 0, 0, U32(0), U32(0), U32(Timescale), U32(total), [0x55, 0xC4, 0, 0]);
-        var hdlr = Full("hdlr", 0, 0, U32(0), A("vide"), new byte[12], A("VideoHandler\0"));
-        var vmhd = Full("vmhd", 0, 1, new byte[8]);
-        var dinf = Box("dinf", Full("dref", 0, 0, U32(1), Full("url ", 0, 1)));
-
-        // stts: bir xil davomiyliklar guruhlanadi.
-        var runs = new List<(uint N, uint D)>();
-        foreach (var d in durations)
-            if (runs.Count > 0 && runs[^1].D == d) runs[^1] = (runs[^1].N + 1, d);
-            else runs.Add((1, d));
-        var stts = Full("stts", 0, 0, U32((uint)runs.Count), runs.SelectMany(r => U32(r.N).Concat(U32(r.D))).ToArray());
-        var sync = Enumerable.Range(0, (int)count).Where(i => _samples[i].Sync).Select(i => (uint)i + 1).ToArray();
-        var stss = Full("stss", 0, 0, U32((uint)sync.Length), sync.SelectMany(U32).ToArray());
-        var stsz = Full("stsz", 0, 0, U32(0), U32(count), _samples.SelectMany(s => U32((uint)s.Size)).ToArray());
-        var stsc = Full("stsc", 0, 0, U32(1), U32(1), U32(count), U32(1));
-        var stco = Full("stco", 0, 0, U32(1), U32(chunkOffset));
-
-        var avcC = Box("avcC", [1, sps[1], sps[2], sps[3], 0xFF, 0xE1], U16(sps.Length), sps, [1], U16(pps.Length), pps);
-        var avc1 = Box("avc1", new byte[6], U16(1), new byte[16], U16(width), U16(height), U32(0x00480000), U32(0x00480000), U32(0),
-            U16(1), new byte[32], U16(0x0018), U16(0xFFFF), avcC);
-        var stsd = Full("stsd", 0, 0, U32(1), avc1);
-
-        var stbl = Box("stbl", stsd, stts, stss, stsz, stsc, stco);
-        var minf = Box("minf", vmhd, dinf, stbl);
-        var mdia = Box("mdia", mdhd, hdlr, minf);
-        var trak = Box("trak", tkhd, mdia);
-        return Box("moov", mvhd, trak);
+        var avcC = Mp4Track.Box("avcC", [1, sps[1], sps[2], sps[3], 0xFF, 0xE1], Mp4Track.U16(sps.Length), sps, [1], Mp4Track.U16(pps.Length), pps);
+        var avc1 = Mp4Track.Box("avc1", new byte[6], Mp4Track.U16(1), new byte[16], Mp4Track.U16(width), Mp4Track.U16(height), Mp4Track.U32(0x00480000), Mp4Track.U32(0x00480000), Mp4Track.U32(0),
+            Mp4Track.U16(1), new byte[32], Mp4Track.U16(0x0018), Mp4Track.U16(0xFFFF), avcC);
+        return Mp4Track.Full("stsd", 0, 0, Mp4Track.U32(1), avc1);
     }
 
     // Annex B (3 va 4 baytli start kodlari) -> NAL'lar. Start kodsiz kirish yaroqsiz.
@@ -126,18 +99,4 @@ public sealed class Mp4SegmentWriter(int width, int height)
         }
         return nals;
     }
-
-    private static byte[] U32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
-    private static byte[] U16(int v) { var b = new byte[2]; BinaryPrimitives.WriteUInt16BigEndian(b, (ushort)v); return b; }
-
-    private static byte[] A(string text) => Encoding.ASCII.GetBytes(text);
-
-    private static byte[] Box(string type, params byte[][] parts)
-    {
-        var body = parts.SelectMany(p => p).ToArray();
-        return [.. U32((uint)(8 + body.Length)), .. A(type), .. body];
-    }
-
-    private static byte[] Full(string type, byte version, int flags, params byte[][] parts) =>
-        Box(type, [[version, (byte)(flags >> 16), (byte)(flags >> 8), (byte)flags], .. parts]);
 }

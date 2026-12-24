@@ -11,7 +11,11 @@ public static class RecordingLimits
     public const int RotateBytes = 24 * 1024 * 1024;
     public const long SpoolMaxBytes = 1L << 30;
     public static readonly TimeSpan ArchiveMaxAge = TimeSpan.FromDays(7);
+    // Kompyuterdagi nusxa hajmi: diskda joy bo'lsa 15 GiB (7 kun × 8 soat, o'lchangan ~230 MB/soat), diskda `DiskReserveBytes` bo'sh qolishi uchun
+    // kamayadi, lekin 2 GiB dan kam emas. Eski Companion papkasi (`LegacyRecordingCleanup`) har doim 2 GiB.
     public const long ArchiveMaxBytes = 2L << 30;
+    public const long VideoMaxBytes = 15L << 30;
+    public const long DiskReserveBytes = 10L << 30;
     // Ruxsat oxiridan oldin treklarni yopish va oxirgi bo'lakni berish uchun qoldiriladigan vaqt.
     public static readonly TimeSpan StopMargin = TimeSpan.FromMilliseconds(500);
     // Ekran olish uzilgach (Win+L, UAC) shu darsning o'zida qayta urinish oralig'i.

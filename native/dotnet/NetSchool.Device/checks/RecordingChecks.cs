@@ -8,6 +8,7 @@ internal static class RecordingChecks
         await UploaderChecks.RunAsync();
         FrameChecks.Run();
         Mp4Checks.Run();
+        VideoChecks.Run();
         await RecordingAgentChecks.RunAsync();
     }
 }

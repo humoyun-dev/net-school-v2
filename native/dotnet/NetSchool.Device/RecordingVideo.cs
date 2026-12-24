@@ -1,0 +1,151 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace NetSchool.Device;
+
+// Kompyuterdagi nusxa: dars uchun yoki (darssiz, imtihon) kun uchun BITTA yaxlit MP4 (egasi qarori, 2026-12-24). Hub qabul qilgan har bo'lakning
+// namuna baytlari video oxiriga o'zgarishsiz qo'shiladi: qayta kodlanmaydi, sifat bir xil. Fayl har doim oddiy MP4 (`ftyp`, `mdat`, `moov`),
+// yozuv davom etayotganda ham ochiladi.
+// Tok uzilishi: yangi baytlar eski `moov` ustiga yoziladi, shuning uchun avval uning nusxasi `upload-tmp\<nom>.moov` ga qo'yiladi va video diskka
+// tushgandan keyingina o'chiriladi. Nusxa turgan bo'lsa oldingi qo'shish yarim qolgan: video o'sha holatga qaytariladi, bo'lak qaytadan qo'shiladi.
+internal static partial class RecordingVideo
+{
+    // `mdat` sarlavhasi 64 bitli: kunlik video 4 GiB dan oshishi mumkin.
+    private const int MdatHeader = 16;
+
+    [GeneratedRegex(@"^\d{4}-\d\d-\d\d_(imtihon|\d\d-\d\d_dars_[0-9a-f-]{36})(_\d+)?\.mp4$")]
+    private static partial Regex Name();
+
+    public static bool IsName(string name) => Name().IsMatch(name);
+
+    // `<sana>_imtihon` yoki `<sana>_<soat-daqiqa>_dars_<id>` (kompyuterning mahalliy vaqti). Darsning fayli bor bo'lsa o'sha davom etadi.
+    public static string BaseName(string archiveDir, Guid? lesson, long startedAt)
+    {
+        var local = DateTimeOffset.FromUnixTimeMilliseconds(startedAt).LocalDateTime;
+        if (lesson is not { } id) return local.ToString("yyyy-MM-dd'_imtihon'", CultureInfo.InvariantCulture);
+        return Directory.EnumerateFiles(archiveDir, $"*_dars_{id}.mp4").Select(Path.GetFileNameWithoutExtension).Where(n => IsName(n + ".mp4")).Min(StringComparer.Ordinal)
+            ?? $"{local.ToString("yyyy-MM-dd'_'HH-mm", CultureInfo.InvariantCulture)}_dars_{id}";
+    }
+
+    // Bo'lakni shu nomli videoga qo'shadi. Tasvir formati boshqa bo'lsa (masalan, ekran o'lchami o'zgarib 720p/1080p almashdi) yoki video
+    // buzuq bo'lsa keyingi raqamli fayl (`_2`, `_3`): bitta trekka ikki formatni qo'shsak video ochilmay qolardi.
+    // InvalidDataException: bo'lakning o'zi yaroqsiz (hech narsa o'zgarmadi). IOException: disk yoki video band, keyin qayta uriniladi.
+    public static string Append(string archiveDir, string tmpDir, string baseName, string segmentPath, long startedAt, long seq)
+    {
+        using var segment = new FileStream(segmentPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var piece = Mp4Track.Read(segment);
+        Directory.CreateDirectory(tmpDir);
+        for (var n = 1; ; n++)
+        {
+            var name = n == 1 ? baseName : $"{baseName}_{n}";
+            var video = Path.Combine(archiveDir, name + ".mp4");
+            var backup = Path.Combine(tmpDir, name + ".moov");
+            if (File.Exists(video))
+            {
+                if (TryExtend(video, backup, tmpDir, segment, piece, seq)) return video;
+                continue;
+            }
+            // Saqlash muddati o'chirgan eski videoning nusxasi yangi videoga tegishli emas.
+            File.Delete(backup);
+            Atomic(tmpDir, video, file =>
+            {
+                file.Write(Mp4Track.Ftyp());
+                file.Write(new byte[MdatHeader]);
+                Extend(file, new Mp4Track { Stsd = piece.Stsd, Created = startedAt / 1000 }, file.Position, segment, piece, seq);
+            });
+            return video;
+        }
+    }
+
+    private static bool TryExtend(string video, string backup, string tmpDir, FileStream segment, Mp4Track piece, long seq)
+    {
+        // Bufersiz: disk to'lganda yozilmay qolgan baytlar buferda turib, pastdagi qaytarishni ham yiqitmasin.
+        using var file = new FileStream(video, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
+        Mp4Track track;
+        try
+        {
+            if (File.Exists(backup))
+            {
+                track = Mp4Track.Parse(File.ReadAllBytes(backup));
+                if (file.Length < track.DataEnd) return false;
+                Seal(file, track);
+                File.Delete(backup);
+            }
+            track = Mp4Track.Read(file);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        if (!track.Stsd.AsSpan().SequenceEqual(piece.Stsd)) return false;
+        // Bo'lak qo'shilgan, lekin o'chirilishga ulgurmagan (tok uzildi): ikkinchi marta qo'shilmaydi.
+        if (track.LastSeq == seq) return true;
+        Atomic(tmpDir, backup, copy => copy.Write(track.Moov()));
+        // Nusxaning yangi nomi ham diskka tushsin: aks holda tok uzilganda eski `moov` ustiga yozilgan, nusxa esa hali `.part` bo'lib qolardi.
+        using (var copy = new FileStream(backup, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) copy.Flush(true);
+        try
+        {
+            Extend(file, track, track.DataEnd, segment, piece, seq);
+        }
+        catch (IOException)
+        {
+            // Disk to'ldi: eski indeks joyiga qaytadi (yangi joy kerak emas), video ochiladigan holda qoladi.
+            Seal(file, Mp4Track.Parse(File.ReadAllBytes(backup)));
+            throw;
+        }
+        File.Delete(backup);
+        return true;
+    }
+
+    private static void Extend(FileStream file, Mp4Track track, long at, FileStream segment, Mp4Track piece, long seq)
+    {
+        file.Position = at;
+        segment.Position = piece.DataStart;
+        // Bo'lakda `mdat` oxirgi quti va uning hajmi ko'pi bilan 32 MiB.
+        var bytes = new byte[piece.DataEnd - piece.DataStart];
+        segment.ReadExactly(bytes);
+        file.Write(bytes);
+        var before = (uint)track.Sizes.Count;
+        track.Sync.AddRange(piece.Sync.Select(s => s + before));
+        track.Sizes.AddRange(piece.Sizes);
+        track.Durations.AddRange(piece.Durations);
+        track.Chunks.Add((at, (uint)piece.Sizes.Count));
+        track.LastSeq = seq;
+        Seal(file, track);
+    }
+
+    // `moov` ni namunalardan keyin yozadi, faylni shu yerda kesadi, `mdat` hajmini to'g'rilaydi va diskka tushiradi.
+    private static void Seal(FileStream file, Mp4Track track)
+    {
+        file.Position = track.DataEnd;
+        file.Write(track.Moov());
+        file.SetLength(file.Position);
+        Span<byte> header = stackalloc byte[MdatHeader];
+        BinaryPrimitives.WriteUInt32BigEndian(header, 1);
+        "mdat"u8.CopyTo(header[4..]);
+        BinaryPrimitives.WriteInt64BigEndian(header[8..], MdatHeader + track.DataEnd - track.DataStart);
+        file.Position = track.DataStart - MdatHeader;
+        file.Write(header);
+        file.Flush(true);
+    }
+
+    private static void Atomic(string tmpDir, string path, Action<FileStream> write)
+    {
+        var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");
+        try
+        {
+            using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                write(file);
+                file.Flush(true);
+            }
+            RecordingSpool.Move(part, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(part); } catch (IOException) { }
+            throw;
+        }
+    }
+}

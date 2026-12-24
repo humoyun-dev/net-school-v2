@@ -432,7 +432,7 @@ Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `st
 
 ## E05 · N−1 ga qaytish
 
-Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
+Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi. Kompyuter yaxlit videoni bilmaydigan versiyada (0.9.10 va undan oldingi) 7 kundan ortiq qolsa, administrator `D:\NetSchool\yozuvlar\service\archive` (yoki `%ProgramData%\NetSchool\service\recordings\archive`) dagi `*_imtihon*.mp4` va `*_dars_*.mp4` fayllarini qo'lda o'chiradi: eski versiya ularni muddati o'tsa ham o'chirmaydi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
 
 | Yo'l | Nima bo'ladi | Mac'da nima sinaladi | Mac'da nima sinalmaydi |
 | --- | --- | --- | --- |
