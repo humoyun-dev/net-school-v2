@@ -169,7 +169,7 @@ export const uz = {
   'exam.now.silent': 'Yozuv yoqilgan, lekin video kelmayapti',
   'exam.silent': '{n} ta kompyuterdan video kelmayapti.',
   'exam.silentHint':
-    "Odatda kompyuterga hech kim kirmagan yoki undagi NetSchool dasturi eski va yoza olmaydi. Kompyuterga kirib ko'ring, yordam bermasa NetSchool'ni yangilang.",
+    "Odatda kompyuterga hech kim kirmagan yoki undagi NetSchool dasturi eski va yoza olmaydi. Kompyuterga kirib ko'ring. Yordam bermasa, shu kompyuterda yozuvni to'xtating, NetSchool'ni yangilang va yozuvni qayta boshlang: yozuv yoqiq turganda yangilanish kutib turadi.",
   'exam.state.recording': 'Yozilmoqda',
   'exam.state.starting': 'Video kutilmoqda',
   'exam.state.silent': 'Video kelmayapti',
@@ -1159,7 +1159,7 @@ const ru: Strings = {
   'exam.now.silent': 'Запись включена, но видео не поступает',
   'exam.silent': 'Не поступает видео с компьютеров: {n}.',
   'exam.silentHint':
-    'Обычно на компьютере никто не вошёл в систему или программа NetSchool на нём старая и не умеет записывать. Войдите на этом компьютере, а если не поможет, обновите NetSchool.',
+    'Обычно на компьютере никто не вошёл в систему или программа NetSchool на нём старая и не умеет записывать. Войдите на этом компьютере. Если не поможет, остановите на нём запись, обновите NetSchool и начните запись снова: пока запись включена, обновление ждёт.',
   'exam.state.recording': 'Записывается',
   'exam.state.starting': 'Ждём видео',
   'exam.state.silent': 'Нет видео',
@@ -2139,7 +2139,7 @@ const en: Strings = {
   'exam.now.silent': 'Recording is on, but no video is arriving',
   'exam.silent': 'Computers sending no video: {n}.',
   'exam.silentHint':
-    'Usually nobody is signed in on the computer, or its NetSchool program is too old to record. Sign in on that computer and, if that does not help, update NetSchool.',
+    'Usually nobody is signed in on the computer, or its NetSchool program is too old to record. Sign in on that computer. If that does not help, stop recording on it, update NetSchool and start recording again: the update waits while recording is on.',
   'exam.state.recording': 'Recording',
   'exam.state.starting': 'Waiting for video',
   'exam.state.silent': 'No video',

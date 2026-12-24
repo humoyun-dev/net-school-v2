@@ -32,9 +32,9 @@ Ikkala fayl ham `0.1.1` laboratoriya yig‘ilmasiga tegishli. Tashkilot imzosi q
 
 ## Bir qadamli o‘rnatish
 
-Administrator terminalida yoki GPO startup skriptida (SYSTEM):
+Administrator buyruq satrida (cmd) yoki GPO startup `.cmd` skriptida (SYSTEM). PowerShell’da `start` boshqa buyruq, u yerda ishlamaydi:
 
-```powershell
+```bat
 start /wait "" NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hub-ca.pem
 ```
 

@@ -18,7 +18,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         // Setup oynali dastur (WinExe): cmd'dan buyruq bilan ochilganda xabarlar o'sha konsolga chiqsin (konsol bo'lmasa hech narsa).
-        if (args.Length > 0 && OperatingSystem.IsWindows()) AttachConsole(-1);
+        if (args.Length > 0 && OperatingSystem.IsWindows()) ShowOutput();
         Console.OutputEncoding = Encoding.UTF8;
         var options = SetupOptions.Parse(args, Environment.GetEnvironmentVariable("NETSCHOOL_ENROLL_TOKEN"), Student);
         // Token bola jarayonlarga muhit orqali o'tmaydi: xizmatga faqat stdin orqali beriladi.
@@ -167,9 +167,34 @@ internal static class Program
         if (!silent && OperatingSystem.IsWindows()) MessageBoxW(0, message, Title, error ? 0x10u : 0x40u);
     }
 
+    // Ulanish chiqishni konsolga almashtiradi: faylga, quvurga yoki NUL'ga yo'naltirilgani (`> log 2>&1`) joyiga qaytariladi.
+    private static void ShowOutput()
+    {
+        const int output = -11, error = -12;
+        var before = new[] { output, error }.Select(id => (Id: id, Handle: GetStdHandle(id))).ToArray();
+        AttachConsole(-1);
+        foreach (var (id, handle) in before)
+            if (GetFileType(handle) != 0 && !GetConsoleMode(handle, out _)) SetStdHandle(id, handle);
+    }
+
     [DllImport("kernel32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachConsole(int processId);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetStdHandle(int id);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetStdHandle(int id, nint handle);
+
+    // 0 — yaroqsiz tutqich. NUL ham konsol kabi 2 qaytaradi: konsol `GetConsoleMode` bilan ajratiladi.
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetFileType(nint handle);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetConsoleMode(nint handle, out uint mode);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(nint window, string message, string title, uint flags);
