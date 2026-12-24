@@ -151,6 +151,11 @@ jobs:
           MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
           MIGRATION_GO_CONTRACT: ${{ runner.temp }}/netschool-hub-contract
           MIGRATION_GO_ADMIN: ${{ runner.temp }}/netschool-admin
+      # Spec §15.1 qabul mezonlari Go hub bilan ham (NestJS varianti `e2e` ishida): auto-update yashil CI'ni deploy qiladi.
+      - run: pnpm test:e2e
+        env:
+          E2E_HUB: go
+          MIGRATION_GO_HUB: ${{ runner.temp }}/netschool-hub
 
   e2e:
     runs-on: ubuntu-latest
