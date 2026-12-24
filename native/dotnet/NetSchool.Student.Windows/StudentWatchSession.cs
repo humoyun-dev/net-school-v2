@@ -11,7 +11,7 @@ namespace NetSchool.Student.Windows;
 
 // `NetSchool.Media.exe` ga berilgan ko'rsatuv ruxsati. Xizmat bergan va u tekshirgan qiymatlar (`ShowOpenMessage`); UI hubga ulanmaydi.
 // `Token` qisqa umrli sir: jurnalga, istisno matniga yoki diskka yozilmaydi.
-internal sealed record MediaGrant(Guid ShowId, string Role, string Origin, string Url, string Token, int Fps = 15, long ClockOffsetMs = 0)
+internal sealed record MediaGrant(Guid ShowId, string Role, string Origin, string Url, string Token, int Fps = 15, long ClockOffsetMs = 0, string? Address = null)
 {
     public override string ToString() => $"MediaGrant {ShowId:D} {Role}";
 }
@@ -77,6 +77,7 @@ internal static class StudentWatchSession
         };
         if (keyframeFeedback) fields["keyframeFeedback"] = true;
         if (grant.ClockOffsetMs != 0) fields["clockOffsetMs"] = grant.ClockOffsetMs;
+        if (grant.Address != null) fields["address"] = grant.Address;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(fields);
         if (bytes.Length > MaxHello) throw new InvalidDataException("Media ruxsati juda katta.");
         return bytes;

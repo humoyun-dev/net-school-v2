@@ -303,7 +303,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
         lock (_gate)
         {
             if (_out == null) return false;
-            return _out.Writer.TryWrite(new ShowOpenMessage { ShowId = grant.ShowId, Role = grant.Role, Origin = grant.Origin, Url = grant.Url, Token = grant.Token, ClockOffsetMs = grant.ClockOffsetMs });
+            return _out.Writer.TryWrite(new ShowOpenMessage { ShowId = grant.ShowId, Role = grant.Role, Origin = grant.Origin, Url = grant.Url, Token = grant.Token, ClockOffsetMs = grant.ClockOffsetMs, Address = grant.Address });
         }
     }
 

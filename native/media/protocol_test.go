@@ -22,6 +22,11 @@ func TestScope(t *testing.T) {
 	if !h.valid(now) || h.valid(now.Add(2*time.Minute)) || h.valid(now.Add(-time.Hour)) {
 		t.Fatal("token muddati")
 	}
+	moved := h
+	moved.Address = "10.0.0.7"
+	if !moved.valid(now) {
+		t.Fatal("topilgan IP rad etildi")
+	}
 	for _, change := range []func(*hello){
 		func(v *hello) { v.URL = "ws://hub.test:8443" },
 		func(v *hello) { v.URL += "/rtc" },
@@ -29,6 +34,7 @@ func TestScope(t *testing.T) {
 		func(v *hello) { v.Origin += "?token=x" },
 		func(v *hello) { v.Origin = "https://u@hub.test"; v.URL = "wss://u@hub.test" },
 		func(v *hello) { v.FPS = 60 },
+		func(v *hello) { v.Address = "hub.test" },
 		func(v *hello) { v.Room = uuid.NewString() },
 		func(v *hello) { v.Role = "publish" },
 	} {

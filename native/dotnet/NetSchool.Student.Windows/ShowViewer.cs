@@ -104,7 +104,7 @@ internal sealed class ShowViewer : IShowHost
             return;
         }
         var session = current = new Session(message, received, clock.GetTimestamp());
-        var grant = new MediaGrant(message.ShowId, message.Role == ShowRole.Publish ? "publish" : "watch", message.Origin, message.Url, message.Token, ClockOffsetMs: message.ClockOffsetMs);
+        var grant = new MediaGrant(message.ShowId, message.Role == ShowRole.Publish ? "publish" : "watch", message.Origin, message.Url, message.Token, ClockOffsetMs: message.ClockOffsetMs, Address: message.Address);
         session.Watchdog = clock.CreateTimer(_ => Post(() => Check(session)), null, Tick, Tick);
         if (message.Role == ShowRole.Watch) StartWatch(session, grant);
         else _ = StartPresentAsync(session, grant);
@@ -176,7 +176,7 @@ internal sealed class ShowViewer : IShowHost
 
     // UI hubni bilmaydi: xizmat bergan manzillar shakli bu yerda ham qat'iy tekshiriladi (begona hostga token ketmasin).
     internal static bool Valid(ShowOpenMessage m) =>
-        m.ShowId != Guid.Empty && m.Token.Length is > 0 and <= MaxToken &&
+        m.ShowId != Guid.Empty && (m.Address == null || System.Net.IPAddress.TryParse(m.Address, out _)) && m.Token.Length is > 0 and <= MaxToken &&
         Uri.TryCreate(m.Origin, UriKind.Absolute, out var origin) && origin.Scheme == Uri.UriSchemeHttps && origin.PathAndQuery == "/" && origin.UserInfo.Length == 0 &&
         Uri.TryCreate(m.Url, UriKind.Absolute, out var url) && url.Scheme == "wss" && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0 &&
         url.UserInfo.Length == 0 && url.Host == origin.Host && url.Port == origin.Port;

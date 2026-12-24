@@ -303,7 +303,13 @@ TLS sertifikati 825 kun amal qiladi. Muddati tugashidan oldin hubda (dars yo'q p
 infra/compose/init.sh --renew-cert && cd infra/compose && docker compose up -d --force-recreate api
 ```
 
-Kompyuterlarda hech narsa qilinmaydi: CA, hub kaliti va manzil o'zgarmaydi. CA kaliti shu hubniki bo'lmasa yoki joriy sertifikatni maktabning o'z CA'si bergan bo'lsa (uni maktab yangilaydi) buyruq rad etadi va eski sertifikat joyida qoladi. Hub IP'si o'zgarganda bu yordam bermaydi: kompyuterlar eski manzilni saqlaydi, shuning uchun eski IP hubga qaytariladi (router'da DHCP bandlash). Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
+Kompyuterlarda hech narsa qilinmaydi: CA, hub kaliti va manzil o'zgarmaydi. CA kaliti shu hubniki bo'lmasa yoki joriy sertifikatni maktabning o'z CA'si bergan bo'lsa (uni maktab yangilaydi) buyruq rad etadi va eski sertifikat joyida qoladi. Hub IP'si o'zgargan bo'lsa eng osoni eski IP'ni hubga qaytarish (router'da DHCP bandlash). Iloji bo'lmasa, hubda (CA kaliti joyida):
+
+```bash
+infra/compose/init.sh --move <yangi IP> && cd infra/compose && docker compose up -d --force-recreate
+```
+
+Kompyuterlar hubni o'zlari topadi (odatda 2–5 daqiqa; hub uzoq o'chiq turgan bo'lsa u yonganidan keyin 8 daqiqagacha, [ADR 0033](../adr/0033-hub-address-change.md)), panel esa `https://<yangi IP>` da ochiladi. MeshAgent (masofadan boshqarish) eski manzilda qoladi: qayta o'rnatiladi. Sertifikat tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
 
 Unutilgan panel paroli: Go hubda `docker compose run --rm api-migrate netschool-admin reset-password <username>`; NestJS hubda (H04 gacha) `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>`.
 

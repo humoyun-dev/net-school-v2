@@ -12,8 +12,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const init = (arg: string) =>
-  spawnSync('sh', [join(dir, 'init.sh'), arg], {
+const init = (...args: string[]) =>
+  spawnSync('sh', [join(dir, 'init.sh'), ...args], {
     encoding: 'utf8',
     env: { ...process.env, HOME: dir, NETSCHOOL_CA_DIR: join(dir, 'ca') },
   });
@@ -41,6 +41,37 @@ test('a renewed certificate keeps the key, the addresses, the CA and every other
   expect(rest()).toEqual(others);
   // Konteynerdagi foydalanuvchi o'qiy olsin.
   expect(statSync(join(dir, 'secrets/api_tls_cert')).mode & 0o777).toBe(0o644);
+});
+
+test('a hub that moves to a new IP keeps its old addresses in the certificate', () => {
+  expect(init('10.0.0.5').status).toBe(0);
+  const env = read('.env').toString();
+  const bind = `${env}MESH_AGENT_BIND=10.0.0.5\nCOMPOSE_FILE=bind.yaml\n`;
+  writeFileSync(join(dir, 'bind.yaml'), 'ports: [10.0.0.5:8443:8443]\n');
+  writeFileSync(join(dir, '.env'), bind.replace('https://10.0.0.5\n', 'https://10.0.0.5:8443\n'));
+  const others = rest().filter(([f]) => f !== '.env');
+  for (const bad of ['', 'hub.local', '10.0.0.256']) expect(init('--move', bad).status).toBe(1);
+  expect(cert().subjectAltName).toBe('IP Address:10.0.0.5');
+  // Ikki marta: takroriy buyruq manzilni ikkilantirmaydi.
+  const moved = init('--move', '10.0.0.77');
+  expect(moved.status).toBe(0);
+  expect(moved.stderr).toContain('bind.yaml ichida eski manzil (10.0.0.5)');
+  expect(moved.stderr).not.toContain('DIQQAT: .env');
+  expect(init('--move', '10.0.0.77').status).toBe(0);
+  expect(cert().subjectAltName).toBe('IP Address:10.0.0.5, IP Address:10.0.0.77');
+  expect(read('.env').toString()).toBe(
+    bind.replace('https://10.0.0.5\n', 'https://10.0.0.77:8443\n').replaceAll('10.0.0.5', '10.0.0.77'),
+  );
+  expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o600);
+  expect(rest().filter(([f]) => f !== '.env')).toEqual(others);
+});
+
+test('moving a hub known by a DNS name changes nothing', () => {
+  expect(init('hub.local').status).toBe(0);
+  const [before, others] = [read('secrets/api_tls_cert'), rest()];
+  expect(init('--move', '10.0.0.77').status).toBe(1);
+  expect(read('secrets/api_tls_cert')).toEqual(before);
+  expect(rest()).toEqual(others);
 });
 
 test('another CA key or a hub that is not set up changes nothing', () => {

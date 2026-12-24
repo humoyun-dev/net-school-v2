@@ -2,9 +2,11 @@ using NetSchool.Device.Ipc;
 
 namespace NetSchool.Device;
 
-// Hub ruxsati (`GET /device/show`): UI ga o'tadi. `Origin` profildagi hub manzili, `Url` shunga mos `wss` manzil.
+// Hub ruxsati (`GET /device/show`): UI ga o'tadi. `Origin` profildagi hub manzili, `Url` uning `wss` shakli:
+// hub javobidagi manzil ishlatilmaydi (token begona hostga ketmaydi, hub manzili almashgan bo'lsa ham ishlaydi).
+// `Address`: hub boshqa IP'da topilgan bo'lsa ulanish manzili (`HubLocator`), sertifikat baribir `Origin` nomi bilan tekshiriladi.
 // `ClockOffsetMs`: hub vaqti minus shu kompyuter vaqti; Media.exe token muddatini shu bo'yicha tekshiradi.
-public sealed record ShowGrant(Guid ShowId, ShowRole Role, string Origin, string Url, string Token, long ClockOffsetMs = 0)
+public sealed record ShowGrant(Guid ShowId, ShowRole Role, string Origin, string Url, string Token, long ClockOffsetMs = 0, string? Address = null)
 {
     // Token jurnalga yoki istisno matniga tushmasin.
     public override string ToString() => $"ShowGrant {ShowId:D} {Role}";
@@ -71,6 +73,7 @@ public sealed class ShowController
     private readonly Func<bool> _locked;
     private readonly Func<long> _nowMs;
     private readonly Func<long>? _clockOffsetMs;
+    private readonly Func<string?>? _address;
     private readonly SemaphoreSlim _flow = new(1, 1);
     private readonly Lock _state = new();
     private Guid? _current;
@@ -78,9 +81,9 @@ public sealed class ShowController
     private long _nextConfirm;
     private (Guid Id, long At)? _failed;
 
-    public ShowController(IShowHub hub, IShowChannel channel, Uri hubOrigin, Func<bool> locked, Func<long> nowMs, Func<long>? clockOffsetMs = null)
+    public ShowController(IShowHub hub, IShowChannel channel, Uri hubOrigin, Func<bool> locked, Func<long> nowMs, Func<long>? clockOffsetMs = null, Func<string?>? address = null)
     {
-        (_hub, _channel, _origin, _locked, _nowMs, _clockOffsetMs) = (hub, channel, hubOrigin, locked, nowMs, clockOffsetMs);
+        (_hub, _channel, _origin, _locked, _nowMs, _clockOffsetMs, _address) = (hub, channel, hubOrigin, locked, nowMs, clockOffsetMs, address);
     }
 
     public Guid? Current
@@ -236,18 +239,8 @@ public sealed class ShowController
     {
         var role = access.Role switch { "watch" => ShowRole.Watch, "publish" => ShowRole.Publish, _ => (ShowRole?)null };
         if (role is not { } known || (required is { } only && known != only)) return null;
-        if (!AllowedUrl(access.Url, _origin) || string.IsNullOrWhiteSpace(access.Token) || access.Token.Length > MaxToken) return null;
-        return new ShowGrant(showId, known, _origin.GetLeftPart(UriPartial.Authority), new Uri(access.Url).GetLeftPart(UriPartial.Authority), access.Token,
-            _clockOffsetMs?.Invoke() ?? 0);
-    }
-
-    // Signalizatsiya manzili hubning o'zi: `wss://<hub host>[:port]`, yo'l, so'rov, fragment va login yo'q. UI hubni o'zi bilmaydi, shuning uchun
-    // shu yerda tekshiriladi (boshqa hostga token ketmasin). Companion `allowedShowUrl` ning `wss` qismi.
-    public static bool AllowedUrl(string url, Uri hubOrigin)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var target)) return false;
-        var expected = new UriBuilder(hubOrigin) { Scheme = "wss", Port = hubOrigin.Port }.Uri;
-        return target.Scheme == "wss" && target.UserInfo.Length == 0 && target.Query.Length == 0 && target.Fragment.Length == 0 &&
-               target.AbsolutePath == "/" && target == expected;
+        if (string.IsNullOrWhiteSpace(access.Token) || access.Token.Length > MaxToken) return null;
+        return new ShowGrant(showId, known, _origin.GetLeftPart(UriPartial.Authority), "wss://" + _origin.Authority, access.Token,
+            _clockOffsetMs?.Invoke() ?? 0, _address?.Invoke());
     }
 }

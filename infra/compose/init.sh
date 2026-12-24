@@ -2,10 +2,11 @@
 # Yangi hub'ni bir marta sozlaydi: sirlar, lokal CA bilan imzolangan TLS sertifikati va .env.
 #   ./init.sh <hub'ning LAN IP'si yoki DNS nomi>
 #   ./init.sh --renew-cert   # ishlab turgan hub: faqat TLS sertifikati, shu CA, shu kalit va shu manzil bilan
+#   ./init.sh --move <yangi IP>   # hub IP'si almashdi: sertifikatga yangi IP qo'shiladi (eskilari qoladi), .env yangilanadi
 # CA maxfiy kaliti hub sirlaridan tashqarida turadi: ${NETSCHOOL_CA_DIR:-~/.netschool}/hub-ca.key. Uni oflayn
 # zaxiralang: sertifikat muddati tugaganda yangisi shu kalit bilan chiqariladi, aks holda har kompyuterga yangi CA kerak.
 set -eu
-host=${1:?usage: ./init.sh <hub IP or DNS name> | --renew-cert}
+host=${1:?usage: ./init.sh <hub IP or DNS name> | --renew-cert | --move <new IP>}
 cd "$(dirname "$0")"
 ca=${NETSCHOOL_CA_DIR:-$HOME/.netschool}
 umask 077
@@ -24,7 +25,16 @@ leaf() {
   [ -n "$done" ]
 }
 
-if [ "$host" = --renew-cert ]; then
+if [ "$host" = --renew-cert ] || [ "$host" = --move ]; then
+  new=
+  if [ "$host" = --move ]; then
+    new=${2:-}
+    printf '%s' "$new" | grep -Eqx '((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])' ||
+      { echo "usage: ./init.sh --move <new IPv4>" >&2; exit 1; }
+    # DNS nomli hubda manzilni DNS beradi: nom, sertifikat va kompyuterlar o'zgarmaydi.
+    grep -Eq '^PUBLIC_ORIGIN=https://[0-9.]+(:[0-9]+)?$' .env ||
+      { echo "init.sh: .env dagi PUBLIC_ORIGIN IP manzil emas, hech narsa o'zgartirilmadi" >&2; exit 1; }
+  fi
   for f in secrets/api_tls_cert secrets/api_tls_key secrets/hub-ca.pem "$ca/hub-ca.key"; do
     [ -e "$f" ] || { echo "init.sh: $f topilmadi, hech narsa o'zgartirilmadi" >&2; exit 1; }
   done
@@ -34,6 +44,8 @@ if [ "$host" = --renew-cert ]; then
     exit 1
   fi
   san=$(openssl x509 -in secrets/api_tls_cert -noout -text | sed -n '/Subject Alternative Name/{n;s/^ *//;s/IP Address:/IP:/g;s/, /,/g;p;}')
+  # Eski manzillar qoladi: kompyuterlar hubni o'zlari biladigan nom bilan tekshiradi (ADR 0033).
+  case ",$san," in *",IP:$new,"*) ;; *) [ -z "$new" ] || san="$san,IP:$new" ;; esac
   if [ -z "$san" ] || ! leaf "$san"; then
     echo "init.sh: sertifikat chiqmadi ($ca/hub-ca.key shu hubning CA kalitimi?), eskisi joyida" >&2
     exit 1
@@ -42,6 +54,20 @@ if [ "$host" = --renew-cert ]; then
   # CA eskirgach kompyuterlar yangi sertifikatni ham rad etadi.
   openssl x509 -in secrets/hub-ca.pem -noout -checkend $((825 * 86400)) > /dev/null ||
     echo "DIQQAT: hub CA bundan oldin tugaydi ($(openssl x509 -in secrets/hub-ca.pem -noout -enddate)): ungacha har kompyuterga yangi CA kerak" >&2
+  if [ -n "$new" ]; then
+    old=$(sed -nE 's#^PUBLIC_ORIGIN=https://([0-9.]+).*#\1#p' .env)
+    # Portlar va boshqa qatorlar o'z holicha; LIVEKIT_NODE_IP bo'sh bo'lsa (media o'chiq) bo'sh qoladi. MESH_AGENT_BIND faqat eski IP'ga
+    # bog'langan bo'lsa almashadi (0.0.0.0 va 127.0.0.1 qoladi).
+    sed -E -e "s#^(MESH_AGENT_BIND=)$(printf %s "$old" | sed 's/\./\\./g')\$#\1$new#" -e "s#^((GATEWAY_)?PUBLIC_ORIGIN=https://)[0-9.]+#\\1$new#" -e "s#^((MESH_AGENT_HOST|LIVEKIT_NODE_IP)=)[0-9.]+#\\1$new#" .env > .env.new
+    mv .env.new .env
+    if [ "$old" != "$new" ]; then
+      for f in .env $(sed -n 's/^COMPOSE_FILE=//p' .env | tr ':' ' '); do
+        ! grep -qF "$old" "$f" 2>/dev/null || echo "DIQQAT: $f ichida eski manzil ($old) qoldi: qo'lda almashtiring, aks holda konteynerlar ishga tushmasligi mumkin" >&2
+      done
+    fi
+    echo "Hub manzili endi $new. Hubga yuklash: docker compose up -d --force-recreate"
+    exit 0
+  fi
   echo "Hubga yuklash: docker compose up -d --force-recreate api"
   exit 0
 fi

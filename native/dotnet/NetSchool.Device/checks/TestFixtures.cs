@@ -94,7 +94,8 @@ internal sealed class TestCa
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
         var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName(host);
+        if (IPAddress.TryParse(host, out var ip)) san.AddIpAddress(ip);
+        else san.AddDnsName(host);
         request.CertificateExtensions.Add(san.Build());
         var now = DateTimeOffset.UtcNow;
         using var signed = request.Create(_root, now.AddHours(-1), now.AddHours(1), RandomNumberGenerator.GetBytes(16));

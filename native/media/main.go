@@ -23,7 +23,7 @@ type noHTTP struct{}
 
 func (noHTTP) RoundTrip(*http.Request) (*http.Response, error) { return nil, invalid }
 
-func restrictSignalling(origin string) {
+func restrictSignalling(origin, address string) {
 	u, _ := url.Parse(origin)
 	port := u.Port()
 	if port == "" {
@@ -38,6 +38,9 @@ func restrictSignalling(origin string) {
 		NetDialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if addr != expected {
 				return nil, invalid
+			}
+			if address != "" {
+				addr = net.JoinHostPort(address, port)
 			}
 			dialer := tls.Dialer{Config: &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}}
 			return dialer.DialContext(ctx, network, addr)
@@ -59,7 +62,7 @@ func run() error {
 	if err != nil || !decode(data, &h) || !h.valid(time.Now()) {
 		return invalid
 	}
-	restrictSignalling(h.Origin)
+	restrictSignalling(h.Origin, h.Address)
 	return session(context.Background(), h, os.Stdin, os.Stdout)
 }
 

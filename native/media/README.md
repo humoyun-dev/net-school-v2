@@ -25,6 +25,8 @@ Birinchi stdin bloki 1–16 384 bayt UTF-8 JSON. Quyidagilar maydon shaklini ko�
 
 ## Ulanish chegarasi
 
+`address` (ixtiyoriy, IP): hub boshqa manzilda topilgan bo‘lsa TCP shu yerga ulanadi, sertifikat baribir `origin` nomi bilan tekshiriladi.
+
 WSS uchun tizim CA ombori va aynan sozlangan hub nomi tekshiriladi. Jarayon HTTP diagnostikasi, boshqa signalizatsiya origin’i hamda mintaqaviy server qidiruvini ishlatmaydi. SDK va transport diagnostikalari bostirilgan. Xato uchun stderr’da faqat doimiy xabar chiqadi. Jarayon API kaliti olmaydi. Tokenning xona, rol, amal muddati va grantlari yuborishdan oldin tekshiriladi. Imzoni LiveKit tekshiradi. Ulanganidan so‘ng sidecar haqiqiy xona nomini ham solishtiradi, shundan keyingina trek bilan ishlaydi. WebRTC media manzillari ishonchli SFU bergan ICE sozlamalariga bog‘liq.
 
 Go SDK `/rtc` upgrade so‘rovida Bearer tokenni `Authorization` sarlavhasida yuboradi. Nest proksisi uni LiveKit’ga uzatadi. O‘qituvchi kutilgan `showId`ni namoyishni boshlash javobidan, qurilma esa imzolangan heartbeat javobidagi `lesson.show` maydonidan oladi. Go jarayonlari bilan bu yo‘l `--nest` sinovida tekshiriladi. [Hub signalizatsiya proksisi](../../apps/api/src/modules/media/signal-proxy.ts)

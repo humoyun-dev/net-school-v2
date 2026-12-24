@@ -19,6 +19,84 @@ internal static class HubClientChecks
         await Streams(ca);
         await SignedBody(ca);
         Transient();
+        await Moved(ca, foreign);
+    }
+
+    // Hub IP'si almashdi: kompyuter uni o'z sertifikati bo'yicha topadi, soxta hubga ulanmaydi va manzilni eslab qoladi.
+    private static async Task Moved(TestCa ca, TestCa foreign)
+    {
+        const string old = "10.10.0.83";
+        await using var hub = new TestHub(ca.Issue(old), _ => TestReply.Json(200, "{}"));
+        await using var fake = new TestHub(foreign.Issue(old), _ => TestReply.Json(200, "{}"));
+        await using var other = new TestHub(ca.Issue("10.10.0.84"), _ => TestReply.Json(200, "{}"));
+        var origin = new Uri($"https://{old}:8443");
+        var file = Path.Combine(Path.GetTempPath(), $"netschool-hub-{Guid.NewGuid():N}");
+        long now = 0;
+        var home = false;
+        async Task<Stream> Dial(IPAddress ip, int port, CancellationToken ct)
+        {
+            var target = ip.ToString() switch { old when home => hub, "10.10.0.7" => fake, "10.10.0.9" => other, "192.168.5.20" => hub, _ => null };
+            if (target == null) throw new SocketException((int)SocketError.HostUnreachable);
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, target.Origin.Port, ct);
+            return new NetworkStream(socket, true);
+        }
+        HubLocator Locator(Uri at) => new(at, ca.Pem, file, Dial, () => [IPAddress.Parse("192.168.5.77"), IPAddress.Parse("8.8.8.8")], () => now);
+        HubClient Hub(HubLocator locator) => new(origin, ca.Pem, null, locator);
+        try
+        {
+            var locator = Locator(origin);
+            using var client = Hub(locator);
+            await Check.ThrowsAsync<HubException>(() => Get(client), "eski manzil javob bermaydi");
+            now += HubLocator.OutageMs - 1;
+            await Check.ThrowsAsync<HubException>(() => Get(client), "qisqa uzilish");
+            Check.True(locator.Scan == null, "qisqa uzilishda tarmoq qidirilmaydi");
+            now += 2 * HubLocator.OutageMs;
+            await Check.ThrowsAsync<HubException>(() => Get(client), "uzoq uzilish");
+            await locator.Scan!;
+            Check.Eq(locator.Address, "192.168.5.20", "hub sertifikati bo'yicha topildi");
+            Check.True(fake.Requests.Count == 0 && other.Requests.Count == 0, "boshqa CA yoki boshqa nomli sertifikat hub emas");
+            await Get(client);
+            Check.Eq(hub.Requests.Single().Headers["host"], origin.Authority, "so'rov va nom o'zgarmaydi, faqat ulanish manzili boshqa");
+            Check.Eq(Locator(origin).Address, "192.168.5.20", "manzil qayta yoqilganda ham esda");
+            Check.True(Locator(new Uri("https://10.10.0.99:8443")).Address == null, "boshqa hubning manzili ishlatilmaydi");
+
+            Check.True(new HubLocator(origin, foreign.Pem, file).Address == null, "yangi CA bilan qayta qurilgan hub: eski manzil ishlatilmaydi");
+
+            // Topilgan manzil o'chdi: hub o'z manziliga qaytgan bo'lsa darhol, begona qurilma tursa hech qachon.
+            using var again = Hub(new HubLocator(origin, ca.Pem, file, (ip, port, ct) => ip.ToString() != old
+                ? Task.FromException<Stream>(new SocketException((int)SocketError.HostUnreachable)) : home ? Dial(ip, port, ct) : Dial(IPAddress.Parse("10.10.0.7"), port, ct), () => [], () => now));
+            await Check.ThrowsAsync<HubException>(() => Get(again), "o'z manzilida begona qurilma");
+            Check.Eq(again.Locator.Address, "192.168.5.20", "begona qurilma tufayli topilgan manzil unutilmaydi");
+            home = true;
+            await Get(again);
+            Check.True(again.Locator.Address == null && Locator(origin).Address == null, "hub o'z manziliga qaytdi: qidiruvsiz");
+
+            // Eski manzildagi qurilma ulanadi, lekin TLS bilmaydi.
+            using var plain = new TcpListener(IPAddress.Loopback, 0);
+            plain.Start();
+            _ = Task.Run(async () =>
+            {
+                try { while (true) using (var peer = await plain.AcceptTcpClientAsync()) await peer.GetStream().WriteAsync("HTTP/1.1 400 Bad Request\r\n\r\n"u8.ToArray()); }
+                catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+            });
+            using var printer = Hub(new HubLocator(origin, ca.Pem, null, async (ip, port, ct) =>
+            {
+                if (ip.ToString() != old) return await Dial(ip, port, ct);
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                await socket.ConnectAsync(plain.LocalEndpoint, ct);
+                return new NetworkStream(socket, true);
+            }, () => [IPAddress.Parse("192.168.5.77")], () => now));
+            await Check.ThrowsAsync<HubException>(() => Get(printer), "TLS bilmaydigan qurilma");
+            now += 3 * HubLocator.OutageMs;
+            await Check.ThrowsAsync<HubException>(() => Get(printer), "hali ham o'sha qurilma");
+            await printer.Locator.Scan!;
+            Check.Eq(printer.Locator.Address, "192.168.5.20", "TLS'gacha yetmagan uzilish ham qidiruvni boshlaydi");
+        }
+        finally { File.Delete(file); }
+        var names = HubLocator.Candidates(IPAddress.Parse(old), null, [IPAddress.Parse("10.10.0.5"), IPAddress.Parse("8.8.8.8")]).ToArray();
+        Check.True(names.Length == 254 && names[0].ToString() == old, "bir tarmoq bir marta, ommaviy manzillar qidirilmaydi");
+        Check.True(new HubLocator(new Uri("https://hub.school.lan"), ca.Pem, null).Address == null, "DNS nomli hub");
     }
 
     // SendJsonAsync tana bilan: server qabul qilgan metod, yo'l, timestamp va tana baytlari ustidan imzoni tekshiradi.

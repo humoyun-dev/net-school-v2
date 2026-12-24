@@ -16,6 +16,8 @@ bool appLockerRestore = args is ["applocker-restore"];
 bool browserRestore = args is ["browser-restore"];
 // Native messaging host: Chrome/Edge shu exe'ni o'quvchi huquqi bilan ochadi; bu rejim faqat web quvuriga uzatadi.
 if (NativeHost.IsInvocation(args)) return await NativeHost.HostAsync(args[0]);
+// Topilgan hub manzili (xizmat, helper va o'rnatuvchi uchun bitta).
+HubLocator.StateFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "service", "hub-address");
 // Ro'yxatdan o'tish, bir qadamli o'rnatish (Setup.exe chaqiradi) va o'chirishda cheklovlarni qaytarish (MSI chaqiradi).
 if (args is ["enroll", .. var enrollArguments]) return await MachineCommands.EnrollAsync(enrollArguments);
 if (args is ["setup", .. var setupArguments]) return await MachineCommands.SetupAsync(setupArguments);
@@ -126,6 +128,7 @@ internal static class StudentHost
         builder.Services.AddHostedService(sp =>
         {
             var log = sp.GetRequiredService<ILogger<StudentService>>();
+            HubLocator.Log = message => log.LogWarning("{Message}", message);
             // Maktab oboi rasmi: SYSTEM yozadi, o'quvchi (UI) faqat o'qiydi.
             var wallpaper = Path.Combine(programData, "NetSchool", "wallpaper");
             var device = new DeviceHub(wallpaper);
@@ -375,7 +378,7 @@ internal static class StudentHost
         // Miniatura: xizmat imzolaydi va hubga yuboradi, UI faqat ekranni oladi (quvur orqali).
         var thumbnails = new ThumbnailUploader(ThumbnailSockets.ForHub(hub), new ThumbnailSource(pipe), new ThumbnailOptions { Log = message => log.LogWarning("{Message}", message) });
         // O'qituvchi ekrani va o'quvchi taqdimoti: ruxsatni xizmat oladi va UI ga beradi; UI hubga ulanmaydi. Bloklangan ekranda oyna ochilmaydi.
-        var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs, signer.HubOffsetCeilingMs);
+        var show = new ShowController(new HubShowApi(hub), pipe, profile.HubOrigin, () => overlay.View.Locked, () => clock.MonotonicMs, signer.HubOffsetCeilingMs, () => hub.Locator.Address);
         (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (show.ViewerFailed, show.ViewerGone, message => log.LogWarning("{Message}", message));
         pipe.ShowResume = id => _ = show.ResumeAsync(id, CancellationToken.None);
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi

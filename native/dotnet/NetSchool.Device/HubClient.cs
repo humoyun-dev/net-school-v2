@@ -38,13 +38,16 @@ public sealed class HubClient : IDisposable
     private int _certRejections;
 
     // `signer` null: imzosiz mijoz (ro'yxatdan o'tish claim'i; kalit hubga hali ma'lum emas).
-    public HubClient(Uri origin, string? caPem, RequestSigner? signer)
+    public HubClient(Uri origin, string? caPem, RequestSigner? signer) : this(origin, caPem, signer, null) { }
+
+    internal HubClient(Uri origin, string? caPem, RequestSigner? signer, HubLocator? locator)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.PathAndQuery != "/")
             throw new ArgumentException("Hub origin faqat https://host[:port] bo'lishi kerak.", nameof(origin));
         _origin = origin;
         _caPem = caPem;
         _signer = signer;
+        Locator = locator ?? HubLocator.For(origin, caPem);
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -52,12 +55,16 @@ public sealed class HubClient : IDisposable
             UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectCallback = (context, ct) => Locator.ConnectAsync(context.DnsEndPoint, ct),
             SslOptions = { RemoteCertificateValidationCallback = (_, c, ch, e) => ValidateServer(c as X509Certificate2, ch, e) },
         };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public Uri Origin => _origin;
+    public HubLocator Locator { get; }
+    // Miniatura soketi ham shu TLS qoidasi va topilgan manzil bilan ulanadi.
+    internal HttpMessageInvoker Transport => _http;
 
     // WebSocket handshake (miniatura) HTTPS so'rovlari bilan bir xil imzo va TLS qoidalarini ishlatadi.
     internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body) =>
@@ -67,6 +74,7 @@ public sealed class HubClient : IDisposable
     {
         var ok = PinnedCa.Validate(leaf, chain, errors, _caPem);
         if (!ok) Interlocked.Increment(ref _certRejections);
+        Locator.Observe(ok);
         return ok;
     }
 
@@ -197,11 +205,18 @@ public sealed class HubClient : IDisposable
     private Exception Wrap(Exception e, CancellationToken ct, int rejectionsBefore)
     {
         if (e is OperationCanceledException)
-            return ct.IsCancellationRequested ? e : new HubException(HubErrorKind.Timeout, null, null, null, "hub request timed out", e);
-        if (Volatile.Read(ref _certRejections) != rejectionsBefore)
-            for (var inner = e; inner != null; inner = inner.InnerException)
-                if (inner is AuthenticationException || (inner is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }))
-                    return new HubException(HubErrorKind.Tls, null, null, null, e.Message, e);
+        {
+            if (ct.IsCancellationRequested) return e;
+            Locator.Observe(false); // hub manzilidagi begona qurilma ulanishni qabul qilib, jim turgan bo'lishi mumkin
+            return new HubException(HubErrorKind.Timeout, null, null, null, "hub request timed out", e);
+        }
+        for (var inner = e; inner != null; inner = inner.InnerException)
+            if (inner is AuthenticationException || (inner is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }))
+            {
+                Locator.Observe(false);
+                if (Volatile.Read(ref _certRejections) != rejectionsBefore) return new HubException(HubErrorKind.Tls, null, null, null, e.Message, e);
+                break;
+            }
         return new HubException(HubErrorKind.Network, null, null, null, e.Message, e);
     }
 

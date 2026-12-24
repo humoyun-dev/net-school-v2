@@ -251,7 +251,7 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
             var ws = _ws = Prepare();
             try
             {
-                await ws.ConnectAsync(_uri, ct);
+                await ws.ConnectAsync(_uri, _hub.Transport, ct);
                 break;
             }
             // Yiqilgan oxirgi soketni `DisposeAsync` yopadi.
@@ -267,9 +267,7 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
     {
         var ws = new ClientWebSocket();
         foreach (var (name, value) in _hub.Sign(HttpMethod.Get, _uri.PathAndQuery, [])) ws.Options.SetRequestHeader(name, value);
-        ws.Options.Proxy = null;
         ws.Options.CollectHttpResponseDetails = true;
-        ws.Options.RemoteCertificateValidationCallback = (_, certificate, chain, errors) => _hub.ValidateServer(certificate as X509Certificate2, chain, errors);
         return ws;
     }
 

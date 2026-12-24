@@ -137,6 +137,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 10.1 | Darsda 60 s tarmoq kabeli uziladi | Overlay faqat ijara davomida turadi; ulanish qaytgach holat ≤ 2 s da tiklanadi | tiklanish ≤ 2 s (K05 mashqi) | ochiq |
 | 10.2 | Haqiqiy tarmoq hodisalari: NIC, Wi-Fi, VPN yoki Hyper-V adapterining uzilib-ulanishi | Har safar holat tiklanadi; so'rovlar bo'roni yo'q | tiklanish, s | ochiq |
 | 10.3 | **30 PC** li xonada kommutator o'chirib yoqiladi | Hamma PC qaytadi | p95 (K05 mashqi) | ochiq |
+| 10.4 | Hub boshqa IP'ga ko'chiriladi (`init.sh --move`), PC yoqiq qoladi; so'ng eski IP qaytariladi | PC hubni o'zi topadi, ro'yxatdan qayta o'tilmaydi; ekran namoyishi va miniatura ishlaydi; MeshAgent haqida alohida yoziladi | topilguncha, daqiqa | ochiq |
 
 ## Dars fayllari va topshiriqlar (Task 11)
 

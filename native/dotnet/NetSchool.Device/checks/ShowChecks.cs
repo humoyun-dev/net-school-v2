@@ -75,7 +75,6 @@ internal static class ShowChecks
         await Resume();
         await Paths();
         await Confirmations();
-        Urls();
         await Pipe();
         await AgentWiring();
     }
@@ -253,17 +252,24 @@ internal static class ShowChecks
         await peer.Controller.OnHeartbeatAsync(A, default);
         Check.True(peer.Channel.Events.SequenceEqual(["open:a:Watch"]), "sinfdosh: taqdimotchi ekranini ko'rish");
 
-        // Noma'lum rol, bo'sh yoki juda uzun token, boshqa host: rad etiladi (token begona serverga ketmasin).
-        foreach (var (role, token, url) in new[]
+        // Hub javobidagi manzil ishlatilmaydi: token faqat o'z hubimizga ketadi (hub yangi IP'ga o'tib, manzili boshqacha bo'lsa ham).
+        foreach (var url in new[] { "wss://evil.example:8443", "wss://10.0.0.9:8443", "" })
+        {
+            var other = new Rig { Show = A };
+            other.Hub.Grant = _ => new ShowAccessReply { Url = url, Token = "t", Role = "watch" };
+            await other.Controller.OnHeartbeatAsync(A, default);
+            Check.Eq(other.Channel.Opened.Single().Url, Wss, $"signal manzili har doim o'z hubimiz ('{url}')");
+        }
+        // Noma'lum rol, bo'sh yoki juda uzun token: rad etiladi.
+        foreach (var (role, token) in new[]
                  {
-                     ("admin", "t", Wss), ("", "t", Wss), ("watch", "", Wss), ("watch", new string('x', 8193), Wss),
-                     ("watch", "t", "wss://evil.example:8443"), ("watch", "t", "wss://hub.school.lan:8443/rtc"), ("watch", "t", "ws://hub.school.lan:8443"),
+                     ("admin", "t"), ("", "t"), ("watch", ""), ("watch", new string('x', 8193)),
                  })
         {
             var bad = new Rig { Show = A };
-            bad.Hub.Grant = _ => new ShowAccessReply { Url = url, Token = token, Role = role };
+            bad.Hub.Grant = _ => new ShowAccessReply { Url = Wss, Token = token, Role = role };
             await bad.Controller.OnHeartbeatAsync(A, default);
-            Check.Eq(bad.Channel.Count("open"), 0, $"yaroqsiz ruxsat rad etiladi (rol '{role}', token {token.Length} belgi, {url})");
+            Check.Eq(bad.Channel.Count("open"), 0, $"yaroqsiz ruxsat rad etiladi (rol '{role}', token {token.Length} belgi)");
         }
     }
 
@@ -313,21 +319,6 @@ internal static class ShowChecks
         await present.Controller.OnHeartbeatAsync(null, default);
         Check.True(present.Channel.Events[^1] == "close:a", "taqdimot: aloqa uzilsa yoki ko'rsatuv tugasa (heartbeat null) to'xtaydi");
         Check.True(ShowController.ConfirmEvery * 2 < ShowController.ConfirmTimeout, "tasdiq oralig'i UI muddatidan kamida ikki marta qisqa");
-    }
-
-    private static void Urls()
-    {
-        var hub = new Uri("https://hub.school.lan:8443");
-        foreach (var ok in new[] { "wss://hub.school.lan:8443", "wss://hub.school.lan:8443/", "wss://HUB.school.lan:8443" })
-            Check.True(ShowController.AllowedUrl(ok, hub), $"ruxsat etilgan signal manzili: {ok}");
-        foreach (var no in new[]
-                 {
-                     "wss://hub.school.lan", "wss://hub.school.lan:9443", "wss://hub.school.lan.evil.com:8443", "ws://hub.school.lan:8443", "https://hub.school.lan:8443",
-                     "wss://hub.school.lan:8443/rtc", "wss://hub.school.lan:8443/?a=1", "wss://u:p@hub.school.lan:8443", "wss://hub.school.lan:8443/#x", "x", "",
-                 })
-            Check.True(!ShowController.AllowedUrl(no, hub), $"rad etilgan signal manzili: '{no}'");
-        Check.True(ShowController.AllowedUrl("wss://hub.school.lan", new Uri("https://hub.school.lan")) &&
-                   ShowController.AllowedUrl("wss://hub.school.lan:443", new Uri("https://hub.school.lan")), "standart port 443 ikkala yozuvda ham mos");
     }
 
     // Quvur xabarlari: qat'iy sarlavha, token faqat `show` da, UI faqat `showFailed` yubora oladi.
