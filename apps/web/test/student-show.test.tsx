@@ -90,6 +90,29 @@ describe('show a student screen to the class', () => {
     expect(s.hub.live).toBeNull();
   });
 
+  // Kompyuterga hech kim kirmagan yoki tasvir uzatilmayapti: hub buni aytmaydi, o'qituvchi qora oynaga qarab qoladi.
+  test('says so when no picture comes from the computer, and keeps the show', async () => {
+    const s = await watching();
+    await tick();
+    expect(screen.queryByRole('status')).toBeNull();
+    await tick();
+    expect((await screen.findByRole('status')).textContent).toContain('hali tasvir kelmadi');
+    expect(s.calls()).not.toContainEqual(expect.stringContaining('DELETE'));
+    const video = document.querySelector('video');
+    if (!video) throw new Error("video yo'q");
+    fireEvent.loadedData(video);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test('does not hint when the picture arrived in time', async () => {
+    await watching();
+    const video = document.querySelector('video');
+    if (!video) throw new Error("video yo'q");
+    Object.defineProperty(video, 'videoWidth', { value: 1280 });
+    await tick(3);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   // Kompyuter darsdan chiqarilgan yoki boshqa ko'rsatuv boshlangan: qayta olinmaydi.
   test('a refused new show says why and stops asking', async () => {
     const s = await watching();

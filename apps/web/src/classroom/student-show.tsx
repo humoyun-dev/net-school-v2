@@ -24,6 +24,9 @@ const watchScreen: Watch = async (access, video, onLost) => {
   return { close: () => room.disconnect() };
 };
 
+// Kompyuter tasvir bera olmasa hub buni bilmaydi: ko'rsatuv faol, video esa qora turadi.
+const PICTURE_HINT_MS = 20_000;
+
 // O'quvchi ekranini sinfga ko'rsatish: o'rnatilganda boshlaydi, olib tashlanganda to'xtatadi. O'qituvchi ham ko'radi.
 export function StudentShow(props: {
   lessonId: string;
@@ -37,6 +40,7 @@ export function StudentShow(props: {
   const errorText = useErrorText();
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const { lessonId, deviceId } = props;
   const watch = useRef(props.watch ?? watchScreen);
   const text = useRef(errorText);
@@ -51,6 +55,7 @@ export function StudentShow(props: {
       if (over) return;
       over = true;
       clearTimeout(begin);
+      clearTimeout(hint);
       // Hali ulanayotgan bo'lsa hub'dagi ko'rsatuv shu yerda to'xtatiladi, keyin ushlab turuvchi o'zi to'xtatadi.
       if (release) release();
       else if (showId) endShow(api, url, showId);
@@ -83,6 +88,9 @@ export function StudentShow(props: {
         fail(err);
       }
     });
+    const hint = setTimeout(() => {
+      if (!video.current?.videoWidth) setWaiting(true);
+    }, PICTURE_HINT_MS);
     window.addEventListener('pagehide', stop);
     return () => {
       window.removeEventListener('pagehide', stop);
@@ -109,13 +117,21 @@ export function StudentShow(props: {
           {failed}
         </p>
       ) : (
-        <video
-          ref={video}
-          autoPlay
-          muted
-          playsInline
-          className="max-h-[60vh] w-full rounded-[8px] bg-black object-contain"
-        />
+        <>
+          {waiting && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {t('show.student.waiting')}
+            </p>
+          )}
+          <video
+            ref={video}
+            autoPlay
+            muted
+            playsInline
+            onLoadedData={() => setWaiting(false)}
+            className="max-h-[60vh] w-full rounded-[8px] bg-black object-contain"
+          />
+        </>
       )}
     </div>
   );

@@ -867,6 +867,8 @@ export const uz = {
   'software.code.unsupported_os': "Bu operatsion tizimda qo'llab-quvvatlanmaydi",
   'software.code.bad_signature': 'NetSchool yangilanishining imzosi mos emas',
   'software.code.not_newer': 'Kompyuterda shu yoki undan yangi versiya bor',
+  'software.code.no_rollback_package':
+    "Bu kompyuterda oldingi versiya saqlanmagan, shuning uchun yangilanmadi. Shu relizning MSI faylini «O'rnatish» amali bilan o'rnating",
   'software.code.wrong_arch': 'Fayl boshqa protsessor uchun',
   'software.code.wrong_os': 'Fayl boshqa operatsion tizim uchun',
   'software.code.os_mismatch': 'Dastur bu kompyuterning operatsion tizimiga mos emas',
@@ -907,6 +909,8 @@ export const uz = {
   'show.noH264': "Bu brauzer ekranni uzata olmaydi (H.264 yo'q). Chrome yoki Edge'dan foydalaning.",
   'show.student.start': "Sinfga ko'rsatish",
   'show.student.title': "{name} ekrani sinfga ko'rsatilmoqda",
+  'show.student.waiting':
+    "Bu kompyuterdan hali tasvir kelmadi. O'quvchi tizimga kirganini tekshiring yoki to'xtatib, qayta urinib ko'ring.",
   'error.conflict.not_in_lesson': 'Bu kompyuter shu darsda emas',
   'error.conflict.not_showing': "Hozir ekran ko'rsatilmayapti",
   'error.conflict.campus_stale': "Kampus bilan aloqa yo'q: hozir amal yuborib bo'lmaydi",
@@ -1857,6 +1861,8 @@ const ru: Strings = {
   'software.code.unsupported_os': 'Не поддерживается в этой операционной системе',
   'software.code.bad_signature': 'Подпись обновления NetSchool не совпадает',
   'software.code.not_newer': 'На компьютере эта или более новая версия',
+  'software.code.no_rollback_package':
+    'На этом компьютере нет сохранённой прежней версии, поэтому обновление не выполнено. Установите MSI этого выпуска действием «Установить»',
   'software.code.wrong_arch': 'Файл для другого процессора',
   'software.code.wrong_os': 'Файл для другой операционной системы',
   'software.code.os_mismatch': 'Программа не подходит операционной системе этого компьютера',
@@ -1897,6 +1903,8 @@ const ru: Strings = {
   'show.noH264': 'Этот браузер не может передать экран (нет H.264). Используйте Chrome или Edge.',
   'show.student.start': 'Показать классу',
   'show.student.title': 'Экран {name} показывается классу',
+  'show.student.waiting':
+    'С этого компьютера пока нет изображения. Проверьте, вошёл ли ученик в систему, или остановите показ и попробуйте снова.',
   'error.conflict.not_in_lesson': 'Этот компьютер не участвует в уроке',
   'error.conflict.not_showing': 'Показ не идёт',
   'error.conflict.campus_stale': 'Нет связи с кампусом: отправить действие сейчас нельзя',
@@ -2835,6 +2843,8 @@ const en: Strings = {
   'software.code.unsupported_os': 'Not supported on this operating system',
   'software.code.bad_signature': 'The NetSchool update signature does not match',
   'software.code.not_newer': 'The computer already has this or a newer version',
+  'software.code.no_rollback_package':
+    'This computer has no saved previous version, so it was not updated. Install the MSI of this release with the Install action',
   'software.code.wrong_arch': 'The file is for another processor',
   'software.code.wrong_os': 'The file is for another operating system',
   'software.code.os_mismatch': "The program does not match this computer's operating system",
@@ -2875,6 +2885,8 @@ const en: Strings = {
   'show.noH264': 'This browser cannot share the screen (no H.264). Use Chrome or Edge.',
   'show.student.start': 'Show to class',
   'show.student.title': 'The screen of {name} is being shown to the class',
+  'show.student.waiting':
+    'No picture from this computer yet. Check that a student is signed in, or stop and try again.',
   'error.conflict.not_in_lesson': 'This computer is not in the lesson',
   'error.conflict.not_showing': 'Nothing is being shown',
   'error.conflict.campus_stale': 'No contact with the campus: actions cannot be sent now',

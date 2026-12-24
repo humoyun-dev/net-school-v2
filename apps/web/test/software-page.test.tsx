@@ -332,7 +332,7 @@ describe('software page', () => {
     await waitFor(() => expect(sent[1]?.path).toBe(`/api/v1/software/actions/${ACTION}/cancel`));
   });
 
-  test('every Unix result code reads as text, not as a raw code', async () => {
+  test('every result code reads as text, not as a raw code', async () => {
     const codes = [
       'format_unsupported',
       'package_unreadable',
@@ -342,6 +342,7 @@ describe('software page', () => {
       'uninstall_failed',
       'unsupported_os',
       'install_failed',
+      'no_rollback_package',
     ];
     const targets = codes.map((code, i) => ({
       deviceId: id(100 + i),
