@@ -77,7 +77,7 @@ run('a login answered by Go sets the same cookie and works on proxied routes', a
       .getSetCookie()
       .map((c) => c.replace(/^([^=]+)=[^;]*/, '$1=<sid>').replace(/(Expires)=[^;]*/i, '$1=<date>'));
   expect(shape(viaGo)).toEqual(shape(direct));
-  expect(shape(viaGo)).toHaveLength(1);
+  expect(shape(viaGo)).toHaveLength(2);
   expect(shape(viaGo)[0]).toMatch(/^__Host-ns_sid=<sid>; .*HttpOnly/);
   expect(viaGo.json).toEqual(direct.json);
   // Go bergan cookie Nest'ga uzatilgan yo'lda ham, Go'ning o'zi ko'chirgan /me yo'lida ham ishlaydi.

@@ -6,7 +6,7 @@ const P = 1;
 const KEY_LENGTH = 64;
 const SALT_LENGTH = 16;
 const OPTIONS: ScryptOptions = { N, r: R, p: P, maxmem: 64 * 1024 * 1024 };
-const PREFIX = `scrypt$${N}$${R}$${P}$`;
+export const HASH_PREFIX = `scrypt$${N}$${R}$${P}$`;
 
 function derive(plain: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) =>
@@ -17,13 +17,13 @@ function derive(plain: string, salt: Buffer): Promise<Buffer> {
 export async function hashPassword(plain: string): Promise<string> {
   const salt = randomBytes(SALT_LENGTH);
   const key = await derive(plain, salt);
-  return `${PREFIX}${salt.toString('base64url')}$${key.toString('base64url')}`;
+  return `${HASH_PREFIX}${salt.toString('base64url')}$${key.toString('base64url')}`;
 }
 
 // Faqat aniq pin qilingan parametrlar qabul qilinadi: begona N bilan CPU/xotira hujumi bo'lmaydi.
 export async function verifyPassword(plain: string, stored: string): Promise<boolean> {
-  if (!stored.startsWith(PREFIX)) return false;
-  const [saltText, keyText, ...rest] = stored.slice(PREFIX.length).split('$');
+  if (!stored.startsWith(HASH_PREFIX)) return false;
+  const [saltText, keyText, ...rest] = stored.slice(HASH_PREFIX.length).split('$');
   if (!saltText || !keyText || rest.length > 0) return false;
   const salt = Buffer.from(saltText, 'base64url');
   const expected = Buffer.from(keyText, 'base64url');
@@ -33,7 +33,7 @@ export async function verifyPassword(plain: string, stored: string): Promise<boo
 }
 
 // Noma'lum foydalanuvchi uchun ham bir xil scrypt ishi bajariladi (vaqt orqali oshkor bo'lmasin).
-export const DUMMY_HASH = `${PREFIX}${Buffer.alloc(SALT_LENGTH, 7).toString('base64url')}$${scryptSync(
+export const DUMMY_HASH = `${HASH_PREFIX}${Buffer.alloc(SALT_LENGTH, 7).toString('base64url')}$${scryptSync(
   'dummy',
   Buffer.alloc(SALT_LENGTH, 7),
   KEY_LENGTH,

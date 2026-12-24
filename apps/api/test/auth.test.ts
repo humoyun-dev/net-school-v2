@@ -1,7 +1,9 @@
+import { createHmac } from 'node:crypto';
 import { Controller, Get } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { auditEvents, users } from '../src/db/schema.ts';
+import { hashPassword } from '../src/modules/identity/password.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import { cookieFrom, PASSWORD, seedOrg, seedUser } from './support/seed.ts';
@@ -38,8 +40,10 @@ afterAll(async () => {
   await t?.close();
 });
 
-const login = (username: string, password: string) =>
-  app.request('POST', '/api/v1/auth/login', { body: { username, password } });
+const login = (username: string, password: string, cookie?: string) =>
+  app.request('POST', '/api/v1/auth/login', { body: { username, password }, cookie });
+const browserFrom = (res: { headers: Headers }) =>
+  /__Host-ns_browser=[^;]*/.exec(res.headers.get('set-cookie') ?? '')?.[0] ?? '';
 
 async function session(username = 'teacher1') {
   const res = await login(username, PASSWORD);
@@ -52,8 +56,11 @@ describe('login', () => {
     const res = await login('TEACHER1', PASSWORD);
     expect(res.status).toBe(200);
     expect(res.json.user).toMatchObject({ username: 'teacher1', mustChangePassword: false });
-    const cookie = res.headers.get('set-cookie') ?? '';
+    const [cookie = '', browser] = res.headers.getSetCookie();
     expect(cookie).toMatch(/^__Host-ns_sid=[A-Za-z0-9_-]{43}; /);
+    expect(browser).toMatch(
+      /^__Host-ns_browser=[\w-]{22}\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000$/,
+    );
     expect(cookie).toContain('Path=/');
     expect(cookie).toContain('HttpOnly');
     expect(cookie).toContain('Secure');
@@ -109,6 +116,105 @@ describe('login', () => {
     expect(limited.json.error.code).toBe('rate_limited');
     now += MIN;
     expect((await login('teacher1', PASSWORD)).status).toBe(200);
+  });
+
+  describe('from a browser that signed in before', () => {
+    const lock = () =>
+      t.db
+        .update(users)
+        .set({ failedLoginCount: 10, lockedUntil: new Date(now + 15 * MIN) })
+        .where(eq(users.username, 'teacher1'));
+
+    test('neither the account lock nor the address limit set off by others stops the owner', async () => {
+      const browser = browserFrom(await login('teacher1', PASSWORD));
+      for (let i = 0; i < 10; i++) await login('teacher1', 'nope-nope-nope');
+      expect((await login('teacher1', PASSWORD)).status).toBe(401);
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(200);
+      for (let i = 0; i < 30; i++) await login('ghost', 'x-x-x-x-x-x');
+      expect((await login('teacher1', PASSWORD)).status).toBe(429);
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(200);
+    });
+
+    test('ten attempts in 15 minutes, then the ordinary lock applies', async () => {
+      const browser = browserFrom(await login('teacher1', PASSWORD));
+      await lock();
+      for (let i = 0; i < 9; i++) expect((await login('teacher1', 'nope-nope-nope', browser)).status).toBe(401);
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(200);
+      await lock();
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(401);
+      now += 15 * MIN;
+      await lock();
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(200);
+    });
+
+    test('the mark is useless for another account, when altered and after a password reset', async () => {
+      await seedUser(t.db, orgId, 'teacher2', [{ role: 'teacher', siteId }]);
+      const other = browserFrom(await login('teacher2', PASSWORD));
+      const own = browserFrom(await login('teacher1', PASSWORD));
+      await lock();
+      const altered = own.replace(/=./, (m) => (m === '=A' ? '=B' : '=A'));
+      for (const cookie of [other, altered, '__Host-ns_browser=', '__Host-ns_browser=.'])
+        expect((await login('teacher1', PASSWORD, cookie)).status, cookie).toBe(401);
+      await t.db
+        .update(users)
+        .set({ passwordHash: await hashPassword(PASSWORD) })
+        .where(eq(users.username, 'teacher1'));
+      expect((await login('teacher1', PASSWORD, own)).status).toBe(401);
+    });
+
+    test('signing in to other accounts in the same browser keeps the earlier marks, up to five', async () => {
+      let browser = browserFrom(await login('teacher1', PASSWORD));
+      for (let i = 2; i <= 6; i++) {
+        await seedUser(t.db, orgId, `teacher${i}`, [{ role: 'teacher', siteId }]);
+        await lock();
+        expect((await login('teacher1', PASSWORD, browser)).status).toBe(200);
+        browser = browserFrom(await login(`teacher${i}`, PASSWORD, browser));
+      }
+      expect(browser.split('~')).toHaveLength(5);
+      await lock();
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(401);
+    });
+
+    // `_central` xizmat hisobining xeshi ochiq o'zgarmas: undan belgi yasab, manzil cheklovini chetlab bo'lmaydi.
+    test('a mark made from a password hash that is not a real hash is ignored', async () => {
+      await t.db
+        .update(users)
+        .set({ passwordHash: '!', disabledAt: new Date(now) })
+        .where(eq(users.username, 'teacher1'));
+      const forged = (i: number) => {
+        const nonce = String(i).padStart(22, 'n');
+        return `__Host-ns_browser=${nonce}.${createHmac('sha256', '!').update(nonce).digest('base64url')}`;
+      };
+      for (let i = 0; i < 30; i++) expect((await login('teacher1', PASSWORD, forged(i))).status).toBe(401);
+      expect((await login('teacher1', PASSWORD, forged(30))).status).toBe(429);
+    });
+
+    test('a disabled account stays closed', async () => {
+      const browser = browserFrom(await login('teacher1', PASSWORD));
+      await t.db
+        .update(users)
+        .set({ disabledAt: new Date(now) })
+        .where(eq(users.username, 'teacher1'));
+      expect((await login('teacher1', PASSWORD, browser)).status).toBe(401);
+    });
+
+    test('the password can be changed while the account is locked, and the browser stays known', async () => {
+      const res = await login('teacher1', PASSWORD);
+      const sid = cookieFrom(res.headers.get('set-cookie'));
+      await lock();
+      const change = (cookie: string) =>
+        app.request('POST', '/api/v1/auth/password', {
+          cookie,
+          body: { currentPassword: PASSWORD, newPassword: 'Yangi-uzun-parol-1' },
+        });
+      expect((await change(sid)).status).toBe(401);
+      const changed = await change(`${sid}; ${browserFrom(res)}`);
+      expect(changed.status).toBe(204);
+      expect(browserFrom(changed)).not.toContain('~'); // eski parolning o'lik belgisi joy egallamaydi
+      await lock();
+      expect((await login('teacher1', 'Yangi-uzun-parol-1', browserFrom(res))).status).toBe(401);
+      expect((await login('teacher1', 'Yangi-uzun-parol-1', browserFrom(changed))).status).toBe(200);
+    });
   });
 
   test('invalid login body is a validation error', async () => {

@@ -117,6 +117,28 @@ describe('web panel in a headless browser', () => {
     await expect.poll(() => page.getByRole('link', { name: "Yoqish va o'chirish" }).count()).toBe(0);
   });
 
+  test('a stranger locking the account does not keep out a browser that signed in before', async () => {
+    const roomLink = page.getByRole('main').getByRole('link', { name: '101' });
+    await signIn('teacher1');
+    await roomLink.waitFor();
+    await context.clearCookies({ name: '__Host-ns_sid' });
+    const wrong = { username: 'teacher1', password: 'nope-nope-nope' };
+    for (let i = 0; i < 10; i++) await world.app.request('POST', '/api/v1/auth/login', { body: wrong });
+
+    const stranger = await world.browser.newContext({ locale: 'uz-UZ' });
+    const known = page;
+    try {
+      page = await stranger.newPage();
+      await signIn('teacher1');
+      await page.getByText("Login yoki parol noto'g'ri").waitFor();
+    } finally {
+      page = known;
+      await stranger.close();
+    }
+    await signIn('teacher1');
+    await roomLink.waitFor();
+  });
+
   // P1f2 dizayni §8: yangi binoni API'ga tegmasdan, faqat brauzerdan ishga tushirish.
   test('an org admin sets up a new site from the browser', async () => {
     const dialog = () => page.getByRole('dialog');

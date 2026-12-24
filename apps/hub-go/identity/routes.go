@@ -26,7 +26,7 @@ func Routes(d Deps) []httpx.Route {
 	if now == nil {
 		now = time.Now
 	}
-	auth := &Auth{DB: d.DB, Throttle: NewThrottle(now), Now: d.Now}
+	auth := NewAuth(d.DB, now)
 	users := &Users{DB: d.DB, Now: d.Now}
 	return []httpx.Route{
 		{Method: "GET", Pattern: "/api/v1/me", AllowDuringPasswordChange: true, Handle: profile},
@@ -59,12 +59,12 @@ func login(auth *Auth, trusted map[string]bool) func(*httpx.Ctx) {
 		}
 		ctx, cancel := httpx.Work(c)
 		defer cancel()
-		token, user, err := auth.Login(ctx, username, password, httpx.PeerIP(c.R, trusted), c.CorrelationID)
+		cookies, user, err := auth.Login(ctx, username, password, httpx.Cookie(c.R.Header, browserCookieName), httpx.PeerIP(c.R, trusted), c.CorrelationID)
 		if err != nil {
 			httpx.Respond(c, err)
 			return
 		}
-		c.W.Header().Set("Set-Cookie", SessionCookie(token))
+		c.W.Header()["Set-Cookie"] = cookies
 		c.W.Header().Set("Cache-Control", "no-store")
 		httpx.SendJSON(c.W, c.R, http.StatusOK, struct {
 			User *session.UserSummary `json:"user"`
@@ -96,10 +96,12 @@ func changePassword(auth *Auth) func(*httpx.Ctx) {
 		}
 		ctx, cancel := httpx.Work(c)
 		defer cancel()
-		if err := auth.ChangePassword(ctx, c.Actor.UserID, c.SessionID, current, next, c.CorrelationID); err != nil {
+		cookie, err := auth.ChangePassword(ctx, c.Actor.UserID, c.SessionID, current, next, httpx.Cookie(c.R.Header, browserCookieName), c.CorrelationID)
+		if err != nil {
 			httpx.Respond(c, err)
 			return
 		}
+		c.W.Header().Set("Set-Cookie", cookie)
 		c.W.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -21,7 +21,19 @@ const (
 type Auth struct {
 	DB       *sql.DB
 	Throttle *Throttle
+	// Browsers tanish brauzerning o‘z cheklovi: hisob qulfi unga tegmaydi, shuning uchun parolni cheksiz sinay olmasligi kerak.
+	Browsers *Throttle
 	Now      func() time.Time
+}
+
+// NewAuth ikkala cheklov bilan: manzil bo‘yicha va tanish brauzer bo‘yicha (auth.service.ts konstruktori).
+func NewAuth(db *sql.DB, now func() time.Time) *Auth {
+	return &Auth{DB: db, Throttle: NewThrottle(now), Browsers: NewThrottleOf(now, lockThreshold, lockDuration), Now: now}
+}
+
+func (a *Auth) isKnown(browser string, user *credentialRow) bool {
+	mark := knownMark(browser, user.PasswordHash)
+	return mark != "" && a.Browsers.Hit(mark)
 }
 
 // credentialRow users qatori: tekshiruv uchun kerak ustunlar.
@@ -54,16 +66,20 @@ func scanCredential(row *sql.Row) (*credentialRow, error) {
 	return &u, err
 }
 
-// Login Nest AuthService.login: token, foydalanuvchi qisqacha ko‘rinishi yoki httpx.RateLimited / httpx.Unauthenticated (APIError).
-func (a *Auth) Login(ctx context.Context, username, password, ip, correlationID string) (string, *session.UserSummary, error) {
-	if !a.Throttle.Hit(ip) {
-		return "", nil, httpx.RateLimited
-	}
+// Login Nest AuthService.login: javobning Set-Cookie qatorlari (sessiya birinchi), foydalanuvchi qisqacha ko‘rinishi yoki
+// httpx.RateLimited / httpx.Unauthenticated (APIError).
+func (a *Auth) Login(ctx context.Context, username, password, browser, ip, correlationID string) ([]string, *session.UserSummary, error) {
 	// JS toLowerCase U+0130 ni "i̇" (ikki belgi) qiladi, Go esa "i": ASCII foydalanuvchi nomiga tasodifan moslashmasin.
 	lowered := strings.ToLower(strings.ReplaceAll(username, "İ", "i̇"))
 	user, err := scanCredential(a.DB.QueryRowContext(ctx, `SELECT `+credentialColumns+` FROM users WHERE lower(username) = $1`, lowered))
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
+	}
+	// Begona odam xato parollar bilan hisobni ham, umumiy manzilni ham (Docker orqasida hamma bitta) to‘sib qo‘yishi mumkin:
+	// shu hisobga avval kirgan brauzerga ikkalasi ham tegmaydi.
+	known := user != nil && a.isKnown(browser, user)
+	if !known && !a.Throttle.Hit(ip) {
+		return nil, nil, httpx.RateLimited
 	}
 	now := a.now()
 	if user == nil || user.DisabledAt.Valid {
@@ -72,15 +88,15 @@ func (a *Auth) Login(ctx context.Context, username, password, ip, correlationID 
 		if user != nil {
 			reason = "disabled"
 		}
-		return "", nil, a.reject(ctx, a.DB, "auth.login", user, reason, correlationID)
+		return nil, nil, a.reject(ctx, a.DB, "auth.login", user, reason, correlationID)
 	}
-	if err := a.verify(ctx, "auth.login", user, password, now, correlationID); err != nil {
-		return "", nil, err
+	if err := a.verify(ctx, "auth.login", user, password, known, now, correlationID); err != nil {
+		return nil, nil, err
 	}
 	var token string
 	cleared, err := a.inTx(ctx, func(tx *sql.Tx) (bool, error) {
 		// scrypt davomida boshqa urinish hisobni qulflagan bo‘lsa, muvaffaqiyat qulfni yecha olmaydi.
-		ok, err := clearFailures(ctx, tx, user.ID, now)
+		ok, err := clearFailures(ctx, tx, user.ID, known, now)
 		if !ok || err != nil {
 			return false, err
 		}
@@ -90,13 +106,13 @@ func (a *Auth) Login(ctx context.Context, username, password, ip, correlationID 
 		return true, a.succeeded(ctx, tx, "auth.login", user, correlationID)
 	})
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if !cleared {
-		return "", nil, a.reject(ctx, a.DB, "auth.login", user, "locked", correlationID)
+		return nil, nil, a.reject(ctx, a.DB, "auth.login", user, "locked", correlationID)
 	}
 	summary := user.summary()
-	return token, &summary, nil
+	return []string{SessionCookie(token), browserCookie(browser, user.PasswordHash, user.PasswordHash)}, &summary, nil
 }
 
 // Logout sessiyani o‘chiradi va auth.logout yozadi.
@@ -117,24 +133,26 @@ func deleteSession(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // ChangePassword joriy parolni login bilan bir xil qulf hisoblagichidan o‘tkazadi: ochiq sessiyadan parolni taxmin qilib bo‘lmaydi.
-func (a *Auth) ChangePassword(ctx context.Context, userID, sessionID, current, next, correlationID string) error {
+// Eski parol bilan berilgan brauzer belgisi o‘ladi, shuning uchun yangisini (Set-Cookie qatori) qaytaradi.
+func (a *Auth) ChangePassword(ctx context.Context, userID, sessionID, current, next, browser, correlationID string) (string, error) {
 	user, err := scanCredential(a.DB.QueryRowContext(ctx, `SELECT `+credentialColumns+` FROM users WHERE id = $1`, userID))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if user == nil {
-		return httpx.Unauthenticated
+		return "", httpx.Unauthenticated
 	}
 	now := a.now()
-	if err := a.verify(ctx, "auth.password_changed", user, current, now, correlationID); err != nil {
-		return err
+	known := a.isKnown(browser, user)
+	if err := a.verify(ctx, "auth.password_changed", user, current, known, now, correlationID); err != nil {
+		return "", err
 	}
 	hash, err := HashPassword(next)
 	if err != nil {
-		return err
+		return "", err
 	}
 	changed, err := a.inTx(ctx, func(tx *sql.Tx) (bool, error) {
-		ok, err := clearFailures(ctx, tx, user.ID, now)
+		ok, err := clearFailures(ctx, tx, user.ID, known, now)
 		if !ok || err != nil {
 			return false, err
 		}
@@ -147,12 +165,12 @@ func (a *Auth) ChangePassword(ctx context.Context, userID, sessionID, current, n
 		return true, a.succeeded(ctx, tx, "auth.password_changed", user, correlationID)
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !changed {
-		return a.reject(ctx, a.DB, "auth.password_changed", user, "locked", correlationID)
+		return "", a.reject(ctx, a.DB, "auth.password_changed", user, "locked", correlationID)
 	}
-	return nil
+	return browserCookie(browser, user.PasswordHash, hash), nil
 }
 
 // inTx fn false qaytarsa ham tranzaksiyani commit qiladi (Nest `return null` kabi): fn yozmagan bo‘lishi shart.
@@ -170,8 +188,8 @@ func (a *Auth) inTx(ctx context.Context, fn func(*sql.Tx) (bool, error)) (bool, 
 }
 
 // verify qulf va parolni tekshiradi; xato bo‘lsa hisoblaydi, audit qiladi va httpx.Unauthenticated qaytaradi.
-func (a *Auth) verify(ctx context.Context, check string, user *credentialRow, password string, now time.Time, correlationID string) error {
-	if user.LockedUntil.Valid && user.LockedUntil.Time.Truncate(time.Millisecond).After(now) {
+func (a *Auth) verify(ctx context.Context, check string, user *credentialRow, password string, known bool, now time.Time, correlationID string) error {
+	if !known && user.LockedUntil.Valid && user.LockedUntil.Time.Truncate(time.Millisecond).After(now) {
 		BurnPassword(password)
 		return a.reject(ctx, a.DB, check, user, "locked", correlationID)
 	}
@@ -215,11 +233,11 @@ func countFailure(ctx context.Context, tx *sql.Tx, userID string, now time.Time)
 	return count == lockThreshold && lockedUntil.Valid, err
 }
 
-// clearFailures faqat qulf yo‘q (yoki muddati o‘tgan) va hisob faol bo‘lsa hisoblagichni nolga tushiradi; aks holda false.
-func clearFailures(ctx context.Context, tx *sql.Tx, userID string, now time.Time) (bool, error) {
+// clearFailures faqat qulf yo‘q (yoki muddati o‘tgan, yoki brauzer tanish) va hisob faol bo‘lsa hisoblagichni nolga tushiradi; aks holda false.
+func clearFailures(ctx context.Context, tx *sql.Tx, userID string, known bool, now time.Time) (bool, error) {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users SET failed_login_count = 0, locked_until = NULL
-		WHERE id = $1 AND disabled_at IS NULL AND (locked_until IS NULL OR locked_until <= $2::timestamptz)`, userID, now)
+		WHERE id = $1 AND disabled_at IS NULL AND ($3 OR locked_until IS NULL OR locked_until <= $2::timestamptz)`, userID, now, known)
 	if err != nil {
 		return false, err
 	}

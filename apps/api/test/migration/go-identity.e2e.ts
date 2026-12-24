@@ -11,7 +11,9 @@ import { parity } from './parity.ts';
 const run = profileMigration.skipIf(!binary);
 const tooLarge = 'a'.repeat(65_537);
 const NEW_PASSWORD = 'Yangi-uzun-parol-1';
-const COOKIE = /^__Host-ns_sid=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict$/;
+// Kirishda ikki cookie (sessiya birinchi), parol almashganda faqat brauzer belgisi.
+const COOKIE =
+  /^(__Host-ns_sid=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict, )?__Host-ns_browser=[\w-]{22}\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000$/;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 const login = (ep: Pick<TestApp, 'request'>, username: string, password = PASSWORD) =>
@@ -563,7 +565,7 @@ async function scenario(tag: string, ep: Endpoint, other: Endpoint, nest: TestAp
         status: res.status,
         body: res.json?.password ? { ...res.json, password: `<${res.json.password.length} chars>` } : res.json,
         cacheControl: res.headers.get('cache-control'),
-        cookie: setCookie?.replace(/=[A-Za-z0-9_-]{43};/, '=<token>;') ?? null,
+        cookie: setCookie?.replace(/=[\w-]{43};/, '=<token>;').replace(/=[\w-]{22}\.[\w-]{43};/, '=<belgi>;') ?? null,
       }),
     );
     if (setCookie && !setCookie.includes('Max-Age=0')) expect(setCookie, step).toMatch(COOKIE);
@@ -666,6 +668,18 @@ async function scenario(tag: string, ep: Endpoint, other: Endpoint, nest: TestAp
   await call(ep, 'login-enabled', 'POST', '/api/v1/auth/login', {
     body: { username: name, password: reset.json.password },
   });
+
+  // `other` bergan brauzer belgisi `ep` da ham tan olinadi: hisob qulflangan paytda faqat shu brauzer kiradi.
+  const browser = /__Host-ns_browser=[^;]*/.exec(resumed.headers.get('set-cookie') ?? '')?.[0] ?? '';
+  await db
+    .update(users)
+    .set({ failedLoginCount: 10, lockedUntil: new Date(Date.now() + 900_000) })
+    .where(eq(users.id, userId));
+  const credentials = { username: name, password: reset.json.password };
+  const stranger = await call(ep, 'login-locked', 'POST', '/api/v1/auth/login', { body: credentials });
+  expect(stranger.status).toBe(401);
+  const owner = await call(ep, 'login-known', 'POST', '/api/v1/auth/login', { cookie: browser, body: credentials });
+  expect(owner.status).toBe(200);
 
   const [adminRole] = await db.select().from(roleAssignments).where(eq(roleAssignments.userId, adminId));
   await call(ep, 'disable-self', 'PATCH', `/api/v1/users/${adminId}`, { cookie: admin, body: { disabled: true } });

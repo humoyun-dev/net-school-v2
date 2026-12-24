@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,23 +43,31 @@ func auditCount(t *testing.T, db *sql.DB, action, result string) (n int) {
 	return n
 }
 
+// cookieValue Set-Cookie qatoridagi qiymat.
+func cookieValue(line string) string {
+	_, value, _ := strings.Cut(line, "=")
+	value, _, _ = strings.Cut(value, ";")
+	return value
+}
+
 func TestLoginLockoutAndThrottle(t *testing.T) {
 	db := testdb.New(t)
 	_, userID := seedAccount(t, db, "teacher1")
 	// LoadSession soat vaqti bilan 2 soatlik jimlikni tekshiradi: qat’iy sana sinovni shu kundan keyin yiqitardi.
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	auth := &Auth{DB: db, Throttle: NewThrottle(func() time.Time { return now }), Now: func() time.Time { return now }}
+	auth := NewAuth(db, func() time.Time { return now })
 	ctx := t.Context()
 	login := func(name, password string) error {
-		_, _, err := auth.Login(ctx, name, password, "10.0.0.1", "corr-login")
+		_, _, err := auth.Login(ctx, name, password, "", "10.0.0.1", "corr-login")
 		return err
 	}
 
 	// Katta-kichik harf farqsiz, sessiya Nest’dagi LoadSession bilan o‘qiladi.
-	token, user, err := auth.Login(ctx, "TEACHER1", testPassword, "10.0.0.1", "corr-login")
-	if err != nil || user.ID != userID || len(token) != 43 {
-		t.Fatalf("login: %v %v %q", err, user, token)
+	cookies, user, err := auth.Login(ctx, "TEACHER1", testPassword, "", "10.0.0.1", "corr-login")
+	if err != nil || user.ID != userID || len(cookies) != 2 || len(cookieValue(cookies[0])) != 43 {
+		t.Fatalf("login: %v %v %q", err, user, cookies)
 	}
+	token := cookieValue(cookies[0])
 	if session, err := session.LoadSession(ctx, db, token); err != nil || session == nil || session.User.ID != userID {
 		t.Fatalf("sessiya o‘qilmadi: %v %v", session, err)
 	}
@@ -111,16 +121,125 @@ func TestLoginLockoutAndThrottle(t *testing.T) {
 	}
 }
 
+// Begona odam hisobni ham, umumiy manzilni ham to‘ssa, shu hisobga avval kirgan brauzer baribir kiradi (auth.test.ts bilan bir xil).
+func TestKnownBrowser(t *testing.T) {
+	db := testdb.New(t)
+	_, userID := seedAccount(t, db, "teacher1")
+	seedAccount(t, db, "teacher2")
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	auth := NewAuth(db, func() time.Time { return now })
+	ctx := t.Context()
+	const next = "Yangi-uzun-parol-1"
+	login := func(name, password, browser string, want error) string {
+		t.Helper()
+		cookies, _, err := auth.Login(ctx, name, password, browser, "10.0.0.4", "corr-browser")
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: %v, kutilgan %v", name, err, want)
+		}
+		if err != nil {
+			return ""
+		}
+		return cookieValue(cookies[1])
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := func() {
+		t.Helper()
+		exec("UPDATE users SET failed_login_count = 10, locked_until = $2 WHERE id = $1", userID, now.Add(lockDuration))
+	}
+
+	own, other := login("teacher1", testPassword, "", nil), login("teacher2", testPassword, "", nil)
+	for range 10 {
+		login("teacher1", "nope-nope-nope", "", httpx.Unauthenticated)
+	}
+	login("teacher1", testPassword, "", httpx.Unauthenticated)
+	login("teacher1", testPassword, own, nil)
+	for auth.Throttle.Hit("10.0.0.4") {
+	}
+	login("teacher1", testPassword, "", httpx.RateLimited)
+	login("teacher1", testPassword, own, nil)
+
+	// Boshqa hisobning yoki o‘zgartirilgan belgi yordam bermaydi.
+	now = now.Add(lockDuration)
+	lock()
+	altered := "A" + own[1:]
+	if altered == own {
+		altered = "B" + own[1:]
+	}
+	for _, browser := range []string{other, altered, "."} {
+		login("teacher1", testPassword, browser, httpx.Unauthenticated)
+	}
+
+	// 15 daqiqada 10 urinish: keyin tanish brauzer ham oddiy qulfga tushadi.
+	for range 9 {
+		login("teacher1", "nope-nope-nope", own, httpx.Unauthenticated)
+	}
+	login("teacher1", testPassword, own, nil)
+	lock()
+	login("teacher1", testPassword, own, httpx.Unauthenticated)
+
+	// Shu brauzerdan boshqa hisoblarga kirilsa ham belgi qoladi, eng ko‘pi 5 ta.
+	now = now.Add(lockDuration)
+	shared := own
+	for i := range 5 {
+		lock()
+		login("teacher1", testPassword, shared, nil)
+		name := fmt.Sprintf("shared%d", i)
+		seedAccount(t, db, name)
+		shared = login(name, testPassword, shared, nil)
+	}
+	lock()
+	if n := strings.Count(shared, "~"); n != 4 {
+		t.Fatalf("belgilar soni %d", n+1)
+	}
+	login("teacher1", testPassword, shared, httpx.Unauthenticated)
+
+	// Qulf paytida parol almashadi; eski belgi o‘ladi, javobdagi yangisi ishlaydi.
+	now = now.Add(lockDuration)
+	lock()
+	var sessionID string
+	if err := db.QueryRow("SELECT id FROM auth_sessions WHERE user_id = $1 LIMIT 1", userID).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.ChangePassword(ctx, userID, sessionID, testPassword, next, "", "corr-browser"); !errors.Is(err, httpx.Unauthenticated) {
+		t.Fatalf("belgisiz parol almashtirish: %v", err)
+	}
+	renewed, err := auth.ChangePassword(ctx, userID, sessionID, testPassword, next, own, "corr-browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(renewed, "~") {
+		t.Fatalf("eski parolning o‘lik belgisi joy egallamasligi kerak: %q", renewed)
+	}
+	lock()
+	login("teacher1", next, own, httpx.Unauthenticated)
+	login("teacher1", next, cookieValue(renewed), nil)
+
+	exec("UPDATE users SET disabled_at = now() WHERE id = $1", userID)
+	login("teacher1", next, cookieValue(renewed), httpx.Unauthenticated)
+
+	// `_central` xizmat hisobining xeshi ochiq o‘zgarmas: undan belgi yasab, manzil cheklovini chetlab bo‘lmaydi.
+	exec("UPDATE users SET password_hash = '!' WHERE id = $1", userID)
+	now = now.Add(lockDuration)
+	for auth.Throttle.Hit("10.0.0.4") {
+	}
+	login("teacher1", next, signMark(strings.Repeat("n", 22), "!"), httpx.RateLimited)
+}
+
 func TestLoginDisabledUnknownAndAudit(t *testing.T) {
 	db := testdb.New(t)
 	orgID, userID := seedAccount(t, db, "teacher1")
-	auth := &Auth{DB: db, Throttle: NewThrottle(time.Now)}
+	auth := NewAuth(db, time.Now)
 	ctx := t.Context()
 	if _, err := db.Exec("UPDATE users SET disabled_at = now() WHERE id = $1", userID); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"teacher1", "ghost", "İteacher1"} {
-		if _, _, err := auth.Login(ctx, name, testPassword, "10.0.0.2", "corr-x"); !errors.Is(err, httpx.Unauthenticated) {
+		if _, _, err := auth.Login(ctx, name, testPassword, "", "10.0.0.2", "corr-x"); !errors.Is(err, httpx.Unauthenticated) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -145,23 +264,23 @@ func TestLoginDisabledUnknownAndAudit(t *testing.T) {
 func TestChangePassword(t *testing.T) {
 	db := testdb.New(t)
 	_, userID := seedAccount(t, db, "teacher1")
-	auth := &Auth{DB: db, Throttle: NewThrottle(time.Now)}
+	auth := NewAuth(db, time.Now)
 	ctx := t.Context()
 	var sessions [2]string
 	var tokens [2]string
 	for i := range sessions {
-		token, _, err := auth.Login(ctx, "teacher1", testPassword, "10.0.0.3", "corr-pw")
+		cookies, _, err := auth.Login(ctx, "teacher1", testPassword, "", "10.0.0.3", "corr-pw")
 		if err != nil {
 			t.Fatal(err)
 		}
-		tokens[i] = token
-		s, _ := session.LoadSession(ctx, db, token)
+		tokens[i] = cookieValue(cookies[0])
+		s, _ := session.LoadSession(ctx, db, tokens[i])
 		sessions[i] = s.ID
 	}
-	if err := auth.ChangePassword(ctx, userID, sessions[0], "wrong-password-123", "Yangi-uzun-parol-1", "corr-pw"); !errors.Is(err, httpx.Unauthenticated) {
+	if _, err := auth.ChangePassword(ctx, userID, sessions[0], "wrong-password-123", "Yangi-uzun-parol-1", "", "corr-pw"); !errors.Is(err, httpx.Unauthenticated) {
 		t.Fatalf("noto‘g‘ri joriy parol: %v", err)
 	}
-	if err := auth.ChangePassword(ctx, userID, sessions[0], testPassword, "Yangi-uzun-parol-1", "corr-pw"); err != nil {
+	if _, err := auth.ChangePassword(ctx, userID, sessions[0], testPassword, "Yangi-uzun-parol-1", "", "corr-pw"); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ := session.LoadSession(ctx, db, tokens[0]); s == nil {
@@ -170,7 +289,7 @@ func TestChangePassword(t *testing.T) {
 	if s, _ := session.LoadSession(ctx, db, tokens[1]); s != nil {
 		t.Fatal("boshqa sessiya o‘chirilishi kerak")
 	}
-	if _, _, err := auth.Login(ctx, "teacher1", "Yangi-uzun-parol-1", "10.0.0.3", "corr-pw"); err != nil {
+	if _, _, err := auth.Login(ctx, "teacher1", "Yangi-uzun-parol-1", "", "10.0.0.3", "corr-pw"); err != nil {
 		t.Fatalf("yangi parol bilan kirish: %v", err)
 	}
 	if auditCount(t, db, "auth.password_changed", "failed") != 1 || auditCount(t, db, "auth.password_changed", "succeeded") != 1 {

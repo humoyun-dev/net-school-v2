@@ -18,10 +18,14 @@ func SessionToken(headers http.Header) string {
 }
 
 func sessionToken(headers http.Header) string {
+	return Cookie(headers, "__Host-ns_sid")
+}
+
+func Cookie(headers http.Header, cookie string) string {
 	for _, line := range headers.Values("Cookie") {
 		for part := range strings.SplitSeq(line, ";") {
 			name, value, ok := strings.Cut(part, "=")
-			if ok && strings.TrimSpace(name) == "__Host-ns_sid" {
+			if ok && strings.TrimSpace(name) == cookie {
 				return strings.TrimSpace(value)
 			}
 		}

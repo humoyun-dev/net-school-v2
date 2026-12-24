@@ -7,7 +7,8 @@ import { parseBody } from '../../common/validation.ts';
 import { userSummary } from './actor.loader.ts';
 import { authenticatedUser } from './auth.guard.ts';
 import { AuthService } from './auth.service.ts';
-import { clearedSessionCookie, sessionCookie } from './sessions.ts';
+import { BROWSER_COOKIE } from './browser-cookie.ts';
+import { clearedSessionCookie, readCookie, sessionCookie } from './sessions.ts';
 
 @Controller('api/v1')
 export class AuthController {
@@ -19,8 +20,9 @@ export class AuthController {
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const input = parseBody(loginRequestSchema, body);
     const ctx = requestContext(req);
-    const result = await this.auth.login(input.username, input.password, ctx.clientIp, ctx.correlationId);
-    res.setHeader('set-cookie', sessionCookie(result.token));
+    const browser = readCookie(req.headers.cookie, BROWSER_COOKIE);
+    const result = await this.auth.login(input.username, input.password, browser, ctx.clientIp, ctx.correlationId);
+    res.setHeader('set-cookie', [sessionCookie(result.token), result.browserCookie]);
     res.setHeader('cache-control', 'no-store');
     return { user: result.user };
   }
@@ -37,16 +39,22 @@ export class AuthController {
   @AllowDuringPasswordChange()
   @Post('auth/password')
   @HttpCode(204)
-  async changePassword(@Body() body: unknown, @Req() req: Request): Promise<void> {
+  async changePassword(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
     const input = parseBody(passwordChangeRequestSchema, body);
     const ctx = requestContext(req);
-    await this.auth.changePassword(
+    const browserCookie = await this.auth.changePassword(
       authenticatedUser(req),
       ctx.sessionId ?? '',
       input.currentPassword,
       input.newPassword,
+      readCookie(req.headers.cookie, BROWSER_COOKIE),
       ctx.correlationId,
     );
+    res.setHeader('set-cookie', browserCookie);
   }
 
   @AllowDuringPasswordChange()
