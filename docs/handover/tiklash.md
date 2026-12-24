@@ -303,7 +303,7 @@ TLS sertifikati 825 kun amal qiladi. Muddati tugashidan oldin hubda (dars yo'q p
 infra/compose/init.sh --renew-cert && cd infra/compose && docker compose up -d --force-recreate api
 ```
 
-Kompyuterlarda hech narsa qilinmaydi: CA, hub kaliti va manzil o'zgarmaydi. CA kaliti shu hubniki bo'lmasa buyruq rad etadi va eski sertifikat joyida qoladi. Hub IP'si o'zgarganda bu yordam bermaydi: kompyuterlar eski manzilni saqlaydi, shuning uchun eski IP hubga qaytariladi (router'da DHCP bandlash). Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
+Kompyuterlarda hech narsa qilinmaydi: CA, hub kaliti va manzil o'zgarmaydi. CA kaliti shu hubniki bo'lmasa yoki joriy sertifikatni maktabning o'z CA'si bergan bo'lsa (uni maktab yangilaydi) buyruq rad etadi va eski sertifikat joyida qoladi. Hub IP'si o'zgarganda bu yordam bermaydi: kompyuterlar eski manzilni saqlaydi, shuning uchun eski IP hubga qaytariladi (router'da DHCP bandlash). Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
 
 Unutilgan panel paroli: Go hubda `docker compose run --rm api-migrate netschool-admin reset-password <username>`; NestJS hubda (H04 gacha) `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>`.
 

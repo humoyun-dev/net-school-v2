@@ -28,6 +28,11 @@ if [ "$host" = --renew-cert ]; then
   for f in secrets/api_tls_cert secrets/api_tls_key secrets/hub-ca.pem "$ca/hub-ca.key"; do
     [ -e "$f" ] || { echo "init.sh: $f topilmadi, hech narsa o'zgartirilmadi" >&2; exit 1; }
   done
+  # Maktab o'z CA'sidan bergan sertifikat almashtirilmaydi: kompyuterlar faqat o'sha CA'ga ishonadi.
+  if [ "$(openssl x509 -in secrets/api_tls_cert -noout -issuer_hash)" != "$(openssl x509 -in secrets/hub-ca.pem -noout -subject_hash)" ]; then
+    echo "init.sh: joriy sertifikatni secrets/hub-ca.pem chiqarmagan (maktab CA'simi?), hech narsa o'zgartirilmadi" >&2
+    exit 1
+  fi
   san=$(openssl x509 -in secrets/api_tls_cert -noout -text | sed -n '/Subject Alternative Name/{n;s/^ *//;s/IP Address:/IP:/g;s/, /,/g;p;}')
   if [ -z "$san" ] || ! leaf "$san"; then
     echo "init.sh: sertifikat chiqmadi ($ca/hub-ca.key shu hubning CA kalitimi?), eskisi joyida" >&2

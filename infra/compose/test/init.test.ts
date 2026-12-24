@@ -56,6 +56,18 @@ test('another CA key or a hub that is not set up changes nothing', () => {
   writeFileSync(join(dir, 'ca/hub-ca.key'), key);
   expect(read('secrets/api_tls_cert')).toEqual(before);
   expect(rest()).toEqual(others);
+  // Maktabning o'z CA'si bergan sertifikat: hubning CA'si bilan almashtirilmaydi.
+  const school = join(dir, 'school.key');
+  const signed = ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=School CA'];
+  const own = spawnSync('openssl', [...signed, '-addext', 'subjectAltName=IP:10.0.0.5', '-keyout', school], {
+    encoding: 'utf8',
+  });
+  writeFileSync(join(dir, 'secrets/api_tls_cert'), own.stdout);
+  const foreign = init('--renew-cert');
+  expect(foreign.status).toBe(1);
+  expect(foreign.stderr).toContain("maktab CA'simi");
+  expect(read('secrets/api_tls_cert').toString()).toBe(own.stdout);
+  expect(rest()).toEqual(others);
   // Sozlangan hubni qayta init qilish ham sirlarni almashtirmaydi.
   expect(init('10.0.0.6').status).toBe(1);
   expect(rest()).toEqual(others);

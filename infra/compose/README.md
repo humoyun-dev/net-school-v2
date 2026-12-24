@@ -20,7 +20,7 @@ Yangi hub'da bir marta, hub'ning LAN IP'si (yoki DNS nomi) bilan:
 infra/compose/init.sh 10.10.0.50
 ```
 
-Skript `infra/compose/secrets/` (gitignored, papka 700) ichida DB va MeshCentral parollarini, lokal CA bilan imzolangan TLS sertifikatini (`api_tls_cert`, `api_tls_key`; 825 kun) va kompyuterlar ishonadigan `hub-ca.pem`ni, hamda `.env`ni (origin'lar, agent manzili, LiveKit kalitlari, yozuv kvotasi 50 GiB, `COMPOSE_FILE` bilan pilot overlay'lari `compose.poc.yaml` va, IP berilsa, `compose.media.yaml`; muhitda `UPDATE_PUBLIC_KEY` bo'lsa u ham) yaratadi. `.env` yoki sertifikat allaqachon bo'lsa hech narsaga tegmaydi. **CA maxfiy kaliti** `~/.netschool/hub-ca.key` da (`NETSCHOOL_CA_DIR`): uni oflayn zaxiralang. Sertifikat muddati tugashidan oldin `infra/compose/init.sh --renew-cert` yangisini shu CA, shu kalit va shu manzil bilan chiqaradi ([tiklash, 6-bo'lim](../../docs/handover/tiklash.md)); hub IP'si o'zgarsa u yordam bermaydi, kompyuterlar eski manzilni saqlaydi; kalit yo'qolsa har kompyuterga yangi CA o'rnatishga to'g'ri keladi. Maktabning o'z CA'si bo'lsa `secrets/api_tls_cert`/`api_tls_key`ni u bergan sertifikat bilan almashtiring (spec §13).
+Skript `infra/compose/secrets/` (gitignored, papka 700) ichida DB va MeshCentral parollarini, lokal CA bilan imzolangan TLS sertifikatini (`api_tls_cert`, `api_tls_key`; 825 kun) va kompyuterlar ishonadigan `hub-ca.pem`ni, hamda `.env`ni (origin'lar, agent manzili, LiveKit kalitlari, yozuv kvotasi 50 GiB, `COMPOSE_FILE` bilan pilot overlay'lari `compose.poc.yaml` va, IP berilsa, `compose.media.yaml`; muhitda `UPDATE_PUBLIC_KEY` bo'lsa u ham) yaratadi. `.env` yoki sertifikat allaqachon bo'lsa hech narsaga tegmaydi. **CA maxfiy kaliti** `~/.netschool/hub-ca.key` da (`NETSCHOOL_CA_DIR`): uni oflayn zaxiralang. Sertifikat muddati tugashidan oldin `infra/compose/init.sh --renew-cert` yangisini shu CA, shu kalit va shu manzil bilan chiqaradi ([tiklash, 6-bo'lim](../../docs/handover/tiklash.md)); hub IP'si o'zgarsa u yordam bermaydi, kompyuterlar eski manzilni saqlaydi; kalit yo'qolsa har kompyuterga yangi CA o'rnatishga to'g'ri keladi. Maktabning o'z CA'si bo'lsa `secrets/api_tls_cert`/`api_tls_key`ni u bergan sertifikat bilan almashtiring (spec §13); uni maktab CA'si yangilaydi, `--renew-cert` rad etadi.
 
 ### Windows 11'da hub
 
@@ -179,8 +179,10 @@ chmod 644 secrets/central_ca
 mkdir -p secrets/campus && chmod 700 secrets/campus
 # Linux'da konteyner `node` (uid 1000) shu katalogga yozadi: sudo chown 1000:1000 secrets/campus
 echo 'CENTRAL_URL=https://markaz.universitet.uz' >> .env   # faqat origin
-docker compose -f compose.yaml -f compose.campus.yaml up -d --build
-docker compose -f compose.yaml -f compose.campus.yaml exec api node dist/cli.mjs campus-join --token <token>
+# .env dagi COMPOSE_FILE oxiriga `:compose.campus.yaml` qo‘shing (avtomatik yangilash yoqilgan bo‘lsa uning launchd/systemd muhitiga ham).
+# `-f` bilan yurgizmang: keyingi oddiy `docker compose up` markaz sozlamasini jimgina tushirib qoldiradi.
+docker compose up -d --build
+docker compose exec api node dist/cli.mjs campus-join --token <token>
 ```
 
 Ikki haqiqiy compose hub orasida bu tartib (va Linux'dagi `chown`) hali sinab ko'rilmagan.
@@ -201,12 +203,12 @@ Ikki haqiqiy compose hub orasida bu tartib (va Linux'dagi `chown`) hali sinab ko
 
    ```bash
    docker compose exec postgres psql -U netschool -d netschool -c 'delete from central_link'
-   docker compose -f compose.yaml -f compose.campus.yaml exec api rm /var/lib/netschool/campus/hub.key
+   docker compose exec api rm /var/lib/netschool/campus/hub.key
    ```
 3. Yangi token bilan qayta bog'lang (yangi kalit yaratiladi):
 
    ```bash
-   docker compose -f compose.yaml -f compose.campus.yaml exec api node dist/cli.mjs campus-join --token <yangi token>
+   docker compose exec api node dist/cli.mjs campus-join --token <yangi token>
    ```
 
    Bino ID'lari yangi hub'ga o'tadi; kampus audit tarixi yangi hub ostida boshidan keladi, eski yozuvlar bekor qilingan hub'da qoladi.
