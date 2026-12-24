@@ -7,7 +7,7 @@ namespace NetSchool.Device;
 // Har so'rov imzosi: `NSDEV1\n{method}\n{pathWithQuery}\n{timestamp}\n{sha256hex(body)}`, Ed25519, base64url.
 // Hub `ts > last_signed_ts` talab qiladi: timestamp qat'iy o'sadi, soat noto'g'ri bo'lsa hub `Date` offseti qo'shiladi.
 // Companion `identity.ts` va helper `hub/signer.go` bilan bir xil. Ko'p oqimdan xavfsiz.
-public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, Func<long> wallMs)
+public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, Func<long> wallMs, Func<long>? monotonicMs = null)
 {
     // Hub `Date` (soniya aniqligida) bilan qurilma soati shundan ko'p farq qilsa, imzo soati tuzatiladi.
     public const long ClockSkewToleranceMs = 5_000;
@@ -19,6 +19,9 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     private long _last;
     // Oxirgi `Date` dagi hub minus mahalliy (o'lik zonasiz).
     private long? _skewMs;
+    private readonly Func<long> _monotonicMs = monotonicMs ?? (() => Environment.TickCount64);
+    // Monotonik soat noli paytidagi hub vaqti: kompyuter sanasi keyin sursa ham hub vaqti siljimaydi.
+    private long _hubAtZeroMs;
 
     public long HubTimeMs()
     {
@@ -28,7 +31,7 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     // null: hub `Date` hali ko'rilmagan, ya'ni faqat kompyuter soati bor.
     public long? KnownHubTimeMs()
     {
-        lock (_gate) return _skewMs == null ? null : wallMs() + _offsetMs;
+        lock (_gate) return _skewMs == null ? null : _monotonicMs() + _hubAtZeroMs;
     }
 
     // Media token muddatini tekshirish uchun hub farqi: imzodagi 5 s o'lik zona bu yerga yaramaydi (hub 600 s token beradi,
@@ -69,6 +72,7 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
             var now = wallMs();
             var skew = hubMs - now;
             _skewMs = skew;
+            _hubAtZeroMs = hubMs - _monotonicMs();
             var offset = Math.Abs(skew) > ClockSkewToleranceMs ? skew : 0;
             if (offset == _offsetMs) return;
             _offsetMs = offset;

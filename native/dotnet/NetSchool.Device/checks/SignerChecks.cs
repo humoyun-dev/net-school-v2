@@ -82,8 +82,12 @@ internal static class SignerChecks
         // Media token tekshiruvi (`hello.clockOffsetMs`): imzodagi 5 s o'lik zona yaramaydi, chunki hub 600 s token beradi.
         signer = Fresh(() => now);
         Check.True(signer.HubOffsetCeilingMs() == 0 && signer.KnownHubTimeMs() == null, "hub `Date` hali ko'rilmagan: media offset 0, hub vaqti noma'lum");
-        signer.SyncClock(now - 60_000);
-        Check.Eq(signer.KnownHubTimeMs(), now - 60_000, "hub `Date` ko'rilgach hub vaqti ma'lum");
+        long wall = now, ticks = 500;
+        var stepped = new RequestSigner(DeviceKey.Generate().Key, Guid.NewGuid(), null, () => wall, () => ticks);
+        stepped.SyncClock(now - 60_000);
+        Check.Eq(stepped.KnownHubTimeMs(), now - 60_000, "hub `Date` ko'rilgach hub vaqti ma'lum");
+        (wall, ticks) = (now + 30L * 86_400_000, 1_500);
+        Check.Eq(stepped.KnownHubTimeMs(), now - 59_000, "hub uzilganda kompyuter sanasi 30 kun oldinga sursa ham hub vaqti siljimaydi");
         foreach (var behind in new[] { 0L, 1_000L, 5_000L, 300_000L })
         {
             // `Date` soniyaga kesilgan: haqiqiy farqdan 999 ms gacha kam ko'rsatadi.
