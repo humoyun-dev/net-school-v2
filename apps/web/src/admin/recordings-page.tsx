@@ -76,7 +76,7 @@ function RecordingsPanel() {
         title={t('nav.recordings')}
         subtitle={t('recordings.subtitle')}
         below={
-          <Field label={t('recordings.room')} className="min-w-0 max-sm:w-full">
+          <Field label={t('recordings.room')} className="min-w-0 max-w-80">
             <Select
               className="sm:min-w-56"
               value={room?.id ?? ''}
