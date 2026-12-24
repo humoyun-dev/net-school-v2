@@ -227,6 +227,8 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 17.12 | O'rnatilgan PC'da Setup qayta ochiladi: yangi versiya, keyin D: dan C: ga va qaytib | Ulanish va videolar qoladi; yangi yozuv tanlangan diskka tushadi; papka Explorer'da ko'rinmaydi | — | ochiq |
 | 17.13 | Go helper'li PC va faqat Electron turgan PC: avval eskirgan kod bilan, so'ng to'g'ri kod yoki saqlangan profil bilan | Eskirgan kodda hech narsa o'chmaydi (saqlangan ulanishi yaroqli Go helper'dan yangi xizmat keyin o'zi o'tishi mumkin); to'g'risida eskisi o'chadi, videolar qoladi | — | ochiq |
 | 17.14 | `D:\NetSchool` ni eski Companion yaratgan (egasi o'quvchi), oynada D: tanlanadi | Papka qayta egallanadi yoki oynada aniq sabab chiqadi va yozuv C: da davom etadi | — | ochiq |
+| 17.15 | Imtihon yozuvi yoqilganda Setup'da videolar diski almashtiriladi | Disk almashmaydi yoki imtihon baribir bitta yaxlit video bo'ladi (PC'da ham, hubda ham) | — | ochiq |
+| 17.16 | Eski NetSchool'ni almashtirish kod ishlatilgach uziladi, so'ng boshqa xona kodi bilan qaytariladi | Qaysi xonaga ulangani yoziladi (hozir birinchi kodning xonasi qoladi) | — | ochiq |
 
 ## Yangilash va Go helper'dan o'tish (Task 18)
 
