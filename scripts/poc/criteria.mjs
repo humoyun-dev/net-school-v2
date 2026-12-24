@@ -264,7 +264,7 @@ export const PARITY_ROWS = [
   'Overlay oynalari, qayta yuklash cheklovi (o‘rniga supervisor) · D5, D3',
   'Kuchli bloklash: o‘rta IL hook, HKCU LockPolicy (o‘rniga SYSTEM guard va HKU siyosati) · D12',
   'Miniatura (JPEG, WS, 4409/4000 yopish kodlari) · D6',
-  'Ekran yozuvi: ijara, belgi, spool, yuklash, D: katalogi, 7 kun va 2 GiB chegarasi · D7',
+  'Ekran yozuvi: ijara, belgi, spool, yuklash, D: katalogi, kompyuterdagi yaxlit video, 7 kun va 2–15 GiB chegarasi · D7',
   'O‘qituvchi ekranini ko‘rish · D9',
   'O‘quvchi ekranini sinfga ko‘rsatish va uning belgisi · D9',
   'Dars faylini qabul qilish va topshiriq yuborish · D11',

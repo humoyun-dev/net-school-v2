@@ -122,7 +122,8 @@ Bu buyruq lab (Mac, Wine) mashqida ishlatilmaydi: lab dalilini `run` yozadi. Buy
 2. Paket bir marta o'rnatiladi, natija hubga yetadi. Unix qismi cheklanadi (Unix PC yo'q).
 
 **Band 22 (P1) · ruxsatsiz yozuv (A05)**
-1. Ruxsatli darsda: ekranda belgi va xabarnoma ko'rinadi, video yoziladi.
+Imtihon yozuvi o'chiq PC'da (u darssiz ham yozadi).
+1. Ruxsatli darsda: video yoziladi va admin uni panelning «Ekran yozuvlari» sahifasida ochadi. PC ekranida yozuv haqida hech narsa ko'rinmaydi: belgi ham, xabarnoma ham yo'q (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)).
 2. Darsdan tashqarida, oflayn kirishda, qayta ishga tushganda va ruxsat tugagach: yangi video yaratilmaydi.
 3. Yozing: PC ID, har holat uchun `D:` dagi yangi fayllar soni (0 bo'lishi shart).
 
@@ -183,17 +184,21 @@ Hub kompyuterida, bitta terminalda. **Ma'lumot bu kompyuterdan chiqmaydi**: nusx
 
 **Xato yoki `TO'XTANG` chiqsa to'xtang:** keyingi qadamga o'tmang, 9-qadam bilan tozalang.
 
-0. Kodni **alohida nusxaga** oling. Jonli checkout'da boshqa branch'ga o'tmang: auto-update to'xtaydi va jonli hubning compose fayllari o'zgaradi. Bu ish `feat/release-ops` branch'ida va hali push qilinmagan, shuning uchun ishlab chiqish kompyuterida fayl yasab, hub kompyuteriga ko'chiring:
+0. Kodni **alohida nusxaga** oling. Jonli checkout'da boshqa branch'ga o'tmang: auto-update to'xtaydi va jonli hubning compose fayllari o'zgaradi. Hubga chiqadigan reliz branch'ini sinang: hozir `feat/dotnet-go-migration`, merge'dan keyin `main`. Ishlab chiqish kompyuterida fayl yasab, hub kompyuteriga ko'chiring (faylga faqat commit qilingan kod tushadi):
 
 ```sh
-git bundle create ~/netschool-e03.bundle feat/release-ops
+rel=feat/dotnet-go-migration
+git bundle create ~/netschool-e03.bundle "$rel" && git rev-parse "$rel"
 ```
 
 Hub kompyuterida (keyingi buyruqlarning hammasi shu nusxa ichida yuradi):
 
 ```sh
-git clone -b feat/release-ops ~/netschool-e03.bundle ~/netschool-e03 && cd ~/netschool-e03
+rel=feat/dotnet-go-migration
+git clone -b "$rel" ~/netschool-e03.bundle ~/netschool-e03 && cd ~/netschool-e03 && git rev-parse HEAD
 ```
+
+Ikkala commit bir xil bo'lishi shart, aks holda **to'xtang**. Shu commit 6-qadamda bayonnomaga yoziladi: keyinroq chiqadigan reliz boshqa commit'dan bo'lsa, E03 qayta yuritiladi.
 
 1. Volume nomlari, jonli baza va diskni tekshiring. Bu tekshiruvsiz volume ulamang: noto'g'ri nom jimgina **bo'sh** volume yaratadi.
 
@@ -246,7 +251,7 @@ tar -C "$e03/manba" -cf "$e03/files.tar" . && tar -C "$e03/nishon" -xf "$e03/fil
 
 Zaxiradan keyin o'chirilgan fayl (muddati o'tgan yozuv yoki dars fayli) `manbada yo'q` deb chiqadi. Shunday bo'lsa dalil yozmang: 9-qadam bilan tozalang va 3-qadamdan boshqa `--out` nomi bilan takrorlang (skript mavjud dalil faylini qayta yozmaydi).
 
-6. Bayonnomani tayyorlang: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e03-manual.md`. `- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlarini to'ldiring va "Kuzatuvlar va og'ishlar" bo'limiga shu gapni yozing:
+6. Bayonnomani tayyorlang: `docs/poc/templates/migration-protocol.md` dan nusxa `docs/poc/results/<sana>-e03-manual.md`. `- Reliz:` va `Imzo yoki tasdiq (rol):` qatorlarini to'ldiring. "Kuzatuvlar va og'ishlar" bo'limiga sinalgan branch va commit'ni (0-qadamdagi to'liq xesh) hamda shu gapni yozing:
 
 > `lostFiles = 0` bu yurishda faqat manba bazasidagi qatorlar manba fayllariga mosligini va `tar` orqali nusxalash butunligini isbotlaydi. Hubning zaxira va tiklash tartibi hamda Go hubning fayllarni o'qishi bu bilan sinalmagan.
 
@@ -577,8 +582,8 @@ pnpm exec vitest run --project migration apps/api/test/migration/e06-access.e2e.
 Ikki xona, har birida bitta Windows PC, ikki o'qituvchi (A va B). Hubda ekran yozuvi yoqilgan.
 
 1. B o'qituvchisi sifatida o'qituvchi ilovasiga (WPF) kiring. A xonasi va uning PC'si ko'rinmaydi.
-2. A o'qituvchisi panelda «Shu darsda ekran yozuviga ruxsat berish» ni belgilab, «Darsni boshlash» ni bosadi. A xonasi PC'siga «Bloklash» yuboradi. PC'da overlay va yozuv belgisi ko'rinadi.
-3. «Darsni tugatish» ni bosing. PC'da overlay olinadi va yozuv belgisi o'chadi. Admin «Yozuvlar» da shu PC uchun tugash vaqtidan keyingi segment yo'qligini tekshiradi.
+2. A o'qituvchisi panelda «Shu darsda ekran yozuviga ruxsat berish» ni belgilab, «Darsni boshlash» ni bosadi. A xonasi PC'siga «Bloklash» yuboradi. PC'da overlay ko'rinadi, yozuv haqida hech narsa ko'rinmaydi (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)).
+3. «Darsni tugatish» ni bosing. PC'da overlay olinadi. Admin «Ekran yozuvlari» da shu dars va PC videosini ochadi: video bor va dars tugagandan keyingi ekran unda yo'q.
 4. 2-qadamni takrorlang, lekin darsni tugatmang: dars muddati o'zi tugashini kuting. Natija 3-qadamdagidek bo'ladi.
-5. Band 22 ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): yozuv belgisi faqat ruxsatli darsda ko'rinadi. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yaratilmaydi.
+5. Band 22 ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): video faqat ruxsatli darsda yoziladi, PC ekranida yozuv belgisi hech qachon chiqmaydi. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yaratilmaydi.
 6. Natija: `docs/poc/templates/migration-protocol.md` dan bayonnoma, `migration-evidence.json` dan `E07.ruxsat` qadamli dalil (`value` = bajarilmagan qadamlar soni, `limit` 0, muhit `windows-pc`). So'ng [darvozalar](migration-gates.md) qatoriga bog'lang.

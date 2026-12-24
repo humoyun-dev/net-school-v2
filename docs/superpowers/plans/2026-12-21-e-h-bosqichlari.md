@@ -160,7 +160,7 @@ ID lar indeksdagi qator nomlari. «Muhit» `passed` uchun ruxsat etilgan `enviro
 | 19 | P2 | D16 | — | o‘rnatish oxirida xizmatni qayta boshlash, paket bir marta o‘rnatiladi | Windows tuzatiladi, Unix cheklanadi |
 | 20 | P2 | Go `unix_test.go` | `packaging/linux/student` konteynerlarida uch xil natija | — | cheklash: Unix PC yo‘q |
 | 21 | P2 | `extensions/chromeos` sinovi | — | — | cheklash: ChromeOS kampus doirasida emas |
-| 22 | P1 | D7 | — | A05: belgi faqat ruxsatli darsda. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yo‘q | — |
+| 22 | P1 | D7 | — | A05: video faqat ruxsatli darsda yoziladi, o‘quvchiga belgi ko‘rsatilmaydi (egasi qarori 2026-12-23). Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yo‘q | — |
 | 23 | P1 | C10, C12 | `› 23`: yozish o‘chiq, arxiv ulangan. Muddati o‘tgan fayl va qator o‘chadi, oxirgi tozalash vaqti ko‘rinadi | — | — |
 | 24 | P1 | C10, C12 | `› 24`: arxiv katalogi o‘qilmaydi → `deleting`, hisob 0. Tiklangach va Go qayta ishga tushgach fayl va qator ketadi, hisob 1 | — | — |
 

@@ -58,7 +58,10 @@ Arxitektura §5.3: upstream review → alohida branch → adapter contract testl
 
 1. Alohida branch oching.
 2. `cd upstream && git fetch && git checkout <yangi-commit>`.
-3. `upstream.lock.json` ni (commit, packageVersion) yangilang.
-4. Testlardan keyin submodule o'zgarishini va lock faylni bitta commit qiling.
+3. Repo ildizida `pnpm meshcentral:agents`: agentlar yangi pin'niki bo'lsin.
+4. `upstream.lock.json` ni (commit, packageVersion, `agentManifest`) yangilang.
+5. Testlardan keyin submodule o'zgarishini va lock faylni bitta commit qiling.
 
-MeshCentral'ga o'zgartirish kerak bo'lsa, `upstream/` ni tahrirlamang: alohida `meshcentral-fork` da kichik commit qiling va submodule URL'ini shunga o'tkazing.
+**Hubda.** Avtomatik yangilash ([ADR 0032](../../docs/adr/0032-auto-update.md)) `main` dagi yangi pin'ni o'zi qo'llaydi: merge'dan keyin `git submodule update --init` va `pnpm meshcentral:agents` ishlaydi, biri yiqilsa oldingi versiyaga qaytadi. Hub qo'lda yangilansa, `git pull` dan keyin shu ikki buyruqni `docker compose up -d --build` dan oldin o'zingiz bering: `git pull` submodule fayllarini almashtirmaydi.
+
+MeshCentral'ga o'zgartirish kerak bo'lsa, `upstream/` ni tahrirlamang: alohida `meshcentral-fork` da kichik commit qiling va submodule URL'ini shunga o'tkazing. URL o'zgarsa har hubda bir marta `git submodule sync` kerak: `update --init` eski URL'da qoladi.

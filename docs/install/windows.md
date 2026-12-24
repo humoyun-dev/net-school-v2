@@ -4,6 +4,22 @@ Holat: tartibning bir qismi bitta Windows 11 Home x64 laptopda sinalgan
 ([2026-12-07 natijasi](../poc/results/windows-x64-2026-12-07-home-manual.md)). Qayta yuklash, dastur o'rnatish va
 dars fayllari hech qaysi kompyuterda sinalmagan. Imzolangan installer yo'q.
 
+## Yangi .NET mijozi (`NetSchool-Student-Setup.exe`)
+
+NetSchool hali o'rnatilmagan kompyuter uchun. Panel (**Kompyuterlar → Kompyuter qo'shish**) aynan shu buyruqni tayyor beradi. Administrator buyruq satrida, `hub-ca.pem` fayl yonida:
+
+```bat
+start /wait "" NetSchool-Student-Setup.exe --hub https://<hub> --token nsk_... --ca hub-ca.pem
+```
+
+- Dastur va xizmatni o'rnatadi, kompyuterni ro'yxatdan o'tkazadi, MeshAgent'ni qo'yib bog'laydi. Token `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Bayroqlar `setup.cmd` dagidek: `--force`, `--no-meshagent`, `--quiet`.
+- Chiqish kodlari pastdagi [jadvaldagidek](#chiqish-kodlari). Qo'shimcha `3010`: hammasi tayyor, kompyuterni qayta yuklash kerak.
+- Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa fayllarni `%ProgramFiles%` ostidagi papkadan ishga tushiring.
+- **Eski NetSchool turgan kompyuterda ishlatmang.** Go helper bo'lsa Setup hech narsani o'zgartirmaydi, faqat Companion bo'lsa dasturni qo'yadi-yu ro'yxatdan o'tkazmaydi: ikkalasida kod 6. Go helper'li kompyuter yangi mijozga paneldan (**Dasturlar**) o'tadi.
+- Faylni reliz mas'uli beradi: [talaba paketi](../../packaging/windows/student/README.md). Qayta ro'yxatdan o'tkazish: [tiklash, 7-bo'lim](../handover/tiklash.md). Fizik sinov qatorlari hali ochiq ([D runbook'i](../poc/migration-d-windows.md)).
+
+Quyidagi `setup.cmd` eski paketga (Companion va Go helper) tegishli.
+
 ## Bitta buyruq bilan o'rnatish (`setup.cmd`)
 
 `setup.cmd` bitta buyruq bilan kompyuterni tayyorlaydi: hub sertifikatini ishonchli qiladi, ro'yxatdan o'tkazadi, NetSchool xizmatini (helper) o'rnatadi, MeshAgent'ni hubdan olib o'rnatadi va uni kompyuterga bog'laydi. Qo'lda ham, markazdan ham (GPO, masofaviy PowerShell) ishlaydi. Dizayn: [one-step-setup-design](../superpowers/specs/2026-12-17-one-step-setup-design.md), qaror: [ADR 0031](../adr/0031-one-step-setup.md). **Haqiqiy Windows kompyuterda hali sinalmagan** ([runbook](../poc/results/windows-x64-2026-12-17-setup-manual.md), hamma qator `pending`); imzolangan installer yo'q.
@@ -13,7 +29,7 @@ dars fayllari hech qaysi kompyuterda sinalmagan. Imzolangan installer yo'q.
 - Companion paketi (§1) administrator yozadigan, o'quvchi yoza olmaydigan papkaga yoyilgan. Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa paketni `%ProgramFiles%` ostiga yoying (masalan `C:\Program Files\NetSchool-paket`), aks holda `.cmd` va MeshAgent `.exe` ishlamaydi (§3).
 - Paket yonida `hub-ca.pem` (hub sertifikati ommaviy CA'dan bo'lmasa). `--ca` bo'lsa u Windows ishonch omboriga qo'shiladi: bu teacher ekranini tomosha qilish uchun ham kerak.
 - `--ca` nisbiy yo'li avval `setup.cmd` yonidagi paket papkasida qidiriladi, topilmasa joriy papkada (zaxira). Shuning uchun `hub-ca.pem` `setup.cmd` yonida tursa `--ca hub-ca.pem` administrator terminalidan ham, GPO startup skriptidan ham (joriy papka `C:\Windows\System32`) ishlaydi; o'quvchi yoza oladigan papkadagi qo'yilgan fayl paket papkasidagisidan oldin olinmaydi. Fayl ikkala joyda ham yo'q bo'lsa setup 3 kodi bilan tugaydi va tekshirilgan ikkala yo'lni yozadi. Hub sertifikati ommaviy CA'dan bo'lsa `--ca` ni tushirib qoldirish mumkin.
-- **Windows xona tokeni:** panelda **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** (bino, xona, muddat kunlarda, kompyuterlar chegarasi). Standart muddat 1 kun (24 soat), kompyuterlar chegarasi 40 (o'zgartirish yoki bo'shatish mumkin). Token `nsk_` bilan boshlanadi, ko'p martalik (bir token butun xona uchun). Oynada tayyor `setup.cmd ...` buyrug'i nusxalanadi. Bir martalik `nse_` token ham ishlaydi.
+- **Windows xona tokeni:** panelda **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** (bino, xona, muddat kunlarda, kompyuterlar chegarasi). Standart muddat 1 kun (24 soat), kompyuterlar chegarasi 40 (o'zgartirish yoki bo'shatish mumkin). Token `nsk_` bilan boshlanadi, ko'p martalik (bir token butun xona uchun). Oynadagi tayyor buyruq yangi `NetSchool-Student-Setup.exe` uchun: eski paketda uning nomi o'rniga `setup.cmd` yozing, qolgani bir xil. Bir martalik `nse_` token ham ishlaydi.
 - Hubda MeshCentral sozlangan bo'lsin (aks holda MeshAgent berilmaydi, kod 5; "Ko'p bino" pastda).
 
 ### Qo'lda (bitta kompyuter)
@@ -97,6 +113,7 @@ Xavfsiz: bajarilgan qadamlar o'tkazib yuboriladi, yetishmaydigani bajariladi. Ro
 
 - **1 (bog'lash):** MeshAgent hubda ko'rinmadi yoki bir nechta mos tugun bor (bir xil nomli kompyuterlar). Panelda **Kompyuterlar** sahifasida MeshAgent tuguniga **Bog'lash**. Yoki kompyuter nomini bino ichida betakror qilib `setup.cmd`ni qayta ishga tushiring.
 - **4 (token / `already_enrolled`):** token muddati tugagan, bekor qilingan, kompyuterlar chegarasi to'lgan yoki hub boshqa sababda rad etdi. Xabarda kod va sabab ko'rinadi: `409 conflict already_enrolled` (kompyuter hubda faol) va `409 conflict token_device_limit` (token chegarasi) farqlanadi. Yangi token chiqaring. Windows xona tokenlari **qayta kalitlamaydi**: shu binoda faol qurilma bilan bir xil `MachineGuid` bo'lsa `already_enrolled` (kompyuter qayta o'rnatilgan yoki disk tasviridan klonlangan bo'lishi mumkin). Avval panelda eski yozuvni **chiqaring** (retire), keyin qayta urining. Chiqarilgan qurilma bilan bir xil bo'lsa yangi qurilma yaratiladi. **Eskirgan mahalliy holat:** qurilma panelda chiqarilgan, lekin kompyuterda `helper.key` qolgan bo'lsa, oddiy `setup.cmd` o'sha kalitni qayta ishlatadi va hub uni chiqarilgan yozuvdagi band kalit deb rad etadi (`409 conflict`, kod 4, doim). Panelda eski qurilmani chiqarib, `setup.cmd ... --force` bilan qayta ishga tushiring: `--force` helper kalitini almashtiradi va yangi qurilma yozuvi yaratadi. Disk tasviri bilan klonlangan kompyuterlarda `MachineGuid` bir xil bo'lishi mumkin: ularni tasvirdan oldin `sysprep` (`generalize`) bilan tayyorlang.
+- **Hub qabul qildi, lekin javob kompyuterga yetmadi** (tarmoq uzildi: birinchi urinish kod 3, panelda esa kompyuter paydo bo'lgan). Yangi `NetSchool-Student-Setup.exe`: ayni buyruqni **shu token bilan** yana ishga tushiring, hub o'sha kompyuterni taniydi va ikkinchi yozuv ochilmaydi. Token muddati tugamagan va bekor qilinmagan bo'lishi kerak. Eski `setup.cmd` va `enroll.cmd` har urinishda yangi kalit yasaydi, shuning uchun qayta urinish `already_enrolled` (bir martalik tokenda `401`) beradi: panelda yozuvni **chiqaring**, keyin yaroqli token bilan (bir martalik bo'lsa yangisini oling) `setup.cmd ... --force`.
 - **5 (MeshAgent):** chiqishdagi xabarga qarang. `409`: hub MeshAgent bera olmaydi: `mesh_domain_required` (bino MeshCentral domeniga bog'lanmagan va default domen band), `mesh_domain_unsupported` (binoning o'z MeshCentral domeni bor; MeshAgent'ni qo'lda o'rnating), yoki MeshCentral sozlanmagan ("Ko'p bino"); hub administratoriga. Boshqa `4xx`: xabardagi kodga qarang. O'rnatuvchi yiqilsa: qo'lda `agent.exe` (§2) va panelda **Bog'lash**, yoki `--no-meshagent` bilan o'tkazib yuboring.
 - **6 (helper):** helper o'rnatilmadi: ko'pincha dastur taqiqi (AppLocker) paketni bloklagan (paket `%ProgramFiles%` ostida emas) yoki antivirus. Kompyuter allaqachon ro'yxatdan o'tgan: sababni tuzatib `setup.cmd`ni qayta ishga tushiring (hub sozlamalari qayta yoziladi, xizmat o'rnatiladi), yoki `install.cmd` (§3). Mahalliy holat eskirgan bo'lsa (masalan `uninstall.cmd` `helper.key`ni o'chirgan, lekin Companion ro'yxatdan o'tishi qolgan: hub sozlamalarini yozish har safar yiqiladi) avval panelda eski qurilmani **chiqaring**, so'ng `setup.cmd ... --token ... --force`. Qurilma panelda faol qolsa `--force` ham `already_enrolled` (kod 4) beradi.
 - **3:** `--hub` manzili, DNS, soat, `--ca` fayli (topilmasa xabarda tekshirilgan ikkala yo'l ko'rsatiladi). TLS tekshiruvi hech qachon o'chirilmaydi.
@@ -136,14 +153,14 @@ Quyidagi §1–§2 `setup.cmd` ishlamaganda yoki bosqichma-bosqich nazorat kerak
 
 - Panelda bino va xona yaratilgan (**Binolar va xonalar**), bino uchun MeshCentral domeni belgilangan.
 - Hub CA sertifikati (`hub-ca.pem`), agar hub sertifikati ommaviy CA'dan bo'lmasa.
-- Companion paketi (dasturchi yig'adi): `pnpm build:helper && pnpm --filter @netschool/companion pack:win --arch x64`.
+- Companion paketi: relizning tayyor zip'i `netschool-companion-win32-x64.zip`. GitHub Release `netschool-<versiya>` dan oling yoki reliz yig'iladigan kompyuterda `pnpm release` yasaydi (`apps/companion/out/`, [compose README](../../infra/compose/README.md#netschoolni-markazdan-yangilash)). `pack:win` bilan o'zingiz yig'gan paketni o'rnatmang: unda yangilanish kaliti yo'q, kompyuter paneldan yangilanmaydi va panelda «NetSchool eskirgan» bo'lib qoladi. Bunday kompyuterga reliz zip'ini yoyib `install.cmd` ni qo'lda ishga tushiring (§3).
 - MeshAgent o'rnatuvchisi: `docker compose exec api node dist/cli.mjs mesh-agent-installer --site "<bino>" --arch x64 --out /tmp/agent.exe`, keyin `docker compose cp api:/tmp/agent.exe .`.
 
 ## 2. Har kompyuterda
 
 1. Panelda **Kompyuterlar → Kompyuter qo'shish → Alohida Windows kompyuter** (xona va soni). Har kompyuterga bitta token.
 2. Paketni o'quvchi yoza olmaydigan papkaga yoying (masalan administratorning `Downloads`).
-3. Administrator buyruq satrida (token buyrug'i paneldan nusxalanadi):
+3. Administrator buyruq satrida (token paneldan; paneldagi tayyor buyruq yangi Setup uchun, eski paketda quyidagisi):
    ```bat
    set "NETSCHOOL_ENROLL_TOKEN=nse_..."
    enroll.cmd --hub https://<hub> --ca <hub-ca.pem>
@@ -155,7 +172,7 @@ Quyidagi §1–§2 `setup.cmd` ishlamaganda yoki bosqichma-bosqich nazorat kerak
 6. Panelda **Kompyuterlar** sahifasida kompyuter paydo bo'lgach **Bog'lash** tugmasi bilan MeshAgent'ga bog'lang.
 7. Tekshiring: Companion "online", MeshAgent "onlayn", yonida **Helper <versiya>**.
 
-**Dars ekran yozuvi** standart holatda o‘chiq. Yoqishdan oldin o‘quvchi va o‘qituvchilar yozma foydalanish qoidasini yoki kirish xabarini qabul qilgan bo‘lishi shart. Yangilangan Companion ruxsatli faol darsda yozuv belgisini ko‘rsatadi. Eski oflayn klientning keshlangan yo‘riqnomasi qayta ulanganda yoki klient yangilanganda bekor bo‘ladi. [Hub va Companion’ni yangilash tartibi](../../infra/compose/README.md#dars-ekran-yozuvi-monitoring).
+**Dars ekran yozuvi** standart holatda o‘chiq. Yoqishdan oldin o‘quvchi va o‘qituvchilar yozma foydalanish qoidasini yoki kirish xabarini qabul qilgan bo‘lishi shart. O‘quvchi ekranida yozuv belgisi kutilmaydi: yangi .NET mijozi uni ko‘rsatmaydi (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)), faqat eski Electron Companion hali ruxsatli darsda ko‘rsatadi. Eski oflayn klientning keshlangan yo‘riqnomasi qayta ulanganda yoki klient yangilanganda bekor bo‘ladi. [Hub va Companion’ni yangilash tartibi](../../infra/compose/README.md#dars-ekran-yozuvi-monitoring).
 
 ## 3. Yangilash va orqaga qaytarish
 

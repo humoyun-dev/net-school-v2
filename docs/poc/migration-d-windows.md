@@ -91,8 +91,8 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 
 | № | Sinov sharti | Kutilgan natija | O'lchov (mezon) | Natija |
 | --- | --- | --- | --- | --- |
-| 7.1 | Ruxsatli dars; 125/150 % DPI, ikki monitor, boshqa eng ustki oynalar | Belgi kadr olishdan oldin ko'rinadi va ustda qoladi; sichqoncha belgidan o'tadi | — | ochiq |
-| 7.2 | Haqiqiy H.264 MFT (apparat va dasturiy), 10 s MP4; panelning «Yozuvlar» sahifasida ketma-ket ijro va yuklab olish | Har bo'lak o'zi ijro etiladi (boshida SPS/PPS bor) va keyingisiga o'tadi. Yuklab olingan nom: Go hubida `.mp4`, NestJS hubida `.webm` (ma'lum farq) | bo'lak hajmi (maqsad ~600 kbit/s), kodlash kechikishi | ochiq |
+| 7.1 | Ruxsatli dars; 125/150 % DPI, ikki monitor, boshqa eng ustki oynalar | Video yoziladi va panelda ochiladi. O'quvchi ekranida, holat oynasida va xabarnomalarda yozuv haqida hech narsa ko'rinmaydi (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)) | — | ochiq |
+| 7.2 | Haqiqiy H.264 MFT (apparat va dasturiy), 10 s MP4; panelning «Ekran yozuvlari» sahifasida ijro, surish va yuklab olish | Dars bitta video bo'lib ochiladi, istalgan joyiga suriladi, bo'laklar ulangan joyda to'xtamaydi va rasm buzilmaydi. Yuklab olingan nom ikkala hubda `.mp4` | bo'lak hajmi (maqsad ~600 kbit/s), kodlash kechikishi | ochiq |
 | 7.3 | Yozuv paytida Win+L va UAC | Holat `degraded` (`capture_failed:desktop_secure`), 30 s da qayta tiklanadi | tiklanish ≤ 30 s | ochiq |
 | 7.4 | Logoff va xizmat qayta ishga tushishi | Spool yo'qolmaydi, bo'laklar keyin yuklanadi | — | ochiq |
 | 7.5 | Katta bo'lak (3–30 MB) sekin kompyuterda quvurdan o'tadi | 5 s chegarasida `pipe_closed` bo'lmaydi | o'tkazish vaqti, s | ochiq |

@@ -109,6 +109,6 @@ P0c Windows sinovida yumshoq o'chirishni (`poweraction`, `forced=0`) ochiq dastu
 
 - MeshCentral `poweraction` `forced` ni agentga uzatmaydi, shuning uchun majburiy buyruq `runcommands` orqali (SYSTEM): Windows `shutdown /s|/r /f /t 0`, Linux/macOS `shutdown -h|-r now`. Buyruq qat'iy, foydalanuvchi matni yo'q; OS MeshCentral `osDescription` dan aniqlanadi, noma'lum bo'lsa majburiy bosqich yo'q.
 - Ko'pi bilan bir marta: `power_action_targets.forced_at` commit qilinadi, keyin yuboriladi; javob kelmasa qayta yuborilmaydi. Audit: `power.forced` (qurilma, platforma).
-- Dars oxiridagi qayta yuklashda yangi dars ochilishi eski amalning `pending` va `sent` targetlarini bekor qiladi. Yumshoq va majburiy buyruqni jo'natish oldidan worker targetni qulflab, xona va qurilmadagi faol darsni tekshiradi. Qulf adapter chaqiruvi tugaguncha saqlanadi.
+- Dars oxiridagi qayta yuklashda yangi dars ochilishi eski amalning `pending` va `sent` targetlarini bekor qiladi. Yumshoq va majburiy buyruqni jo'natish oldidan worker targetni qulflab, xona va qurilmadagi faol darsni tekshiradi. Qulf adapter chaqiruvi tugaguncha saqlanadi. *(2026-12-24)* Ochiq imtihon yozuvi oynasi ham faol dars kabi: avtomatik qayta yuklash bekor bo'ladi, administrator qo'lda bergani bajariladi.
 - Natijada `forcedAt` ko'rinadi (panelda "Majburan"): saqlanmagan ish yo'qolgan bo'lishi mumkin. Uxlatish va yoqish majburiy bosqichsiz.
 

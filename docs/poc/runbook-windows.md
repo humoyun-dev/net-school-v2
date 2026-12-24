@@ -78,7 +78,9 @@ Natijalar `docs/poc/results/` ga yoziladi:
 
 ## 4. Companion
 
-1. **Paket (Mac'da):** `pnpm --filter @netschool/companion pack:win --arch <x64|arm64>` → `apps/companion/out/netschool-companion-win32-<arch>.zip`.
+1. **Paket (Mac'da).** Yangi .NET mijozi sinalsa bu bo'lim emas, [D runbook'i](migration-d-windows.md) va [`NetSchool-Student-Setup.exe`](../install/windows.md#yangi-net-mijozi-netschool-student-setupexe) kerak. Companion uchun:
+   - `x64`: reliz paketi, `pnpm release` → `apps/companion/out/netschool-companion-win32-x64.zip` (yoki shu fayl GitHub Release `netschool-<versiya>` dan). Oldin bir marta `pnpm release:keygen` ([compose README](../../infra/compose/README.md#netschoolni-markazdan-yangilash)).
+   - `arm64`: reliz yo'q, faqat o'zingiz yig'asiz: `pnpm build:helper && pnpm --filter @netschool/companion pack:win --arch arm64`. Bunday paketda yangilanish kaliti yo'q: kompyuter o'zini yangilay olmaydi, bu PoC'dan tashqarida ishlatmang.
 2. **Yoyish.** Zip'ni Windows'da `C:\NetSchool\companion\` ga yoying.
 3. **Enrollment token (Mac'da):** `node scripts/poc/hubctl.mjs enrollment create --room Lab-1`.
 4. **Ro'yxatdan o'tkazish (Windows, administrator `cmd`):**

@@ -259,7 +259,7 @@
       "closer": "D7",
       "closerFiles": [],
       "cases": [],
-      "physical": "A05: belgi faqat ruxsatli darsda. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yo'q",
+      "physical": "A05: video faqat ruxsatli darsda yoziladi, o'quvchiga belgi ko'rsatilmaydi. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yo'q",
       "p2": "—",
       "needs": "D7 bu daraxtda yo'q",
       "rerun": "D shoxi"

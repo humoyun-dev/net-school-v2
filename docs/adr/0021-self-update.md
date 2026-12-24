@@ -10,7 +10,7 @@ Har yangi versiya har kompyuterga qo'lda o'rnatilardi. Yangilanish SYSTEM huquqi
 
 - **Reliz kaliti (Ed25519)** faqat reliz yig'iladigan kompyuterda (`~/.netschool/update-signing.key`). Ochiq kalit Helper ichiga yig'iladi va hub sozlamasida (`UPDATE_PUBLIC_KEY`). Hub yoki admin paroli egallansa ham begona kod o'rnatilmaydi.
 - **Paket (`.nsu`):** imzolangan manifest (maqsad, versiya, tartib raqami, arxitektura, zip o'lchami va SHA-256) va zip. Tartib raqami kompyuterdagidan katta bo'lmasa rad: eski imzoli versiyani qayta tarqatib bo'lmaydi (qaytarish kerak bo'lsa eski kod yangi raqam bilan qayta imzolanadi).
-- **Tarqatish** P2g mexanizmi bilan (partiyalar, natija, pauza); `update` amali faqat bosh administratorga. Darsdagi kompyuterga berilmaydi.
+- **Tarqatish** P2g mexanizmi bilan (partiyalar, natija, pauza); `update` amali faqat bosh administratorga. Darsdagi va *(2026-12-24)* imtihon yozuvi yoqiq kompyuterga berilmaydi: o'chirilguncha kutadi, tarqatishni to'xtatmaydi.
 - **Orqaga qaytarish:** o'rnatuvchi yangi Helper hub'dan javob olguncha eski nusxani saqlaydi; 3 daqiqada bo'lmasa qaytaradi. Natijani tirik qolgan Helper aytadi (`done` yoki `rolled_back`).
 
 ## Cheklovlar
