@@ -55,7 +55,7 @@ const view = (res: TestResponse) => ({
 migration.skipIf(!binary)('the Go hub answers every v1 operation like NestJS without a fallback', async ({ hub }) => {
   const { nest, go } = hub;
   const required = await routeList('v1-routes.txt');
-  expect(required).toHaveLength(142);
+  expect(required).toHaveLength(145);
   expect((await routeList('go-routes.txt')).toSorted()).toEqual(required.toSorted());
   const { admin, teacher, enroll, stamp } = await classroom(nest);
   const device = await enroll('sweep');
