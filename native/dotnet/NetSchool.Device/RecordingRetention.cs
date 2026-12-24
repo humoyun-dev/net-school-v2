@@ -178,9 +178,10 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             }
             try
             {
-                var dir = new DirectoryInfo(spool.ArchiveDir);
-                var archived = dir.Exists ? dir.EnumerateFiles().Sum(f => f.Length) : 0;
-                RecordingRetention.Prune([spool.ArchiveDir], at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
+                var folders = RecordingVideo.Folders(spool.ArchiveDir);
+                var archived = folders.Sum(d => new DirectoryInfo(d).EnumerateFiles().Sum(f => f.Length));
+                RecordingRetention.Prune(folders, at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
+                RemoveEmpty(folders);
             }
             catch (Exception e)
             {
@@ -189,7 +190,12 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             try
             {
                 // Faqat muddat bo'yicha va alohida: eski diskdagi hajm hozirgi arxiv hisobiga kirsa bugungi videolarni o'chirtirardi.
-                if (leftovers != null) RecordingRetention.Prune(leftovers(), at, RecordingLimits.ArchiveMaxAge, long.MaxValue);
+                if (leftovers != null)
+                {
+                    List<string> old = [.. leftovers().SelectMany(RecordingVideo.Folders)];
+                    RecordingRetention.Prune(old, at, RecordingLimits.ArchiveMaxAge, long.MaxValue);
+                    RemoveEmpty(old);
+                }
             }
             catch (Exception e)
             {
@@ -201,6 +207,13 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
         {
             lock (_gate) _running = false;
         }
+    }
+
+    // Videolari o'chgan sana papkalari. Shu payt yangi video yaratilayotgan bo'lsa bo'lak arxivda qolib, keyingi ulanishda qayta uriniladi.
+    private static void RemoveEmpty(IEnumerable<string> folders)
+    {
+        foreach (var day in folders.Where(d => Path.GetFileName(Path.GetDirectoryName(d)) is "darslar" or "imtihonlar"))
+            if (!Directory.EnumerateFileSystemEntries(day).Any()) Directory.Delete(day);
     }
 
     // Bo'sh joy noma'lum bo'lsa 0: eng kichik chegara (2 GiB).

@@ -212,7 +212,7 @@ export class PresenceService {
   // Ochiq device_recordings oynasi bo'lsa (admin yoqqan) imtihon lease'i; grant jadvalisiz, har heartbeat'da qayta beriladi.
   async #examLease(deviceId: string, now: number) {
     const [row] = await this.db
-      .select({ deviceId: deviceRecordings.deviceId })
+      .select({ enabledAt: deviceRecordings.enabledAt })
       .from(deviceRecordings)
       .where(and(eq(deviceRecordings.deviceId, deviceId), isNull(deviceRecordings.disabledAt)))
       .limit(1);
@@ -221,6 +221,7 @@ export class PresenceService {
       ...EXAM_RECORDING_DIRECTIVE,
       leaseMs: RECORDING_LEASE_MS,
       expiresAt: new Date(now + RECORDING_LEASE_MS).toISOString(),
+      startedAt: row.enabledAt.toISOString(),
     };
   }
 

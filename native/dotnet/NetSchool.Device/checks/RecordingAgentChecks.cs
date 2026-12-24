@@ -23,8 +23,8 @@ internal static class RecordingAgentChecks
     }
 
     // Top-level (darssiz imtihon) `recordingLease` ni heartbeat ildiziga qo'shadi (oxirgi `}` o'rniga).
-    private static string WithExamLease(string root, long expiresInMs, int leaseMs) =>
-        root[..^1] + $$""","recordingLease":{{LeaseJson(expiresInMs, leaseMs)}}}""";
+    private static string WithExamLease(string root, long expiresInMs, int leaseMs, long exam = 1_790_000_000_000) =>
+        root[..^1] + ",\"recordingLease\":" + LeaseJson(expiresInMs, leaseMs)[..^1] + $",\"startedAt\":\"{DateTimeOffset.FromUnixTimeMilliseconds(exam):yyyy-MM-ddTHH:mm:ss.fffZ}\"" + "}}";
 
     public static async Task RunAsync()
     {
@@ -49,6 +49,11 @@ internal static class RecordingAgentChecks
         await Checks.Eventually(() => rig.Ui.Statuses.LastOrDefault()?.Recording == "on", "imtihon: holat on");
         await Checks.Eventually(() => sink.Renews.Count >= 2, "imtihon: har heartbeat ruxsatni yangilaydi");
         Check.Eq(sink.Starts, 1, "ishlab turgan imtihon yozuvi qayta boshlanmaydi");
+
+        // To'xtatilib, darhol yangi imtihon boshlandi: bo'laklar aralashmasin, yozuv yangi imtihon bilan qayta boshlanadi.
+        Check.Eq(sink.Last!.ExamAt, 1_790_000_000_000L, "imtihon boshlangan payt hubdan");
+        rig.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000, 1_790_000_060_000));
+        await Checks.Eventually(() => sink.Starts == 2 && sink.Last?.ExamAt == 1_790_000_060_000, "yangi imtihon: yozuv qayta boshlandi");
 
         // Dars ijarasi imtihon ijarasidan ustun: ikkalasi kelsa yozuv dars bilan (lessonId bor).
         var both = new FakeSink();

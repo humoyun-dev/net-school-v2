@@ -123,6 +123,7 @@ describe('exam recording heartbeat lease', () => {
       maxWidth: 1920,
       bitrateKbps: 600,
       leaseMs: 20_000,
+      startedAt: (await windows())[0]?.enabledAt.toISOString(),
     });
     // Eski/indikatorsiz klient (recording bayrog'isiz) lease olmaydi.
     expect((await heartbeat(false)).json.recordingLease).toBeUndefined();
@@ -308,6 +309,39 @@ describe('exam recording admin toggle + list', () => {
     expect(await state()).toBe('silent');
     await piece(3, now);
     expect(await state()).toBe('recording');
+  });
+
+  test('every Start–Stop is its own exam with the exact span of its video', async () => {
+    const body = randomBytes(200);
+    const add = async (startedAt: number, seq: number, durationMs: number) =>
+      putContent((await declareExam(startedAt, seq, body, durationMs)).json.id, body);
+    const iso = (at: number) => new Date(at).toISOString();
+    const one = now;
+    await enablePc();
+    now += 200_000;
+    expect(await add(one + 1000, 0, 60_000)).toBe(204);
+    expect(await add(one + 61_000, 1, 30_000)).toBe(204);
+    const stopped = now;
+    await disablePc();
+    now += 1000;
+    const two = now;
+    await enablePc();
+    const { exams } = examRecordingListSchema.parse((await examList(admin)).json);
+    const video = { deviceId: pc.id, hostname: 'pc-01', from: iso(one + 1000), to: iso(one + 91_000) };
+    expect(exams).toEqual([{ startedAt: iso(one), endedAt: iso(stopped), devices: [video] }]);
+    now += 60_000;
+    // Qayta yoqilishidan sal oldin boshlangan bo'lak ham qabul qilinadi: yangi imtihonda ko'rinadi, eskisida emas.
+    expect(await add(two - 500, 3, 400)).toBe(204);
+    expect(await add(two, 2, 5000)).toBe(204);
+    const later = examRecordingListSchema.parse((await examList(admin)).json).exams;
+    expect(later.map((e) => [e.startedAt, e.endedAt])).toEqual([
+      [iso(two), null],
+      [iso(one), iso(stopped)],
+    ]);
+    expect(later[0]?.devices).toEqual([{ ...video, from: iso(two - 500), to: iso(two + 5000) }]);
+    expect(later[1]?.devices).toEqual([video]);
+    expect((await examList(adminB)).json.exams).toEqual([]);
+    expect((await examList(teacher)).json.exams).toEqual([]);
   });
 
   test('purge forgets a closed window after the retention and keeps open ones', async () => {

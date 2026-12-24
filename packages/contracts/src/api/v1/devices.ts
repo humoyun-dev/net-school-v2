@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { capabilityReportSchema } from '../../capabilities.ts';
 import { policyHintSchema } from './policy.ts';
-import { recordingLeaseSchema } from './recordings.ts';
+import { examRecordingLeaseSchema, recordingLeaseSchema } from './recordings.ts';
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+$/);
 const timestamp = z.iso.datetime({ offset: true });
@@ -143,7 +143,7 @@ export const heartbeatResponseSchema = z.object({
   heartbeatIntervalSeconds: z.literal(10),
   lesson: heartbeatLessonSchema.nullable(),
   // Imtihon yozuvi (darssiz doimiy): admin shu qurilmaga yoqqan bo'lsa, dars bo'lmagan paytda ham yoziladi (eski klient tanimaydi).
-  recordingLease: recordingLeaseSchema.optional(),
+  recordingLease: examRecordingLeaseSchema.optional(),
   // Darssiz, lekin admin kuzatayotgan qurilma uchun (eski hub yubormaydi).
   thumbnails: thumbnailDirectiveSchema.optional(),
   // P2c: siyosat versiyalari ishorasi (eski hub yubormaydi).

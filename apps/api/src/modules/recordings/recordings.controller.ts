@@ -60,12 +60,17 @@ const attachment = (file: { name: string; size: number; stream: NodeJS.ReadableS
     disposition: `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
   });
 
-// Kompyuter bo'yicha ko'rinish: bir so'rovda ko'pi bilan 2 kun (panel bir kunni so'raydi).
-const RANGE_MAX_MS = 2 * 86_400_000;
+// Bir so'rovda ko'pi bilan 31 kun: bir necha kun to'xtatilmagan imtihon ham bitta video bo'lib ochilsin.
+const RANGE_MAX_MS = 31 * 86_400_000;
 const rangeSchema = z
-  .object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) })
-  .transform((q) => ({ from: new Date(q.from), to: new Date(q.to) }))
-  .refine((q) => q.to > q.from && q.to.getTime() - q.from.getTime() <= RANGE_MAX_MS, 'from < to, at most 2 days');
+  .object({
+    from: z.iso.datetime({ offset: true }),
+    to: z.iso.datetime({ offset: true }),
+    lessonId: z.uuid().optional(),
+  })
+  // `localFrom` — `from` so'rovdagidek (ko'rayotgan odamning mahalliy vaqti): fayl nomi uchun.
+  .transform((q) => ({ from: new Date(q.from), to: new Date(q.to), lessonId: q.lessonId ?? null, localFrom: q.from }))
+  .refine((q) => q.to > q.from && q.to.getTime() - q.from.getTime() <= RANGE_MAX_MS, 'from < to, at most 31 days');
 
 // Maktab admini (panel sessiyasi).
 @Controller('api/v1')
@@ -96,12 +101,12 @@ export class AdminRecordingsController {
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const { from, to } = parseBody(rangeSchema, query);
+    const range = parseBody(rangeSchema, query);
     const gone = new AbortController();
     res.once('close', () => gone.abort());
     // Ruxsat tekshirilguncha uzilib bo'lgan so'rovga `close` qayta kelmaydi.
     if (res.destroyed) gone.abort();
-    const file = await this.recordings.merge(requestContext(req), deviceId, from, to, gone.signal);
+    const file = await this.recordings.merge(requestContext(req), deviceId, range, gone.signal);
     res.setHeader('etag', file.etag);
     res.setHeader('content-type', file.contentType);
     // Inline: panel imtihon videosini joyida ijro etadi; yuklab olish havolasi `download` atributi bilan ishlaydi.

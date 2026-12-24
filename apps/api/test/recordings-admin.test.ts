@@ -212,6 +212,6 @@ describe('admin reads one computer over a time range', () => {
     await seg(1, { lessonId: null });
     expect((await ofDevice(teacher, now, now + 60_000)).status).toBe(403);
     expect((await ofDevice(siteBAdmin, now, now + 60_000)).status).toBe(403);
-    expect((await ofDevice(admin, now, now + 3 * 86_400_000)).status).toBe(400);
+    expect((await ofDevice(admin, now, now + 32 * 86_400_000)).status).toBe(400);
   });
 });

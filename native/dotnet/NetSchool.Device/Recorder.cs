@@ -35,6 +35,8 @@ public sealed record RecordingLease
     public required int BitrateKbps { get; init; }
     public required string ExpiresAt { get; init; }
     public required int LeaseMs { get; init; }
+    // Faqat imtihonda: admin yozuvni yoqqan payt (hub vaqti). Shu imtihonning hamma bo'laklari bitta faylga yig'iladi. Eski hub yubormaydi.
+    public string? StartedAt { get; init; }
 }
 
 // Sink'ga beriladigan sozlama. `LessonId` null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi (declare `captureMode: exam`).
@@ -43,6 +45,10 @@ public sealed record RecordingStart(Guid? LessonId, int SegmentSeconds, int Fps,
 {
     // Hub vaqti minus shu kompyuterning monoton soati (ms), ruxsat kelgan lahzada. Bo'lak vaqti hubga shu soatda beriladi; null: noma'lum.
     public long? HubClock { get; init; }
+    // Imtihon boshlangan payt (epoch ms): shu imtihon faylining kaliti. Darsda va eski hubda null.
+    public long? ExamAt { get; init; }
+    // Boshqa dars yoki boshqa imtihon: yozuv qayta boshlanadi, bitta bo'lak ikkalasiga tegishli bo'lib qolmaydi.
+    internal (Guid?, long?) Source => (LessonId, ExamAt);
 }
 
 // Ekran olish chegarasi. `StartAsync` belgi chizilib tasdiqlangandan keyin tugaydi (undan oldin kadr olinmaydi) yoki sabab kodi
@@ -67,7 +73,7 @@ public sealed partial class Recorder
     private readonly TimeSpan _retry;
     private readonly Lock _gate = new();
     private bool _running, _unsupported, _retrying;
-    private Guid? _lesson;
+    private (Guid?, long?) _source;
     // StopAsync/StartAsync har yangi sessiyada oshadi: eski sessiyaning kechikkan natijalari e'tiborsiz qoladi.
     private long _gen;
     private long _retryAt;
@@ -109,11 +115,11 @@ public sealed partial class Recorder
         lock (_gate)
         {
             // Har heartbeat ruxsatni yangilaydi: ishlab turgan yozuv muddati sinkka yetkaziladi (UI uni o'z soatida sanaydi).
-            renew = _running && !_retrying && start.LessonId == _lesson;
-            if (_running && start.LessonId != _lesson) stopping = StopLocked();
-            else if (_unsupported && (now || start.LessonId != _lesson || _clock.MonotonicMs >= _retryAt))
+            renew = _running && !_retrying && start.Source == _source;
+            if (_running && start.Source != _source) stopping = StopLocked();
+            else if (_unsupported && (now || start.Source != _source || _clock.MonotonicMs >= _retryAt))
             {
-                _retrying = start.LessonId == _lesson;
+                _retrying = start.Source == _source;
                 _unsupported = false;
             }
         }
@@ -137,7 +143,7 @@ public sealed partial class Recorder
         {
             if (_running || _unsupported) return;
             _running = true;
-            _lesson = start.LessonId;
+            _source = start.Source;
             gen = ++_gen;
             starting = _starting = new CancellationTokenSource();
         }

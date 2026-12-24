@@ -6,8 +6,7 @@ import {
   powerPreviewSchema,
 } from '@netschool/contracts';
 import { CircleDot, CircleOff, Play, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../api/api-context.tsx';
 import { ApiFailure } from '../api/client.ts';
 import { RequireRole } from '../auth/require-role.tsx';
@@ -18,11 +17,11 @@ import { ScopePicker } from '../power/scope-picker.tsx';
 import { useConfirmedFlow } from '../power/use-confirmed-request.tsx';
 import { isOn } from '../rooms/seat-map.tsx';
 import { Badge } from '../ui/badge.tsx';
-import { Button, buttonVariants } from '../ui/button.tsx';
+import { Button } from '../ui/button.tsx';
 import { cn } from '../ui/cn.ts';
 import { useWhen } from '../ui/when.tsx';
 import { useLoad } from './common.tsx';
-import { usePlaces } from './recordings-page.tsx';
+import { usePlaces, VideoList } from './recordings-page.tsx';
 
 const REFRESH_MS = 15_000;
 
@@ -74,6 +73,12 @@ function ExamRecordingPanel() {
   );
 
   const recorded = list.data?.devices ?? [];
+  const exams = list.data?.exams ?? [];
+  const [show, setShow] = useState<{ id: string; deviceId: string; click: number }>();
+  const videos = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (show) videos.current?.scrollIntoView?.({ block: 'start' });
+  }, [show]);
   const known = new Map(places?.flatMap((p) => p.devices).map((d) => [d.id, d]));
   const groups = (places ?? [])
     .map((place) => ({ place, devices: recorded.filter((r) => place.devices.some((d) => d.id === r.deviceId)) }))
@@ -86,9 +91,25 @@ function ExamRecordingPanel() {
   const counts = { recording: 0, starting: 0, silent: 0, offline: 0 };
   for (const r of recorded) counts[statusOf(r)] += 1;
   const manySites = new Set(places?.map((p) => p.site.id)).size > 1;
-  const row = (r: Recorded, link?: string) => (
-    <RecordedRow key={r.deviceId} device={r} link={link} status={statusOf(r)} onDone={list.reload} />
-  );
+  const roomsOf = (devices: { deviceId: string }[]) =>
+    (places ?? [])
+      .filter((p) => devices.some((d) => p.devices.some((x) => x.id === d.deviceId)))
+      .map((p) => p.name ?? t('devices.noRoom'))
+      .join(', ');
+  const row = (r: Recorded) => {
+    const exam = exams.find((e) => e.startedAt === r.enabledAt && e.devices.some((d) => d.deviceId === r.deviceId));
+    return (
+      <RecordedRow
+        key={r.deviceId}
+        device={r}
+        onView={
+          exam && (() => setShow((s) => ({ id: exam.startedAt, deviceId: r.deviceId, click: (s?.click ?? 0) + 1 })))
+        }
+        status={statusOf(r)}
+        onDone={list.reload}
+      />
+    );
+  };
 
   return (
     <>
@@ -128,20 +149,27 @@ function ExamRecordingPanel() {
                           {t('exam.group', { n: devices.length, total: place.devices.length })}
                         </span>
                       </div>
-                      <ul className="group-box">
-                        {devices.map((r) =>
-                          row(
-                            r,
-                            `/admin/recordings?${new URLSearchParams({ site: place.site.id, room: place.id, pc: r.deviceId })}`,
-                          ),
-                        )}
-                      </ul>
+                      <ul className="group-box">{devices.map(row)}</ul>
                     </section>
                   ))}
-                  {unplaced.length > 0 && <ul className="group-box">{unplaced.map((r) => row(r))}</ul>}
+                  {unplaced.length > 0 && <ul className="group-box">{unplaced.map(row)}</ul>}
                 </div>
                 {form}
               </div>
+            )}
+            {exams.length > 0 && (
+              <section ref={videos} className="scroll-mt-32">
+                <h2 className="mb-2.5 text-lg font-semibold">{t('exam.videos')}</h2>
+                <VideoList
+                  key={show?.click}
+                  show={show}
+                  items={exams.map((e) => ({
+                    ...e,
+                    id: e.startedAt,
+                    title: roomsOf(e.devices) || t('exam.untitled'),
+                  }))}
+                />
+              </section>
             )}
           </>
         )}
@@ -229,7 +257,12 @@ function TurnOnForm(props: { orgWide: boolean; onDone: () => void }) {
   );
 }
 
-function RecordedRow(props: { device: Recorded; link: string | undefined; status: Status; onDone: () => void }) {
+function RecordedRow(props: {
+  device: Recorded;
+  onView: (() => void) | undefined;
+  status: Status;
+  onDone: () => void;
+}) {
   const t = useT();
   const when = useWhen();
   const request = useExamToggle(props.onDone);
@@ -246,16 +279,17 @@ function RecordedRow(props: { device: Recorded; link: string | undefined; status
         </div>
         <span className="tabular text-sm text-muted-foreground">{t('exam.since', { when: when(enabledAt) })}</span>
       </div>
-      {props.link && (
-        <Link
-          to={props.link}
+      {props.onView && (
+        <Button
+          variant="ghost"
+          size="sm"
           aria-label={`${t('exam.view')}: ${name}`}
           title={t('exam.view')}
-          className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+          onClick={props.onView}
         >
           <Play />
           <span className="max-sm:hidden">{t('exam.view')}</span>
-        </Link>
+        </Button>
       )}
       <Button
         variant="danger"

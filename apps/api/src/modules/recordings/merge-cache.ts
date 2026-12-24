@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError } from '../../common/errors.ts';
 
 const MAX_FILES = 4;
 const IDLE_MS = 3_600_000;
+// Birlashtirgandan keyin diskda shuncha joy qolsin: baza ham shu diskda bo'lishi mumkin.
+const DISK_RESERVE = 2 ** 30;
 
 export type MediaKind = 'mp4' | 'webm';
 
@@ -21,6 +23,10 @@ export interface MergedVideo {
 export class MergeCache {
   // Arxivdan tashqarida: tozalash skaneri bu nomlarni bilmaydi.
   dir = join(tmpdir(), 'netschool-merge');
+  free = async (dir: string): Promise<number> => {
+    const disk = await statfs(dir);
+    return disk.bavail * disk.bsize;
+  };
   // Kiritilish tartibi — oxirgi ishlatilish tartibi (eng eskisi birinchi).
   readonly #files = new Map<string, MergedVideo>();
   #wiped = false;
@@ -36,8 +42,14 @@ export class MergeCache {
     return undefined;
   }
 
-  // `merge` videoni berilgan vaqtinchalik yo'lga yozadi. `signal` — so'rov egasi ketdi: navbatda ham kutilmaydi.
-  add(key: string, kind: MediaKind, signal: AbortSignal, merge: (out: string) => Promise<void>): Promise<MergedVideo> {
+  // `size` — bo'laklar jami (video shuncha joy oladi). `merge` videoni berilgan vaqtinchalik yo'lga yozadi. `signal` — so'rov egasi ketdi: navbatda ham kutilmaydi.
+  add(
+    key: string,
+    kind: MediaKind,
+    size: number,
+    signal: AbortSignal,
+    merge: (out: string) => Promise<void>,
+  ): Promise<MergedVideo> {
     return this.#oneAtATime(signal, async () => {
       // Navbat kutilgan paytda xuddi shu video tayyor bo'lgan bo'lishi mumkin.
       const ready = await this.find(key);
@@ -47,6 +59,11 @@ export class MergeCache {
       this.#wiped = true;
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       for (const old of [...this.#files.keys()].slice(0, 1 - MAX_FILES)) await this.#drop(old);
+      while ((await this.free(this.dir)) < size + DISK_RESERVE) {
+        const [old] = this.#files.keys();
+        if (!old) throw new ApiError('internal', 'Not enough disk space to join the recording');
+        await this.#drop(old);
+      }
       const temp = join(this.dir, randomUUID());
       const video: MergedVideo = { path: join(this.dir, key), kind, viewers: new Map() };
       try {

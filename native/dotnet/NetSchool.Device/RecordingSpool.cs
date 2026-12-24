@@ -21,7 +21,8 @@ public interface ISpoolStore
 }
 
 // Xizmatning yozuv spool'i (SYSTEM egaligidagi papka, ACL `RecordingDirs` da). Baytlar faqat shu fayllarda: DB, outbox, audit, log
-// yoki xizmat JSON holatida emas. Nom `<startedAt>_<seq>_<durationMs>_<lessonId>.mp4` (eski Companion: `.webm`, darssiz: `none`).
+// yoki xizmat JSON holatida emas. Nom `<startedAt>_<seq>_<durationMs>_<lessonId>.mp4` (eski Companion: `.webm`; imtihon:
+// `exam-<boshlangan payt>`, eski hubda `none`).
 // Yozuv avval `upload-tmp\*.part` ga (bir xil disk), keyin atomar rename: ro'yxat yarim yozilgan faylni ko'rmaydi.
 public sealed partial class RecordingSpool(string spoolDir, string archiveDir, string tmpDir, Action? verify = null) : ISpoolStore
 {
@@ -35,12 +36,14 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     internal static partial Regex SegmentName();
 
     // Nomdan maydonlar (hajm fayldan). Yaroqsiz nom: false.
-    internal static bool TryParse(string name, out long startedAt, out long seq, out long durationMs, out Guid? lesson, out bool legacy)
+    internal static bool TryParse(string name, out long startedAt, out long seq, out long durationMs, out Guid? lesson, out long? exam, out bool legacy)
     {
-        (startedAt, seq, durationMs, lesson, legacy) = (0, 0, 0, null, false);
+        (startedAt, seq, durationMs, lesson, exam, legacy) = (0, 0, 0, null, null, false);
         var m = SegmentName().Match(name);
         if (!m.Success || !long.TryParse(m.Groups[1].Value, out startedAt) || !long.TryParse(m.Groups[2].Value, out seq) || !long.TryParse(m.Groups[3].Value, out durationMs)) return false;
         lesson = Guid.TryParseExact(m.Groups[4].Value, "D", out var id) ? id : null;
+        // 14 raqam: `DateTimeOffset` chegarasidan oshmaydi.
+        exam = m.Groups[4].Value is ['e', 'x', 'a', 'm', '-', .. { Length: <= 14 } at] && long.TryParse(at, out var ms) && ms > 0 ? ms : null;
         legacy = m.Groups[5].Value == "webm";
         return true;
     }
@@ -52,8 +55,8 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa yoki soat orqaga surilsa +1. Shuning uchun
     // imtihon (darssiz) bo'lak ham reboot'dan keyin yagona seq oladi: hub takroriy e'lonni idempotent (`onConflictDoNothing`) qabul qiladi.
     // shortcut: seq int32 (hub ustuni), 2038-yilgacha.
-    // `lessonId` null: darssiz (imtihon) bo'lak, nom `..._none.mp4` (TryParse uni null sifatida o'qiydi).
-    public SpoolEntry Add(Guid? lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes)
+    // `lessonId` null: darssiz (imtihon) bo'lak, `exam` — imtihon boshlangan payt (nomda qoladi: o'chib yonsa ham o'sha faylga ulanadi).
+    public SpoolEntry Add(Guid? lessonId, long startedAt, long durationMs, ReadOnlySpan<byte> bytes, long? exam = null)
     {
         Verify();
         if (bytes.Length is 0 or > RecordingLimits.MaxSegmentBytes) throw new InvalidDataException("bo'lak hajmi yaroqsiz");
@@ -67,7 +70,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
             if (seq > int.MaxValue) throw new InvalidDataException("seq int32 dan oshdi");
             _lastSeq = seq;
         }
-        var key = $"{startedAt}_{seq}_{durationMs}_{(lessonId is { } id ? id.ToString() : "none")}.mp4";
+        var key = $"{startedAt}_{seq}_{durationMs}_{(lessonId is { } id ? id.ToString() : exam is { } at ? $"exam-{at}" : "none")}.mp4";
         Directory.CreateDirectory(SpoolDir);
         Directory.CreateDirectory(tmpDir);
         var part = Path.Combine(tmpDir, $"{Guid.NewGuid():N}.part");
@@ -94,11 +97,11 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     {
         var last = 0L;
         var paths = Names().ToList();
-        if (Directory.Exists(ArchiveDir)) paths.AddRange(Directory.EnumerateFiles(ArchiveDir, "*.mp4"));
+        paths.AddRange(RecordingVideo.Files(ArchiveDir, "*.mp4"));
         foreach (var path in paths)
         {
             var name = Path.GetFileName(path);
-            if (TryParse(name, out _, out var seq, out _, out _, out _)) last = Math.Max(last, seq);
+            if (TryParse(name, out _, out var seq, out _, out _, out _, out _)) last = Math.Max(last, seq);
             else if (RecordingVideo.IsName(name))
                 try
                 {
@@ -150,7 +153,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         {
             var name = Path.GetFileName(path);
             var info = new FileInfo(path);
-            var ok = TryParse(name, out var startedAt, out var seq, out var duration, out var lesson, out _) && info.Exists && (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+            var ok = TryParse(name, out var startedAt, out var seq, out var duration, out var lesson, out _, out _) && info.Exists && (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
             // O'qib bo'lmaydigan (nom noto'g'ri yoki 0 bayt) fayl hech qachon yuborilmaydi: tozalanadi, navbatni to'smaydi.
             if (!ok || info.Length == 0)
             {
@@ -181,7 +184,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    // Arxivdagi bo'laklarni eng eskisidan boshlab dars/kun videosiga qo'shadi va o'chiradi (`RecordingVideo`). 0.9.10 va undan oldingi
+    // Arxivdagi bo'laklarni eng eskisidan boshlab dars/imtihon videosiga qo'shadi va o'chiradi (`RecordingVideo`). 0.9.10 va undan oldingi
     // versiyadan qolgan bo'laklar ham shu yerda birlashadi. Video band yoki disk xatosi bo'lsa faqat o'sha videoning qolgan bo'laklari kutadi (tartib buzilmasin),
     // boshqalari ulanadi; birinchi xato oxirida qaytariladi.
     // Qaytadi: o'qib bo'lmagani uchun bo'lakligicha qolgan fayllar soni (ular ham 7 kunda o'chadi).
@@ -194,12 +197,12 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
             Exception? first = null;
             var stuck = new HashSet<string>();
             if (!Directory.Exists(ArchiveDir)) return 0;
-            var pieces = new List<(string Path, long StartedAt, long Seq, long DurationMs, Guid? Lesson)>();
+            var pieces = new List<(string Path, long StartedAt, long Seq, long DurationMs, Guid? Lesson, long? Exam)>();
             foreach (var path in Directory.EnumerateFiles(ArchiveDir, "*.mp4"))
-                if (TryParse(Path.GetFileName(path), out var startedAt, out var seq, out var duration, out var lesson, out _)) pieces.Add((path, startedAt, seq, duration, lesson));
+                if (TryParse(Path.GetFileName(path), out var startedAt, out var seq, out var duration, out var lesson, out var exam, out _)) pieces.Add((path, startedAt, seq, duration, lesson, exam));
             foreach (var piece in pieces.OrderBy(p => p.StartedAt).ThenBy(p => p.Seq))
             {
-                var name = RecordingVideo.BaseName(ArchiveDir, piece.Lesson, piece.StartedAt);
+                var name = RecordingVideo.BaseName(ArchiveDir, piece.Lesson, piece.Exam, piece.StartedAt);
                 // Darsning videosi hali yaratilmagan bo'lsa nomi bo'lak vaqtiga bog'liq: kalit darsning o'zi.
                 var key = piece.Lesson?.ToString() ?? name;
                 if (stuck.Contains(key)) continue;

@@ -324,7 +324,7 @@ internal static class RecordingPipeChecks
         Directory.Delete(root, true);
     }
 
-    // Imtihon (darssiz) sessiyasi: start lessonId'siz keladi, xizmat bo'lakni spool'ga `none` bilan yozadi (declare `captureMode: exam`, lessonId yo'q).
+    // Imtihon (darssiz) sessiyasi: start lessonId'siz keladi, xizmat bo'lakni spool'ga imtihon payti bilan yozadi (declare `captureMode: exam`, lessonId yo'q).
     private static async Task Exam()
     {
         var spool = NewSpool(out var root);
@@ -333,7 +333,7 @@ internal static class RecordingPipeChecks
         var run = ui.RunAsync(server, CancellationToken.None);
         await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
         await PipeChecks.Connected(ui);
-        var starting = ui.StartRecordingAsync(Start() with { LessonId = null }, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var starting = ui.StartRecordingAsync(Start() with { LessonId = null, ExamAt = 1_790_000_000_123 }, TimeSpan.FromSeconds(10), CancellationToken.None);
         var ask = await PipeChecks.Next<RecordingStartMessage>(client);
         await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
         await starting.WaitAsync(TimeSpan.FromSeconds(5));
@@ -341,8 +341,8 @@ internal static class RecordingPipeChecks
         await Segment(client, ask.Gen, t0, 1_000, Mp4);
         await Wait(() => spool.List().Count == 1, "imtihon: darssiz bo'lak spool'ga yozildi");
         var entry = spool.List()[0];
-        Check.True(entry.LessonId == null && entry.Key.Contains("_none.", StringComparison.Ordinal) && entry.Key.EndsWith(".mp4", StringComparison.Ordinal),
-            "imtihon bo'lagi lessonId'siz (nom `..._none.mp4`): uploader uni captureMode=exam, lessonId'siz e'lon qiladi");
+        Check.True(entry.LessonId == null && entry.Key.EndsWith("_exam-1790000000123.mp4", StringComparison.Ordinal),
+            "imtihon bo'lagi lessonId'siz (nom `..._exam-<boshlangan payt>.mp4`): uploader uni captureMode=exam, lessonId'siz e'lon qiladi");
         await client.DisposeAsync();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         await server.DisposeAsync();

@@ -131,7 +131,7 @@ func TestMergedVideoIsSeekableCachedAndAuditedOnce(t *testing.T) {
 
 	res, body := fetch(t, client, "GET", video, "")
 	h := res.Header
-	if res.StatusCode != 200 || body != want || h.Get("Content-Type") != "video/mp4" || h.Get("Content-Disposition") != "inline; filename*=UTF-8''pc.mp4" ||
+	if res.StatusCode != 200 || body != want || h.Get("Content-Type") != "video/mp4" || h.Get("Content-Disposition") != "inline; filename*=UTF-8''pc_"+lessonStart.Format("2006-01-02_15-04")+"_imtihon.mp4" ||
 		h.Get("Accept-Ranges") != "bytes" || len(h.Get("ETag")) != 66 || h.Get("Content-Length") != fmt.Sprint(len(want)) {
 		t.Fatalf("to‘liq: %d %q %v", res.StatusCode, body, h)
 	}
@@ -178,7 +178,7 @@ func TestMergeLongerThanTheWorkTimeout(t *testing.T) {
 }
 
 func (f *fixture) merge(ctx context.Context, a *access.Actor, device string, from, to time.Time) (string, error) {
-	video, err := f.svc.Merge(ctx, a, "corr", device, from, to)
+	video, err := f.svc.Merge(ctx, a, "corr", device, nil, from, to, iso(from))
 	if err != nil {
 		return "", err
 	}
@@ -222,8 +222,8 @@ func TestMergeKeepsTheContainer(t *testing.T) {
 	f.piece(t, f.device.ID, 0, lessonStart, webm)
 	f.piece(t, f.device.ID, 1, lessonStart.Add(time.Minute), webm)
 	f.piece(t, f.device.ID, 2, lessonStart.Add(time.Hour), mp4())
-	video, err := f.svc.Merge(ctx, f.admin(), "corr", f.device.ID, lessonStart, lessonStart.Add(time.Hour))
-	if err != nil || video.Name != "pc.webm" || video.Extension != "webm" {
+	video, err := f.svc.Merge(ctx, f.admin(), "corr", f.device.ID, nil, lessonStart, lessonStart.Add(time.Hour), iso(lessonStart))
+	if err != nil || video.Name != "pc_"+lessonStart.Format("2006-01-02_15-04")+"_imtihon.webm" || video.Extension != "webm" {
 		t.Fatalf("webm: %+v %v", video, err)
 	}
 	video.File.Close()
@@ -257,7 +257,7 @@ func TestMergeWithRealFFmpeg(t *testing.T) {
 			}
 			f.piece(t, f.device.ID, 0, lessonStart, body)
 			f.piece(t, f.device.ID, 1, lessonStart.Add(time.Minute), body)
-			video, err := f.svc.Merge(t.Context(), f.admin(), "corr", f.device.ID, lessonStart, clock)
+			video, err := f.svc.Merge(t.Context(), f.admin(), "corr", f.device.ID, nil, lessonStart, clock, iso(lessonStart))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -384,6 +384,31 @@ func TestMergeKeepsFourMostRecentlyUsed(t *testing.T) {
 	}
 }
 
+// Disk to‘lib bazani to‘xtatib qo‘ymasin: avval eski kesh o‘chadi, baribir sig‘masa birlashtirish boshlanmaydi.
+func TestMergeLeavesRoomOnTheDisk(t *testing.T) {
+	f := newFixture(t)
+	runs := fakeFFmpeg(t, "0")
+	size := int64(len(mp4()))
+	f.piece(t, f.device.ID, 0, lessonStart, mp4())
+	f.piece(t, f.device.ID, 1, lessonStart.Add(time.Minute), mp4())
+	view := func(minute int) error {
+		from := lessonStart.Add(time.Duration(minute) * time.Minute)
+		_, err := f.merge(t.Context(), f.admin(), f.device.ID, from, from.Add(time.Minute))
+		return err
+	}
+	f.svc.diskFree = func(dir string) (int64, error) { return diskReserve + size - int64(len(names(t, dir))), nil }
+	if err := view(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := view(1); err != nil || len(names(t, f.svc.MergeDir)) != 1 {
+		t.Fatalf("eski kesh joy bo‘shatmadi: %v %v", err, names(t, f.svc.MergeDir))
+	}
+	f.svc.diskFree = func(string) (int64, error) { return diskReserve + size - 1, nil }
+	if err := view(0); err == nil || starts(runs()) != 2 {
+		t.Fatalf("joy yo‘q, lekin birlashtirildi: %v %d", err, starts(runs()))
+	}
+}
+
 func TestJoinedVideoExpiresAnHourAfterLastUse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v.mp4")
 	if err := os.WriteFile(path, []byte("video"), 0o600); err != nil {
@@ -411,4 +436,32 @@ func TestJoinedVideoExpiresAnHourAfterLastUse(t *testing.T) {
 			t.Fatalf("ochiq fayl: %q %v", body, err)
 		}
 	})
+}
+
+// Egasi qarori (2026-12-25): har dars alohida video, imtihon alohida video, vaqti ustma-ust tushsa ham.
+func TestLessonsAndExamNeverShareAVideo(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	f := newFixture(t)
+	fakeFFmpeg(t, "0")
+	for seq, text := range []string{"dars1", "imtihon1", "dars2", "imtihon2"} {
+		f.piece(t, f.device.ID, int64(seq), lessonStart.Add(time.Duration(10+seq)*time.Minute), append(mp4(), text...))
+	}
+	f.exec(t, `UPDATE lesson_recordings SET lesson_id = $1 WHERE seq IN (0, 2)`, f.lesson)
+	client, video := f.server(t, time.Minute)
+	stamp := lessonStart.Format("2006-01-02_15-04")
+	for _, c := range []struct {
+		query, want, name string
+		status            int
+	}{
+		{"", string(mp4()) + "imtihon1" + string(mp4()) + "imtihon2", "_" + stamp + "_imtihon.mp4", 200},
+		{"&lessonId=" + f.lesson, string(mp4()) + "dars1" + string(mp4()) + "dars2", "_" + stamp + "_dars.mp4", 200},
+		{"&lessonId=" + f.device.ID, "", "", 404},
+		{"&lessonId=x", "", "", 400},
+		{"&lessonId=" + f.lesson + "&lessonId=" + f.lesson, "", "", 400},
+	} {
+		res, body := fetch(t, client, "GET", video+c.query, "")
+		if res.StatusCode != c.status || c.status == 200 && (body != c.want || !strings.HasSuffix(res.Header.Get("Content-Disposition"), c.name)) {
+			t.Errorf("%q: %d %q %q", c.query, res.StatusCode, res.Header.Get("Content-Disposition"), body)
+		}
+	}
 }

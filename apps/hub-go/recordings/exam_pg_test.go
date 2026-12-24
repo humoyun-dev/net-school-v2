@@ -282,3 +282,42 @@ func TestExamToggleTeacherDenied(t *testing.T) {
 		t.Fatalf("o‘qituvchi: %v", err)
 	}
 }
+
+// Har yoqish–to‘xtatish alohida imtihon; birga yoqilganlari bitta imtihon. Dars bo‘lagi imtihon videosiga kirmaydi.
+func TestExamsAreListedSeparately(t *testing.T) {
+	f := newFixture(t)
+	other := f.Device(t, f.Room, &clock)
+	at := func(minute int) time.Time { return lessonStart.Add(time.Duration(minute) * time.Minute) }
+	window := func(device string, from time.Time, to *time.Time) {
+		f.exec(t, `INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, disabled_at, enabled_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+			device, f.Org, f.Site, from, to, f.Admin)
+	}
+	ten, twelve := at(10), at(12)
+	window(f.device.ID, at(0), &ten)
+	window(other, at(0), &twelve)
+	window(f.device.ID, at(20), nil)
+	window(other, at(20), nil) // videosi yo‘q
+	f.piece(t, f.device.ID, 0, at(1), webm)
+	f.piece(t, f.device.ID, 1, at(10), webm)
+	f.piece(t, other, 0, at(2), webm)
+	f.piece(t, f.device.ID, 4, at(20).Add(-20*time.Second), webm) // yoqilishidan sal oldin boshlangan: qabul qilingan, demak ko‘rinadi
+	f.piece(t, f.device.ID, 2, at(21), webm)
+	f.piece(t, f.device.ID, 3, at(25), webm)
+	f.exec(t, `UPDATE lesson_recordings SET lesson_id = $1 WHERE seq = 3`, f.lesson)
+	list, err := f.svc.ExamRecordings(t.Context(), f.admin())
+	if err != nil || len(list.Exams) != 2 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	now, old := list.Exams[0], list.Exams[1]
+	if !time.Time(now.StartedAt).Equal(at(20)) || now.EndedAt != nil || len(now.Devices) != 1 || !time.Time(now.Devices[0].From).Equal(at(20).Add(-20*time.Second)) || !time.Time(now.Devices[0].To).Before(at(25)) {
+		t.Errorf("ketayotgan imtihon: %+v", now)
+	}
+	if !time.Time(old.StartedAt).Equal(at(0)) || old.EndedAt == nil || !time.Time(*old.EndedAt).Equal(twelve) || len(old.Devices) != 2 {
+		t.Fatalf("tugagan imtihon: %+v", old)
+	}
+	for _, d := range old.Devices {
+		if d.DeviceID == f.device.ID && (!time.Time(d.From).Equal(at(1)) || !time.Time(d.To).After(at(10))) {
+			t.Errorf("oraliq: %+v", d)
+		}
+	}
+}

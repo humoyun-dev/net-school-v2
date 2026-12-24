@@ -15,6 +15,9 @@ export const recordingLeaseSchema = recordingDirectiveSchema.extend({
   expiresAt: timestamp,
   leaseMs: z.int().positive().max(RECORDING_LEASE_MS),
 });
+// Imtihon ruxsati: `startedAt` — oyna ochilgan payt (`device_recordings.enabled_at`). Kompyuter har imtihonni shu bo'yicha alohida
+// bitta faylga yig'adi: o'chib yonsa ham o'sha fayl davom etadi. Eski hub yubormaydi.
+export const examRecordingLeaseSchema = recordingLeaseSchema.extend({ startedAt: timestamp.optional() });
 export type RecordingDirective = z.infer<typeof recordingDirectiveSchema>;
 
 // Qurilma segmentni e'lon qiladi (seq bo'yicha idempotent); baytlar keyin yuklanadi.
@@ -94,5 +97,17 @@ export const examRecordingDeviceSchema = z.object({
   enabledAt: timestamp,
   state: z.enum(['recording', 'starting', 'silent']),
 });
-export const examRecordingListSchema = z.object({ devices: z.array(examRecordingDeviceSchema) });
+// Bitta imtihon ("Yozuvni boshlash"dan "To'xtatish"gacha) va undagi videolar. `endedAt` null — hali ketmoqda. `from`/`to` — kompyuterning
+// shu imtihondagi birinchi va oxirgi lahzasi: panel aynan shu oraliqni bitta video qilib ochadi.
+export const examSchema = z.object({
+  startedAt: timestamp,
+  endedAt: timestamp.nullable(),
+  devices: z.array(z.object({ deviceId: z.uuid(), hostname: z.string().nullable(), from: timestamp, to: timestamp })),
+});
+export type Exam = z.infer<typeof examSchema>;
+export const examRecordingListSchema = z.object({
+  devices: z.array(examRecordingDeviceSchema),
+  // Videosi bor imtihonlar, yangisi birinchi.
+  exams: z.array(examSchema),
+});
 export type ExamRecordingList = z.infer<typeof examRecordingListSchema>;

@@ -43,7 +43,7 @@ func TestHeartbeatExamLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hb.RecordingLease == nil || hb.RecordingLease.SegmentSeconds != 60 || hb.RecordingLease.MaxWidth != 1920 || hb.RecordingLease.LeaseMs != 20_000 {
+	if hb.RecordingLease == nil || hb.RecordingLease.SegmentSeconds != 60 || hb.RecordingLease.MaxWidth != 1920 || hb.RecordingLease.LeaseMs != 20_000 || hb.RecordingLease.StartedAt == nil {
 		t.Fatalf("imtihon lease: %+v", hb.RecordingLease)
 	}
 	if hb.Lesson != nil {

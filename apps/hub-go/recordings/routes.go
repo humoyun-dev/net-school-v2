@@ -13,8 +13,8 @@ import (
 // transferWindow katta segment yuklash va yuklab olish uchun server o‘qish/yozish muddati (standart 10 s dan uzoq).
 const transferWindow = 30 * time.Minute
 
-// rangeMax kompyuter bo‘yicha ko‘rinish: bir so‘rovda ko‘pi bilan 2 kun (panel bir kunni so‘raydi).
-const rangeMax = 2 * day
+// rangeMax bir so‘rovda ko‘pi bilan 31 kun: bir necha kun to‘xtatilmagan imtihon ham bitta video bo‘lib ochilsin.
+const rangeMax = 31 * day
 
 const int32Max = 2_147_483_647
 
@@ -154,6 +154,11 @@ func Routes(d Deps) []httpx.Route {
 		}},
 		{Method: "GET", Pattern: "/api/v1/devices/{deviceId}/recording.mp4", Handle: func(c *httpx.Ctx) {
 			from, to, ok := parseRange(c.R)
+			q := httpx.ParseQuery(c.R.URL.RawQuery)
+			var lessonID *string
+			if ids, has := q["lessonId"]; has && ok {
+				lessonID, ok = &ids[0], len(ids) == 1 && httpx.StrictUUID(ids[0])
+			}
 			if !ok {
 				httpx.Respond(c, httpx.Validation)
 				return
@@ -161,7 +166,7 @@ func Routes(d Deps) []httpx.Route {
 			// So‘rovning o‘z konteksti: mijoz ketsa birlashtirish to‘xtaydi. Yozish muddati oldindan uzayadi: HTTP/2 da tugagan muddat
 			// (standart 10 s) oqimni uzadi, keyin uzaytirib bo‘lmaydi. Ortiqcha daqiqa — chegaraga yetgan birlashtirish xatosi javobga yetsin.
 			httpx.Stretch(c.W, transferWindow+time.Minute)
-			video, err := s.Merge(c.R.Context(), c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), from, to)
+			video, err := s.Merge(c.R.Context(), c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), lessonID, from, to, q["from"][0])
 			if err != nil {
 				// Kontekst hub to‘xtayotganda ham bekor bo‘ladi, mijoz esa hali ulangan: javobsiz qolsa bo‘sh 200 olardi.
 				httpx.Respond(c, err)
@@ -201,7 +206,7 @@ func parseExam(b httpx.Body) (ExamInput, bool) {
 }
 
 // zod `z.iso.datetime({ offset: true })` (4.6): sana (kabisa yil bilan), soniyali vaqt va `Z` yoki `±HH:MM`.
-// parseRange `rangeSchema`: from < to va ko‘pi bilan 2 kun. Takroriy kalit massiv bo‘ladi, ya’ni satr emas.
+// parseRange `rangeSchema`: from < to va ko‘pi bilan 31 kun. Takroriy kalit massiv bo‘ladi, ya’ni satr emas.
 func parseRange(r *http.Request) (from, to time.Time, ok bool) {
 	q := httpx.ParseQuery(r.URL.RawQuery)
 	if len(q["from"]) != 1 || len(q["to"]) != 1 {

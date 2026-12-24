@@ -36,11 +36,13 @@ internal static class VideoChecks
         return p[(int)track.DataStart..(int)track.DataEnd];
     })];
 
-    private static string[] Names(RecordingSpool spool) => [.. Directory.GetFiles(spool.ArchiveDir).Select(p => Path.GetFileName(p)).Order(StringComparer.Ordinal)];
+    private static string[] Names(RecordingSpool spool) => [.. Directory.GetFiles(spool.ArchiveDir, "*", SearchOption.AllDirectories)
+        .Select(p => Path.GetRelativePath(spool.ArchiveDir, p).Replace('\\', '/')).Order(StringComparer.Ordinal)];
 
     public static void Run()
     {
         OneFile();
+        Separate();
         PowerLoss();
         Trouble();
         Large();
@@ -69,6 +71,67 @@ internal static class VideoChecks
         Directory.Delete(root, true);
     }
 
+    // Egasi qarori (2026-12-25): har dars va har imtihon alohida bitta fayl, alohida papkada.
+    private static void Separate()
+    {
+        const long day = 86_400_000;
+        var spool = SpoolChecks.NewSpool(out var root);
+        RecordingSpool Again() => new(spool.SpoolDir, spool.ArchiveDir, Path.Combine(root, "upload-tmp"));
+        var other = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        void Save(RecordingSpool s, Guid? lesson, long? exam, long at, int seed) => s.Archive(s.Add(lesson, at, 2_500, Piece(seed), exam).Key);
+        Save(spool, Checks.Lesson, null, Noon, 1);
+        Save(spool, null, Noon + 10_000, Noon + 10_000, 2);
+        Save(spool, other, null, Noon + 3_600_000, 3);
+        Save(spool, null, Noon + 7_200_000, Noon + 7_200_000, 4);
+        // Kompyuter o'chib yondi, kun ham almashdi: birinchi imtihon va birinchi dars o'z faylida davom etadi.
+        Save(Again(), null, Noon + 10_000, Noon + day, 5);
+        Save(Again(), Checks.Lesson, null, Noon + day + 10_000, 6);
+        // Ertasi kuni aynan shu soatda boshlangan imtihon: boshqa papka, boshqa fayl.
+        Save(Again(), null, Noon + day + 10_000, Noon + day + 20_000, 7);
+        Check.True(Names(spool).SequenceEqual([
+            $"darslar/2026-12-23/12-00_dars_{Checks.Lesson}.mp4", $"darslar/2026-12-23/13-00_dars_{other}.mp4",
+            "imtihonlar/2026-12-23/12-00-10_imtihon.mp4", "imtihonlar/2026-12-23/14-00-00_imtihon.mp4", "imtihonlar/2026-12-24/12-00-10_imtihon.mp4"]),
+            "har dars va har imtihon alohida fayl, darslar va imtihonlar alohida papkada");
+        Check.True(Open(Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/12-00-10_imtihon.mp4")).Samples.SequenceEqual(Samples(Piece(2), Piece(5)))
+            && Open(Path.Combine(spool.ArchiveDir, $"darslar/2026-12-23/12-00_dars_{Checks.Lesson}.mp4")).Samples.SequenceEqual(Samples(Piece(1), Piece(6))),
+            "o'chib yongandan keyin ham o'sha fayl davom etadi");
+        Check.Eq(Again().Add(null, Noon, 2_500, Piece(8)).Seq, (Noon + day) / 1000 + 21, "papkalardagi videolarning raqamlari ham hisobda");
+
+        // 0.9.14 dan qolgan papkasiz dars videosi: yangilanishdan keyin ham bitta fayl.
+        var old = Path.Combine(spool.ArchiveDir, $"2026-12-23_13-00_dars_{other}.mp4");
+        File.Move(Path.Combine(spool.ArchiveDir, $"darslar/2026-12-23/13-00_dars_{other}.mp4"), old);
+        Save(Again(), other, null, Noon + day + 60_000, 9);
+        Check.True(Names(spool).Length == 5 && Open(old).Samples.SequenceEqual(Samples(Piece(3), Piece(9))), "eski joydagi dars videosi o'sha faylda davom etadi");
+
+        // 0.9.14 imtihon videosiga bo'lak qo'shayotganda tok uzildi, keyin yangi versiya ishga tushdi: o'sha fayl tiklanadi va davom etadi.
+        var flat = Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon.mp4");
+        Save(spool, null, null, Noon + 10_800_000, 1);
+        File.Move(Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon.mp4"), flat);
+        var whole = File.ReadAllBytes(flat);
+        var index = Mp4Track.Read(new MemoryStream(whole)).Moov();
+        File.WriteAllBytes(Path.Combine(root, "upload-tmp", "2026-12-23_imtihon.moov"), index);
+        File.WriteAllBytes(flat, [.. whole[..^index.Length], .. new byte[index.Length + 50]]);
+        Save(Again(), null, null, Noon + 10_860_000, 2);
+        Check.True(Names(spool).Length == 6 && Open(flat).Samples.SequenceEqual(Samples(Piece(1), Piece(2))) && Directory.GetFiles(Path.Combine(root, "upload-tmp")).Length == 0,
+            "0.9.14 dan chala qolgan imtihon videosi tiklanadi va o'sha faylda davom etadi");
+        File.Delete(flat);
+
+        // Hajm chegarasi hamma papkaga umumiy; eng yangi video qoladi (Windows'da siyrak emas).
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var name in Names(spool))
+            {
+                var path = Path.Combine(spool.ArchiveDir, name);
+                var at = File.GetLastWriteTimeUtc(path);
+                using (var file = File.OpenWrite(path)) file.SetLength(3L << 30);
+                File.SetLastWriteTimeUtc(path, at);
+            }
+            new RecordingMaintenance(spool, () => Noon + day, null, free: () => 0).RunOnce();
+            Check.True(Names(spool).SequenceEqual([Path.GetFileName(old)]), "disk to'la: papkalardagi eskilari ham o'chadi, eng yangisi qoladi");
+        }
+        Directory.Delete(root, true);
+    }
+
     private static void OneFile()
     {
         var spool = SpoolChecks.NewSpool(out var root);
@@ -76,9 +139,9 @@ internal static class VideoChecks
         for (var i = 0; i < pieces.Length; i++)
         {
             spool.Archive(spool.Add(null, Noon + i * 60_000, 2_500, pieces[i]).Key);
-            Check.True(Names(spool).SequenceEqual(["2026-12-23_imtihon.mp4"]), $"imtihon kuni: {i + 1}-bo'lakdan keyin ham bitta video, bo'lak fayli yo'q");
+            Check.True(Names(spool).SequenceEqual(["imtihonlar/2026-12-23/imtihon.mp4"]), $"imtihon kuni: {i + 1}-bo'lakdan keyin ham bitta video, bo'lak fayli yo'q");
         }
-        var exam = Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon.mp4");
+        var exam = Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon.mp4");
         var (track, samples) = Open(exam);
         Check.True(samples.SequenceEqual(Samples(pieces)), "namuna baytlari bo'laklarnikiga aynan teng (qayta kodlanmagan)");
         Check.True(track.Sync.SequenceEqual([1u, 6u, 9u, 12u]) && track.Durations.Count == 16, "tayanch kadrlar har bo'lak boshida, hamma kadr joyida");
@@ -89,7 +152,7 @@ internal static class VideoChecks
         // Dars: alohida bitta video; imtihon videosiga aralashmaydi. Ertasi kun: yangi imtihon videosi.
         for (var i = 0; i < 3; i++) spool.Archive(spool.Add(Checks.Lesson, Noon + 200_000 + i * 10_000, 2_500, pieces[i]).Key);
         spool.Archive(spool.Add(null, Noon + 86_400_000, 2_500, pieces[0]).Key);
-        Check.True(Names(spool).SequenceEqual(["2026-12-23_12-03_dars_" + Checks.Lesson + ".mp4", "2026-12-23_imtihon.mp4", "2026-12-24_imtihon.mp4"]), "har dars va har kun uchun bittadan video");
+        Check.True(Names(spool).SequenceEqual(["darslar/2026-12-23/12-03_dars_" + Checks.Lesson + ".mp4", "imtihonlar/2026-12-23/imtihon.mp4", "imtihonlar/2026-12-24/imtihon.mp4"]), "har dars va har kun uchun bittadan video");
         Check.Eq(Directory.GetFiles(Path.Combine(root, "upload-tmp")).Length, 0, "upload-tmp da qoldiq yo'q");
         Directory.Delete(root, true);
     }
@@ -99,8 +162,8 @@ internal static class VideoChecks
     {
         byte[][] pieces = [Piece(1), Piece(2), Piece(3)];
         var spool = SpoolChecks.NewSpool(out var root);
-        var video = Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon.mp4");
-        var backup = Path.Combine(root, "upload-tmp", "2026-12-23_imtihon.moov");
+        var video = Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon.mp4");
+        var backup = Path.Combine(root, "upload-tmp", "imtihonlar_2026-12-23_imtihon.moov");
         for (var i = 0; i < 2; i++) spool.Archive(spool.Add(null, Noon + i * 60_000, 2_500, pieces[i]).Key);
         var before = File.ReadAllBytes(video);
         var last = spool.Add(null, Noon + 120_000, 2_500, pieces[2]);
@@ -140,7 +203,7 @@ internal static class VideoChecks
     private static void Trouble()
     {
         var spool = SpoolChecks.NewSpool(out var root);
-        var video = Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon.mp4");
+        var video = Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon.mp4");
         spool.Archive(spool.Add(null, Noon, 2_500, Piece(1)).Key);
         // Video band (kimdir ko'ryapti yoki antivirus): arxivlash xato bermaydi, bo'laklar kutadi, bo'shagach tartib bilan ulanadi.
         using (new FileStream(video, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -157,11 +220,11 @@ internal static class VideoChecks
         {
             spool.Archive(spool.Add(null, Noon + 190_000, 2_500, Piece(1)).Key);
             for (var i = 0; i < 3; i++) spool.Archive(spool.Add(Checks.Lesson, Noon + 191_000 + i * 1_000, 1_000, Piece(i)).Key);
-            Check.True(Names(spool).Length == 3 && Open(Path.Combine(spool.ArchiveDir, $"2026-12-23_12-03_dars_{Checks.Lesson}.mp4")).Samples.SequenceEqual(Samples(Piece(0), Piece(1), Piece(2))),
+            Check.True(Names(spool).Length == 3 && Open(Path.Combine(spool.ArchiveDir, $"darslar/2026-12-23/12-03_dars_{Checks.Lesson}.mp4")).Samples.SequenceEqual(Samples(Piece(0), Piece(1), Piece(2))),
                 "band video faqat o'z bo'laklarini kuttiradi");
         }
         Check.Eq(spool.Join(), 0, "band video bo'shadi");
-        File.Delete(Path.Combine(spool.ArchiveDir, $"2026-12-23_12-03_dars_{Checks.Lesson}.mp4"));
+        File.Delete(Path.Combine(spool.ArchiveDir, $"darslar/2026-12-23/12-03_dars_{Checks.Lesson}.mp4"));
 
         // O'qib bo'lmaydigan bo'lak boshqalarni to'smaydi.
         spool.Archive(spool.Add(null, Noon + 200_000, 2_500, SpoolChecks.Mp4).Key);
@@ -174,13 +237,13 @@ internal static class VideoChecks
         spool.Archive(spool.Add(null, Noon + 300_000, 2_500, Piece(7, 5, 1280, 720)).Key);
         spool.Archive(spool.Add(null, Noon + 360_000, 2_500, Piece(8, 5, 1280, 720)).Key);
         spool.Archive(spool.Add(null, Noon + 420_000, 2_500, Piece(9)).Key);
-        Check.True(Open(Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon_2.mp4")).Samples.SequenceEqual(Samples(Piece(7, 5, 1280, 720), Piece(8, 5, 1280, 720)))
+        Check.True(Open(Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon_2.mp4")).Samples.SequenceEqual(Samples(Piece(7, 5, 1280, 720), Piece(8, 5, 1280, 720)))
             && Open(video).Samples.SequenceEqual(Samples(Piece(1), Piece(2), Piece(3), Piece(4), Piece(1), Piece(6), Piece(9))), "ekran formati o'zgarsa ikkinchi video, birinchisi buzilmaydi");
 
         // Buzilgan video (nusxasiz): tegilmaydi, yozuv keyingi raqamda davom etadi.
         File.WriteAllBytes(video, new byte[100]);
         spool.Archive(spool.Add(null, Noon + 480_000, 2_500, Piece(1)).Key);
-        Check.True(new FileInfo(video).Length == 100 && Open(Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon_3.mp4")).Samples.SequenceEqual(Samples(Piece(1))), "buzuq video yozuvni to'xtatmaydi");
+        Check.True(new FileInfo(video).Length == 100 && Open(Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon_3.mp4")).Samples.SequenceEqual(Samples(Piece(1))), "buzuq video yozuvni to'xtatmaydi");
         Directory.Delete(root, true);
     }
 
@@ -189,8 +252,8 @@ internal static class VideoChecks
     {
         if (OperatingSystem.IsWindows()) return;
         var spool = SpoolChecks.NewSpool(out var root);
-        Directory.CreateDirectory(spool.ArchiveDir);
-        var video = Path.Combine(spool.ArchiveDir, "2026-12-23_imtihon.mp4");
+        var video = Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/imtihon.mp4");
+        Directory.CreateDirectory(Path.GetDirectoryName(video)!);
         var piece = Piece(1);
         var ftyp = Mp4Track.Ftyp();
         var start = ftyp.Length + 16;
@@ -233,13 +296,13 @@ internal static class VideoChecks
         var logs = new List<string>();
         var maintenance = new RecordingMaintenance(spool, () => now, logs.Add, free: () => 0);
         maintenance.RunOnce();
-        Check.True(Names(spool).SequenceEqual(["2026-12-23_imtihon.mp4"]) && logs.Count == 0, "0.9.10 dan qolgan bo'laklar bitta videoga birlashdi");
+        Check.True(Names(spool).SequenceEqual(["imtihonlar/2026-12-23/imtihon.mp4"]) && logs.Count == 0, "0.9.10 dan qolgan bo'laklar bitta videoga birlashdi");
         now = Noon + 122_500 + 7 * 86_400_000L;
         maintenance.RunOnce();
         Check.Eq(Names(spool).Length, 1, "7 kun to'lmaguncha video qoladi");
         now++;
         maintenance.RunOnce();
-        Check.Eq(Names(spool).Length, 0, "7 kundan keyin video o'chadi");
+        Check.True(Names(spool).Length == 0 && !Directory.Exists(Path.Combine(spool.ArchiveDir, "imtihonlar", "2026-12-23")), "7 kundan keyin video ham, bo'sh sana papkasi ham o'chadi");
 
         // Disk to'la, bugungi video chegaradan katta: eskisi o'chadi, bugungisi va unga ulanishni kutayotgan bo'lak qoladi (Windows'da siyrak emas).
         if (!OperatingSystem.IsWindows())

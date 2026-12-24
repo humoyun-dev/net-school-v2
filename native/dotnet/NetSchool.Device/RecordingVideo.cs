@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace NetSchool.Device;
 
-// Kompyuterdagi nusxa: dars uchun yoki (darssiz, imtihon) kun uchun BITTA yaxlit MP4 (egasi qarori, 2026-12-24). Hub qabul qilgan har bo'lakning
+// Kompyuterdagi nusxa: har dars va har imtihon uchun BITTA yaxlit MP4, alohida papkalarda (egasi qarorlari, 2026-12-24 va 2026-12-25):
+// `darslar\<sana>\<soat-daqiqa>_dars_<id>.mp4`, `imtihonlar\<sana>\<soat-daqiqa-soniya>_imtihon.mp4`. Hub qabul qilgan har bo'lakning
 // namuna baytlari video oxiriga o'zgarishsiz qo'shiladi: qayta kodlanmaydi, sifat bir xil. Fayl har doim oddiy MP4 (`ftyp`, `mdat`, `moov`),
 // yozuv davom etayotganda ham ochiladi.
 // Tok uzilishi: yangi baytlar eski `moov` ustiga yoziladi, shuning uchun avval uning nusxasi `upload-tmp\<nom>.moov` ga qo'yiladi va video diskka
@@ -14,18 +15,36 @@ internal static partial class RecordingVideo
     // `mdat` sarlavhasi 64 bitli: kunlik video 4 GiB dan oshishi mumkin.
     private const int MdatHeader = 16;
 
-    [GeneratedRegex(@"^\d{4}-\d\d-\d\d_(imtihon|\d\d-\d\d_dars_[0-9a-f-]{36})(_\d+)?\.mp4$")]
+    // Sana bilan boshlangani — 0.9.14 gacha: papkasiz, imtihon kuniga bitta. Ular muddati (7 kun) tugaguncha joyida qoladi.
+    [GeneratedRegex(@"^(\d{4}-\d\d-\d\d_)?((\d\d-\d\d-\d\d_)?imtihon|\d\d-\d\d_dars_[0-9a-f-]{36})(_\d+)?\.mp4$")]
     private static partial Regex Name();
 
     public static bool IsName(string name) => Name().IsMatch(name);
 
-    // `<sana>_imtihon` yoki `<sana>_<soat-daqiqa>_dars_<id>` (kompyuterning mahalliy vaqti). Darsning fayli bor bo'lsa o'sha davom etadi.
-    public static string BaseName(string archiveDir, Guid? lesson, long startedAt)
+    // Arxivning o'zi va ichidagi papkalar; havolalarga kirilmaydi.
+    public static List<string> Folders(string archiveDir) => !Directory.Exists(archiveDir) ? [] :
+        [archiveDir, .. Directory.EnumerateDirectories(archiveDir, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint })];
+
+    // Tozalagich bo'sh sana papkasini aynan shu payt o'chirishi mumkin: qaytadan sanaladi.
+    public static List<string> Files(string archiveDir, string pattern)
     {
-        var local = DateTimeOffset.FromUnixTimeMilliseconds(startedAt).LocalDateTime;
-        if (lesson is not { } id) return local.ToString("yyyy-MM-dd'_imtihon'", CultureInfo.InvariantCulture);
-        return Directory.EnumerateFiles(archiveDir, $"*_dars_{id}.mp4").Select(Path.GetFileNameWithoutExtension).Where(n => IsName(n + ".mp4")).Min(StringComparer.Ordinal)
-            ?? $"{local.ToString("yyyy-MM-dd'_'HH-mm", CultureInfo.InvariantCulture)}_dars_{id}";
+        for (var retry = 0; ; retry++)
+            try { return [.. Folders(archiveDir).SelectMany(d => Directory.EnumerateFiles(d, pattern))]; }
+            catch (DirectoryNotFoundException) when (retry < 5) { }
+    }
+
+    // Arxivga nisbatan yo'l, kengaytmasiz (kompyuterning mahalliy vaqti). Darsning fayli bor bo'lsa o'sha davom etadi; imtihon nomi boshlangan
+    // paytidan, shuning uchun o'chib yonganda ham, kun almashganda ham o'zgarmaydi. `exam` null (eski hub): kuniga bitta.
+    public static string BaseName(string archiveDir, Guid? lesson, long? exam, long startedAt)
+    {
+        string At(long ms, string format) => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.ToString(format, CultureInfo.InvariantCulture);
+        // 0.9.14 papkasiz qoldirgan kunlik fayl: tok uzilib chala qolgan bo'lsa ham `.moov` nusxasidan tiklanib davom etadi.
+        if (lesson == null && exam == null && $"{At(startedAt, "yyyy-MM-dd")}_imtihon" is var flat && File.Exists(Path.Combine(archiveDir, flat + ".mp4"))) return flat;
+        if (lesson is not { } id)
+            return exam is { } at ? Path.Combine("imtihonlar", At(at, "yyyy-MM-dd"), At(at, "HH-mm-ss") + "_imtihon") : Path.Combine("imtihonlar", At(startedAt, "yyyy-MM-dd"), "imtihon");
+        return Files(archiveDir, $"*_dars_{id}.mp4").Where(p => IsName(Path.GetFileName(p)))
+                .Select(p => Path.ChangeExtension(Path.GetRelativePath(archiveDir, p), null)).Min(StringComparer.Ordinal)
+            ?? Path.Combine("darslar", At(startedAt, "yyyy-MM-dd"), $"{At(startedAt, "HH-mm")}_dars_{id}");
     }
 
     // Bo'lakni shu nomli videoga qo'shadi. Tasvir formati boshqa bo'lsa (masalan, ekran o'lchami o'zgarib 720p/1080p almashdi) yoki video
@@ -40,7 +59,7 @@ internal static partial class RecordingVideo
         {
             var name = n == 1 ? baseName : $"{baseName}_{n}";
             var video = Path.Combine(archiveDir, name + ".mp4");
-            var backup = Path.Combine(tmpDir, name + ".moov");
+            var backup = Path.Combine(tmpDir, name.Replace(Path.DirectorySeparatorChar, '_') + ".moov");
             if (File.Exists(video))
             {
                 if (TryExtend(video, backup, tmpDir, segment, piece, seq)) return video;
@@ -48,6 +67,7 @@ internal static partial class RecordingVideo
             }
             // Saqlash muddati o'chirgan eski videoning nusxasi yangi videoga tegishli emas.
             File.Delete(backup);
+            Directory.CreateDirectory(Path.GetDirectoryName(video)!);
             Atomic(tmpDir, video, file =>
             {
                 file.Write(Mp4Track.Ftyp());

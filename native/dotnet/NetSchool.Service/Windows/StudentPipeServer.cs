@@ -92,6 +92,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
         public long Gen { get; } = gen;
         // null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi.
         public Guid? Lesson { get; } = start.LessonId;
+        public long? ExamAt { get; } = start.ExamAt;
         public int SegmentSeconds { get; } = start.SegmentSeconds;
         // Har heartbeat'da yangilanadi: hub soati surilsa yoki uzoq yozuvda soatlar farqi yig'ilsa keyingi bo'laklar to'g'ri belgilanadi.
         public long? HubClock { get; set; } = start.HubClock;
@@ -246,7 +247,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
         var startedAt = started + (hubClock ?? offset);
         try
         {
-            await Task.Run(() => spool.Add(run.Lesson, startedAt, segment.DurationMs, bytes));
+            await Task.Run(() => spool.Add(run.Lesson, startedAt, segment.DurationMs, bytes, run.ExamAt));
             (run.LastMono, run.ClockOffset) = (started, offset);
         }
         catch (Exception e) when (e is InvalidDataException)

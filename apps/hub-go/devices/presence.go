@@ -99,6 +99,8 @@ type RecordingLease struct {
 	BitrateKbps    int        `json:"bitrateKbps"`
 	LeaseMs        int64      `json:"leaseMs"`
 	ExpiresAt      httpx.Time `json:"expiresAt"`
+	// Faqat imtihonda: oyna ochilgan payt. Kompyuter har imtihonni shu bo‘yicha alohida bitta faylga yig‘adi.
+	StartedAt *httpx.Time `json:"startedAt,omitempty"`
 }
 
 type HelpRef struct {
@@ -177,14 +179,15 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 
 // examLease ochiq device_recordings oynasi bo‘lsa (admin yoqqan) imtihon lease’i; grant jadvalisiz, har heartbeat’da qayta beriladi.
 func (p *Presence) examLease(ctx context.Context, deviceID string, now time.Time) (*RecordingLease, error) {
-	var one int
-	switch err := p.DB.QueryRowContext(ctx, `SELECT 1 FROM device_recordings WHERE device_id = $1 AND disabled_at IS NULL`, deviceID).Scan(&one); err {
+	var enabledAt time.Time
+	switch err := p.DB.QueryRowContext(ctx, `SELECT enabled_at FROM device_recordings WHERE device_id = $1 AND disabled_at IS NULL`, deviceID).Scan(&enabledAt); err {
 	case sql.ErrNoRows:
 		return nil, nil
 	case nil:
 		// Imtihon bo‘lagi 60 s (dars bo‘lagi 10 s): darssiz uzilish xavfi kam. Ekran o‘z o‘lchamida, 1080p qutisigacha.
+		started := httpx.Time(enabledAt)
 		return &RecordingLease{SegmentSeconds: 60, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: recordingLeaseMS,
-			ExpiresAt: httpx.Time(now.Add(recordingLeaseMS * time.Millisecond))}, nil
+			ExpiresAt: httpx.Time(now.Add(recordingLeaseMS * time.Millisecond)), StartedAt: &started}, nil
 	default:
 		return nil, err
 	}

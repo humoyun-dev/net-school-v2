@@ -49,6 +49,7 @@ type Service struct {
 	Now      func() time.Time
 	Store    *Store
 	MergeDir string
+	diskFree func(dir string) (int64, error) // nil — haqiqiy disk (sinovda almashtiriladi)
 	joins    joinCache
 }
 
@@ -664,14 +665,31 @@ type ExamDevice struct {
 // ExamList contracts `examRecordingListSchema`.
 type ExamList struct {
 	Devices []ExamDevice `json:"devices"`
+	Exams   []Exam       `json:"exams"`
 }
 
-// ExamRecordings GET /exam-recordings: hozir imtihon yozuvi yoqilgan qurilmalar (ruxsat power.manage, power.List kabi filtr).
+// Exam contracts `examSchema`: bitta imtihon (yoqilganidan to‘xtatilguncha) va undagi videolar.
+type Exam struct {
+	StartedAt httpx.Time  `json:"startedAt"`
+	EndedAt   *httpx.Time `json:"endedAt"`
+	Devices   []ExamVideo `json:"devices"`
+}
+
+// ExamVideo kompyuterning shu imtihondagi birinchi va oxirgi lahzasi.
+type ExamVideo struct {
+	DeviceID string     `json:"deviceId"`
+	Hostname *string    `json:"hostname"`
+	From     httpx.Time `json:"from"`
+	To       httpx.Time `json:"to"`
+}
+
+// ExamRecordings GET /exam-recordings: hozir imtihon yozuvi yoqilgan qurilmalar (ruxsat power.manage, power.List kabi filtr)
+// va videosi bor imtihonlar (recording.view).
 func (s *Service) ExamRecordings(ctx context.Context, a *access.Actor) (*ExamList, error) {
 	if a == nil {
 		return nil, access.ErrUnauthenticated
 	}
-	out := &ExamList{Devices: []ExamDevice{}}
+	out := &ExamList{Devices: []ExamDevice{}, Exams: []Exam{}}
 	visible, all := power.VisibleSites(*a)
 	if !all && len(visible) == 0 {
 		return out, nil
@@ -713,6 +731,63 @@ func (s *Service) ExamRecordings(ctx context.Context, a *access.Actor) (*ExamLis
 		if access.Authorize(*a, "power.manage", access.Target{OrganizationID: a.OrganizationID, SiteID: &e.SiteID}) {
 			out.Devices = append(out.Devices, e)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out.Exams, err = s.exams(ctx, a, visible, all)
+	return out, err
+}
+
+// exams videosi bor imtihonlar, yangisi birinchi. Birga yoqilgan kompyuterlarda enabled_at bir xil: ular bitta imtihon. Kompyuterning
+// birinchi va oxirgi bo‘lagi (device_id, started_at) indeksidan bittadan qator. Boshi, qabuldagidek (authorizedDevice), clockSkew gacha
+// oldin bo‘lishi mumkin, lekin oldingi imtihonga tegishli bo‘lsa emas.
+func (s *Service) exams(ctx context.Context, a *access.Actor, visible []string, all bool) ([]Exam, error) {
+	const piece = `FROM lesson_recordings r WHERE r.device_id = dr.device_id AND r.status = 'ready' AND r.lesson_id IS NULL
+		AND r.started_at >= dr.enabled_at - interval '30 seconds'
+		AND r.started_at > COALESCE((SELECT max(p.disabled_at) FROM device_recordings p WHERE p.device_id = dr.device_id AND p.enabled_at < dr.enabled_at), '-infinity')
+		AND (dr.disabled_at IS NULL OR r.started_at <= dr.disabled_at) ORDER BY r.started_at`
+	query, args := `SELECT dr.enabled_at, dr.disabled_at, dr.device_id, d.hostname, dr.site_id, f.at, l.at
+		FROM device_recordings dr JOIN devices d ON d.id = dr.device_id
+		CROSS JOIN LATERAL (SELECT r.started_at AS at `+piece+` LIMIT 1) f
+		CROSS JOIN LATERAL (SELECT r.started_at + r.duration_ms * interval '1 millisecond' AS at `+piece+` DESC LIMIT 1) l
+		WHERE dr.organization_id = $1`, []any{a.OrganizationID}
+	if !all {
+		query += ` AND dr.site_id = ANY($2::uuid[])`
+		args = append(args, pq.Array(visible))
+	}
+	rows, err := s.DB.QueryContext(ctx, query+` ORDER BY dr.enabled_at DESC, d.hostname, dr.device_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Exam{}
+	for rows.Next() {
+		var started, from, to time.Time
+		var ended sql.NullTime
+		var v ExamVideo
+		var site string
+		if err := rows.Scan(&started, &ended, &v.DeviceID, &v.Hostname, &site, &from, &to); err != nil {
+			return nil, err
+		}
+		if !access.Authorize(*a, "recording.view", access.Target{OrganizationID: a.OrganizationID, SiteID: &site}) {
+			continue
+		}
+		v.From, v.To = httpx.Time(from), httpx.Time(to)
+		var end *httpx.Time
+		if ended.Valid {
+			end = (*httpx.Time)(&ended.Time)
+		}
+		if n := len(out); n > 0 && time.Time(out[n-1].StartedAt).Equal(started) {
+			// Kompyuterlar alohida to‘xtatilgan bo‘lsa imtihon oxirgisi bilan tugaydi.
+			last := &out[n-1]
+			last.Devices = append(last.Devices, v)
+			if end == nil || last.EndedAt != nil && time.Time(*end).After(time.Time(*last.EndedAt)) {
+				last.EndedAt = end
+			}
+			continue
+		}
+		out = append(out, Exam{StartedAt: httpx.Time(started), EndedAt: end, Devices: []ExamVideo{v}})
 	}
 	return out, rows.Err()
 }

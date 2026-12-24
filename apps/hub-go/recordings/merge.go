@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
@@ -22,7 +23,17 @@ import (
 const (
 	joinedMax = 4
 	joinedTTL = time.Hour
+	// diskReserve birlashtirgandan keyin diskda shuncha joy qolsin: baza ham shu diskda bo‘lishi mumkin.
+	diskReserve = 1 << 30
 )
+
+func diskFree(dir string) (int64, error) {
+	var disk syscall.Statfs_t
+	if err := syscall.Statfs(dir, &disk); err != nil {
+		return 0, err
+	}
+	return int64(disk.Bavail) * int64(disk.Bsize), nil
+}
 
 // joinSlot hub jarayonida bir vaqtda bitta birlashtirish: bir kunlik video gigabaytlab o‘qiladi va yoziladi, bir nechtasi birga
 // diskni band qilib, yuklashlarni to‘xtatib qo‘yardi.
@@ -91,11 +102,21 @@ func (c *joinCache) add(key, path, extension string) {
 	c.files[key] = j
 }
 
-// makeRoom yangi video uchun joy: eng uzoq ishlatilmagani o‘chadi.
-func (c *joinCache) makeRoom() {
+// makeRoom yangi video (bo‘laklar jami size bayt) uchun joy: eng uzoq ishlatilmagani o‘chadi. Baribir sig‘masa xato.
+func (c *joinCache) makeRoom(dir string, size int64, diskFree func(string) (int64, error)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for len(c.files) >= joinedMax {
+	for {
+		free, err := diskFree(dir)
+		if err != nil {
+			return err
+		}
+		if len(c.files) < joinedMax && free >= size+diskReserve {
+			return nil
+		}
+		if len(c.files) == 0 {
+			return &httpx.APIError{Code: "internal", Message: "Not enough disk space to join the recording"}
+		}
 		oldest := ""
 		for key, j := range c.files {
 			if oldest == "" || j.used.Before(c.files[oldest].used) {
@@ -112,10 +133,11 @@ type Video struct {
 	File                 *os.File
 }
 
-// Merge GET /devices/:deviceId/recording.mp4?from=&to=: [from, to) oralig‘idagi tayyor bo‘laklarni (darsli va darssiz) vaqt
-// tartibida bitta videoga ffmpeg stream-copy bilan birlashtiradi (qayta kodlamaydi — sifat o‘zgarmaydi). Bo‘lak yo‘q — 404.
-// Ruxsat OfDevice’nikidek (recording.view), har so‘rovda. ctx — so‘rovning o‘zi: mijoz ketsa birlashtirish to‘xtaydi.
-func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID string, from, to time.Time) (*Video, error) {
+// Merge GET /devices/:deviceId/recording.mp4?from=&to=&lessonId=: [from, to) oralig‘idagi tayyor bo‘laklarni vaqt tartibida bitta
+// videoga ffmpeg stream-copy bilan birlashtiradi (qayta kodlamaydi — sifat o‘zgarmaydi). Bo‘lak yo‘q — 404.
+// lessonID — faqat shu dars, nil — faqat darssiz (imtihon): dars va imtihon bitta videoga hech qachon qo‘shilmaydi (egasi qarori, 2026-12-25).
+// localFrom — `from` so‘rovdagidek (ko‘rayotgan odamning mahalliy vaqti): fayl nomi uchun. Ruxsat OfDevice’nikidek (recording.view), har so‘rovda. ctx — so‘rovning o‘zi: mijoz ketsa birlashtirish to‘xtaydi.
+func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID string, lessonID *string, from, to time.Time, localFrom string) (*Video, error) {
 	if a == nil {
 		return nil, access.ErrUnauthenticated
 	}
@@ -142,7 +164,7 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 		return nil, err
 	}
 	rows, err := s.DB.QueryContext(work, `SELECT id FROM lesson_recordings WHERE device_id = $1 AND organization_id = $2 AND status = 'ready'
-		AND started_at >= $3 AND started_at < $4 ORDER BY started_at, seq`, deviceID, a.OrganizationID, from, to)
+		AND started_at >= $3 AND started_at < $4 AND lesson_id IS NOT DISTINCT FROM $5::uuid ORDER BY started_at, seq`, deviceID, a.OrganizationID, from, to, lessonID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +194,7 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 	if !j.viewers[a.UserID] {
 		work, cancel := httpx.After(ctx) // birlashtirish birinchi `work` muddatidan uzoq davom etadi
 		defer cancel()
-		details := map[string]any{"deviceId": deviceID, "from": iso(from), "to": iso(to), "segments": len(ids)}
+		details := map[string]any{"deviceId": deviceID, "lessonId": lessonID, "from": iso(from), "to": iso(to), "segments": len(ids)}
 		if err := audit.Write(work, s.DB, audit.Entry{OrganizationID: &a.OrganizationID, SiteID: &site, ActorUserID: &a.UserID, Action: "recording.view",
 			TargetType: "device", TargetID: deviceID, Result: "succeeded", Details: details}, corr); err != nil {
 			file.Close()
@@ -184,6 +206,11 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 	if hostname != nil {
 		name = *hostname
 	}
+	kind := "imtihon"
+	if lessonID != nil {
+		kind = "dars"
+	}
+	name += "_" + strings.NewReplacer("T", "_", ":", "-").Replace(localFrom[:len("2006-01-02T15:04")]) + "_" + kind
 	return &Video{Name: name + "." + j.extension, Extension: j.extension, Key: key, File: file}, nil
 }
 
@@ -192,12 +219,14 @@ func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID str
 func (s *Service) join(ctx context.Context, dir, key string, ids []string) (*joined, *os.File, error) {
 	// concat demuxer ro‘yxati: har yo‘l bitta qo‘shtirnoqda, ichidagi ' ekranlanadi.
 	var list strings.Builder
-	extension := ""
+	extension, size := "", int64(0)
 	for _, id := range ids {
 		path := filepath.Join(dir, id)
-		if _, err := os.Stat(path); err != nil {
+		info, err := os.Stat(path)
+		if err != nil {
 			continue
 		}
+		size += info.Size()
 		kind := extensionOf(path)
 		if extension != "" && kind != extension {
 			return nil, nil, &httpx.APIError{Code: "capability_unavailable", Message: "Recordings in this range use different video formats and cannot be joined"}
@@ -233,7 +262,13 @@ func (s *Service) join(ctx context.Context, dir, key string, ids []string) (*joi
 		return nil, nil, err
 	}
 	s.joins.clean = true
-	s.joins.makeRoom()
+	free := s.diskFree
+	if free == nil {
+		free = diskFree
+	}
+	if err := s.joins.makeRoom(out, size, free); err != nil {
+		return nil, nil, err
+	}
 	// Konteyner turini ffmpeg fayl kengaytmasidan tanlaydi.
 	temp := filepath.Join(out, ".merge-"+uuid.New()+"."+extension)
 	defer os.Remove(temp)

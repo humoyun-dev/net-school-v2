@@ -123,7 +123,7 @@ Bu buyruq lab (Mac, Wine) mashqida ishlatilmaydi: lab dalilini `run` yozadi. Buy
 
 **Band 22 (P1) · ruxsatsiz yozuv (A05)**
 Imtihon yozuvi o'chiq PC'da (u darssiz ham yozadi).
-1. Ruxsatli darsda: video yoziladi va admin uni panelning «Ekran yozuvlari» sahifasida ochadi. PC ekranida yozuv haqida hech narsa ko'rinmaydi: belgi ham, xabarnoma ham yo'q (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)).
+1. Ruxsatli darsda: video yoziladi va admin uni panelning «Dars yozuvlari» sahifasida ochadi. PC ekranida yozuv haqida hech narsa ko'rinmaydi: belgi ham, xabarnoma ham yo'q (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)).
 2. Darsdan tashqarida, oflayn kirishda, qayta ishga tushganda va ruxsat tugagach: yangi video yaratilmaydi.
 3. Yozing: PC ID, har holat uchun `D:` dagi yangi fayllar soni (0 bo'lishi shart).
 
@@ -437,7 +437,7 @@ Ixtiyoriy avtomatik qism, faqat bir martalik domensiz VM da: N−1 va N ning `st
 
 ## E05 · N−1 ga qaytish
 
-Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi. Kompyuter yaxlit videoni bilmaydigan versiyada (0.9.10 va undan oldingi) 7 kundan ortiq qolsa, administrator `D:\NetSchool\yozuvlar\service\archive` (yoki `%ProgramData%\NetSchool\service\recordings\archive`) dagi `*_imtihon*.mp4` va `*_dars_*.mp4` fayllarini qo'lda o'chiradi: eski versiya ularni muddati o'tsa ham o'chirmaydi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
+Qaytishning uch yo'li bor, ularning hech biri yangi mijoz kodini talab qilmaydi. Kompyuter yaxlit videoni bilmaydigan versiyada (0.9.10 va undan oldingi) 7 kundan ortiq qolsa, administrator `D:\NetSchool\yozuvlar\service\archive` (yoki `%ProgramData%\NetSchool\service\recordings\archive`) dagi `darslar` va `imtihonlar` papkalarini hamda `*_imtihon*.mp4` va `*_dars_*.mp4` fayllarini qo'lda o'chiradi: eski versiya ularni muddati o'tsa ham o'chirmaydi. Mac'dagi yurish **mashq**: hech bir darvozani yopmaydi, `results/` ga hech narsa yozilmaydi.
 
 | Yo'l | Nima bo'ladi | Mac'da nima sinaladi | Mac'da nima sinalmaydi |
 | --- | --- | --- | --- |
@@ -585,7 +585,7 @@ Ikki xona, har birida bitta Windows PC, ikki o'qituvchi (A va B). Hubda ekran yo
 
 1. B o'qituvchisi sifatida o'qituvchi ilovasiga (WPF) kiring. A xonasi va uning PC'si ko'rinmaydi.
 2. A o'qituvchisi panelda «Shu darsda ekran yozuviga ruxsat berish» ni belgilab, «Darsni boshlash» ni bosadi. A xonasi PC'siga «Bloklash» yuboradi. PC'da overlay ko'rinadi, yozuv haqida hech narsa ko'rinmaydi (egasi qarori 2026-12-23, [ADR 0030](../adr/0030-screen-recording.md)).
-3. «Darsni tugatish» ni bosing. PC'da overlay olinadi. Admin «Ekran yozuvlari» da shu dars va PC videosini ochadi: video bor va dars tugagandan keyingi ekran unda yo'q.
+3. «Darsni tugatish» ni bosing. PC'da overlay olinadi. Admin «Dars yozuvlari» da shu dars va PC videosini ochadi: video bor va dars tugagandan keyingi ekran unda yo'q.
 4. 2-qadamni takrorlang, lekin darsni tugatmang: dars muddati o'zi tugashini kuting. Natija 3-qadamdagidek bo'ladi.
 5. Band 22 ([audit jadvali](../superpowers/plans/2026-12-21-migratsiya-audit-dalillari.md)): video faqat ruxsatli darsda yoziladi, PC ekranida yozuv belgisi hech qachon chiqmaydi. Darsdan tashqarida, oflayn, qayta ishga tushganda va ruxsat tugagach yangi video yaratilmaydi.
 6. Natija: `docs/poc/templates/migration-protocol.md` dan bayonnoma, `migration-evidence.json` dan `E07.ruxsat` qadamli dalil (`value` = bajarilmagan qadamlar soni, `limit` 0, muhit `windows-pc`). So'ng [darvozalar](migration-gates.md) qatoriga bog'lang.

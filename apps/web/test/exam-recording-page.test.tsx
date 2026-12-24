@@ -14,7 +14,10 @@ const fake: Fake = {
   get: (p) => {
     if (p === '/api/v1/sites') return { sites };
     if (p === '/api/v1/exam-recordings')
-      return { devices: [{ deviceId: id(90), hostname: 'PC-7', siteId: id(2), enabledAt: AT, state: 'recording' }] };
+      return {
+        devices: [{ deviceId: id(90), hostname: 'PC-7', siteId: id(2), enabledAt: AT, state: 'recording' }],
+        exams: [],
+      };
     return undefined;
   },
   send: (_method, path) => {
@@ -42,10 +45,10 @@ const recorded = (deviceId: string, hostname: string, state = 'recording') => ({
   enabledAt: AT,
   state,
 });
-const placed = (devices: ReturnType<typeof recorded>[]): Fake => ({
+const placed = (devices: ReturnType<typeof recorded>[], exams: unknown[] = []): Fake => ({
   ...fake,
   get: (p) => {
-    if (p === '/api/v1/exam-recordings') return { devices };
+    if (p === '/api/v1/exam-recordings') return { devices, exams };
     if (p === `/api/v1/sites/${SITE}/rooms`) return { rooms: [{ id: ROOM, siteId: SITE, name: '101-xona' }] };
     if (p === `/api/v1/sites/${SITE}/devices`)
       return {
@@ -66,7 +69,7 @@ const placed = (devices: ReturnType<typeof recorded>[]): Fake => ({
 });
 
 describe('exam recording page', () => {
-  test('says what is recorded now and groups computers by room, with a link to their video', async () => {
+  test('says what is recorded now and groups computers by room', async () => {
     renderPage(<ExamRecordingPage />, orgAdmin, placed([recorded(PC7, 'PC-7'), recorded(PC8, 'PC-8')]));
     // Aloqasi yo'q kompyuter "yozilmoqda" deb sanalmaydi.
     expect(await screen.findByRole('heading', { name: 'Hozir 1 ta kompyuter yozilmoqda' })).toBeTruthy();
@@ -74,12 +77,59 @@ describe('exam recording page', () => {
     const room = screen.getByRole('heading', { name: '101-xona' }).closest('section') as HTMLElement;
     expect(within(room).getByText('PC-7')).toBeTruthy();
     expect(within(room).queryByText('PC-8')).toBeNull();
-    expect(within(room).getByRole('link', { name: "Yozuvni ko'rish: PC-7" }).getAttribute('href')).toBe(
-      `/admin/recordings?site=${SITE}&room=${ROOM}&pc=${PC7}`,
-    );
     // Xonasiz kompyuter ham ro'yxatda.
     const roomless = screen.getByRole('heading', { name: 'Xonasiz' }).closest('section') as HTMLElement;
     expect(within(roomless).getByText('PC-8')).toBeTruthy();
+  });
+
+  // Egasi qarori (2026-12-25): har imtihon alohida, unda har kompyuter uchun bitta video.
+  test('each exam has one video per computer, and a refresh does not restart the open one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const at = (minutes: number) => new Date(Date.parse(AT) + minutes * 60_000).toISOString();
+    const pc = (deviceId: string, hostname: string, from: number, to: number) => ({
+      deviceId,
+      hostname,
+      from: at(from),
+      to: at(to),
+    });
+    const old = { startedAt: at(-120), endedAt: at(-60), devices: [pc(PC7, 'PC-7', -119, -61)] };
+    let until = 5;
+    const running = () => ({ startedAt: AT, endedAt: null, devices: [pc(PC7, 'PC-7', 1, until)] });
+    const base = placed([]);
+    renderPage(<ExamRecordingPage />, orgAdmin, {
+      ...base,
+      get: (p) =>
+        p === '/api/v1/exam-recordings'
+          ? { devices: [recorded(PC7, 'PC-7'), recorded(PC8, 'PC-8')], exams: [running(), old] }
+          : base.get(p),
+    });
+    const video = () => document.querySelector('video');
+    const query = () => new URL(video()?.getAttribute('src') ?? '', location.origin).searchParams;
+    const section = (await screen.findByRole('heading', { name: 'Imtihon videolari' })).closest('section');
+    const exams = () => [...(section?.querySelectorAll('details') ?? [])];
+    expect(exams().map((e) => e.open)).toEqual([true, false]);
+    expect(exams()[0]?.textContent).toContain('101-xona');
+    expect(video()).toBeNull();
+    // Hali videosi yo'q kompyuterda ko'rish tugmasi ham yo'q.
+    expect(screen.queryByRole('button', { name: "Yozuvni ko'rish: PC-8" })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: "Yozuvni ko'rish: PC-7" }));
+    expect(video()?.getAttribute('src')).toContain(`/api/v1/devices/${PC7}/recording.mp4?`);
+    expect(Date.parse(query().get('from') ?? '')).toBe(Date.parse(at(1)));
+    expect(query().get('to')).toBe(at(5));
+    // Imtihon videosi darssiz bo'laklardan: dars so'ralmaydi.
+    expect(query().has('lessonId')).toBe(false);
+    const playing = video();
+    until = 6;
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(video()).toBe(playing);
+    expect(query().get('to')).toBe(at(5));
+    // Tugagan imtihon o'z videosini ochadi.
+    fireEvent.click(within(exams()[1] as HTMLElement).getByRole('button', { name: 'PC-7', hidden: true }));
+    expect(document.querySelectorAll('video')).toHaveLength(1);
+    expect(query().get('to')).toBe(at(-61));
+    // Tugma har bosilganda ketayotgan imtihonning yangi qismi bilan ochadi.
+    fireEvent.click(screen.getByRole('button', { name: "Yozuvni ko'rish: PC-7" }));
+    expect(query().get('to')).toBe(at(6));
   });
 
   test('the headline follows the computers while the page stays open', async () => {
@@ -133,14 +183,14 @@ describe('exam recording page', () => {
   test('the list refreshes itself, and one failed refresh does not close what is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const base = placed([]);
-    let answer: () => unknown = () => ({ devices: [recorded(PC7, 'PC-7', 'starting')] });
+    let answer: () => unknown = () => ({ devices: [recorded(PC7, 'PC-7', 'starting')], exams: [] });
     renderPage(<ExamRecordingPage />, orgAdmin, {
       ...base,
       get: (p) => (p === '/api/v1/exam-recordings' ? answer() : base.get(p)),
     });
     await screen.findByRole('heading', { name: '1 ta kompyuterdan birinchi video kutilmoqda' });
     expect(document.querySelector('.animate-pulse')).toBeNull();
-    answer = () => ({ devices: [recorded(PC7, 'PC-7')] });
+    answer = () => ({ devices: [recorded(PC7, 'PC-7')], exams: [] });
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     await screen.findByRole('heading', { name: 'Hozir 1 ta kompyuter yozilmoqda' });
     fireEvent.click(screen.getByRole('button', { name: "To'xtatish: PC-7" }));

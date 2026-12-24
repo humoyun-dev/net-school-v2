@@ -12,12 +12,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { auditEvents, lessonRecordings } from '../src/db/schema.ts';
+import { auditEvents, devices, lessonRecordings } from '../src/db/schema.ts';
 import { MergeCache } from '../src/modules/recordings/merge-cache.ts';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { makeDeviceKey, seedDevice } from './support/device.ts';
+import { endLesson, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
@@ -88,13 +90,13 @@ afterAll(async () => {
 const mp4 = (text: string) => Buffer.from(`\0\0\0\x18ftyp${text}`, 'latin1');
 const webm = (text: string) => Buffer.from(`\x1a\x45\xdf\xa3${text}`, 'latin1');
 // Tayyor darssiz bo'lak: qator va diskdagi bayt.
-async function piece(seq: number, data: Buffer) {
+async function piece(seq: number, data: Buffer, lessonId: string | null = null) {
   const id = randomUUID();
   await app.db.db.insert(lessonRecordings).values({
     id,
     organizationId: orgId,
     siteId,
-    lessonId: null,
+    lessonId,
     deviceId: pcId,
     seq,
     startedAt: new Date(now + seq * 1000),
@@ -127,7 +129,9 @@ describe('merged video of one computer', () => {
     expect(full.status).toBe(200);
     expect(full.bytes).toEqual(whole);
     expect(full.headers.get('content-type')).toBe('video/mp4');
-    expect(full.headers.get('content-disposition')).toBe("inline; filename*=UTF-8''pc-01.mp4");
+    expect(full.headers.get('content-disposition')).toBe(
+      `inline; filename*=UTF-8''pc-01_${new Date(now).toISOString().slice(0, 16).replace('T', '_').replace(':', '-')}_imtihon.mp4`,
+    );
     expect(full.headers.get('content-length')).toBe(String(whole.length));
     expect(full.headers.get('accept-ranges')).toBe('bytes');
     expect(full.headers.get('etag')).toMatch(/^"[0-9a-f]{64}"$/);
@@ -153,6 +157,30 @@ describe('merged video of one computer', () => {
 
     expect(started()).toHaveLength(1);
     expect(started()[0]).toContain('-c copy -movflags +faststart -f mp4');
+  });
+
+  // Egasi qarori (2026-12-25): har dars alohida video, imtihon alohida video.
+  test('lessons and the exam never share a video even when they overlap in time', async () => {
+    const roomId = await seedRoom(app.db.db, orgId, siteId, '102');
+    await app.db.db.update(devices).set({ roomId }).where(eq(devices.id, pcId));
+    await seedUser(app.db.db, orgId, 'teacher2', [{ role: 'teacher', siteId }], { roomIds: [roomId] });
+    const cookie = await loginAs(app, 'teacher2');
+    const first = (await startLesson(app, cookie, roomId)).json.id;
+    await endLesson(app, cookie, first);
+    const second = (await startLesson(app, cookie, roomId)).json.id;
+    await piece(0, mp4('a1'), first);
+    await piece(1, mp4('exam1'));
+    await piece(2, mp4('b1'), second);
+    await piece(3, mp4('a2'), first);
+    await piece(4, mp4('exam2'));
+    const of = (lessonId: string) => app.request('GET', `${videoUrl()}&lessonId=${lessonId}`, { cookie: admin });
+    expect((await video(admin)).bytes).toEqual(Buffer.concat([mp4('exam1'), mp4('exam2')]));
+    const lesson = await of(first);
+    expect(lesson.bytes).toEqual(Buffer.concat([mp4('a1'), mp4('a2')]));
+    expect(lesson.headers.get('content-disposition')).toMatch(/_dars\.mp4$/);
+    expect((await of(second)).bytes).toEqual(mp4('b1'));
+    expect((await of(randomUUID())).status).toBe(404);
+    expect((await of('x')).status).toBe(400);
   });
 
   test('is audited once per administrator, and the permission is checked on every request', async () => {
@@ -185,7 +213,9 @@ describe('merged video of one computer', () => {
     const res = await video(admin);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('video/webm');
-    expect(res.headers.get('content-disposition')).toBe("inline; filename*=UTF-8''pc-01.webm");
+    expect(res.headers.get('content-disposition')).toMatch(
+      /^inline; filename\*=UTF-8''pc-01_[\d_-]{16}_imtihon\.webm$/,
+    );
     expect(started()[0]).toContain('-c copy -fflags +bitexact -f webm');
     expect(started()[0]).not.toContain('faststart');
   });
@@ -275,13 +305,13 @@ describe('merged video cache', () => {
     let builds = 0;
     const get = async (key: string) =>
       (await cache.find(key)) ??
-      cache.add(key, 'mp4', never, async (out) => {
+      cache.add(key, 'mp4', 100, never, async (out) => {
         builds++;
         writeFileSync(out, key);
         // Vaqtinchalik fayl bilan birga ham to'rttadan oshmaydi.
         expect(readdirSync(cache.dir).length).toBeLessThanOrEqual(4);
       });
-    return { dir: cache.dir, get, builds: () => builds };
+    return { cache, dir: cache.dir, get, builds: () => builds };
   };
   afterEach(() => {
     vi.useRealTimers();
@@ -294,6 +324,18 @@ describe('merged video cache', () => {
     for (const key of ['a', 'b', 'c', 'd', 'a', 'e']) await get(key);
     expect(readdirSync(files).sort()).toEqual(['a', 'c', 'd', 'e']);
     expect(builds()).toBe(5);
+  });
+
+  // Disk to'lib bazani to'xtatib qo'ymasin.
+  test('drops old files to keep a disk reserve, and refuses when that is not enough', async () => {
+    const { cache, dir: files, get, builds } = make('space');
+    cache.free = async (dir) => 2 ** 30 + 100 - readdirSync(dir).length;
+    await get('a');
+    await get('b');
+    expect(readdirSync(files)).toEqual(['b']);
+    cache.free = async () => 2 ** 30 + 99;
+    await expect(get('c')).rejects.toThrow('disk space');
+    expect(builds()).toBe(2);
   });
 
   test('deletes a file one hour after its last use', async () => {

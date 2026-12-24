@@ -9,6 +9,7 @@ import {
   type DeclareRecordingRequest,
   type DeviceRecordings,
   EXAM_CONFIRM_MS,
+  type Exam,
   type ExamRecordingList,
   type ExamRecordingRequest,
   type ExamRecordingResult,
@@ -43,6 +44,13 @@ import { type MediaKind, MergeCache, type MergedVideo } from './merge-cache.ts';
 const PENDING_TTL_MS = 60 * 60_000;
 const ARCHIVE_PAGE = 500;
 const MERGE_MAX_MS = 30 * 60_000;
+
+export interface MergeRange {
+  from: Date;
+  to: Date;
+  lessonId: string | null;
+  localFrom: string;
+}
 
 // Ekran yozuvi segmentlari. Media baytlari faqat diskda; DB'da metadata. Audit yozilmaydi (yuklash — heartbeat
 // darajasidagi shovqin); faqat admin ko'rishi auditga tushadi (metadata, baytsiz).
@@ -322,10 +330,12 @@ export class RecordingsService {
     };
   }
 
-  // [from, to) oralig'idagi tayyor bo'laklarni (darsli va darssiz) bitta videoga ffmpeg stream-copy bilan birlashtiradi
+  // [from, to) oralig'idagi tayyor bo'laklarni bitta videoga ffmpeg stream-copy bilan birlashtiradi. `lessonId` — faqat shu dars,
+  // null — faqat darssiz (imtihon): dars va imtihon bitta videoga hech qachon qo'shilmaydi (egasi qarori, 2026-12-25)
   // (qayta kodlamaydi — sifat o'zgarmaydi). Ruxsat ofDevice'nikidek (recording.view), har so'rovda. Bo'lak yo'q — 404;
   // ffmpeg xatosi — 500. `signal` — so'rovni ochgan odam ketdi: birlashtirish ham to'xtaydi.
-  async merge(ctx: RequestContext, deviceId: string, from: Date, to: Date, signal: AbortSignal) {
+  async merge(ctx: RequestContext, deviceId: string, range: MergeRange, signal: AbortSignal) {
+    const { from, to, lessonId, localFrom } = range;
     const actor = this.access.actor(ctx);
     const on = { targetType: 'device', targetId: deviceId };
     const [device] = isUuid(deviceId)
@@ -352,6 +362,7 @@ export class RecordingsService {
           eq(lessonRecordings.status, 'ready'),
           gte(lessonRecordings.startedAt, from),
           lt(lessonRecordings.startedAt, to),
+          lessonId ? eq(lessonRecordings.lessonId, lessonId) : isNull(lessonRecordings.lessonId),
         ),
       )
       .orderBy(asc(lessonRecordings.startedAt), asc(lessonRecordings.seq));
@@ -372,7 +383,7 @@ export class RecordingsService {
           targetType: 'device',
           targetId: deviceId,
           result: 'succeeded',
-          details: { deviceId, from: from.toISOString(), to: to.toISOString(), segments: ids.length },
+          details: { deviceId, lessonId, from: from.toISOString(), to: to.toISOString(), segments: ids.length },
         },
         ctx.correlationId,
       );
@@ -382,7 +393,7 @@ export class RecordingsService {
     await audited;
     return {
       path: video.path,
-      name: `${device.hostname ?? deviceId}.${video.kind}`,
+      name: `${device.hostname ?? deviceId}_${localFrom.slice(0, 16).replace('T', '_').replace(':', '-')}_${lessonId ? 'dars' : 'imtihon'}.${video.kind}`,
       contentType: `video/${video.kind}`,
       etag: `"${key}"`,
     };
@@ -392,11 +403,13 @@ export class RecordingsService {
   async #join(dir: string, ids: string[], key: string, signal: AbortSignal): Promise<MergedVideo> {
     const paths: string[] = [];
     const kinds = new Set<MediaKind>();
+    let size = 0;
     for (const id of ids) {
       const path = join(dir, id);
       try {
         kinds.add(await kindOf(path));
         paths.push(path);
+        size += (await stat(path)).size;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
@@ -411,7 +424,7 @@ export class RecordingsService {
     // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
     const pieces = paths.map((p) => `file '${p.replaceAll("'", "'\\''")}'\n`).join('');
     const limit = AbortSignal.any([signal, AbortSignal.timeout(MERGE_MAX_MS)]);
-    return this.merged.add(key, kind, limit, async (out) => {
+    return this.merged.add(key, kind, size, limit, async (out) => {
       const list = `${out}.txt`;
       try {
         await writeFile(list, pieces);
@@ -523,11 +536,12 @@ export class RecordingsService {
     return { enabled: input.enabled, devices: found.length };
   }
 
-  // Hozir imtihon yozuvi yoqilgan qurilmalar (ruxsat power.manage, power.list kabi filtr).
+  // Hozir imtihon yozuvi yoqilgan qurilmalar (ruxsat power.manage, power.list kabi filtr) va videosi bor imtihonlar
+  // (recording.view).
   async examRecordings(ctx: RequestContext): Promise<ExamRecordingList> {
     const actor = this.access.actor(ctx);
     const visible = visibleSitesFilter(actor); // null — org admin (hammasi)
-    if (visible !== null && visible.length === 0) return { devices: [] };
+    if (visible !== null && visible.length === 0) return { devices: [], exams: [] };
     // Oyna ochilgandan beri kelgan eng yangi bo'lak (lesson_recordings_device_time indeksi bo'yicha oxiridan bitta qator).
     const newest = this.db
       .select({ startedAt: lessonRecordings.startedAt, durationMs: lessonRecordings.durationMs })
@@ -582,7 +596,76 @@ export class RecordingsService {
                 ? 'starting'
                 : 'silent',
         })),
+      exams: await this.#exams(actor, visible),
     };
+  }
+
+  // Videosi bor imtihonlar, yangisi birinchi. Birga yoqilgan kompyuterlarda enabled_at bir xil: ular bitta imtihon. Kompyuterning
+  // birinchi va oxirgi bo'lagi lesson_recordings_device_time indeksidan bittadan qator. Boshi, qabuldagidek (#authorizedDevice),
+  // 30 soniyagacha oldin bo'lishi mumkin, lekin oldingi imtihonga tegishli bo'lsa emas.
+  async #exams(actor: ReturnType<Access['actor']>, visible: string[] | null): Promise<Exam[]> {
+    const piece = (name: string, order: typeof asc | typeof desc) =>
+      this.db
+        .select({ startedAt: lessonRecordings.startedAt, durationMs: lessonRecordings.durationMs })
+        .from(lessonRecordings)
+        .where(
+          and(
+            eq(lessonRecordings.deviceId, deviceRecordings.deviceId),
+            eq(lessonRecordings.status, 'ready'),
+            isNull(lessonRecordings.lessonId),
+            sql`${lessonRecordings.startedAt} >= ${deviceRecordings.enabledAt} - interval '30 seconds'`,
+            sql`${lessonRecordings.startedAt} > coalesce((select max(p.disabled_at) from device_recordings p where p.device_id = ${deviceRecordings.deviceId} and p.enabled_at < ${deviceRecordings.enabledAt}), '-infinity')`,
+            or(isNull(deviceRecordings.disabledAt), lte(lessonRecordings.startedAt, deviceRecordings.disabledAt)),
+          ),
+        )
+        .orderBy(order(lessonRecordings.startedAt))
+        .limit(1)
+        .as(name);
+    const first = piece('first', asc);
+    const last = piece('last', desc);
+    const rows = await this.db
+      .select({
+        startedAt: deviceRecordings.enabledAt,
+        endedAt: deviceRecordings.disabledAt,
+        deviceId: deviceRecordings.deviceId,
+        hostname: devices.hostname,
+        siteId: deviceRecordings.siteId,
+        from: first.startedAt,
+        lastStartedAt: last.startedAt,
+        lastDurationMs: last.durationMs,
+      })
+      .from(deviceRecordings)
+      .innerJoin(devices, eq(devices.id, deviceRecordings.deviceId))
+      .innerJoinLateral(first, sql`true`)
+      .innerJoinLateral(last, sql`true`)
+      .where(
+        and(
+          eq(deviceRecordings.organizationId, actor.organizationId),
+          visible === null ? undefined : inArray(deviceRecordings.siteId, visible),
+        ),
+      )
+      .orderBy(desc(deviceRecordings.enabledAt), asc(devices.hostname), asc(deviceRecordings.deviceId));
+    const exams: Exam[] = [];
+    for (const r of rows) {
+      if (!authorize(actor, 'recording.view', { organizationId: actor.organizationId, siteId: r.siteId }).allowed)
+        continue;
+      const startedAt = r.startedAt.toISOString();
+      const endedAt = r.endedAt?.toISOString() ?? null;
+      const video = {
+        deviceId: r.deviceId,
+        hostname: r.hostname,
+        from: r.from.toISOString(),
+        to: new Date(r.lastStartedAt.getTime() + r.lastDurationMs).toISOString(),
+      };
+      const exam = exams.at(-1);
+      if (exam?.startedAt !== startedAt) exams.push({ startedAt, endedAt, devices: [video] });
+      else {
+        exam.devices.push(video);
+        // Kompyuterlar alohida to'xtatilgan bo'lsa imtihon oxirgisi bilan tugaydi.
+        if (endedAt === null || (exam.endedAt !== null && endedAt > exam.endedAt)) exam.endedAt = endedAt;
+      }
+    }
+    return exams;
   }
 
   async #authorizedLesson(db: Db, deviceId: string, lessonId: string | null, start: Date, durationMs: number) {

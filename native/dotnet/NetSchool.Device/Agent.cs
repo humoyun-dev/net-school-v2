@@ -550,6 +550,8 @@ public sealed class Agent
             var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining)
             {
                 HubClock = expires.ToUnixTimeMilliseconds() - lease.LeaseMs - _clock.MonotonicMs,
+                ExamAt = lessonId == null && DateTimeOffset.TryParse(lease.StartedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var exam)
+                    && exam.ToUnixTimeMilliseconds() is > 0 and var at ? at : null,
             };
             ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn), start);
             _ = Task.Run(async () =>

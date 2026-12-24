@@ -1,47 +1,48 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { RecordingsPage } from '../src/admin/recordings-page.tsx';
-import { hhmm } from '../src/policies/hhmm.ts';
 import { type Fake, id, renderPage, SITE, siteAdmin, siteIt, sites } from './support/admin.tsx';
 
 const ROOM = id(20);
+const EMPTY_ROOM = id(22);
 const T0 = Date.parse('2026-12-17T09:00:00.000Z');
 const iso = (ms: number) => new Date(ms).toISOString();
-const seg = (n: number, startMs: number, durationMs: number) => ({
-  id: id(100 + n),
-  seq: Math.floor(startMs / 1000),
-  startedAt: iso(startMs),
-  durationMs,
-  size: 1000,
-});
+const devices = [
+  { deviceId: id(50), hostname: 'PC-101-01' },
+  { deviceId: id(51), hostname: 'PC-101-02' },
+];
 const lessons = [
-  {
-    lessonId: id(70),
-    title: 'Algebra darsi',
-    startedAt: iso(T0),
-    endedAt: iso(T0 + 600_000),
-    devices: [{ deviceId: id(50), hostname: 'PC-101-01' }],
-  },
+  { lessonId: id(70), title: 'Algebra darsi', startedAt: iso(T0), endedAt: iso(T0 + 600_000), devices },
+  { lessonId: id(71), title: 'Fizika darsi', startedAt: iso(T0 + 3_600_000), endedAt: null, devices },
 ];
 const fake: Fake = {
   get: (p) => {
     if (p === '/api/v1/sites') return { sites };
-    if (p === `/api/v1/sites/${SITE}/rooms`) return { rooms: [{ id: ROOM, siteId: SITE, name: '101-xona' }] };
+    if (p === `/api/v1/sites/${SITE}/rooms`)
+      return {
+        rooms: [
+          { id: EMPTY_ROOM, siteId: SITE, name: '100-xona' },
+          { id: ROOM, siteId: SITE, name: '101-xona' },
+        ],
+      };
     if (p === `/api/v1/sites/${SITE}/devices`)
-      return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101-01' }] };
+      return {
+        devices: [
+          { id: id(50), roomId: ROOM, hostname: 'PC-101-01' },
+          { id: id(60), roomId: null, hostname: 'PC-xonasiz' },
+        ],
+      };
     if (p === `/api/v1/rooms/${ROOM}/recordings`) return lessons;
+    if (p === `/api/v1/rooms/${EMPTY_ROOM}/recordings`) return [];
     return undefined;
   },
 };
-const computersFake = (): Fake => ({
-  get(path) {
-    if (path.endsWith('/rooms')) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
-    if (path.endsWith('/devices')) return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101' }] };
-    if (path.includes('/recordings?')) return { deviceId: id(50), hostname: 'PC-101', segments: [seg(1, T0, 60000)] };
-    return fake.get(path);
-  },
-});
+const video = () => document.querySelector('video') as HTMLVideoElement;
+const query = () => new URL(video().getAttribute('src') ?? '', location.origin).searchParams;
+const lesson = (title: string) => screen.getByText(title).closest('details') as HTMLDetailsElement;
+const play = (title: string, pc: string) =>
+  fireEvent.click([...lesson(title).querySelectorAll('button')].find((b) => b.textContent === pc) as HTMLButtonElement);
 
 afterEach(() => {
   cleanup();
@@ -49,33 +50,38 @@ afterEach(() => {
 });
 
 describe('recordings page', () => {
-  // Yozuv har doim bitta birlashtirilgan video; bo'lak ro'yxati ko'rsatilmaydi (egasi qarori).
-  test('a lesson is shown as one merged video', async () => {
-    renderPage(<RecordingsPage />, siteAdmin, fake, '/?view=lessons');
+  // Egasi qarori (2026-12-25): har dars alohida, unda har kompyuter uchun bitta video; bo'lak ham, kunlik aralash video ham yo'q.
+  test('each lesson has one video per computer, asked for by that lesson only', async () => {
+    renderPage(<RecordingsPage />, siteAdmin, fake);
     expect(await screen.findByText('Algebra darsi')).toBeTruthy();
-    // Kompyuterga bitta tugma, bitta video.
-    expect(document.querySelector('video')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'PC-101-01' }));
+    // Yangisi tepada va ochiq.
+    expect(lesson('Fizika darsi').open).toBe(true);
+    expect(lesson('Algebra darsi').open).toBe(false);
+    expect(video()).toBeNull();
+    play('Algebra darsi', 'PC-101-01');
     expect(document.querySelectorAll('video')).toHaveLength(1);
-    const src = document.querySelector('video')?.getAttribute('src') ?? '';
-    expect(src).toContain(`/api/v1/devices/${id(50)}/recording.mp4?from=`);
-  });
-
-  // Kompyuter hali yozayotganda yangi bo'lak ochiq videoni almashtirmasin: so'rov ro'yxatdagi oxirgi vaqtda tugaydi.
-  test('a day still being recorded is asked for only up to what the list showed', async () => {
-    renderPage(<RecordingsPage />, siteAdmin, computersFake());
-    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
-    const src = document.querySelector('video')?.getAttribute('src') ?? '';
-    expect(new URL(src, location.origin).searchParams.get('to')).toBe(iso(T0 + 60_000));
+    expect(video().getAttribute('src')).toContain(`/api/v1/devices/${id(50)}/recording.mp4?`);
+    expect(query().get('lessonId')).toBe(id(70));
+    expect(query().get('to')).toBe(iso(T0 + 600_000));
+    // Boshi — o'sha lahza, lekin mahalliy vaqtda: hub fayl nomini shundan oladi.
+    const from = query().get('from') ?? '';
+    expect(Date.parse(from)).toBe(T0);
+    expect(from).toMatch(/^2026-12-1\dT\d\d:00:00\.000[+-]\d\d:\d\d$/);
+    expect(from.slice(11, 13)).toBe(String(new Date(T0).getHours()).padStart(2, '0'));
+    // Boshqa kompyuter yoki boshqa dars: o'rniga o'sha ochiladi.
+    play('Fizika darsi', 'PC-101-02');
+    expect(document.querySelectorAll('video')).toHaveLength(1);
+    expect(video().getAttribute('src')).toContain(id(51));
+    expect(query().get('lessonId')).toBe(id(71));
   });
 
   test('a video that fails can be retried, but one in two formats says why instead', async () => {
     let status = 500;
     const head = vi.fn(async () => new Response(null, { status }));
     vi.stubGlobal('fetch', head);
-    renderPage(<RecordingsPage />, siteAdmin, computersFake());
-    const video = () => document.querySelector('video') as HTMLVideoElement;
-    await waitFor(() => expect(video()).toBeTruthy());
+    renderPage(<RecordingsPage />, siteAdmin, fake);
+    await screen.findByText('Algebra darsi');
+    play('Algebra darsi', 'PC-101-01');
     const src = video().getAttribute('src');
     fireEvent.error(video());
     expect(await screen.findByText(/Video ochilmadi/)).toBeTruthy();
@@ -87,143 +93,20 @@ describe('recordings page', () => {
     expect(screen.queryByRole('button', { name: 'Qayta urinish' })).toBeNull();
   });
 
-  // Standart ko'rinish — kompyuter; video darhol ochiladi (tugma bosmasdan).
-  test('the computers view auto-opens the whole day as one video', async () => {
-    renderPage(<RecordingsPage />, siteAdmin, computersFake());
-    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
-    expect(document.querySelector('video')?.getAttribute('src') ?? '').toContain(
-      `/api/v1/devices/${id(50)}/recording.mp4?`,
-    );
-  });
-
-  test('only computers recorded that day have a time, and the first of them is opened', async () => {
-    const fakeTwo: Fake = {
-      get(path) {
-        if (path.endsWith('/rooms')) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
-        if (path.endsWith('/devices'))
-          return {
-            devices: [
-              { id: id(51), roomId: ROOM, hostname: 'PC-01' },
-              { id: id(52), roomId: ROOM, hostname: 'PC-02' },
-            ],
-          };
-        if (path.includes(`${id(51)}/recordings?`)) return { deviceId: id(51), hostname: 'PC-01', segments: [] };
-        if (path.includes(`${id(52)}/recordings?`))
-          return { deviceId: id(52), hostname: 'PC-02', segments: [seg(1, T0, 60_000), seg(2, T0 + 600_000, 60_000)] };
-        return fake.get(path);
-      },
-    };
-    renderPage(<RecordingsPage />, siteAdmin, fakeTwo, '/?day=2026-12-17');
-    await waitFor(() => expect(document.querySelectorAll('video')).toHaveLength(1));
-    expect(document.querySelector('video')?.getAttribute('src')).toContain(id(52));
-    const span = `${hhmm(T0)} – ${hhmm(T0 + 660_000)}`;
-    expect(screen.getByRole('button', { name: `PC-02 ${span}` }).getAttribute('aria-current')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: "PC-01 Yozuv yo'q" }));
-    expect(await screen.findByText('PC-01 bu kuni yozilmagan')).toBeTruthy();
-    expect(document.querySelector('video')).toBeNull();
-  });
-
-  test('one computer that fails to answer does not hide the others', async () => {
-    const get = (path: string) => {
-      if (path.endsWith('/rooms')) return { rooms: [{ id: ROOM, siteId: SITE, name: '101' }] };
-      if (path.endsWith('/devices'))
-        return {
-          devices: [
-            { id: id(51), roomId: ROOM, hostname: 'PC-01' },
-            { id: id(52), roomId: ROOM, hostname: 'PC-02' },
-          ],
-        };
-      if (path.includes(`${id(51)}/recordings?`)) throw new Error('500');
-      if (path.includes(`${id(52)}/recordings?`))
-        return { deviceId: id(52), hostname: 'PC-02', segments: [seg(1, T0, 60_000)] };
-      return fake.get(path);
-    };
-    renderPage(<RecordingsPage />, siteAdmin, { get }, '/?day=2026-12-17');
-    await waitFor(() => expect(document.querySelector('video')?.getAttribute('src')).toContain(id(52)));
-    // Javob kelmagani "yozuv yo'q" deb ko'rsatilmaydi, videosini ochib ko'rsa bo'ladi.
-    fireEvent.click(screen.getByRole('button', { name: 'PC-01 —' }));
-    await waitFor(() => expect(document.querySelector('video')?.getAttribute('src')).toContain(id(51)));
-  });
-
-  test('an empty day offers the previous day and keeps the room', async () => {
-    const { router } = renderPage(
-      <RecordingsPage />,
-      siteAdmin,
-      {
-        get: (path) =>
-          path.includes('/recordings?') ? { deviceId: id(50), hostname: 'PC-101', segments: [] } : fake.get(path),
-      },
-      `/?room=${ROOM}&day=2026-12-01`,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: "Oldingi kunni ko'rish" }));
-    await waitFor(() => expect(router.state.location.search).toBe(`?room=${ROOM}&day=2026-11-30`));
-    expect((screen.getByLabelText('Sana') as HTMLInputElement).value).toBe('2026-11-30');
-    fireEvent.click(screen.getByRole('button', { name: 'Keyingi kun' }));
-    await waitFor(() => expect(router.state.location.search).toBe(`?room=${ROOM}&day=2026-12-01`));
-  });
-
-  test('without a room in the URL it opens the room being recorded now', async () => {
-    const other = id(22);
-    renderPage(<RecordingsPage />, siteAdmin, {
-      get(path) {
-        if (path === '/api/v1/exam-recordings')
-          return {
-            devices: [{ deviceId: id(51), hostname: 'PC-102', siteId: SITE, enabledAt: iso(T0), state: 'recording' }],
-          };
-        if (path.endsWith('/rooms'))
-          return {
-            rooms: [
-              { id: ROOM, siteId: SITE, name: '101' },
-              { id: other, siteId: SITE, name: '102' },
-            ],
-          };
-        if (path.endsWith('/devices'))
-          return {
-            devices: [
-              { id: id(50), roomId: ROOM, hostname: 'PC-101' },
-              { id: id(51), roomId: other, hostname: 'PC-102' },
-            ],
-          };
-        if (path.includes('/recordings?'))
-          return { deviceId: id(51), hostname: 'PC-102', segments: [seg(1, T0, 60000)] };
-        return fake.get(path);
-      },
-    });
-    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
-    expect((screen.getByLabelText('Xona') as HTMLSelectElement).value).toBe(other);
-  });
-
-  test('switching to an empty room shows no computers', async () => {
-    const emptyRoom = id(22);
-    renderPage(
-      <RecordingsPage />,
-      siteAdmin,
-      {
-        get(path) {
-          if (path.endsWith('/rooms'))
-            return {
-              rooms: [
-                { id: ROOM, siteId: SITE, name: '101' },
-                { id: emptyRoom, siteId: SITE, name: '102' },
-              ],
-            };
-          if (path.endsWith('/devices')) return { devices: [{ id: id(50), roomId: ROOM, hostname: 'PC-101' }] };
-          if (path.includes('/recordings?'))
-            return { deviceId: id(50), hostname: 'PC-101', segments: [seg(1, T0, 60000)] };
-          return fake.get(path);
-        },
-      },
-      '/?view=computers&day=invalid',
-    );
-    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
-    expect((screen.getByLabelText('Sana') as HTMLInputElement).value).toBe(new Date().toLocaleDateString('sv'));
-    fireEvent.change(screen.getByLabelText('Xona'), { target: { value: emptyRoom } });
-    expect(await screen.findByText("Bu xonada kompyuter yo'q")).toBeTruthy();
-    expect(document.querySelector('video')).toBeNull();
+  test('the room is kept in the address, and one without lessons says so', async () => {
+    const { router } = renderPage(<RecordingsPage />, siteAdmin, fake);
+    await screen.findByText('Algebra darsi');
+    const room = screen.getByLabelText('Xona') as HTMLSelectElement;
+    expect(room.value).toBe(ROOM);
+    // Xonasiz kompyuterda dars bo'lmaydi.
+    expect([...room.options].map((o) => o.text)).toEqual(['100-xona', '101-xona']);
+    fireEvent.change(room, { target: { value: EMPTY_ROOM } });
+    expect(await screen.findByText("Bu xonada yozib olingan dars yo'q")).toBeTruthy();
+    expect(router.state.location.search).toBe(`?room=${EMPTY_ROOM}`);
   });
 
   test('it_support is denied', async () => {
-    const { gets } = renderPage(<RecordingsPage />, siteIt, fake, '/?view=lessons');
+    const { gets } = renderPage(<RecordingsPage />, siteIt, fake);
     expect(await screen.findByText(/ruxsat|Ruxsat/)).toBeTruthy();
     expect(screen.queryByText('Algebra darsi')).toBeNull();
     expect(gets.some((p) => p.includes('recordings'))).toBe(false);
