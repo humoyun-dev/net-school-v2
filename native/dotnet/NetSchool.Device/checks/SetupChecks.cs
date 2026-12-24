@@ -343,6 +343,9 @@ internal static class SetupChecks
         Check.Eq(SetupOptions.ResolveCa(absolute, "pkg", _ => false), null, "topilmasa null");
         Check.Eq(SetupOptions.ResolveCa(absolute, "pkg", _ => true), absolute, "mutlaq yo'l o'zgarmaydi");
 
+        Check.True(SetupOptions.ProfileBlocked(false).Contains("administrator sifatida ishga tushirish", StringComparison.OrdinalIgnoreCase) && !SetupOptions.ProfileBlocked(false).Contains("tasdiqlab bo‘lmadi", StringComparison.Ordinal),
+            "huquqsiz Setup: administrator sifatida ishga tushirish so'raladi, profil ayblanmaydi");
+        Check.True(SetupOptions.ProfileBlocked(true).Contains("profilini tasdiqlab bo‘lmadi", StringComparison.Ordinal), "administrator ko'rgan buzuq profil: avvalgi xabar");
         Check.Eq(SetupOptions.ExitCode(0, 0), 0, "0");
         Check.Eq(SetupOptions.ExitCode(3010, 0), 3010, "qayta yuklash kerak");
         Check.Eq(SetupOptions.ExitCode(3010, 4), 4, "setup xatosi ustun");

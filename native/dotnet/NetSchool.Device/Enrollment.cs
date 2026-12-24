@@ -46,6 +46,38 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
         }
     }
 
+    // Yuborilgan, lekin javobi yozilmagan claim kalitlari. Hub claim'ni qabul qilib, javob yo'qolishi mumkin: o'sha token va o'sha
+    // kalitlar bilan takror so'rovga hub o'sha qurilmani qaytaradi, boshqa kalitni esa rad etadi. Fayl nomi hub va tokendan
+    // (xesh): boshqa token yoki hub bu kalitlarni olmaydi. `Prepare` dan keyin chaqiriladi (katalog himoyalangan bo'lsin).
+    public (DeviceKey Device, DeviceKey Helper, bool Reused) ClaimKeys(Uri origin, string token)
+    {
+        var name = ClaimFile(origin, token);
+        if (HelperFiles.Read(Path.Combine(helper, name)) is { } raw)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(raw);
+                DeviceKey Key(string field) => DeviceKey.FromPem(json.RootElement.GetProperty(field).GetString() ?? "");
+                return (Key("device"), Key("helper"), true);
+            }
+            catch (Exception e) when (e is JsonException or FormatException or KeyNotFoundException or InvalidOperationException) { } // buzilgan: yangisi yoziladi
+        }
+        var (device, _) = DeviceKey.Generate();
+        var (helperKey, _) = DeviceKey.Generate();
+        Write(helper, name, Json(("device", device.ToPem()), ("helper", helperKey.ToPem())));
+        return (device, helperKey, false);
+    }
+
+    public void ForgetClaim(Uri origin, string token) => HelperFiles.Delete(Path.Combine(helper, ClaimFile(origin, token)));
+
+    private void ForgetClaims()
+    {
+        foreach (var path in Directory.GetFiles(helper, "claim-*")) File.Delete(path);
+    }
+
+    private static string ClaimFile(Uri origin, string token) =>
+        $"claim-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{origin.GetLeftPart(UriPartial.Authority)}\n{token}")))}.json";
+
     public void Commit(Uri origin, Guid deviceId, Guid siteId, DeviceKey device, DeviceKey helperKey, string? caPem, DateTimeOffset now)
     {
         if (Directory.Exists(Previous)) Directory.Delete(Previous, true);
@@ -60,6 +92,7 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
             ("publicKey", device.PublicKey), ("enrolledAt", now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture))));
         Directory.Move(Staging, companion);
         if (Directory.Exists(Previous)) Directory.Delete(Previous, true);
+        ForgetClaims();
     }
 
     // Ro'yxatdan o'tgan kompyuterda helper sozlamalari profildan qayta yoziladi (Go `set-hub`). `helper.key` faqat claim'da
@@ -74,6 +107,7 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
             throw new InvalidOperationException("helper.key yo'q yoki buzilgan", e);
         }
         WriteHelperConfig(profile.HubOrigin, profile.DeviceId, profile.CaPem);
+        ForgetClaims(); // `Commit` profilni yozib, shu qadamdan oldin uzilgan bo'lishi mumkin
     }
 
     private void WriteHelperConfig(Uri origin, Guid deviceId, string? caPem)
@@ -137,6 +171,7 @@ public static partial class Enrollment
 
     // Qurilma va helper kalitini yaratadi, token bilan claim qiladi va ikkala katalogni yozadi. Qurilma ID sini qaytaradi.
     // Token sarflanishidan oldin tekshirib bo'ladigan hamma narsa oldin tekshiriladi; claim rad etilsa diskda hech narsa qolmaydi.
+    // Javob kelmasa yoki fayllar yozilmasa kalitlar qoladi: o'sha token bilan qayta ishga tushirish kifoya.
     public static async Task<Guid> EnrollAsync(EnrollRequest request, EnrollmentStore store, CancellationToken ct = default)
     {
         if (!request.Force && store.Exists)
@@ -152,37 +187,49 @@ public static partial class Enrollment
         if (!TokenShape().IsMatch(request.Token)) throw new EnrollException(2, "the enrollment token is not valid");
         var room = request.Token.StartsWith("nsk_", StringComparison.Ordinal);
         if (room && request.MachineId == null) throw new EnrollException(2, "a room token (nsk_) needs a readable Windows MachineGuid");
-        try { store.Prepare(); }
+        (DeviceKey Device, DeviceKey Helper, bool Reused) keys;
+        try
+        {
+            store.Prepare();
+            keys = store.ClaimKeys(origin, request.Token);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             throw new EnrollException(2, $"cannot write the machine directory; run as an administrator: {e.Message}", e);
         }
 
-        var (device, publicKey) = DeviceKey.Generate();
-        var (helper, helperPublicKey) = DeviceKey.Generate();
         var body = new JsonObject
         {
             ["token"] = request.Token,
-            ["publicKey"] = publicKey,
-            ["proof"] = device.ClaimProof(request.Token, publicKey),
+            ["publicKey"] = keys.Device.PublicKey,
+            ["proof"] = keys.Device.ClaimProof(request.Token, keys.Device.PublicKey),
             ["hostname"] = SanitizeHostname(request.Hostname),
             ["capabilities"] = Capabilities.Build(new PlatformFacts(PlatformKind.Windows, request.Arch)),
-            ["helperPublicKey"] = helperPublicKey,
-            ["helperProof"] = helper.ClaimProof(request.Token, helperPublicKey),
+            ["helperPublicKey"] = keys.Helper.PublicKey,
+            ["helperProof"] = keys.Helper.ClaimProof(request.Token, keys.Helper.PublicKey),
         };
         if (room) (body["platform"], body["machineId"]) = ("windows", request.MachineId);
 
         using var hub = new HubClient(origin, request.CaPem, null);
         byte[] reply;
         try { (_, reply) = await hub.SendRawAsync(HttpMethod.Post, "/api/v1/enrollments/claim", Encoding.UTF8.GetBytes(body.ToJsonString()), HubCall.Default, ct); }
-        catch (HubException e) { throw Refused(e); }
+        catch (HubException e)
+        {
+            var refused = Refused(e);
+            if (refused.ExitCode != 4) throw refused;
+            try { store.ForgetClaim(origin, request.Token); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { throw refused; }
+            // Saqlangan kalit panelda chiqarilgan qurilmaniki bo'lishi mumkin (band kalit, 409): yangi kalitlar bilan bir marta takrorlanadi.
+            if (keys.Reused && e.Status == (int)HttpStatusCode.Conflict) return await EnrollAsync(request, store, ct);
+            throw refused;
+        }
         var (deviceId, siteId) = Claimed(reply);
 
-        try { store.Commit(origin, deviceId, siteId, device, helper, request.CaPem, DateTimeOffset.UtcNow); }
+        try { store.Commit(origin, deviceId, siteId, keys.Device, keys.Helper, request.CaPem, DateTimeOffset.UtcNow); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             throw new EnrollException(3, $"the hub accepted device {deviceId} but the machine files were not written ({e.Message}): " +
-                "retire that device in the panel and run again with a new token", e);
+                "run again with the same token", e);
         }
         return deviceId;
     }

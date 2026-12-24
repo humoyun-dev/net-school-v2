@@ -17,6 +17,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Setup oynali dastur (WinExe): cmd'dan buyruq bilan ochilganda xabarlar o'sha konsolga chiqsin (konsol bo'lmasa hech narsa).
+        if (args.Length > 0 && OperatingSystem.IsWindows()) AttachConsole(-1);
         Console.OutputEncoding = Encoding.UTF8;
         var options = SetupOptions.Parse(args, Environment.GetEnvironmentVariable("NETSCHOOL_ENROLL_TOKEN"), Student);
         // Token bola jarayonlarga muhit orqali o'tmaydi: xizmatga faqat stdin orqali beriladi.
@@ -41,6 +43,12 @@ internal static class Program
         }
     }
 
+    internal static bool IsAdministrator()
+    {
+        using var caller = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(caller).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
     private static (int Code, string? Message) Execute(SetupOptions options)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) ||
@@ -51,8 +59,7 @@ internal static class Program
         string? ca = null;
         if (options.Unattended)
         {
-            using var caller = WindowsIdentity.GetCurrent();
-            if (!new WindowsPrincipal(caller).IsInRole(WindowsBuiltInRole.Administrator))
+            if (!IsAdministrator())
                 return (2, "Administrator huquqi kerak (yoki GPO startup skriptida SYSTEM sifatida).");
             if (options.Ca != null && (ca = SetupOptions.ResolveCa(options.Ca, Path.GetDirectoryName(Environment.ProcessPath)!, File.Exists)) == null)
                 return (3, $"CA fayli topilmadi (Setup.exe yonidan va joriy papkadan qidirildi): {options.Ca}");
@@ -159,6 +166,10 @@ internal static class Program
         (error ? Console.Error : Console.Out).WriteLine(message);
         if (!silent && OperatingSystem.IsWindows()) MessageBoxW(0, message, Title, error ? 0x10u : 0x40u);
     }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AttachConsole(int processId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(nint window, string message, string title, uint flags);

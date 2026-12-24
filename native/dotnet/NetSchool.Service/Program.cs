@@ -383,13 +383,12 @@ internal static class StudentHost
         pipe.RecordingLog = message => log.LogWarning("{Message}", message);
         var recorder = new Recorder(new UiRecordingSink(pipe), clock);
         var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
-        // PC yonishi bilan yozuv: oxirgi yo'riqnoma shu faylda, boot'da birinchi heartbeat'dan oldin tiklanadi.
-        var recordingCache = new RecordingCache(Path.Combine(state, "recording.json"), message => log.LogWarning("{Message}", message));
         // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
         var network = new SystemNetworkSignal();
         // Veb siyosati (qurilma kaliti): kengaytma quvuri shu nusxadan oladi va unga hisobot beradi.
         var sync = web.Policy = PolicySync.ForHub(hub, Path.Combine(state, "policy-baseline.json"), clock, message => log.LogWarning("{Message}", message));
-        var agent = device.Agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, RecordingCache = recordingCache, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show });
+        var agent = device.Agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show });
+        pipe.UiConnected = agent.ResumeRecording;
         return (agent, new Owned(device, web, hub, thumbnails, network, pipe));
     }
 }

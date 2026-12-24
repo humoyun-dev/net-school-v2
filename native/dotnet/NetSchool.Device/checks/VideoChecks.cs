@@ -45,6 +45,28 @@ internal static class VideoChecks
         Trouble();
         Large();
         Upkeep();
+        Restarted();
+    }
+
+    // Soat orqaga surildi va xizmat qayta ishga tushdi: `seq` oldin berilganlardan (spool, arxiv, videoga ulangan) keyin davom etadi. Hub takroriy
+    // `seq` ni eski bo'lak deb biladi va yangisi yo'qolardi.
+    private static void Restarted()
+    {
+        var spool = SpoolChecks.NewSpool(out var root);
+        RecordingSpool Again() => new(spool.SpoolDir, spool.ArchiveDir, Path.Combine(root, "upload-tmp"));
+        var waiting = spool.Add(null, Noon, 2_500, Piece(1));
+        Check.Eq(Again().Add(null, Noon, 2_000, Piece(2)).Seq, waiting.Seq + 1, "spool'dagi bo'lak raqami qayta berilmaydi");
+        var joined = spool.Add(null, Noon + 60_000, 2_500, Piece(3));
+        spool.Archive(joined.Key);
+        Check.True(!File.Exists(Path.Combine(spool.ArchiveDir, joined.Key)), "bo'lak videoga ulandi");
+        Check.Eq(Again().Add(null, Noon + 60_000, 2_500, Piece(4)).Seq, joined.Seq + 1, "videoga ulangan bo'lak raqami ham qayta berilmaydi");
+        File.WriteAllText(Path.Combine(spool.ArchiveDir, "2026-12-22_imtihon.mp4"), "buzuq");
+        File.WriteAllBytes(Path.Combine(spool.ArchiveDir, $"{Noon + 120_000}_{(Noon + 120_000) / 1000}_2500_none.mp4"), Piece(5));
+        var next = Again();
+        Check.Eq(next.Add(null, Noon + 1, 2_500, Piece(6)).Seq, (Noon + 120_000) / 1000 + 1, "arxivda ulanishni kutayotgan bo'lak ham hisobda; buzuq video to'smaydi");
+        Check.Throws<InvalidDataException>(() => next.Add(null, (int.MaxValue + 1L) * 1000, 2_500, Piece(7)), "int32 dan katta seq rad etiladi");
+        Check.True(next.Add(null, Noon + 2, 2_500, Piece(8)).Seq > 0, "bitta yaroqsiz vaqt keyingi bo'laklarni to'smaydi");
+        Directory.Delete(root, true);
     }
 
     private static void OneFile()

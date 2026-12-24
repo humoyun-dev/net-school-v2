@@ -74,7 +74,12 @@ public partial class MainWindow
         await attempt.RunAsync(() => run.VerifyAsync(hub.Classroom),
             token => TeacherBroadcast.StartAsync(hub.Classroom, hub.Origin, target.Id, profile, BackendChanged, token),
             child => child.Completion,
-            UpdateStatus,
+            () =>
+            {
+                UpdateStatus();
+                // Manba shu paytda o‘zgarmayotgan bo‘lsa yangi kadr kelmaydi: ko‘rikdagi kadr birinchi bo‘lib yuboriladi.
+                if (PreviewImage.Source is BitmapSource shownFrame) attempt.Sender?.Submit(shownFrame);
+            },
             error => ShareFailed(run, error));
         broadcast = null;
         UpdatePreviewControls();

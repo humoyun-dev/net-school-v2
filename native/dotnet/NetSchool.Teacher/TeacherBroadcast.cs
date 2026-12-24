@@ -24,6 +24,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
     private readonly Channel<byte[]> frames = Channel.CreateBounded<byte[]>(
         new BoundedChannelOptions(1) { SingleWriter = true, SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
         ReturnFrame);
+    private readonly StillFrames still;
     private RenderTargetBitmap? surface;
     private DrawingVisual? visual;
     private int disposing;
@@ -34,6 +35,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
         Profile = profile;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         backend = new EncoderBackendStatus(lifetime.Token, backendChanged);
+        still = new StillFrames(frames.Reader, ReturnFrame);
     }
 
     public static async Task<TeacherBroadcast> StartAsync(ClassroomClient client, Uri origin, Guid lessonId,
@@ -104,6 +106,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             lifetime.Cancel();
             frames.Writer.TryComplete();
             while (frames.Reader.TryRead(out var frame)) ReturnFrame(frame);
+            still.Dispose();
         }
     }
 
@@ -195,6 +198,7 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
         ready.TrySetResult();
         onAir();
         var header = new byte[4];
+        long written = 0;
         void WriteUnit(byte[] unit)
         {
             feedback.CheckActive(token);
@@ -205,20 +209,20 @@ internal sealed class TeacherBroadcast : IAsyncDisposable
             input.Write(unit);
             feedback.CheckActive(token);
             input.Flush();
+            written++;
         }
-        while (frames.Reader.WaitToReadAsync(token).AsTask().GetAwaiter().GetResult())
+        still.Run(() =>
         {
-            if (!frames.Reader.TryRead(out var pixels)) continue;
-            try
-            {
-                // Faqat MTA egasi va faqat tasdiqlangan navbatdagi xom kadr uchun. Kodek rad etsa odatdagidek davom etadi.
-                if (feedback.TakeRequest(token)) encoder.TryRequestKeyFrame();
-                feedback.CheckActive(token);
-                encoder.Encode(pixels, Profile.Width * 4, WriteUnit);
-                backend.Observe(encoder.IsHardwareAccelerated);
-            }
-            finally { ReturnFrame(pixels); }
-        }
+            // Faqat MTA egasi. Kodek rad etsa odatdagidek davom etadi.
+            if (!feedback.TakeRequest(token)) return false;
+            encoder.TryRequestKeyFrame();
+            return true;
+        }, pixels =>
+        {
+            feedback.CheckActive(token);
+            encoder.Encode(pixels, Profile.Width * 4, WriteUnit);
+            backend.Observe(encoder.IsHardwareAccelerated);
+        }, () => written, token);
     }
 
     public async ValueTask DisposeAsync()

@@ -473,7 +473,7 @@ internal sealed class SyntheticRecordingSink(RecordingSpool spool, Action<JsonOb
 {
     private readonly Lock _gate = new();
     private Timer? _timer;
-    private Guid _lesson;
+    private Guid? _lesson;
     private long _begin;
     private int _n;
 

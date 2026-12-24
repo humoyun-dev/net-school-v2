@@ -95,9 +95,10 @@ public sealed partial class Recorder
         }
     }
 
-    // Har heartbeat'da chaqiriladi: ishlab turgan yozuvda hech narsa qilmaydi; `Unsupported` bo'lsa `retry` o'tgach shu darsda qayta urinadi.
+    // Har heartbeat'da chaqiriladi: ishlab turgan yozuvda hech narsa qilmaydi; `Unsupported` bo'lsa `retry` o'tgach shu darsda qayta urinadi
+    // (`now`: to'siq yo'qoldi, masalan UI ulandi — kutmasdan).
     // shortcut: yo'riqnoma (fps, kenglik) o'zgarsa qayta ishga tushirilmaydi, keyingi darsda yangilanadi.
-    public async Task StartAsync(RecordingStart start)
+    public async Task StartAsync(RecordingStart start, bool now = false)
     {
         Task? stopping = null;
         var renew = false;
@@ -106,7 +107,7 @@ public sealed partial class Recorder
             // Har heartbeat ruxsatni yangilaydi: ishlab turgan yozuv muddati sinkka yetkaziladi (UI uni o'z soatida sanaydi).
             renew = _running && !_retrying && start.LessonId == _lesson;
             if (_running && start.LessonId != _lesson) stopping = StopLocked();
-            else if (_unsupported && (start.LessonId != _lesson || _clock.MonotonicMs >= _retryAt))
+            else if (_unsupported && (now || start.LessonId != _lesson || _clock.MonotonicMs >= _retryAt))
             {
                 _retrying = start.LessonId == _lesson;
                 _unsupported = false;

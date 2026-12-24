@@ -5,6 +5,7 @@ using NetSchool.Teacher;
 await PublisherFeedbackChecks.RunAsync();
 await PreviewChecks.RunAsync();
 await ShowHoldChecks.RunAsync();
+await StillFramesChecks.RunAsync();
 await RoomDirectoryChecks.RunAsync();
 await RoomRosterChecks.RunAsync();
 await LessonChangeChecks.RunAsync();

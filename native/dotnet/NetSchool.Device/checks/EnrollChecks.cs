@@ -19,6 +19,7 @@ internal static class EnrollChecks
         await Claim();
         await Refusals();
         await Rerun();
+        await LostReply();
         await Cli();
     }
 
@@ -28,6 +29,7 @@ internal static class EnrollChecks
         public string Dir { get; } = Directory.CreateTempSubdirectory("netschool-enroll-").FullName;
         public string Companion => Path.Combine(Dir, "companion");
         public string Helper => Path.Combine(Dir, "helper");
+        public string[] PendingClaims => Directory.Exists(Helper) ? Directory.GetFiles(Helper, "claim-*") : [];
         public Func<string, Exception?>? Deny;
         public Action<string>? After;
         public EnrollmentStore Store => new(Companion, Helper, path =>
@@ -133,6 +135,7 @@ internal static class EnrollChecks
         Check.Eq(DeviceKey.FromPem(File.ReadAllText(Path.Combine(root.Helper, "helper.key"))).PublicKey, helperKey, "helper.key claim'dagi kalit");
         Check.Eq(File.ReadAllText(Path.Combine(root.Helper, "hub-ca.pem")), hub.Ca.Pem, "helper CA");
         Check.True(Directory.GetDirectories(root.Dir).Select(Path.GetFileName).Order().SequenceEqual(["companion", "helper"]), "staging katalog qolmaydi");
+        Check.Eq(root.PendingClaims.Length, 0, "ro'yxatdan o'tgach claim kalitlari fayli o'chiriladi");
         var inspected = CompanionProfile.Inspect(root.Companion);
         Check.True(inspected.State == ProfileState.Installed && inspected.DeviceId == hub.Device, "Setup preflight .NET profilini taniydi");
 
@@ -161,6 +164,7 @@ internal static class EnrollChecks
         // 401: imzosiz so'rov qayta yuborilmaydi (aks holda token cheklovi va audit ikki marta uriladi).
         var rejected = await Fails(_ => Envelope(401, "unauthenticated"), hub.Request(Nse), root, "rad etilgan token");
         Check.True(rejected.ExitCode == 4 && hub.Claims.Count == before + 1, "rad etilgan token: 4, claim bir marta");
+        Check.Eq(root.PendingClaims.Length, 0, "rad etilgan claim kalitlari qolmaydi");
         var taken = await Fails(_ => Envelope(409, "conflict", "already_enrolled"), hub.Request(Nse), root, "already_enrolled");
         Check.True(taken.ExitCode == 4 && taken.Message.Contains("409 conflict already_enrolled"), "409 sababi xabarda");
         var limit = await Fails(_ => Envelope(409, "conflict", "token_device_limit"), hub.Request(Nse), root, "token_device_limit");
@@ -221,7 +225,7 @@ internal static class EnrollChecks
         File.WriteAllText(Path.Combine(half.Companion + ".new", "device.key"), "yarim");
         Directory.CreateDirectory(Path.Combine(half.Helper, "helper.key"));
         var broken = await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request(Nse), half.Store), "claim'dan keyin yozib bo'lmadi");
-        Check.True(broken.ExitCode == 3 && broken.Message.Contains("retire"), "qurilmani panelda chiqarish kerakligi aytiladi (3)");
+        Check.True(broken.ExitCode == 3 && broken.Message.Contains("same token"), "o'sha token bilan qayta ishga tushirish aytiladi (3)");
         Check.Eq(CompanionProfile.Inspect(half.Companion).State, ProfileState.Clean, "yarim holat preflight'da toza");
         Directory.Delete(Path.Combine(half.Helper, "helper.key"));
         await Enrollment.EnrollAsync(hub.Request(Nse), half.Store);
@@ -247,6 +251,72 @@ internal static class EnrollChecks
             "helper sozlamalari qayta yoziladi");
         File.Delete(Path.Combine(half.Helper, "helper.key"));
         Check.Throws<InvalidOperationException>(half.Store.ConfigureHelper, "helper.key yo'q: xato");
+    }
+
+    // Hub claim'ni qabul qildi, lekin javob kompyuterga yetmadi yoki fayllar yozilmadi: o'sha token bilan qayta ishga tushirish
+    // o'sha qurilmani beradi. Stub haqiqiy hub kabi: sarflangan token faqat o'sha ikki kalitga o'sha qurilmani qaytaradi.
+    private static async Task LostReply()
+    {
+        await using var hub = new Hub();
+        var spent = new Dictionary<string, (string Keys, Guid Device)>();
+        var lose = false;
+        var refusal = Envelope(401, "unauthenticated");
+        hub.Reply = request =>
+        {
+            var claim = JsonNode.Parse(request.Body)!.AsObject();
+            string token = claim["token"]!.GetValue<string>(), keys = $"{claim["publicKey"]} {claim["helperPublicKey"]}";
+            if (token == "nse_typo") return refusal;
+            if (!spent.TryGetValue(token, out var first)) spent[token] = first = (keys, Guid.NewGuid());
+            if (first.Keys != keys) return refusal;
+            var reply = TestReply.Json(201, $$"""{"deviceId":"{{first.Device}}","siteId":"{{hub.Site}}","heartbeatIntervalSeconds":10}""");
+            return lose ? reply with { DeclaredLength = 4096 } : reply;
+        };
+
+        using var root = new Root();
+        lose = true;
+        var lost = await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request(Nse), root.Store), "javob yo'lda uzildi");
+        Check.True(lost.ExitCode == 3 && spent.Count == 1 && !root.Store.Exists, "hub qabul qilgan, kompyuter bilmaydi: 3");
+        Check.True(root.PendingClaims is [var pending] && !pending.Contains(Nse) && !File.ReadAllText(pending).Contains(Nse), "kalitlar saqlangan, token yozilmagan");
+        lose = false;
+        // Orada boshqa token (xato terilgan) sinab ko'rilsa ham birinchi claim kalitlari qoladi.
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request("nse_typo"), root.Store), "xato token");
+        Check.Eq(await Enrollment.EnrollAsync(hub.Request(Nse), root.Store), spent[Nse].Device, "o'sha token: o'sha qurilma qaytadi");
+        var profile = root.Store.Load()!;
+        Check.True(spent[Nse].Keys == $"{profile.PublicKey} {DeviceKey.FromPem(File.ReadAllText(Path.Combine(root.Helper, "helper.key"))).PublicKey}" && root.PendingClaims.Length == 0,
+            "diskdagi kalitlar hubdagi bilan bir xil, claim fayli o'chirildi");
+
+        // Javob keldi, jarayon profilni yozib ulgurmadi.
+        using var crash = new Root();
+        Directory.CreateDirectory(Path.Combine(crash.Helper, "helper.key"));
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request(Nsk, machineId: Guid1), crash.Store), "profil yozilmadi");
+        Directory.Delete(Path.Combine(crash.Helper, "helper.key"));
+        Check.Eq(await Enrollment.EnrollAsync(hub.Request(Nsk, machineId: Guid1), crash.Store), spent[Nsk].Device, "profil yozilmagan claim ham tiklanadi");
+
+        // Boshqa hub o'sha tokenga ham bu kalitlarni olmaydi.
+        await using var other = new Hub();
+        other.Reply = _ => Envelope(503, "upstream_unavailable");
+        using var moved = new Root();
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(other.Request(Nse), moved.Store), "boshqa hub: 503");
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(other.Request(Nse), moved.Store), "boshqa hub: yana 503");
+        Check.Eq(other.Claims[0]["publicKey"]!.GetValue<string>(), other.Claims[1]["publicKey"]!.GetValue<string>(), "noaniq xatodan keyin kalit o'zgarmaydi");
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request(Nse), moved.Store), "birinchi hub boshqa kalitni rad etadi");
+        Check.True(hub.Claims[^1]["publicKey"]!.GetValue<string>() != other.Claims[0]["publicKey"]!.GetValue<string>(), "kalitlar hubga bog'langan");
+
+        // Saqlangan kalitdagi qurilma panelda chiqarilgan (band kalit, 409): o'sha ishga tushirishning o'zida yangi kalitlar olinadi.
+        other.Reply = request => JsonNode.Parse(request.Body)!["publicKey"]!.GetValue<string>() == other.Claims[0]["publicKey"]!.GetValue<string>()
+            ? Envelope(409, "conflict") : null;
+        Check.Eq(await Enrollment.EnrollAsync(other.Request(Nse), moved.Store), other.Device, "chiqarilgan qurilmadan keyin yangi kalit bilan o'tadi");
+
+        // Buzilgan fayl to'siq emas; ro'yxatdan o'tgan kompyuterda qolgan faylni sozlash qadami o'chiradi.
+        using var torn = new Root();
+        other.Reply = _ => Envelope(503, "upstream_unavailable");
+        await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(other.Request(Nse), torn.Store), "503");
+        File.WriteAllText(torn.PendingClaims[0], "{");
+        other.Reply = null;
+        await Enrollment.EnrollAsync(other.Request(Nse), torn.Store);
+        File.WriteAllText(Path.Combine(torn.Helper, "claim-qoldiq.json"), "x");
+        torn.Store.ConfigureHelper();
+        Check.True(torn.Store.Exists && torn.PendingClaims.Length == 0, "qoldiq claim fayli o'chiriladi");
     }
 
     private static async Task Cli()

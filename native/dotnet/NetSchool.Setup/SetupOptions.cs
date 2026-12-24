@@ -58,6 +58,13 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
         return candidates.FirstOrDefault(exists);
     }
 
+    // Ro'yxatdan o'tgan kompyuterda profil katalogini faqat SYSTEM va administratorlar o'qiydi: huquqsiz Setup sog'lom profilni ham tasdiqlay
+    // olmaydi, shuning uchun aybni profilga qo'ymaydi.
+    internal static string ProfileBlocked(bool administrator) => administrator
+        ? "Mavjud Companion profilini tasdiqlab bo‘lmadi. Administrator tekshirishi kerak."
+        : "Setup administrator huquqisiz ishga tushirilgan, bu kompyuterdagi NetSchool profilini faqat administrator o‘qiy oladi. " +
+          "Setup faylini o‘ng tugma bilan bosib, «Administrator sifatida ishga tushirish» (Run as administrator) ni tanlang.";
+
     // MSI 3010 (qayta yuklash kerak) faqat qolgan hammasi muvaffaqiyatli bo'lsa ko'rsatiladi.
     internal static int ExitCode(int msi, int setup) => setup == 0 && msi == 3010 ? 3010 : setup;
 

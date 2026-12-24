@@ -27,6 +27,8 @@ internal static class RecordingPipeChecks
         await SpoolFailures();
         await StaleRun();
         await Detached();
+        await LateUi();
+        await ClockBack();
     }
 
     // Ishlab turgan sessiya paytida spool ajratilsa (tozalagich tekshiruvi yiqildi) jim tashlash emas: UI to'xtatiladi, Recorder `degraded`, seans saqlanadi.
@@ -339,6 +341,77 @@ internal static class RecordingPipeChecks
         var entry = spool.List()[0];
         Check.True(entry.LessonId == null && entry.Key.Contains("_none.", StringComparison.Ordinal) && entry.Key.EndsWith(".mp4", StringComparison.Ordinal),
             "imtihon bo'lagi lessonId'siz (nom `..._none.mp4`): uploader uni captureMode=exam, lessonId'siz e'lon qiladi");
+        await client.DisposeAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await server.DisposeAsync();
+        Directory.Delete(root, true);
+    }
+
+    // O'quvchi hali kirmagan (UI yo'q): start yiqildi. UI ulangan zahoti xizmat xabardor bo'ladi va o'sha payt yozuv boshlana oladi.
+    private static async Task LateUi()
+    {
+        var spool = NewSpool(out var root);
+        var ui = new PipeStudentUi { Spool = spool };
+        var recorder = new Recorder(new UiRecordingSink(ui));
+        ui.UiConnected = () => _ = recorder.StartAsync(Start(), now: true);
+        await recorder.StartAsync(Start());
+        Check.True(recorder is { State: RecorderState.Unsupported, Failure: "ui_unavailable" }, "UI yo'q: yozuv boshlanmadi (ui_unavailable)");
+        for (var i = 0; i < 2; i++)
+        {
+            var (server, client) = await PipeChecks.Pair();
+            var run = ui.RunAsync(server, CancellationToken.None);
+            await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+            var ask = await PipeChecks.Next<RecordingStartMessage>(client).WaitAsync(TimeSpan.FromSeconds(5));
+            await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+            await Wait(() => recorder.State == RecorderState.On, i == 0 ? "UI ulandi: yozuv shu zahoti boshlandi" : "UI qayta ulandi: yozuv shu zahoti davom etdi");
+            await client.DisposeAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            await server.DisposeAsync();
+            await Wait(() => recorder is { State: RecorderState.Unsupported, Failure: "ui_disconnected" }, "UI uzildi: yozuv to'xtadi");
+        }
+        Directory.Delete(root, true);
+    }
+
+    // PC soati yozuv paytida bir soat orqaga surildi: yozuv yangi soat bilan shu sessiyada davom etadi, soat yetib olishini kutmaydi. Takroriy va
+    // eski soatdagi bo'laklar baribir rad etiladi, `seq` esa faqat o'sadi.
+    private static async Task ClockBack()
+    {
+        var spool = NewSpool(out var root);
+        var clock = new FakeClock();
+        var ui = new PipeStudentUi { Spool = spool, Clock = clock };
+        var logs = new List<string>();
+        ui.RecordingLog = logs.Add;
+        var (server, client) = await PipeChecks.Pair();
+        var run = ui.RunAsync(server, CancellationToken.None);
+        await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+        await PipeChecks.Connected(ui);
+        var starting = ui.StartRecordingAsync(Start(10), TimeSpan.FromSeconds(10), CancellationToken.None);
+        var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+        await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var t0 = clock.WallMs;
+        clock.Advance(10_000);
+        await Segment(client, ask.Gen, t0, 10_000, Mp4);
+        await Wait(() => spool.List().Count == 1, "soat surilishidan oldingi bo'lak qabul qilindi");
+        // Ikkinchi bo'lak ichida soat surildi: u eski soatda boshlangan, yangi soatda esa kelajakda.
+        clock.Advance(10_000);
+        clock.WallMs -= 3_600_000;
+        await Segment(client, ask.Gen, t0 + 10_000, 10_000, Mp4);
+        await Wait(() => logs.Count == 1, "surilish ichidagi bo'lak rad etildi");
+        var t1 = clock.WallMs;
+        clock.Advance(10_000);
+        await Segment(client, ask.Gen, t1, 10_000, Mp4);
+        await Wait(() => spool.List().Count == 2, "keyingi bo'lak yangi soat bilan qabul qilindi: yozuv soat yetib olishini kutmadi");
+        clock.Advance(10_000);
+        await Segment(client, ask.Gen, t1, 10_000, Mp4);
+        await Segment(client, ask.Gen, t1 - 20_000, 10_000, Mp4);
+        await Segment(client, ask.Gen, t0, 10_000, Mp4);
+        await Segment(client, ask.Gen, t1 + 10_000, 10_000, Mp4);
+        await Wait(() => spool.List().Count == 3, "yozuv davom etmoqda");
+        await Wait(() => logs.Count == 4, "takroriy, orqaga qaytgan va eski soatdagi bo'laklar rad etildi");
+        var seqs = spool.List().OrderBy(e => e.Seq).Select(e => e.StartedAt);
+        Check.True(seqs.SequenceEqual([t0, t1, t1 + 10_000]) && spool.List().Select(e => e.Seq).Distinct().Count() == 3, "seq yozilish tartibida o'sadi, takrorlanmaydi");
         await client.DisposeAsync();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         await server.DisposeAsync();

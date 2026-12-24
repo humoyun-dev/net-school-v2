@@ -140,6 +140,7 @@ public partial class MainWindow : Window
 
     private async void Room_Changed(object sender, SelectionChangedEventArgs e)
     {
+        selection.Set([]);
         StopFollowing();
         ResetRoster();
         if (busy) return;
@@ -190,6 +191,7 @@ public partial class MainWindow : Window
         profile = fresh;
         lesson = current;
         lessonVerified = true;
+        if (current != null) selection.Keep(current.DeviceIds);
         LessonDetails.Text = current == null ? "Bu xonada faol dars yo‘q." :
             $"{current.Title ?? "Faol dars"} · {current.DeviceIds.Length} ta qurilma · " +
             $"tugash vaqti {current.ScheduledEndAt.ToLocalTime():t}";

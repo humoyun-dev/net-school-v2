@@ -35,7 +35,7 @@ Ikkala fayl ham `0.1.1` laboratoriya yig‘ilmasiga tegishli. Tashkilot imzosi q
 Administrator terminalida yoki GPO startup skriptida (SYSTEM):
 
 ```powershell
-NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hub-ca.pem
+start /wait "" NetSchool-Student-Setup.exe --hub https://hub.school.lan --token nsk_... --ca hub-ca.pem
 ```
 
 `--hub` berilsa oyna ochilmaydi: Setup MSI ni o‘rnatadi (shu reliz o‘rnatilgan bo‘lsa o‘tkazadi), so‘ng o‘rnatilgan `NetSchool.Service.exe setup` ni chaqiradi. Token unga faqat stdin orqali beriladi, `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Qo‘shimcha bayroqlar: `--force`, `--no-meshagent`, `--quiet`. Nisbiy `--ca` avval Setup.exe turgan papkadan qidiriladi. Chiqish kodlari: 0 tayyor, 1 bog‘lash qo‘lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, 5 MeshAgent, 6 NetSchool o‘rnatilmadi, 3010 qayta yuklash kerak. Go helper turgan kompyuterda bir qadamli o‘rnatish hech narsa o‘zgartirmaydi (6): u yerda MSI panelning P2g amali bilan o‘rnatiladi. Faqat Electron Companion bo‘lsa, MSI o‘rnatiladi, lekin ro‘yxatdan o‘tilmaydi va xizmat sozlanmaydi (6).

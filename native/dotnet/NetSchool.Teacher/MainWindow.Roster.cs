@@ -12,7 +12,10 @@ public partial class MainWindow
         roster.Cancel();
         RosterPanel.Visibility = Visibility.Collapsed;
         rosterRows = [];
-        RosterList.ItemsSource = null;
+        // Ro‘yxat dasturdan bo‘shatildi: o‘qituvchining tanlovi saqlanadi, yangi ro‘yxatda tiklanadi.
+        renderingRoster = true;
+        try { RosterList.ItemsSource = null; }
+        finally { renderingRoster = false; }
         RosterStatus.Text = "";
     }
 

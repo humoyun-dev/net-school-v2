@@ -127,7 +127,6 @@ internal sealed class AgentRig : IAsyncDisposable
     public PlatformFacts Facts { get; set; } = new(PlatformKind.Windows, "x64");
     public OverlayLease Overlay { get; private set; } = null!;
     public OutcomeStore Outcomes { get; private set; } = null!;
-    public RecordingCache? RecordingCache { get; private set; }
     public Agent Agent { get; private set; } = null!;
 
     // `pinned`: qurilma ishonadigan CA; berilmasa hub sertifikatini bergan CA.
@@ -149,9 +148,7 @@ internal sealed class AgentRig : IAsyncDisposable
         Outcomes = new OutcomeStore(Path.Combine(Dir, "outcomes.json"));
         var processor = new CommandProcessor(Client, Outcomes, Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        // Yozuvchi bo'lsa boot keshi ham: `keepDir` bilan bir xil `Dir` qayta ishlatilsa qayta ishga tushish taqlid qilinadi.
-        RecordingCache = recorder == null ? null : new RecordingCache(Path.Combine(Dir, "recording.json"));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, RecordingCache = this.RecordingCache, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Show = show == null ? null : new ShowController(new HubShowApi(Client), show, Hub.Origin, () => Overlay.View.Locked, () => Clock.MonotonicMs) }, options);
     }
 

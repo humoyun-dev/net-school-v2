@@ -49,7 +49,7 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
     public static bool IsVideo(ReadOnlySpan<byte> head) =>
         head.Length >= 12 && (head.Slice(4, 4).SequenceEqual("ftyp"u8) || (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3));
 
-    // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa +1. Shuning uchun
+    // `seq`: bo'lak boshlangan epoch soniyasi (qayta ishga tushganda ham o'sadi); bir soniyada ikkita bo'lak chiqsa yoki soat orqaga surilsa +1. Shuning uchun
     // imtihon (darssiz) bo'lak ham reboot'dan keyin yagona seq oladi: hub takroriy e'lonni idempotent (`onConflictDoNothing`) qabul qiladi.
     // shortcut: seq int32 (hub ustuni), 2038-yilgacha.
     // `lessonId` null: darssiz (imtihon) bo'lak, nom `..._none.mp4` (TryParse uni null sifatida o'qiydi).
@@ -60,8 +60,13 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
         if (!IsVideo(bytes)) throw new InvalidDataException("bo'lak video konteyneri emas");
         if (startedAt <= 0 || startedAt > 999_999_999_999_999 || durationMs is <= 0 or > int.MaxValue) throw new InvalidDataException("bo'lak vaqti yaroqsiz");
         long seq;
-        lock (_gate) seq = _lastSeq = Math.Max(startedAt / 1000, _lastSeq + 1);
-        if (seq > int.MaxValue) throw new InvalidDataException("seq int32 dan oshdi");
+        lock (_gate)
+        {
+            if (_lastSeq < 0) _lastSeq = StoredSeq();
+            seq = Math.Max(startedAt / 1000, _lastSeq + 1);
+            if (seq > int.MaxValue) throw new InvalidDataException("seq int32 dan oshdi");
+            _lastSeq = seq;
+        }
         var key = $"{startedAt}_{seq}_{durationMs}_{(lessonId is { } id ? id.ToString() : "none")}.mp4";
         Directory.CreateDirectory(SpoolDir);
         Directory.CreateDirectory(tmpDir);
@@ -81,6 +86,28 @@ public sealed partial class RecordingSpool(string spoolDir, string archiveDir, s
             throw;
         }
         return new SpoolEntry(key, lessonId, seq, startedAt, durationMs, bytes.Length);
+    }
+
+    // Diskdagi eng katta `seq`: PC soati orqaga surilib xizmat qayta ishga tushsa ham oldin berilgan raqam takrorlanmaydi (hub takroriy `seq` ni
+    // eski bo'lak deb biladi, yangisi yo'qolardi). Bo'lak spool -> arxiv -> video yo'lida ko'chadi, o'qish ham shu tartibda: hech biri o'tib ketmaydi.
+    private long StoredSeq()
+    {
+        var last = 0L;
+        var paths = Names().ToList();
+        if (Directory.Exists(ArchiveDir)) paths.AddRange(Directory.EnumerateFiles(ArchiveDir, "*.mp4"));
+        foreach (var path in paths)
+        {
+            var name = Path.GetFileName(path);
+            if (TryParse(name, out _, out var seq, out _, out _, out _)) last = Math.Max(last, seq);
+            else if (RecordingVideo.IsName(name))
+                try
+                {
+                    using var video = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    last = Math.Max(last, Mp4Track.Read(video).LastSeq);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        }
+        return last;
     }
 
     // Windows: antivirus/indekslovchi faylni soniyalab ushlashi mumkin (rename EPERM/EBUSY): qisqa kutib qayta uriniladi.

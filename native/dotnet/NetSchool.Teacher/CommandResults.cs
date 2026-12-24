@@ -101,6 +101,38 @@ internal static class CommandResults
     }
 }
 
+// Buyruq nishoni: o‘qituvchi tanlagan kompyuterlar. Dars yangilanganda saqlanadi. Bo‘sh tanlov butun sinf degani, shuning uchun u faqat
+// o‘qituvchining o‘z harakati bilan bo‘shaydi: tanlanganlarning hammasi darsdan chiqib ketsa (`Lost`) keyingi buyruq yuborilmaydi.
+internal sealed class RosterSelection
+{
+    private readonly HashSet<Guid> selected = [];
+    internal int Count => selected.Count;
+    internal bool Lost { get; private set; }
+
+    internal bool Contains(Guid deviceId) => selected.Contains(deviceId);
+
+    internal void Set(IEnumerable<Guid> deviceIds)
+    {
+        selected.Clear();
+        selected.UnionWith(deviceIds);
+        Lost = false;
+    }
+
+    internal void Keep(IEnumerable<Guid> present)
+    {
+        if (selected.Count == 0) return;
+        selected.IntersectWith(present);
+        Lost = selected.Count == 0;
+    }
+
+    internal Guid[]? Targets(Lesson lesson)
+    {
+        if (!Lost) return CommandResults.Targets(selected, lesson);
+        Lost = false;
+        throw new ArgumentException("Buyruq yuborilmadi: tanlangan kompyuterlar endi bu darsda yo‘q. Darsdagi barcha kompyuterlarga yuborish uchun yana bosing.");
+    }
+}
+
 internal static class HubPanel
 {
     // Panel (fayllar, miniaturalar, siyosat, masofaviy ekran, yozuvlar, taqdimot) tizim brauzerida ochiladi.

@@ -25,6 +25,6 @@ docker run --rm --network none --user 65534:65534 \
 
 ## B04 paketida foydalanish
 
-Talaba Setup dasturi imzo va mahsulotni tekshirgach, profilni hamda mavjud helper va Mesh Agent qaydlarini o‘qiydi. Bloklangan profil bilan o‘rnatish to‘xtaydi. MSI profil katalogiga fayl yozmaydi. O‘rnatish yakunida Setup shu holatlarni takror solishtiradi. [Windows x64 talaba paketi](../../../packaging/windows/student/README.md)
+Talaba Setup dasturi imzo va mahsulotni tekshirgach, profilni hamda mavjud helper va Mesh Agent qaydlarini o‘qiydi. Bloklangan profil bilan o‘rnatish to‘xtaydi. Ro‘yxatdan o‘tgan kompyuterda Setup’ni (`--verify-only` bilan ham) administrator sifatida ishga tushiring: profil katalogini faqat SYSTEM va administratorlar o‘qiydi, huquqsiz Setup shuni aytib to‘xtaydi. MSI profil katalogiga fayl yozmaydi. O‘rnatish yakunida Setup shu holatlarni takror solishtiradi. [Windows x64 talaba paketi](../../../packaging/windows/student/README.md)
 
 Kalit faylining hajmi va vaqti uning ichidagi kalitni tasdiqlashga yetmaydi. Yangilash va qaytishdan keyin aynan shu qurilma IDsi bilan yuborilgan imzoli xabarni hub qabul qilishi Windows pilotida tekshiriladi.

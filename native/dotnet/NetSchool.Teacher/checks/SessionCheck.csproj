@@ -10,6 +10,7 @@
     <Compile Include="../../NetSchool.Media.Windows/PublisherFeedback.cs" Link="PublisherFeedback.cs" />
     <Compile Include="../PreviewLease.cs" />
     <Compile Include="../ShowHold.cs" />
+    <Compile Include="../StillFrames.cs" />
     <Compile Include="../BroadcastProfile.cs" />
     <Compile Include="../HelpRequestSelection.cs" />
     <Compile Include="../LessonChange.cs" />

@@ -33,7 +33,7 @@ internal static class RecordingAgentChecks
         await Interruptions();
         await Reporting();
         await Exam();
-        await StartupCache();
+        await UiConnects();
     }
 
     // Darssiz (imtihon) yozuvi top-level `recordingLease` dan boshlanadi; dars ijarasi undan ustun.
@@ -76,49 +76,40 @@ internal static class RecordingAgentChecks
         Check.Eq(neither.Starts, 0, "dars/imtihon ijarasi yo'q: yozuv boshlanmaydi");
     }
 
-    // PC yonishi bilan: oxirgi yo'riqnoma boot keshiga yoziladi, qayta ishga tushganda birinchi heartbeat'dan oldin tiklanadi; hub (200) ijara bermasa tozalanadi.
-    private static async Task StartupCache()
+    // Kompyuter yondi, hub ruxsat beryapti, lekin o'quvchi hali kirmagan (UI yo'q): UI ulangan zahoti yozuv boshlanadi, 30 s lik qayta
+    // urinishni kutmaydi. Ruxsat bo'lmasa yoki tugagan bo'lsa ulanish yozuvni boshlamaydi.
+    private static async Task UiConnects()
     {
-        var dir = Directory.CreateTempSubdirectory("ns-rec-cache-").FullName;
-        var cacheFile = Path.Combine(dir, "recording.json");
-        try
-        {
-            // Birinchi ishga tushish: imtihon ijarasi keladi, yo'riqnoma keshga yoziladi.
-            var sink = new FakeSink();
-            var first = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(sink));
-            var down = false;
-            first.Sim.Heartbeat = () => down ? TestReply.Json(503, """{"error":{"code":"upstream_unavailable","message":"x"}}""") : TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
-            first.Agent.Start();
-            await Checks.Eventually(() => sink.Starts == 1, "birinchi ishga tushish: imtihon yozuvi boshlandi");
-            await Checks.Eventually(() => File.Exists(cacheFile), "yo'riqnoma boot keshiga yozildi");
-            // Hub uzildi (503): yozuv to'xtaydi, lekin kesh tozalanmaydi (tarmoq xatosi "yozma" degani emas — faqat 200 ijarasiz tozalaydi).
-            down = true;
-            await Checks.Eventually(() => sink.Stops >= 1, "hub uzildi: yozuv to'xtadi");
-            await Task.Delay(100);
-            Check.True(File.Exists(cacheFile), "hub uzilishi (503) boot keshini tozalamaydi");
-            await first.DisposeAsync(); // katalog saqlanadi (qayta yonish taqlidi)
+        var sink = new FakeSink();
+        var ready = false;
+        sink.StartResult = _ => ready ? null : new InvalidOperationException("ui_unavailable");
+        var recorder = new Recorder(sink);
+        await using var rig = AgentRig.Create(recorder: recorder);
+        rig.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
+        rig.Agent.ResumeRecording();
+        rig.Agent.Start();
+        await Checks.Eventually(() => recorder.Failure == "ui_unavailable", "UI yo'q: start yiqildi");
+        var beats = rig.Sim.HeartbeatPaths.Count;
+        await Checks.Eventually(() => rig.Sim.HeartbeatPaths.Count >= beats + 3, "UI yo'q: heartbeat davom etmoqda");
+        Check.Eq(sink.Starts, 1, "UI yo'q: har heartbeat'da qayta urinilmaydi (va ruxsatdan oldingi ulanish hech narsa boshlamadi)");
+        ready = true;
+        rig.Agent.ResumeRecording();
+        await Checks.Eventually(() => recorder.State == RecorderState.On, "UI ulandi: yozuv 30 s ni kutmay boshlandi", 3_000);
+        Check.True(sink.Starts == 2 && sink.Last is { LessonId: null, LeaseMs: > 15_000 and <= 19_000 }, "yo'riqnoma va qolgan ruxsat muddati oxirgi heartbeat'dan");
+        rig.Agent.ResumeRecording();
+        await Task.Delay(100);
+        Check.Eq(sink.Starts, 2, "ishlab turgan yozuvni takroriy ulanish xabari qayta boshlamaydi");
 
-            // Qayta ishga tushish: hub javobi kechikadi (ijara bermaydi), lekin kesh yozuvni birinchi heartbeat'dan oldin tiklaydi.
-            var restored = new FakeSink();
-            var second = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(restored));
-            second.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson) with { DelayMs = 300 };
-            second.Agent.Start();
-            await Checks.Eventually(() => restored.Starts == 1 && restored.Events[0] == "start exam", "boot: kesh yozuvni hub ijarasisiz tikladi (imtihon)");
-            // Hub (200) ijara bermaydi: yozuv to'xtaydi va kesh tozalanadi.
-            await Checks.Eventually(() => restored.Events.Contains("stop"), "hub ijara bermadi: tiklangan yozuv to'xtadi", 3_000);
-            await Checks.Eventually(() => !File.Exists(cacheFile), "hub 'yozma' dedi (200, ijara yo'q): boot keshi tozalandi");
-            await second.DisposeAsync();
-
-            // Kesh tozalangach qayta ishga tushish yozuvni tiklamaydi.
-            var cold = new FakeSink();
-            await using var third = AgentRig.Create(dir: dir, keepDir: true, recorder: new Recorder(cold));
-            third.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
-            third.Agent.Start();
-            await Checks.Eventually(() => third.Last == HubState.Online, "kesh tozalangan: online");
-            await Task.Delay(200);
-            Check.Eq(cold.Starts, 0, "kesh tozalangach boot yozuvni tiklamaydi");
-        }
-        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
+        // Ruxsat 1500 ms, hub boshqa yangilamaydi: tugagach UI ulansa ham yozuv boshlanmaydi.
+        var late = new FakeSink { StartResult = _ => new InvalidOperationException("ui_unavailable") };
+        await using var expired = AgentRig.Create(new AgentOptions { Heartbeat = TimeSpan.FromSeconds(30), PollWaitSeconds = 1, CapabilityCheck = TimeSpan.FromSeconds(30) }, recorder: new Recorder(late));
+        expired.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 1_500, 1_500));
+        expired.Agent.Start();
+        await Checks.Eventually(() => late.Starts == 1, "qisqa ruxsat: start urinildi");
+        await Task.Delay(1_600);
+        expired.Agent.ResumeRecording();
+        await Task.Delay(150);
+        Check.Eq(late.Starts, 1, "ruxsat tugagan: UI ulanishi yozuvni boshlamaydi");
     }
 
     private static async Task Start()

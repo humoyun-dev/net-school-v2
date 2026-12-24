@@ -21,7 +21,7 @@ internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPres
             RootTrust.Untrusted(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool")))
             profile = new(ProfileState.Clean);
         if (profile.State == ProfileState.Blocked)
-            throw new InvalidDataException("Mavjud Companion profilini tasdiqlab bo‘lmadi. Administrator tekshirishi kerak.");
+            throw new InvalidDataException(SetupOptions.ProfileBlocked(Program.IsAdministrator()));
         using var manager = Connect();
         return new(profile, Registered(manager, "NetSchoolHelper"), Registered(manager, "Mesh Agent"), replaceUntrusted);
     }

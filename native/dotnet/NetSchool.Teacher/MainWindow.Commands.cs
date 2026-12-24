@@ -17,7 +17,7 @@ public partial class MainWindow
     private TeacherSession? followedHub;
     private AssignedRoom? followedRoom;
     private RosterRow[] rosterRows = [];
-    private readonly HashSet<Guid> selectedDevices = [];
+    private readonly RosterSelection selection = new();
     private bool renderingRoster;
     private bool liveSeen;
     private Guid? liveLessonId;
@@ -65,7 +65,6 @@ public partial class MainWindow
         (following, followedHub, followedRoom, live) = (null, null, null, null);
         liveSeen = false;
         liveLessonId = null;
-        selectedDevices.Clear();
         rosterRows = [];
         shownRows = [];
         overlayKeys.Clear();
@@ -126,7 +125,7 @@ public partial class MainWindow
     private void RenderRoster()
     {
         // Ro‘yxatdan chiqqan kompyuter tanlovda qolmasin (ro‘yxat yuklanayotganda bo‘sh bo‘lishi mumkin).
-        if (rosterRows.Length > 0) selectedDevices.IntersectWith(rosterRows.Select(r => r.DeviceId));
+        if (rosterRows.Length > 0) selection.Keep(rosterRows.Select(r => r.DeviceId));
         var rows = CommandResults.Rows(rosterRows, LessonCommands(), Lang);
         if (!rows.SequenceEqual(shownRows))
         {
@@ -137,7 +136,7 @@ public partial class MainWindow
             try
             {
                 RosterList.ItemsSource = shownRows = rows;
-                foreach (var row in rows.Where(r => selectedDevices.Contains(r.DeviceId))) RosterList.SelectedItems.Add(row);
+                foreach (var row in rows.Where(r => selection.Contains(r.DeviceId))) RosterList.SelectedItems.Add(row);
                 RosterList.UpdateLayout();
                 scroll?.ScrollToVerticalOffset(offset);
             }
@@ -165,8 +164,7 @@ public partial class MainWindow
     private void Roster_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (renderingRoster) return;
-        selectedDevices.Clear();
-        foreach (var row in RosterList.SelectedItems.OfType<DeviceRow>()) selectedDevices.Add(row.DeviceId);
+        selection.Set(RosterList.SelectedItems.OfType<DeviceRow>().Select(r => r.DeviceId));
         UpdateControls();
     }
 
@@ -175,7 +173,8 @@ public partial class MainWindow
         var ready = CanSend && lesson is { DeviceIds.Length: > 0 };
         OverlayPanel.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         LockRoom.IsEnabled = UnlockRoom.IsEnabled = ready;
-        OverlayScope.Text = selectedDevices.Count > 0 ? $"Nishon: tanlangan {selectedDevices.Count} ta kompyuter." :
+        OverlayScope.Text = selection.Count > 0 ? $"Nishon: tanlangan {selection.Count} ta kompyuter." :
+            selection.Lost ? "Tanlangan kompyuterlar endi bu darsda yo‘q. Nishonni qayta tanlang." :
             $"Nishon: darsdagi barcha {lesson?.DeviceIds.Length ?? 0} ta kompyuter.";
     }
 
@@ -187,7 +186,7 @@ public partial class MainWindow
     private async Task IssueOverlayAsync(bool locking)
     {
         if (!CanSend || lesson is not { } target || session is not { } hub) return;
-        var targets = CommandResults.Targets(selectedDevices, target);
+        var targets = selection.Targets(target);
         var type = locking ? "overlay.lock" : "overlay.unlock";
         // Yangi niyat yangi kalit oladi; noaniq xatodan keyingi takror bosish ayni kalitni ishlatadi.
         var key = overlayKeys.KeyFor(target.Id, type, locking ? LockMessage.Text : null, targets);

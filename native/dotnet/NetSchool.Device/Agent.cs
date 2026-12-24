@@ -75,8 +75,6 @@ public sealed record AgentDeps(
     public Recorder? Recorder { get; init; }
     // Spool'ni hubga bo'shatadi (agent umri davomida, darsdan mustaqil).
     public SpoolUploader? RecordingUpload { get; init; }
-    // PC yonishi bilan yozuvni tiklash uchun oxirgi yo'riqnoma keshi; berilmasa boot'da yozuv tiklanmaydi.
-    public RecordingCache? RecordingCache { get; init; }
     // Topshiriqlar navbati: agent umri davomida, qayta ulanish va qayta ishga tushishda davom etadi.
     public SubmissionQueue? Submissions { get; init; }
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi. Berilmasa `Clock.WallMs`.
@@ -113,6 +111,8 @@ public sealed class Agent
     private Guid? _directiveLesson;
     // Ekran yozuvi (Companion `agent.ts`): ruxsat tugashidan oldin to'xtatish taymeri va uzilishlar hisobi (poll/capability xatosi).
     private CancellationTokenSource? _recordingTimer;
+    // Taymer bilan birga: amaldagi ruxsatning yo'riqnomasi va oxiri (monoton ms), `ResumeRecording` uchun.
+    private (RecordingStart Start, long Until) _recording;
     private int _disconnects;
     // Qayta ulanish (D05). `_heartbeats`: muvaffaqiyatli heartbeatlar soni (poll yiqilgach undan keyingisini kutadi). `_epoch`: tarmoq
     // hodisalari soni. `_resume`: heartbeat o'tdi (poll/capability uyg'onadi). `_kick`: heartbeat'ni kutmasdan uyg'otadi (tarmoq, poll yiqildi).
@@ -162,7 +162,6 @@ public sealed class Agent
         if (deps.Network != null) deps.Network.Changed += OnNetworkChanged;
         deps.Overlay.Restore();
         deps.RecordingUpload?.Start();
-        RestoreRecording();
         deps.Submissions?.Start();
         Emit(s => s);
         _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token), Run(ShowLoopAsync, stop.Token)];
@@ -529,7 +528,7 @@ public sealed class Agent
 
     // Yozuv ijara bilan boshlanadi: darsli ijara (`lesson.recordingLease`, lessonId bor) imtihon ijarasidan (`recordingLease`, darssiz, lessonId yo'q)
     // ustun. To'xtash vaqti `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms`: treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa
-    // vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi. Hub (200) ijara bermasa kesh tozalanadi: keyingi boot'da yozuv boshlanmaydi.
+    // vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi.
     private async Task ApplyRecordingAsync(Recorder recorder, HeartbeatResponse hb, long requested, int disconnects)
     {
         var lessonLease = hb.Lesson?.RecordingLease;
@@ -538,8 +537,6 @@ public sealed class Agent
         Guid? lessonId = lessonLease != null ? hb.Lesson!.Id : null;
         if (lease == null)
         {
-            // Hub aniq javob berdi (dars ham, imtihon ham ijarasiz): yozuv to'xtaydi va boot keshi tozalanadi.
-            deps.RecordingCache?.Clear();
             await StopRecordingAsync();
             return;
         }
@@ -549,31 +546,33 @@ public sealed class Agent
         var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
         if (stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
         {
-            // Yo'riqnomani boot keshiga yozamiz (faqat o'zgarganda): PC qayta yonsa birinchi heartbeat'dan oldin shu bilan tiklanadi.
-            deps.RecordingCache?.Save(lessonId, lease);
-            ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn));
             var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining);
+            ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn), start);
             _ = Task.Run(async () =>
             {
                 try { await recorder.StartAsync(start); }
                 catch (Exception) { }
             });
         }
-        // Ijara bor, lekin hozir boshlamaymiz (muddat tugagan yoki uzilish bo'ldi): to'xtatamiz, lekin keshni tozalamaymiz (vaqtinchalik holat).
+        // Ijara bor, lekin muddati tugagan yoki uzilish bo'ldi.
         else await StopRecordingAsync();
     }
 
-    // PC yonishi bilan: boot keshida "yoz" yo'riqnomasi bo'lsa, birinchi heartbeat'dan oldin yozuvni boshlaymiz (imtihon kuzatuvi uzilmasin).
-    // Hub javobigacha oyna sifatida saqlangan `leaseMs` ishlatiladi; birinchi heartbeat ijarani yangilaydi yoki to'xtatib keshni tozalaydi.
-    // Eng yaxshi harakat: student UI hali ulanmagan bo'lsa start xato beradi va yozuv keyingi heartbeat (yoki Recorder qayta urinishi) bilan boshlanadi.
-    private void RestoreRecording()
+    // O'quvchi oynasi (qayta) ulandi: undan oldingi heartbeat'larda start `ui_unavailable` bilan yiqilgan bo'lishi mumkin. Ruxsat hali amalda
+    // bo'lsa yozuv `Recorder` ning 30 s lik qayta urinishini kutmaydi (kirishdan keyin imtihon yozuvi kechikmasin).
+    public void ResumeRecording()
     {
-        if (deps.Recorder is not { } recorder || deps.RecordingCache is not { } cache) return;
-        if (cache.Restore() is not { } start) return;
-        ArmRecordingStop(TimeSpan.FromMilliseconds(Math.Max(start.LeaseMs - (long)RecordingLimits.StopMargin.TotalMilliseconds, 0)));
+        if (deps.Recorder is not { } recorder) return;
+        RecordingStart start;
+        lock (_gate)
+        {
+            var left = _recording.Until - _clock.MonotonicMs;
+            if (_recordingTimer == null || left <= 0) return;
+            start = _recording.Start with { LeaseMs = (int)left };
+        }
         _ = Task.Run(async () =>
         {
-            try { await recorder.StartAsync(start); }
+            try { await recorder.StartAsync(start, now: true); }
             catch (Exception) { }
         });
     }
@@ -597,7 +596,7 @@ public sealed class Agent
         }
     }
 
-    private void ArmRecordingStop(TimeSpan after)
+    private void ArmRecordingStop(TimeSpan after, RecordingStart start)
     {
         var next = new CancellationTokenSource();
         CancellationTokenSource? previous;
@@ -605,6 +604,7 @@ public sealed class Agent
         {
             previous = _recordingTimer;
             _recordingTimer = next;
+            _recording = (start, _clock.MonotonicMs + start.LeaseMs);
         }
         previous?.Cancel();
         _ = Task.Delay(after, next.Token).ContinueWith(t =>

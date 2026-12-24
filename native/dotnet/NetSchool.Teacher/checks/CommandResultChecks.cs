@@ -16,6 +16,7 @@ internal static class CommandResultChecks
         StatusTexts();
         DeviceRows();
         Targets();
+        Selection();
         await LiveFollowingAsync();
         await StaleCursorAsync();
         await ReconnectAsync();
@@ -95,6 +96,32 @@ internal static class CommandResultChecks
         try { CommandResults.Targets([a, Guid.NewGuid()], lesson); }
         catch (ArgumentException) { return; }
         throw new Exception("CommandResultChecks: darsga kirmagan qurilma nishon bo‘lib qoldi");
+    }
+
+    // Dars yangilanganda darsda qolgan kompyuterlar tanlovda qoladi; tanlov o‘zidan-o‘zi butun sinfga kengaymaydi.
+    private static void Selection()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var lesson = new Lesson(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, "active", at, at.AddHours(1), null, null, [b, c]);
+        var selection = new RosterSelection();
+        selection.Keep(lesson.DeviceIds);
+        Check(!selection.Lost && selection.Targets(lesson) == null, "hech kim tanlanmagan: butun sinf, yangilash buni o‘zgartirmaydi");
+        selection.Set([a, b]);
+        selection.Keep(lesson.DeviceIds);
+        Check(selection.Count == 1 && selection.Contains(b) && !selection.Lost && selection.Targets(lesson) is [var kept] && kept == b, "darsda qolgan kompyuter tanlovda qoladi");
+        selection.Keep([a, c]);
+        selection.Keep(lesson.DeviceIds);
+        Check(selection.Lost && selection.Count == 0, "tanlanganlarning hammasi chiqib ketdi");
+        var refused = false;
+        try { selection.Targets(lesson); }
+        catch (ArgumentException) { refused = true; }
+        Check(refused, "tanlangan kompyuterlar chiqib ketsa buyruq butun sinfga ketmaydi");
+        Check(selection.Targets(lesson) == null, "xabardan keyingi ikkinchi bosish: o‘qituvchi butun sinfni o‘zi tanladi");
+        selection.Set([a]);
+        selection.Keep(lesson.DeviceIds);
+        selection.Set([c]);
+        Check(!selection.Lost && selection.Targets(lesson) is [var chosen] && chosen == c, "yangi tanlov holatni tozalaydi");
     }
 
     private sealed class Script(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
