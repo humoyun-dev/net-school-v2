@@ -14,6 +14,7 @@ internal static class SetupChecks
         await Binding();
         await Downloads();
         ServiceArguments();
+        await Replace();
         Options();
     }
 
@@ -28,6 +29,26 @@ internal static class SetupChecks
 
         public bool IsAdmin() => Admin;
         public bool LegacyStackPresent() => Legacy;
+        public bool RootTrusted = true, DriveChanged;
+        public string? DriveProblem;
+        public Exception? Removal;
+        public bool LegacyEnrollmentUsable() => RootTrusted;
+        private string Pending => Path.Combine(StagingRoot, "..", "enroll");
+        public EnrollmentStore PendingStore() =>
+            new(Path.Combine(Pending, "companion"), Path.Combine(Pending, "helper"), path => Directory.CreateDirectory(path));
+        public void DropPendingStore() { if (Directory.Exists(Pending)) Directory.Delete(Pending, true); }
+        public Task RemoveLegacyAsync()
+        {
+            Calls.Add("remove legacy");
+            if (Removal is { } error) return Task.FromException(error);
+            Legacy = false;
+            return Task.CompletedTask;
+        }
+        public (bool Changed, string? Problem) UseRecordingDrive(string drive)
+        {
+            Calls.Add($"drive {drive}");
+            return (DriveChanged, DriveProblem);
+        }
         public Exception? RootError;
         public Action? OnSecureRoot;
         public void SecureDataRoot()
@@ -87,6 +108,7 @@ internal static class SetupChecks
             {
                 var path = request.Path.Split('?')[0];
                 if (path == "/api/v1/enrollments/claim") { Calls.Add("claim"); return null; }
+                if (path == "/api/v1/healthz") return TestReply.Json(200, "{}");
                 if (path == "/api/v1/device/heartbeat") { Calls.Add("heartbeat"); return Heartbeat?.Invoke(); }
                 if (path == "/api/v1/device/mesh-agent") { Calls.Add($"download {request.Path.Split('?')[1]}"); return Agent(); }
                 if (path == "/api/v1/device/mesh-binding/auto") { Calls.Add("bind"); return Bind(); }
@@ -94,9 +116,9 @@ internal static class SetupChecks
             };
         }
 
-        public Task<int> Run(string? token = Nse, bool ca = true, bool force = false, bool noMesh = false, bool quiet = false, string? hub = null)
+        public Task<int> Run(string? token = Nse, bool ca = true, bool force = false, bool noMesh = false, bool quiet = false, string? hub = null, bool replace = false, string? drive = null)
         {
-            var args = new SetupArgs(hub ?? Hub.Origin, ca ? CaFile : null, noMesh, quiet, force);
+            var args = new SetupArgs(hub ?? Hub.Origin, ca ? CaFile : null, noMesh, quiet, force) { ReplaceLegacy = replace, Recordings = drive };
             return Setup.RunAsync(args, token, System, Root.Store, EnrollChecks.Guid1, Out.Add, Err.Add);
         }
 
@@ -311,6 +333,86 @@ internal static class SetupChecks
             Check.True(SetupArgs.Parse(args, out _) == null, $"xizmat setup rad: {args.Length} argument");
     }
 
+    // O'rnatuvchi oynasi eski NetSchool'ni almashtiradi: faqat hub javob berib, ro'yxatdan o'tish yoki kod bo'lgandagina.
+    private static async Task Replace()
+    {
+        await using (var rig = new Rig())
+        {
+            rig.System.Legacy = true;
+            Check.Eq(await rig.Run(noMesh: true, replace: true, drive: "D"), 0, "eski stek, kod bilan: almashtirildi");
+            Check.Eq(string.Join(", ", rig.Calls), "trustCa, claim, remove legacy, root, trustCa, heartbeat, drive D, service restart", "avval kod qabul qilinadi, keyin eskisi olinadi");
+            Check.True(rig.Root.Store.Exists && !rig.System.PendingStore().Exists, "ro'yxatdan o'tish asosiy joyga ko'chdi, vaqtinchasi o'chdi");
+
+            rig.Calls.Clear();
+            rig.System.Legacy = true;
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, replace: true), 0, "ro'yxatdan o'tgan eski stek: kod kerak emas");
+            Check.Eq(string.Join(", ", rig.Calls), "heartbeat, remove legacy, root, heartbeat, service", "saqlangan identitet qoladi");
+
+            rig.Calls.Clear();
+            rig.System.Legacy = true;
+            rig.Heartbeat = () => TestReply.Json(401, "{}");
+            Check.Eq(await rig.Run(token: null, ca: false, replace: true), 4, "hub tanimaydi: 4");
+            rig.Heartbeat = () => TestReply.Json(503, "{}");
+            Check.Eq(await rig.Run(token: null, ca: false, replace: true), 3, "hub ishlamayapti: 3");
+            rig.System.RootTrusted = false;
+            Check.Eq(await rig.Run(token: null, ca: false, replace: true), 2, "katalog ishonchsiz va kod yo'q: 2");
+            Check.Eq(await rig.Run(ca: false, replace: true), 3, "begona sertifikat: 3");
+            var reply = rig.Hub.Reply;
+            rig.Hub.Reply = request => request.Path == "/api/v1/enrollments/claim"
+                ? TestReply.Json(401, """{"error":{"code":"unauthenticated","message":"token"}}""") : reply!(request);
+            Check.Eq(await rig.Run(replace: true), 4, "kod rad etildi: 4");
+            Check.True(!rig.System.PendingStore().Exists, "rad etilgan kod iz qoldirmaydi");
+            rig.Hub.Reply = reply;
+            Check.True(rig.System.Legacy && rig.Count("remove legacy") == 0 && rig.Count("root") == 0, "rad etilganda eski stekka ham, katalogga ham tegilmaydi");
+
+            (rig.System.RootTrusted, rig.Heartbeat, rig.System.Removal) = (true, null, new IOException("band"));
+            Check.Eq(await rig.Run(token: null, ca: false, replace: true), 6, "olib tashlab bo'lmadi: 6");
+            Check.Eq(rig.Count("root"), 0, "yarim olib tashlangan stek ustiga o'rnatilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            (rig.System.Legacy, rig.System.Removal) = (true, new IOException("band"));
+            Check.Eq(await rig.Run(noMesh: true, replace: true), 6, "kod ishlatildi, eskisi o'chmadi");
+            Check.True(!rig.Root.Store.Exists, "asosiy profilga hali tegilmagan");
+            (rig.System.Legacy, rig.System.Removal) = (false, null);
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, replace: true), 0, "qayta urinishda yangi kod kerak emas");
+            Check.Eq(rig.Count("claim"), 1, "kod bir marta ishlatiladi");
+        }
+        await using (var rig = new Rig())
+        {
+            (rig.System.Legacy, rig.System.Removal) = (true, new IOException("band"));
+            Check.Eq(await rig.Run(noMesh: true, replace: true), 6, "kod ishlatildi, eskisi o'chmadi");
+            rig.System.Removal = null;
+            var revoked = true;
+            rig.Heartbeat = () => revoked ? TestReply.Json(401, "{}") : TestReply.Json(200, "{}");
+            var reply = rig.Hub.Reply;
+            rig.Hub.Reply = request => { if (request.Path == "/api/v1/enrollments/claim") revoked = false; return reply!(request); };
+            Check.Eq(await rig.Run(noMesh: true, replace: true), 0, "panelda chiqarilgan kutilayotgan identitet: yangi kod ishlatiladi");
+            Check.Eq(rig.Count("claim"), 2, "yangi kod bilan qayta claim");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(noMesh: true), 0, "ro'yxatdan o'tgan");
+            rig.System.Legacy = true;
+            File.WriteAllText(rig.CaFile, "buzuq");
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(token: null, noMesh: true, replace: true), 3, "buzuq CA: 3");
+            Check.True(rig.Count("remove legacy") == 0 && rig.Count("trustCa") == 0, "buzuq CA bilan eskisi o'chirilmaydi");
+            rig.System.RootError = new IOException("band");
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, replace: true), 6, "olib tashlangach qadam yiqildi: 6");
+            Check.Eq(rig.Calls[^1], "service", "yangi xizmat to'xtagan holda qolmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            (rig.System.DriveChanged, rig.System.DriveProblem) = (true, "ildiz ochiq");
+            Check.Eq(await rig.Run(noMesh: true, drive: "D"), 0, "yozib bo'lmaydigan disk o'rnatishni to'xtatmaydi");
+            Check.True(rig.Errors.Contains("ildiz ochiq") && rig.Errors.Contains("avvalgi joyda"), "sabab ko'rsatiladi");
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(token: null, ca: false, noMesh: true, drive: "C"), 0, "faqat disk almashdi");
+            Check.True(rig.Calls.Contains("service restart"), "yangi disk uchun xizmat qayta ishga tushadi");
+        }
+    }
+
     private static void Options()
     {
         static SetupOptions? Parse(string[] args, string? env = null, bool student = true) => SetupOptions.Parse(args, env, student);
@@ -318,6 +420,16 @@ internal static class SetupChecks
         Check.True(Parse(["--verify-only"]) is { VerifyOnly: true }, "--verify-only");
         var full = Parse(["--hub", "https://hub", "--token", Nse, "--ca", "hub-ca.pem", "--force", "--no-meshagent", "--quiet"])!;
         Check.True(full is { Unattended: true, Token: Nse, Ca: "hub-ca.pem", Force: true, NoMeshAgent: true, Quiet: true }, "hamma bayroq");
+        var window = full with { Recordings = "D", ReplaceLegacy = true };
+        Check.True(SetupArgs.Parse(window.ServiceCommand("/pkg/hub-ca.pem").Arguments[1..], out var viaStdin) is { Recordings: "D", ReplaceLegacy: true } && viaStdin, "oyna tanlovi xizmatga yetadi");
+        Check.True(Parse(["--hub", "https://hub", "--recordings", "C", "--replace-legacy"]) is { Recordings: "C", ReplaceLegacy: true }, "disk buyruq satrida ham");
+        Check.True(Parse(["--hub", "https://hub", "--recordings", "E"]) == null && SetupArgs.Parse(["--hub", "https://hub", "--recordings", @"D:\x"], out _) == null, "faqat C yoki D");
+        var file = Path.GetTempFileName();
+        File.WriteAllText(file, "{\"hub\":\"https://hub\",\"token\":\"nsk_x\"}");
+        Check.True(SetupOptions.ReadSettings(file) is ("https://hub", "nsk_x"), "panel bergan sozlama fayli");
+        File.WriteAllText(file, "[1]");
+        Check.True(SetupOptions.ReadSettings(file) == null && SetupOptions.ReadSettings(file + ".yoq") == null, "buzuq yoki yo'q fayl: qo'lda yoziladi");
+        File.Delete(file);
         Check.Eq(Parse(["--hub", "https://hub"], " nsk_env ")!.Token, "nsk_env", "token muhitdan, bo'sh joylarsiz");
         Check.Eq(Parse(["--hub", "https://hub", "--token", Nse], "nsk_env")!.Token, Nse, "--token ustun");
         Check.True(Parse(["--hub", "https://hub"], " ")!.Token == null, "bo'sh token yo'q hisoblanadi");

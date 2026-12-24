@@ -25,6 +25,15 @@ internal static class RecordingDirs
 {
     public const string DRoot = @"D:\NetSchool\yozuvlar";
 
+    // O'rnatuvchidagi tanlov ("C" yoki "D"). Fayl yo'q bo'lsa avvalgidek: D: yaroqli bo'lsa D:, aks holda C:.
+    public static string ChoiceFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool", "service", "recording-drive");
+
+    public static string? Choice()
+    {
+        try { return File.ReadAllText(ChoiceFile).Trim(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     private static readonly HashSet<string> Trusted =
     [
         "S-1-5-18", // SYSTEM
@@ -62,7 +71,7 @@ internal static class RecordingDirs
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
-                log($"recording: D: folder unavailable, using ProgramData ({e.GetType().Name})");
+                log($"recording: D: folder unavailable, using ProgramData ({e.GetType().Name}: {e.Message})");
             }
         }
         foreach (var dir in new[] { service, local.Root, local.Spool, local.Archive, local.UploadTmp }) ensureLocal(dir);
@@ -100,6 +109,46 @@ internal static class RecordingDirs
         log("D: eski yozuv papkasi qayta egallandi; o'quvchi papkalari o'z joyida qoldi");
     }
 
+    // `drive` dan boshqa diskdagi o'z navbatimizda yuborilmagan yozuv qolgan bo'lsa o'sha papka.
+    [SupportedOSPlatform("windows")]
+    public static string? UnsentOutside(string drive)
+    {
+        var root = drive == "D" ? Path.Combine(Path.GetDirectoryName(ChoiceFile)!, "recordings") : Path.Combine(DRoot, "service");
+        var spool = Path.Combine(root, "spool");
+        return (drive == "D" || FixedNtfs(DRoot)) && DataDir.IsTrusted(spool) && Directory.EnumerateFiles(spool).Any() ? spool : null;
+    }
+
+    // Administrator o'rnatuvchida D: ni tanladi: o'quvchi (yoki eski Companion) ochgan papkalar qayta egallanadi. null — tayyor, aks holda
+    // sabab. `repaired`: D: endi yaroqli bo'ldi, ishlayotgan xizmat hali C: ga yozayotgan bo'lishi mumkin.
+    [SupportedOSPlatform("windows")]
+    public static string? PrepareD(out bool repaired)
+    {
+        repaired = false;
+        if (!FixedNtfs(DRoot)) return "doimiy NTFS disk emas";
+        try
+        {
+            RequireSafeRoot(Path.GetPathRoot(DRoot)!);
+            var service = Path.Combine(DRoot, "service");
+            var ready = DataDir.IsTrusted(Path.GetDirectoryName(DRoot)!) && DataDir.IsTrusted(DRoot) && DataDir.IsTrusted(service);
+            foreach (var level in new[] { Path.GetDirectoryName(DRoot)!, DRoot })
+                if (Directory.Exists(level) && !DataDir.IsTrusted(level) && !DataDir.Seal(level))
+                    throw new UnauthorizedAccessException($"{level} qayta egallanmadi (havola yoki katalog emas)");
+            DataDir.EnsureTree(DRoot);
+            if (DataDir.EnsureProtected(service) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+            repaired = !ready;
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return e.Message; }
+    }
+
+    // Papka Explorer'da ko'rinmasin (ProgramData'ning o'zi yashirin). Himoya emas: himoyasi DACL.
+    [SupportedOSPlatform("windows")]
+    private static void Hide(string dir, Action<string> log)
+    {
+        try { File.SetAttributes(dir, File.GetAttributes(dir) | FileAttributes.Hidden); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"recording: folder not hidden ({e.GetType().Name})"); }
+    }
+
     [SupportedOSPlatform("windows")]
     private static void RequireSafeRoot(string root)
     {
@@ -113,23 +162,43 @@ internal static class RecordingDirs
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return false; }
     }
 
-    // Ishlab chiqarish: D: doimiy NTFS bo'lsa (tarmoq/USB/CD emas), himoya `DataDir` bilan.
+    // Ishlab chiqarish: D: doimiy NTFS bo'lsa (tarmoq/USB/CD emas) va o'rnatuvchida C: tanlanmagan bo'lsa, himoya `DataDir` bilan.
     [SupportedOSPlatform("windows")]
-    public static RecordingPaths ResolveForService(Action<string> log) => Resolve(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), DRoot,
-        FixedNtfs,
-        dir =>
-        {
-            RequireSafeRoot(Path.GetPathRoot(dir)!);
-            DataDir.EnsureTree(dir);
-        },
-        dir =>
-        {
-            if (DataDir.EnsureProtected(dir) is { } aside) log($"recording: untrusted folder moved aside ({Path.GetFileName(aside)})");
-        },
-        dir =>
+    public static RecordingPaths ResolveForService(Action<string> log)
+    {
+        void VerifyLocal(string dir)
         {
             if (!DataDir.IsTrusted(dir)) throw new UnauthorizedAccessException("yozuv papkasi ishonchsiz");
-        },
-        log);
+        }
+        var onlyC = Choice() == "C";
+        var paths = Resolve(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), DRoot,
+            path => !onlyC && FixedNtfs(path),
+            dir =>
+            {
+                RequireSafeRoot(Path.GetPathRoot(dir)!);
+                DataDir.EnsureTree(dir);
+            },
+            dir =>
+            {
+                if (DataDir.EnsureProtected(dir) is { } aside) log($"recording: untrusted folder moved aside ({Path.GetFileName(aside)})");
+            },
+            VerifyLocal, log);
+        Hide(paths.OnDDrive ? Path.GetDirectoryName(DRoot)! : paths.Root, log);
+        if (!onlyC) return paths;
+        // D: dan C: ga o'tilgan: D: dagi o'z videolarimiz ham muddatida o'chadi.
+        return paths with
+        {
+            Leftovers = () =>
+            {
+                var service = Path.Combine(DRoot, "service");
+                string[] old = FixedNtfs(DRoot) ? [.. new[] { "spool", "archive", "upload-tmp" }.Select(name => Path.Combine(service, name)).Where(Directory.Exists)] : [];
+                if (old.Length > 0)
+                {
+                    RequireSafeRoot(Path.GetPathRoot(DRoot)!);
+                    foreach (var dir in (string[])[Path.GetDirectoryName(DRoot)!, DRoot, service, .. old]) VerifyLocal(dir);
+                }
+                return old;
+            },
+        };
+    }
 }

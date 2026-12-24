@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { enrollmentsCsv } from '../src/admin/csv.ts';
 import { DevicesPage } from '../src/admin/devices-page.tsx';
 import { EnrollmentsPage } from '../src/admin/enrollments-page.tsx';
@@ -272,6 +272,21 @@ describe('add computers page', () => {
         `start /wait "" NetSchool-Student-Setup.exe --hub ${location.origin} --token nsk_zzz --ca hub-ca.pem`,
       ),
     ).toBeTruthy();
+    // O'rnatuvchi oynasi uchun tayyor sozlama fayli.
+    let saved: Blob | undefined;
+    let name = '';
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      saved = blob as Blob;
+      return 'blob:x';
+    });
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      name = this.download;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'netschool-sozlama.json' }));
+    expect(name).toBe('netschool-sozlama.json');
+    expect(JSON.parse((await saved?.text()) ?? '')).toEqual({ hub: location.origin, token: 'nsk_zzz' });
+    for (const spy of [create, revoke, click]) spy.mockRestore();
     // Eski paketning fayllari yangisida yo'q.
     expect((await dialog()).textContent).not.toContain('.cmd');
     expect(screen.getByRole('button', { name: 'Buyruqni nusxalash' })).toBeTruthy();

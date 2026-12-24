@@ -95,6 +95,17 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
         ForgetClaims();
     }
 
+    // Eski NetSchool almashtirilishidan oldin boshqa joyda olingan ro'yxatdan o'tish (`Setup`): kalitlari bilan shu yerga ko'chiriladi.
+    public void Adopt(EnrollmentStore from)
+    {
+        var profile = from.Load() ?? throw new InvalidOperationException("kompyuter ro'yxatdan o'tmagan");
+        var helperKey = DeviceKey.FromPem(File.ReadAllText(Path.Combine(from.HelperDir, "helper.key")));
+        Prepare();
+        Commit(profile.HubOrigin, profile.DeviceId, profile.SiteId, profile.Key, helperKey, profile.CaPem, profile.EnrolledAt);
+    }
+
+    private string HelperDir => helper;
+
     // Ro'yxatdan o'tgan kompyuterda helper sozlamalari profildan qayta yoziladi (Go `set-hub`). `helper.key` faqat claim'da
     // hubga ma'lum bo'lgan: yo'q bo'lsa qayta yaratilmaydi.
     public void ConfigureHelper()

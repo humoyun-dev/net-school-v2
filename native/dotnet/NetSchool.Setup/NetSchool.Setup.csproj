@@ -15,6 +15,8 @@
     <DebugType>embedded</DebugType>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationManifest Condition="'$(PackageRole)' == 'Student'">student.manifest</ApplicationManifest>
+    <UseWindowsForms Condition="'$(PackageRole)' == 'Student'">true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -25,7 +27,7 @@
     <AssemblyMetadata Include="PublisherSha256" Value="$(PublisherSha256)" />
   </ItemGroup>
   <ItemGroup Condition="'$(PackageRole)' != 'Student'">
-    <Compile Remove="StudentMachine.cs" />
+    <Compile Remove="StudentMachine.cs;SetupWindow.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(PackageRole)' == 'Student'">
     <Compile Include="../NetSchool.Setup.Preflight/CompanionProfile.cs" Link="CompanionProfile.cs" />

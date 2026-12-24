@@ -4,27 +4,34 @@ namespace NetSchool.Device;
 
 public sealed record SetupArgs(string Hub, string? CaPath, bool NoMeshAgent, bool Quiet, bool Force)
 {
-    public const string Usage = "usage: setup --hub <https-origin> [--ca <mutlaq pem yo'li>] [--force] [--no-meshagent] [--quiet] [--token-stdin]\n" +
+    public const string Usage = "usage: setup --hub <https-origin> [--ca <mutlaq pem yo'li>] [--force] [--no-meshagent] [--quiet] [--token-stdin] [--recordings C|D] [--replace-legacy]\n" +
         "  token: NETSCHOOL_ENROLL_TOKEN muhit o'zgaruvchisi yoki stdin (--token-stdin)";
+
+    // Videolar diski ('C' yoki 'D'); null — avvalgi tanlov qoladi (birinchi marta: xizmat o'zi tanlaydi).
+    public string? Recordings { get; init; }
+    // Eski NetSchool (Go helper, Electron) ni olib tashlash.
+    public bool ReplaceLegacy { get; init; }
 
     // null: noto'g'ri foydalanish. `--ca` mutlaq: joriy papkadagi qo'yilgan fayl ishonchli ildizga aylanmasin.
     public static SetupArgs? Parse(string[] args, out bool tokenFromStdin)
     {
         tokenFromStdin = false;
-        string? hub = null, ca = null;
-        bool noMeshAgent = false, quiet = false, force = false;
+        string? hub = null, ca = null, recordings = null;
+        bool noMeshAgent = false, quiet = false, force = false, replace = false;
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : null;
             if (args[i] == "--no-meshagent") noMeshAgent = true;
             else if (args[i] == "--quiet") quiet = true;
             else if (args[i] == "--force") force = true;
+            else if (args[i] == "--replace-legacy") replace = true;
+            else if (args[i] == "--recordings" && value is "C" or "D") (recordings, i) = (value, i + 1);
             else if (args[i] == "--token-stdin") tokenFromStdin = true;
             else if (args[i] == "--hub" && value != null) (hub, i) = (value, i + 1);
             else if (args[i] == "--ca" && value != null && Path.IsPathFullyQualified(value)) (ca, i) = (value, i + 1);
             else return null;
         }
-        return hub != null && hub.StartsWith("https://", StringComparison.Ordinal) ? new(hub, ca, noMeshAgent, quiet, force) : null;
+        return hub != null && hub.StartsWith("https://", StringComparison.Ordinal) ? new(hub, ca, noMeshAgent, quiet, force) { Recordings = recordings, ReplaceLegacy = replace } : null;
     }
 }
 
@@ -34,6 +41,15 @@ public interface ISetupSystem
     bool IsAdmin();
     // Go helper yoki Electron turibdi (yoki aniqlab bo'lmadi): mashina kataloglari ularniki, o'tish alohida yo'l (Task 18).
     bool LegacyStackPresent();
+    // Eski stekning ro'yxatdan o'tishi yangi mijozga ham yaraydi: katalog himoyalangan, qurilma va helper kalitlari o'qiladi.
+    bool LegacyEnrollmentUsable();
+    // Eski stek turganda olingan yangi ro'yxatdan o'tish uchun alohida himoyalangan joy.
+    EnrollmentStore PendingStore();
+    void DropPendingStore();
+    // Eski stekni to'xtatadi, qo'ygan cheklovlarini qaytaradi va o'chiradi. Videolar va profil qoladi.
+    Task RemoveLegacyAsync();
+    // Videolar diskini eslab qoladi. Tanlov o'zgargan bo'lsa Changed; diskka yozib bo'lmasa Problem (yozuv C: da saqlanadi).
+    (bool Changed, string? Problem) UseRecordingDrive(string drive);
     // `%ProgramData%\NetSchool` himoyalanadi: oldindan yaratilgan ishonchsiz katalog chetga olinadi (undagiga ishonilmaydi).
     void SecureDataRoot();
     Task TrustCaAsync(string pem);
@@ -66,7 +82,24 @@ public static class Setup
             error("administrator huquqi kerak: setup'ni administrator sifatida ishga tushiring");
             return 2;
         }
-        if (system.LegacyStackPresent())
+        if (!args.ReplaceLegacy || !system.LegacyStackPresent()) return await InstallAsync(args, token, system, store, machineGuid, false, log, error);
+        if (await ReplaceLegacy(args, token, system, store, machineGuid, log, error) is { } refused) return refused;
+        var code = 6;
+        try { return code = await InstallAsync(args, token, system, store, machineGuid, true, log, error); }
+        finally
+        {
+            // Eskisi yo'q, yangisi to'xtatilgan: keyingi qadam yiqilsa ham kompyuter mijozsiz qolmasin.
+            if (code != 0)
+                try { await system.EnsureServiceAsync(restart: false); }
+                catch (Exception e) { error($"NetSchool xizmati yoqilmadi: {e.Message}"); }
+        }
+    }
+
+    // `replaced` — eski stek hozirgina olib tashlandi: SCM uning qaydini biroz ushlab turishi mumkin, u qayta tekshirilmaydi.
+    private static async Task<int> InstallAsync(SetupArgs args, string? token, ISetupSystem system, EnrollmentStore store, string? machineGuid,
+        bool replaced, Action<string> log, Action<string> error)
+    {
+        if (!replaced && system.LegacyStackPresent())
         {
             error("bu kompyuterda eski NetSchool (Go helper yoki Electron Companion) bor yoki buni aniqlab bo'lmadi: setup uni almashtirmaydi va o'zgartirmaydi");
             return 6;
@@ -78,8 +111,28 @@ public static class Setup
             error($"%ProgramData%\\NetSchool himoyalanmadi: {e.Message}");
             return 6;
         }
+        var adopted = false;
+        if (args.ReplaceLegacy)
+            try
+            {
+                var pending = system.PendingStore();
+                if (TryOrigin(pending) == args.Hub.TrimEnd('/'))
+                {
+                    var known = true;
+                    try { known = replaced || await KnownAsync(pending.Load()!); }
+                    catch (HubException) { }
+                    if (known) store.Adopt(pending);
+                    adopted = known;
+                }
+                system.DropPendingStore();
+            }
+            catch (Exception e)
+            {
+                error($"ro'yxatdan o'tish yozilmadi: {e.Message}. O'rnatuvchini qayta ishga tushiring");
+                return 6;
+            }
         var stored = store.Exists;
-        var enrolled = stored && !args.Force;
+        var enrolled = adopted || (stored && !args.Force);
         if (!enrolled && string.IsNullOrEmpty(token))
         {
             error(stored
@@ -157,7 +210,14 @@ public static class Setup
             {
                 // MSI xizmatni ro'yxatdan o'tishdan oldin qayd etadi: "o'rnatilgan" helper sozlamalari borligini bildirmaydi.
                 if (enrolled) store.ConfigureHelper();
-                await system.EnsureServiceAsync(restart: !enrolled);
+                var moved = false;
+                if (args.Recordings is { } drive)
+                {
+                    (moved, var problem) = system.UseRecordingDrive(drive);
+                    if (problem != null) error($"ogohlantirish: videolar diski {drive}: ga o'tmadi, avvalgi joyda saqlanadi ({problem})");
+                    else log($"[ok] videolar diski: {drive}:");
+                }
+                await system.EnsureServiceAsync(restart: !enrolled || adopted || moved);
             }
             catch (Exception e)
             {
@@ -208,6 +268,79 @@ public static class Setup
         {
             client?.Dispose();
         }
+    }
+
+    // Eski NetSchool faqat yangisi hubga kira olishi isbotlangach olib tashlanadi: hub saqlangan kalitni taniydi yoki yangi kodni qabul
+    // qildi (yangi ro'yxatdan o'tish avval alohida papkaga yoziladi). Aks holda hech narsa o'chirilmaydi. null — olib tashlandi.
+    private static async Task<int?> ReplaceLegacy(SetupArgs args, string? token, ISetupSystem system, EnrollmentStore store, string? machineGuid,
+        Action<string> log, Action<string> error)
+    {
+        const string kept = "eski NetSchool'dan hech narsa o'chirilmadi";
+        try
+        {
+            string? ca = null;
+            if (args.CaPath != null)
+            {
+                ca = Enrollment.ReadCaFile(args.CaPath);
+                Enrollment.CheckCaPem(ca);
+                await system.TrustCaAsync(ca);
+            }
+            // Oldingi urinish kodni ishlatib, keyin uzilgan bo'lsa yangi kod kerak emas.
+            var pending = system.PendingStore();
+            if (TryOrigin(pending) != args.Hub.TrimEnd('/') || !await KnownAsync(pending.Load()!))
+            {
+                system.DropPendingStore();
+                pending = system.PendingStore();
+                DeviceProfile? profile = null;
+                try { if (!args.Force && system.LegacyEnrollmentUsable()) profile = store.Load(); }
+                catch (ProfileException) { }
+                if (profile != null)
+                {
+                    if (!await KnownAsync(profile))
+                    {
+                        error($"hub bu kompyuterni tanimaydi: yangi kod bilan qayta ulang; {kept}");
+                        return 4;
+                    }
+                }
+                else if (string.IsNullOrEmpty(token))
+                {
+                    error($"eski NetSchool'ning ro'yxatdan o'tishini saqlab bo'lmaydi: yangi kod kerak (kompyuter panelda bo'lsa, avval uni chiqarib tashlang); {kept}");
+                    return 2;
+                }
+                else
+                    await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token, ca, Dns.GetHostName(), Enrollment.Arch,
+                        Enrollment.MachineId(machineGuid), Force: true), pending);
+            }
+        }
+        catch (EnrollException e)
+        {
+            error($"{e.Message}; {kept}");
+            if (e.ExitCode == 4) error("kod eskirgan bo'lsa yangisini oling; kompyuter panelda allaqachon bo'lsa, avval uni chiqarib tashlang");
+            return e.ExitCode;
+        }
+        catch (Exception e)
+        {
+            error($"hub tekshirilmadi ({e.Message}); {kept}");
+            return 3;
+        }
+        try { await system.RemoveLegacyAsync(); }
+        catch (Exception e)
+        {
+            error($"eski NetSchool to'liq olib tashlanmadi: {e.Message}. O'rnatuvchini qayta ishga tushiring");
+            return 6;
+        }
+        log("[ok] eski NetSchool olib tashlandi, videolar saqlandi");
+        return null;
+    }
+
+    // Hub shu identitetni taniydimi; tarmoq va TLS xatosi istisno beradi.
+    private static async Task<bool> KnownAsync(DeviceProfile profile)
+    {
+        var clock = new DeviceClock();
+        using var hub = new HubClient(profile.HubOrigin, profile.CaPem, new RequestSigner(profile.Key, profile.DeviceId, null, () => clock.WallMs));
+        try { await hub.SendRawAsync(HttpMethod.Post, "/api/v1/device/heartbeat", "{}"u8.ToArray(), HubCall.Default, default); }
+        catch (HubException e) when (e is { Kind: HubErrorKind.Http, Status: (int)HttpStatusCode.Unauthorized }) { return false; }
+        return true;
     }
 
     private static string? TryOrigin(EnrollmentStore store)

@@ -410,6 +410,18 @@ function IssueRoomDialog(props: {
 const SETUP = 'start /wait "" NetSchool-Student-Setup.exe';
 const FOLDER = 'C:\\Program Files\\NetSchool-paket';
 
+// O'rnatuvchi oynasi shu nomli faylni o'z yonidan o'qiydi (SetupOptions.SettingsFile).
+const SETTINGS = 'netschool-sozlama.json';
+
+function save(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function Step(props: { n: number; text: string; children?: ReactNode }) {
   return (
     <li className="flex gap-3">
@@ -436,23 +448,45 @@ function IssuedRoomCode(props: { code: CreateChromeosTokenResponse; onClose: () 
       {platform === 'windows' ? (
         <>
           <ol className="flex flex-col gap-5">
-            <Step n={1} text={t('tokens.step.folder', { folder: FOLDER })}>
-              <p className="text-sm text-muted-foreground">{t('tokens.step.ca')}</p>
+            <Step n={1} text={t('tokens.step.settings')}>
+              <Button
+                variant="secondary"
+                className="self-start"
+                onClick={() =>
+                  save(SETTINGS, JSON.stringify({ hub: window.location.origin, token }), 'application/json')
+                }
+              >
+                <Download aria-hidden />
+                {SETTINGS}
+              </Button>
             </Step>
-            <Step n={2} text={t('tokens.step.admin')}>
-              <Copyable command text={`cd /d "${FOLDER}"`} />
-            </Step>
-            <Step n={3} text={t('tokens.step.run')}>
-              <Copyable
-                command
-                text={`${SETUP} --hub ${window.location.origin} --token ${token} --ca hub-ca.pem`}
-                label={t('tokens.copyCommand')}
-              />
-            </Step>
+            <Step n={2} text={t('tokens.step.together', { file: SETTINGS })} />
+            <Step n={3} text={t('tokens.step.window')} />
           </ol>
           <p>
-            {t('tokens.done')} {t('tokens.keepSafe')}
+            {t('tokens.keepSafe')} {t('tokens.settingsSafe')}
           </p>
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">{t('tokens.byCommand')}</summary>
+            <div className="mt-4 flex flex-col gap-4">
+              <ol className="flex flex-col gap-5">
+                <Step n={1} text={t('tokens.step.folder', { folder: FOLDER })}>
+                  <p className="text-sm text-muted-foreground">{t('tokens.step.ca')}</p>
+                </Step>
+                <Step n={2} text={t('tokens.step.admin')}>
+                  <Copyable command text={`cd /d "${FOLDER}"`} />
+                </Step>
+                <Step n={3} text={t('tokens.step.run')}>
+                  <Copyable
+                    command
+                    text={`${SETUP} --hub ${window.location.origin} --token ${token} --ca hub-ca.pem`}
+                    label={t('tokens.copyCommand')}
+                  />
+                </Step>
+              </ol>
+              <p>{t('tokens.done')}</p>
+            </div>
+          </details>
         </>
       ) : (
         <>
@@ -495,12 +529,7 @@ function IssuedCodes(props: {
     const csv = enrollmentsCsv(
       props.list.map((e) => ({ token: e.token, room: props.room(e.roomId), expiresAt: e.expiresAt })),
     );
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'enrollment-tokens.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+    save('enrollment-tokens.csv', csv, 'text/csv;charset=utf-8');
   };
   return (
     <SecretOnce title={t('tokens.ready')} onClose={props.onClose}>

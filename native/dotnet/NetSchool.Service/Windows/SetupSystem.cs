@@ -15,6 +15,70 @@ internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupS
 
     public bool LegacyStackPresent() => new LegacyStack().Present() != false;
 
+    private const string LegacyService = "NetSchoolHelper";
+
+    private CutoverHost Legacy() => new(LegacyService, dataRoot, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"),
+        new DeviceClock(), Console.Error.WriteLine);
+
+    public bool LegacyEnrollmentUsable() => DataDir.IsTrusted(dataRoot) && Legacy() is var host && host.HasIdentity() && host.ProfileUsable();
+
+    private string Pending => dataRoot + ".enroll";
+
+    public EnrollmentStore PendingStore()
+    {
+        DataDir.EnsureRoot(Pending);
+        return new(Path.Combine(Pending, "companion"), Path.Combine(Pending, "helper"), path => DataDir.EnsureProtected(path));
+    }
+
+    public void DropPendingStore() => Directory.Delete(Pending, true);
+
+    // `Cutover` qadamlari, faqat kutishsiz: administrator buyurdi va hub allaqachon tekshirilgan.
+    public async Task RemoveLegacyAsync()
+    {
+        // Yangi xizmat bir vaqtda o'zining o'tishini boshlamasin; `EnsureServiceAsync` uni qayta yoqadi.
+        using (var service = new ServiceController(serviceName))
+            if (service.Status != ServiceControllerStatus.Stopped)
+            {
+                if (service.Status != ServiceControllerStatus.StopPending) service.Stop();
+                service.WaitForStatus(ServiceControllerStatus.Stopped, StopWait);
+            }
+        var host = Legacy();
+        try
+        {
+            if (Scm.Exists(LegacyService))
+            {
+                host.DisableHelper();
+                for (var waited = 0; !host.StopHelper() && waited < 60; waited++) await Task.Delay(1_000);
+                host.KillLegacyProcesses();
+                host.DeleteHelper();
+            }
+            foreach (var (name, run) in host.Cleanup())
+                try { run(); }
+                catch (Exception e) { Console.Error.WriteLine($"ogohlantirish: {name}: {e.Message}"); }
+            host.RemoveLegacy();
+        }
+        catch
+        {
+            // Yarmida to'xtasa qolganini xizmatning o'z o'tishi yakunlaydi.
+            try { await EnsureServiceAsync(restart: false); }
+            catch (Exception e) { Console.Error.WriteLine($"ogohlantirish: xizmat qayta yoqilmadi: {e.Message}"); }
+            throw;
+        }
+    }
+
+    public (bool Changed, string? Problem) UseRecordingDrive(string drive)
+    {
+        if (DataDir.EnsureProtected(Path.Combine(dataRoot, "service")) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+        // Yuboruvchi faqat tanlangan diskni o'qiydi: ikkinchisida qolgan bo'laklar hubga yetmay o'chib ketardi.
+        if (RecordingDirs.UnsentOutside(drive) is { } spool)
+            return (false, $"{spool} da hubga hali yuborilmagan yozuv bor: disk almashtirilmadi, yozuv yuborilgach Setup'ni qayta oching");
+        var changed = RecordingDirs.Choice() != drive;
+        var repaired = false;
+        var problem = drive == "D" ? RecordingDirs.PrepareD(out repaired) : null;
+        File.WriteAllText(RecordingDirs.ChoiceFile, drive);
+        return (changed || repaired, problem);
+    }
+
     public void SecureDataRoot()
     {
         if (DataDir.EnsureRoot(dataRoot) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");

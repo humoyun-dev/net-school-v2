@@ -6,17 +6,24 @@ dars fayllari hech qaysi kompyuterda sinalmagan. Imzolangan installer yo'q.
 
 ## Yangi .NET mijozi (`NetSchool-Student-Setup.exe`)
 
-NetSchool hali o'rnatilmagan kompyuter uchun. Panel (**Kompyuterlar → Kompyuter qo'shish**) aynan shu buyruqni tayyor beradi. Administrator buyruq satrida, `hub-ca.pem` fayl yonida:
+Oyna bilan: panelda **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** da `netschool-sozlama.json` ni yuklab oling, uni `NetSchool-Student-Setup.exe` va `hub-ca.pem` bilan bitta papkaga (yoki fleshkaga) qo'ying, har kompyuterda Setup'ni oching, videolar diskini tanlang va **O'rnatish** ni bosing. Sozlama faylida xona kodi bor: ish tugagach o'chiring.
+
+- Eski NetSchool'ni (Go helper yoki Electron) o'rnatuvchi o'zi almashtiradi: avval hub saqlangan kalitni tanishi yoki yangi kodni qabul qilishi kerak, aks holda eskisiga tegilmaydi. Saqlangan kalitlar yaramasa yangi kod so'raladi: kompyuter panelda turgan bo'lsa, avval uni chiqaring. Himoyalangan papkadagi profil buzuq bo'lsa o'rnatuvchi to'xtaydi va sababini aytadi.
+- Videolar diski: `D:` doimiy NTFS bo'lsa tavsiya qilinadi. Yozib bo'lmasa videolar `C:` da saqlanadi va sababi oynada chiqadi. Avvalgi diskda hubga yuborilmagan yozuv bo'lsa disk almashmaydi. Tanlov `%ProgramData%\NetSchool\service\recording-drive` da turadi; o'zgartirish uchun Setup'ni qayta oching.
+- Yozuvlar papkasi yashirin, asosiy himoyasi esa ruxsatlar: oddiy foydalanuvchi ocholmaydi, administrator ochadi.
+- Oyna va almashtirish haqiqiy Windows'da hali sinalmagan ([runbook](../poc/migration-d-windows.md)).
+
+Buyruq bilan (GPO yoki oynasiz). Panel shu buyruqni ham tayyor beradi. Administrator buyruq satrida, `hub-ca.pem` fayl yonida:
 
 ```bat
 start /wait "" NetSchool-Student-Setup.exe --hub https://<hub> --token nsk_... --ca hub-ca.pem
 ```
 
-- Dastur va xizmatni o'rnatadi, kompyuterni ro'yxatdan o'tkazadi, MeshAgent'ni qo'yib bog'laydi. Token `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Bayroqlar `setup.cmd` dagidek: `--force`, `--no-meshagent`, `--quiet`.
+- Dastur va xizmatni o'rnatadi, kompyuterni ro'yxatdan o'tkazadi, MeshAgent'ni qo'yib bog'laydi. Token `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Bayroqlar `setup.cmd` dagidek: `--force`, `--no-meshagent`, `--quiet`. Oynadagi tanlovlar: `--recordings C|D`, `--replace-legacy`.
 - Chiqish kodlari pastdagi [jadvaldagidek](#chiqish-kodlari). Qo'shimcha `3010`: hammasi tayyor, kompyuterni qayta yuklash kerak.
 - **Birinchi yangilanish.** Administrator qo'lda o'rnatgan kompyuterda oldingi versiya saqlanmaydi, shuning uchun birinchi `.nsu` yangilanishi `no_rollback_package` bilan yiqiladi. Oldini olish: birinchi o'rnatishning o'zini SYSTEM nomidan yurgizing (GPO startup skripti, [talaba paketi](../../packaging/windows/student/README.md)). Allaqachon qo'lda o'rnatilgan kompyuterda o'sha relizning `Setup.exe` si yordam bermaydi (MSI o'tkazib yuboriladi): yangi relizning MSI faylini **Dasturlar → O'rnatish** bilan qo'ying. Ikkalasi ham haqiqiy Windows'da hali tekshirilmagan ([18.14](../poc/migration-d-windows.md)).
 - Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa fayllarni `%ProgramFiles%` ostidagi papkadan ishga tushiring.
-- **Eski NetSchool turgan kompyuterda ishlatmang.** Go helper bo'lsa Setup hech narsani o'zgartirmaydi, faqat Companion bo'lsa dasturni qo'yadi-yu ro'yxatdan o'tkazmaydi: ikkalasida kod 6. Go helper'li kompyuter yangi mijozga paneldan (**Dasturlar**) o'tadi.
+- **Eski NetSchool turgan kompyuterda `--replace-legacy` kerak.** Usiz Go helper bo'lsa Setup hech narsani o'zgartirmaydi, faqat Companion bo'lsa dasturni qo'yadi-yu ro'yxatdan o'tkazmaydi: ikkalasida kod 6. Go helper'li kompyuter yangi mijozga paneldan (**Dasturlar**) o'tadi.
 - Faylni reliz mas'uli beradi: [talaba paketi](../../packaging/windows/student/README.md). Qayta ro'yxatdan o'tkazish: [tiklash, 7-bo'lim](../handover/tiklash.md). Fizik sinov qatorlari hali ochiq ([D runbook'i](../poc/migration-d-windows.md)).
 
 Quyidagi `setup.cmd` eski paketga (Companion va Go helper) tegishli.

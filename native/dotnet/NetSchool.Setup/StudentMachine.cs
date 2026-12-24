@@ -10,6 +10,10 @@ internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPres
     internal string Status => $"Companion profili: {(Profile.State == ProfileState.Installed ? "mavjud" : "toza")}. " +
         $"NetSchoolHelper: {Presence(HelperPresent)}. Mesh Agent: {Presence(MeshAgentPresent)}.";
 
+    // Go helper yoki undan oldingi Electron (`%ProgramFiles%\NetSchool`).
+    internal static bool LegacyPresent(StudentMachine machine) => machine.HelperPresent ||
+        Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"));
+
     private static string Presence(bool found) => found ? "qayd etilgan" : "topilmadi";
 
     // replaceUntrusted — bir qadamli o'rnatish: oddiy foydalanuvchi oldindan yaratgan `%ProgramData%\NetSchool` dagi "profil"
@@ -17,7 +21,7 @@ internal sealed record StudentMachine(ProfileInspection Profile, bool HelperPres
     internal static StudentMachine Inspect(bool replaceUntrusted)
     {
         var profile = CompanionProfile.InspectWindowsMachine();
-        if (profile.State == ProfileState.Blocked && replaceUntrusted &&
+        if (profile.State != ProfileState.Clean && replaceUntrusted &&
             RootTrust.Untrusted(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetSchool")))
             profile = new(ProfileState.Clean);
         if (profile.State == ProfileState.Blocked)

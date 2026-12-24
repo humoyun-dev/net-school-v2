@@ -215,6 +215,13 @@ export const uz = {
   'tokens.list': 'Ishlayotgan kodlar',
   'tokens.pc': '{n}-kompyuter',
   'tokens.until': '{when} gacha ishlaydi',
+  'tokens.settingsSafe': "Sozlama faylida ham shu kod bor: ish tugagach uni o'chiring.",
+  'tokens.byCommand': "Buyruq bilan o'rnatish (oynasiz)",
+  'tokens.step.window':
+    "Har kompyuterda NetSchool-Student-Setup.exe faylini oching, videolar diskini tanlang va «O'rnatish» tugmasini bosing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi.",
+  'tokens.step.together':
+    "Bitta papkaga (fleshka ham bo'ladi) qo'ying: NetSchool-Student-Setup.exe, {file} va hub o'rnatilganda olingan hub-ca.pem.",
+  'tokens.step.settings': "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda hech narsa yozilmaydi:",
   'tokens.only': "Faqat kod kerak bo'lsa",
   'tokens.renew':
     "Kod muddati tugasa yoki to'xtatilsa, yangi Chromebook'lar qo'shilmaydi, qo'shilganlari esa keyingi foydalanuvchi almashganda ishlamay qoladi. Shuning uchun muddat tugashidan oldin yangi kod oling, uni Google Admin'ga qo'ying, keyin eskisini to'xtating.",
@@ -1200,6 +1207,13 @@ const ru: Strings = {
   'tokens.list': 'Действующие коды',
   'tokens.pc': 'Компьютер {n}',
   'tokens.until': 'Действует до: {when}',
+  'tokens.settingsSafe': 'В файле настроек тот же код: удалите его, когда закончите.',
+  'tokens.byCommand': 'Установка командой (без окна)',
+  'tokens.step.window':
+    'На каждом компьютере откройте NetSchool-Student-Setup.exe, выберите диск для видео и нажмите «O‘rnatish» (установить). Старый NetSchool установщик заменит сам.',
+  'tokens.step.together':
+    'Положите в одну папку (можно на флешку): NetSchool-Student-Setup.exe, {file} и hub-ca.pem, полученный при установке хаба.',
+  'tokens.step.settings': 'Скачайте файл настроек. В нём адрес хаба и код, вручную ничего вводить не нужно:',
   'tokens.only': 'Если нужен только код',
   'tokens.renew':
     'Если срок кода истечёт или его остановят, новые Chromebook не добавятся, а добавленные перестанут работать при следующей смене пользователя. Поэтому до конца срока получите новый код, вставьте его в Google Admin и только потом остановите старый.',
@@ -2175,6 +2189,14 @@ const en: Strings = {
   'tokens.list': 'Active codes',
   'tokens.pc': 'Computer {n}',
   'tokens.until': 'Works until: {when}',
+  'tokens.settingsSafe': 'The settings file holds the same code: delete it when you are done.',
+  'tokens.byCommand': 'Install with a command (no window)',
+  'tokens.step.window':
+    'On each computer open NetSchool-Student-Setup.exe, choose the disk for videos and press "O‘rnatish" (Install). An old NetSchool is replaced automatically.',
+  'tokens.step.together':
+    'Put these in one folder (a USB stick works): NetSchool-Student-Setup.exe, {file} and the hub-ca.pem from the hub install.',
+  'tokens.step.settings':
+    'Download the settings file. It holds the hub address and the code, so nothing is typed by hand:',
   'tokens.only': 'If you need only the code',
   'tokens.renew':
     'If the code expires or is stopped, no new Chromebooks are added and the added ones stop working at their next user change. So before it expires get a new code, put it in Google Admin, and only then stop the old one.',

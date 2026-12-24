@@ -11,6 +11,7 @@ namespace NetSchool.Setup.Preflight;
 public enum ProfileState { Blocked, Clean, Installed }
 public sealed record ProfileInspection(ProfileState State, Guid? DeviceId = null)
 {
+    public string? Hub { get; init; }
     internal string? ConfigHash { get; init; }
     internal string? CaHash { get; init; }
     internal long KeyLength { get; init; }
@@ -60,6 +61,7 @@ public static class CompanionProfile
             if (caBytes != null && !ValidCa(caBytes)) return new(ProfileState.Blocked);
             return new(ProfileState.Installed, id)
             {
+                Hub = json.RootElement.GetProperty("hubOrigin").GetString(),
                 ConfigHash = Convert.ToHexString(SHA256.HashData(configBytes)),
                 CaHash = caBytes == null ? null : Convert.ToHexString(SHA256.HashData(caBytes)),
                 KeyLength = key.Length,

@@ -223,6 +223,10 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 17.8 | NetSchool o'rnatilmagan PC (`%SystemRoot%\System32\AppLocker\MDM` bo'sh), ko'tarilgan administrator: to'g'ri himoyalangan ildiz, deny-DACL li papka, standart foydalanuvchi oldindan yaratgan papka. Havola sinovi (`cmd`): `mkdir C:\ns-j\target\helper`, `echo x > C:\ns-j\target\helper\keep`, `mklink /J C:\ns-j\link C:\ns-j\target`, so'ng `ServiceCheck.exe --junction C:\ns-j` | To'g'ri ildiz saqlanadi, ishonchsizi chetga olinadi. `--junction` kod 0: havola ishonchsiz sanaladi, o'chirish qadamlari havola orqali `target\helper\keep` ga tegmaydi | — | ochiq |
 | 17.9 | [Tiklash yo'riqnomasi](../handover/tiklash.md)dagi qayta ro'yxatdan o'tkazish (`Setup --force`, token muhit o'zgaruvchisida) | Qurilma qayta ulanadi; token buyruq qatorida va jurnalda yo'q | — | ochiq |
 | 17.10 | `Setup.exe` administrator `cmd` da (`start /wait`), so'ng natijasi faylga yo'naltirilgan holda (`> log.txt 2>&1`); xato token bilan ham | Xabarlar shu oynada va faylda o'qiladi, chiqish kodi hujjatdagidek | — | ochiq |
+| 17.11 | Toza PC: sozlama fayli va `hub-ca.pem` yonida Setup ikki marta bosib ochiladi (125% va 150% masshtabda ham) | Administrator so'rovi chiqadi, maydonlar to'ldirilgan, oxirida "Tayyor. Kompyuter hubga ulandi" | — | ochiq |
+| 17.12 | O'rnatilgan PC'da Setup qayta ochiladi: yangi versiya, keyin D: dan C: ga va qaytib | Ulanish va videolar qoladi; yangi yozuv tanlangan diskka tushadi; papka Explorer'da ko'rinmaydi | — | ochiq |
+| 17.13 | Go helper'li PC va faqat Electron turgan PC: avval eskirgan kod bilan, so'ng to'g'ri kod yoki saqlangan profil bilan | Eskirgan kodda hech narsa o'chmaydi (saqlangan ulanishi yaroqli Go helper'dan yangi xizmat keyin o'zi o'tishi mumkin); to'g'risida eskisi o'chadi, videolar qoladi | — | ochiq |
+| 17.14 | `D:\NetSchool` ni eski Companion yaratgan (egasi o'quvchi), oynada D: tanlanadi | Papka qayta egallanadi yoki oynada aniq sabab chiqadi va yozuv C: da davom etadi | — | ochiq |
 
 ## Yangilash va Go helper'dan o'tish (Task 18)
 

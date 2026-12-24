@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace NetSchool.Setup;
 
 // Setup.exe argumentlari va sof qarorlari (DeviceCheck shu faylni havola orqali sinaydi). `--hub` berilsa — talaba uchun
@@ -6,11 +8,42 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
 {
     internal const string Usage = "Qo'llash: [--verify-only]\n" +
         "Talaba, bir qadamda: --hub <https-origin> [--token <token>] [--ca <pem-fayl>] [--force] [--no-meshagent] [--quiet]\n" +
+        "  [--recordings C|D] videolar diski; [--replace-legacy] eski NetSchool (Go helper, Electron) ni olib tashlaydi.\n" +
         "  token NETSCHOOL_ENROLL_TOKEN muhit o'zgaruvchisidan ham olinadi.\n" +
         "Chiqish: 0 tayyor, 1 bog'lash qo'lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, " +
         "5 MeshAgent, 6 NetSchool o'rnatilmadi, 3010 qayta yuklash kerak.";
 
+    internal const string SettingsFile = "netschool-sozlama.json";
+
     internal bool Unattended => Hub != null;
+    // Videolar diski ("C" yoki "D"); null — xizmat o'zi tanlaydi.
+    internal string? Recordings { get; init; }
+    internal bool ReplaceLegacy { get; init; }
+
+    // Panel bergan sozlama fayli (Setup.exe yonida): oyna maydonlarini to'ldiradi. Yo'q yoki buzuq bo'lsa null — qo'lda yoziladi.
+    internal static (string? Hub, string? Token)? ReadSettings(string path)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(File.ReadAllText(path));
+            string? Text(string name) => json.RootElement.TryGetProperty(name, out var value) ? value.GetString() : null;
+            return (Text("hub"), Text("token"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
+    }
+
+    // Oynadagi yakuniy gap; tafsiloti ustidagi qatorlarda.
+    internal static string Outcome(int code) => code switch
+    {
+        0 => "Tayyor. Kompyuter hubga ulandi.",
+        3010 => "Tayyor. Windows’ni qayta yoqing.",
+        1 => "NetSchool o‘rnatildi va hubga ulandi. Masofadan boshqarish hali bog‘lanmadi: panelda qo‘lda bog‘lang.",
+        2 => "Kod yoki administrator huquqi yetishmadi.",
+        3 => "Hubga ulanib bo‘lmadi. Manzilni, tarmoqni va Setup yonidagi hub-ca.pem faylini tekshiring.",
+        4 => "Hub bu kodni yoki kompyuterni qabul qilmadi. Panelda yangi kod oling.",
+        5 => "NetSchool ishlayapti, lekin masofadan boshqarish dasturi (MeshAgent) o‘rnatilmadi.",
+        _ => "O‘rnatish yakunlanmadi. Sababi yuqoridagi qatorlarda.",
+    };
 
     // null: noto'g'ri foydalanish. Argument qiymatlari hech qachon chiqarilmaydi (token bo'lishi mumkin).
     internal static SetupOptions? Parse(string[] args, string? environmentToken, bool student)
@@ -19,23 +52,26 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
         if (args is ["--verify-only"]) return new(true, null, null, null, false, false, false);
         if (!student) return null;
         string? hub = null, token = null, ca = null;
-        bool force = false, noMeshAgent = false, quiet = false;
+        string? recordings = null;
+        bool force = false, noMeshAgent = false, quiet = false, replace = false;
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : null;
             if (args[i] == "--force") force = true;
             else if (args[i] == "--no-meshagent") noMeshAgent = true;
             else if (args[i] == "--quiet") quiet = true;
+            else if (args[i] == "--replace-legacy") replace = true;
             else if (value == null) return null;
             else if (args[i] == "--hub") (hub, i) = (value, i + 1);
             else if (args[i] == "--token") (token, i) = (value, i + 1);
             else if (args[i] == "--ca") (ca, i) = (value, i + 1);
+            else if (args[i] == "--recordings" && value is "C" or "D") (recordings, i) = (value, i + 1);
             else return null;
         }
         if (hub == null || !hub.StartsWith("https://", StringComparison.Ordinal)) return null;
         // cmd.exe `set X=... &&` qiymat oxiriga bo'sh joy qo'shadi.
         token = (token ?? environmentToken)?.Trim();
-        return new(false, hub, string.IsNullOrEmpty(token) ? null : token, ca, force, noMeshAgent, quiet);
+        return new(false, hub, string.IsNullOrEmpty(token) ? null : token, ca, force, noMeshAgent, quiet) { Recordings = recordings, ReplaceLegacy = replace };
     }
 
     // Token argv'da emas: stdin'ga bitta qator.
@@ -47,6 +83,8 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
         if (Force) arguments.Add("--force");
         if (NoMeshAgent) arguments.Add("--no-meshagent");
         if (Quiet) arguments.Add("--quiet");
+        if (Recordings != null) arguments.AddRange(["--recordings", Recordings]);
+        if (ReplaceLegacy) arguments.Add("--replace-legacy");
         return ([.. arguments], Token);
     }
 

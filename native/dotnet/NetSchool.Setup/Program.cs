@@ -28,6 +28,9 @@ internal static class Program
             Console.Error.WriteLine($"{PackageRole.SetupName}: {(Student ? SetupOptions.Usage : "Qo‘llash: [--verify-only]")}");
             return 2;
         }
+#if STUDENT_SETUP
+        if (args.Length == 0) return SetupWindow.Run();
+#endif
         // Oynasiz yo'llarda xabar oynasi ochilmaydi (GPO va masofaviy ishga tushirish osilib qolmasin).
         bool silent = options.VerifyOnly || options.Unattended;
         try
@@ -49,7 +52,7 @@ internal static class Program
         return new WindowsPrincipal(caller).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private static (int Code, string? Message) Execute(SetupOptions options)
+    internal static (int Code, string? Message) Execute(SetupOptions options)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) ||
             RuntimeInformation.OSArchitecture != Architecture.X64 || RuntimeInformation.ProcessArchitecture != Architecture.X64)
@@ -100,7 +103,7 @@ internal static class Program
 
 #if STUDENT_SETUP
         // Go helper turgan kompyuterga bir qadamli o'rnatish tegmaydi (o'tish alohida yo'l).
-        if (options.Unattended && machine.HelperPresent)
+        if (options.Unattended && !options.ReplaceLegacy && machine.HelperPresent)
             return (6, "NetSchoolHelper (Go helper) o‘rnatilgan: bir qadamli o‘rnatish uni almashtirmaydi va hech narsani o‘zgartirmaydi.");
         // Tasdiqlash oynasi ochiq turganda ham profil o‘zgarishi mumkin.
         machine.RequireUnchanged();

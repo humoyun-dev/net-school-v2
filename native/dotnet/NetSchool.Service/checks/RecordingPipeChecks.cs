@@ -648,8 +648,8 @@ internal static class RecordingPipeChecks
 
         local.Clear();
         var untrusted = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new UnauthorizedAccessException("ishonchsiz"), local.Add, _ => { }, logs.Add);
-        Check.True(!untrusted.OnDDrive && untrusted.Root == Path.Combine(pd, "recordings") && logs.Count == 1 && logs[0] == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException)",
-            "D: zanjiri ishonchsiz yoki yaratilmadi: ProgramData va sabab (istisno turi, yo'lsiz) jurnalda");
+        Check.True(!untrusted.OnDDrive && untrusted.Root == Path.Combine(pd, "recordings") && logs.Count == 1 && logs[0] == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException: ishonchsiz)",
+            "D: zanjiri ishonchsiz yoki yaratilmadi: ProgramData va to'liq sabab jurnalda");
 
         var ioFail = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true, _ => throw new IOException("disk"), _ => { }, _ => { }, logs.Add);
         Check.True(!ioFail.OnDDrive && logs.Count == 2, "D: yozib bo'lmasa (IOException) ham ProgramData");
@@ -703,7 +703,7 @@ internal static class RecordingPipeChecks
         var rejected = new List<string>();
         var viaRoot = RecordingDirs.Resolve(@"C:\ProgramData", d, _ => true,
             _ => { if (RecordingDirs.RootAllowsStudents([Ace(everyone, del: true)])) throw new UnauthorizedAccessException("ildiz"); }, _ => { }, _ => { }, rejected.Add);
-        Check.True(!viaRoot.OnDDrive && rejected.Single() == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException)", "ishonchsiz ildiz: ProgramData va sabab jurnalda");
+        Check.True(!viaRoot.OnDDrive && rejected.Single() == "recording: D: folder unavailable, using ProgramData (UnauthorizedAccessException: ildiz)", "ishonchsiz ildiz: ProgramData va sabab jurnalda");
         return Task.CompletedTask;
     }
 }
