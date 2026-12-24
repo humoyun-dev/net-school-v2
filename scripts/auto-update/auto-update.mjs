@@ -27,7 +27,16 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { backupsToPrune, ciJobs, ciVerdict, decide, needsPcRelease, releaseArtifacts, replacesUpdate } from './lib.mjs';
+import {
+  backupsToPrune,
+  ciJobs,
+  ciVerdict,
+  decide,
+  meshPinChanged,
+  needsPcRelease,
+  releaseArtifacts,
+  replacesUpdate,
+} from './lib.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const composeDir = join(root, 'infra', 'compose');
@@ -155,8 +164,11 @@ function backup(sha) {
 }
 
 // Yig'ish xatosi ham "sog'lom emas" hisoblanadi: orqaga qaytish ishlashi kerak.
-function safeRebuild() {
+function safeRebuild(pinChanged) {
   try {
+    // `git merge` va `git reset` submodule faylini almashtirmaydi, image esa MeshCentral va agentlarni shu papkalardan oladi.
+    run('git', ['submodule', 'update', '--init']);
+    if (pinChanged) run('pnpm', ['meshcentral:agents']);
     compose(['up', '-d', '--build']);
   } catch (err) {
     log(`yig'ish xatosi: ${err.message.split('\n')[0]}`);
@@ -167,9 +179,10 @@ function safeRebuild() {
 
 function finishDeploy(state) {
   const { prev, sha, base } = state.pendingDeploy;
+  const pinChanged = meshPinChanged(run('git', ['diff', '--name-only', `${prev}..${sha}`]).split('\n'));
   if (!state.pendingDeploy.rollback) {
     run('git', ['merge', '--ff-only', '-q', sha]);
-    if (safeRebuild()) {
+    if (safeRebuild(pinChanged)) {
       state.deployed = sha;
       const changed = run('git', ['diff', '--name-only', `${base}..${sha}`]).split('\n');
       if (needsPcRelease(changed)) state.release = { base, sha, attempts: 0 };
@@ -183,7 +196,7 @@ function finishDeploy(state) {
   }
   // Qaytish ham uzilishi mumkin: eski konteyner sog'lom bo'lguncha bosqich saqlanadi.
   run('git', ['reset', '--keep', prev]);
-  if (!safeRebuild()) throw new Error('oldingi hub tiklanmadi');
+  if (!safeRebuild(pinChanged)) throw new Error('oldingi hub tiklanmadi');
   state.failedSha = sha;
   delete state.pendingDeploy;
   writeState(state);
@@ -341,7 +354,8 @@ function cycle() {
     if (
       ![prev, sha].includes(head) ||
       run('git', ['branch', '--show-current']) !== 'main' ||
-      run('git', ['status', '--porcelain', '--untracked-files=no'])
+      // Merge'dan keyin uzilgan bo'lsa submodule hali eski: bu egasining o'zgarishi emas, uni finishDeploy() moslaydi.
+      run('git', ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules'])
     )
       return;
     if (dryRun) {

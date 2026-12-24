@@ -4,6 +4,7 @@ import {
   ciJobs,
   ciVerdict,
   decide,
+  meshPinChanged,
   needsPcRelease,
   releaseArtifacts,
   replacesUpdate,
@@ -86,6 +87,12 @@ describe('pc release paths', () => {
       ]),
     ).toBe(false);
   });
+});
+
+test('only a moved submodule pointer counts as a new MeshCentral pin', () => {
+  expect(meshPinChanged(['apps/api/src/main.ts', 'infra/meshcentral/upstream'])).toBe(true);
+  expect(meshPinChanged(['infra/meshcentral/upstream.lock.json', 'infra/meshcentral/Dockerfile'])).toBe(false);
+  expect(meshPinChanged([''])).toBe(false);
 });
 
 test('release artifacts are read from the release output', () => {

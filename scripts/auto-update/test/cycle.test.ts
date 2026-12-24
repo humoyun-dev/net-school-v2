@@ -144,6 +144,89 @@ describe.skipIf(process.platform === 'win32')('hub update cycle', () => {
     expect(saved.failedSha).toBe(f.sha);
     expect(saved.pendingDeploy).toBeUndefined();
   });
+  // Pin'ni ko'targan commit: hub eski MeshCentral va eski agentlar bilan qolib, keyin o'zini `dirty_checkout` deb to'xtatmasin.
+  function pinBump() {
+    const f = fixture();
+    const origin = join(f.dir, 'origin'),
+      mesh = join(f.dir, 'mesh'),
+      path = 'infra/meshcentral/upstream';
+    const local = ['-c', 'protocol.file.allow=always'];
+    mkdirSync(mesh);
+    f.git(mesh, 'init', '-b', 'main');
+    f.git(mesh, 'commit', '--allow-empty', '-m', 'old');
+    f.git(origin, ...local, 'submodule', 'add', mesh, path);
+    f.git(origin, 'commit', '-m', 'add MeshCentral');
+    f.git(f.hub, 'pull', '-q', '--ff-only');
+    f.git(f.hub, ...local, 'submodule', 'update', '--init');
+    const oldPin = f.git(mesh, 'rev-parse', 'HEAD');
+    f.git(mesh, 'commit', '--allow-empty', '-m', 'new');
+    const newPin = f.git(mesh, 'rev-parse', 'HEAD');
+    f.git(join(origin, path), 'pull', '-q');
+    f.git(origin, 'commit', '-am', 'bump MeshCentral');
+    const before = f.git(f.hub, 'rev-parse', 'HEAD'),
+      sha = f.git(origin, 'rev-parse', 'HEAD');
+    // Har buyruq o'sha paytdagi pin bilan yoziladi: yig'ish eski manbadan bo'lsa ko'rinadi.
+    const pin = `require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{cwd:${JSON.stringify(join(f.hub, path))},encoding:'utf8'}).trim()`;
+    const note = (what: string) => `require('node:fs').appendFileSync(process.env.TRACE,'${what} '+${pin}+'\\n');`;
+    f.tool(
+      'pnpm',
+      `if(process.argv[2]!=='meshcentral:agents') process.exit(9);
+      ${note('agents')} if(process.env.FAIL_AGENTS && ${pin}==='${newPin}') process.exit(1);`,
+    );
+    f.tool(
+      'docker',
+      `const args=process.argv.slice(2);
+      if(args.includes('psql')) console.log('0');
+      if(args.includes('pg_dump')) console.log('-- PostgreSQL database dump complete');
+      if(args.includes('--build')) { ${note('build')} }`,
+    );
+    f.tool('curl', `console.log('{"db":"ok","status":"ok"}\\n200 application/json');`);
+    const cycle = (extra: Record<string, string> = {}) =>
+      f.cycle({
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'protocol.file.allow',
+        GIT_CONFIG_VALUE_0: 'always',
+        ...extra,
+      });
+    return {
+      ...f,
+      cycle,
+      before,
+      sha,
+      oldPin,
+      newPin,
+      statePath: join(f.state, 'state.json'),
+      saved: () => JSON.parse(readFileSync(join(f.state, 'state.json'), 'utf8')),
+      calls: () => readFileSync(f.trace, 'utf8').trim().split('\n'),
+      dirty: () => f.git(f.hub, 'status', '--porcelain', '--untracked-files=no'),
+    };
+  }
+  test('a MeshCentral pin bump builds the new source with its agents and leaves the checkout clean', () => {
+    const f = pinBump();
+    expect(f.cycle().status).toBe(0);
+    expect(f.calls()).toEqual([`agents ${f.newPin}`, `build ${f.newPin}`]);
+    expect(f.saved().deployed).toBe(f.sha);
+    expect(f.dirty()).toBe('');
+  }, 30_000);
+  test('a failed agent refresh rolls back to the old pin and its agents', () => {
+    const f = pinBump();
+    expect(f.cycle({ FAIL_AGENTS: '1' }).status).toBe(0);
+    expect(f.calls()).toEqual([`agents ${f.newPin}`, `agents ${f.oldPin}`, `build ${f.oldPin}`]);
+    expect(f.git(f.hub, 'rev-parse', 'HEAD')).toBe(f.before);
+    expect(f.saved()).toMatchObject({ failedSha: f.sha });
+    expect(f.saved().pendingDeploy).toBeUndefined();
+    expect(f.dirty()).toBe('');
+  }, 30_000);
+  test('a deploy cut off between the merge and the submodule update resumes', () => {
+    const f = pinBump();
+    f.git(f.hub, 'pull', '-q', '--ff-only', '--no-recurse-submodules');
+    expect(f.dirty()).toContain('infra/meshcentral/upstream');
+    writeFileSync(f.statePath, JSON.stringify({ pendingDeploy: { prev: f.before, sha: f.sha, base: f.before } }));
+    expect(f.cycle().status).toBe(0);
+    expect(f.calls()).toEqual([`agents ${f.newPin}`, `build ${f.newPin}`]);
+    expect(f.saved().deployed).toBe(f.sha);
+    expect(f.dirty()).toBe('');
+  }, 30_000);
   test('a release retry ships clean artifacts and cancels only replaced rollouts after a successful create', () => {
     const f = fixture();
     const sha = f.git(f.hub, 'rev-parse', 'HEAD');

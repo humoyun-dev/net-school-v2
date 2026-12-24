@@ -19,6 +19,11 @@ export function needsPcRelease(changedFiles) {
   );
 }
 
+// MeshCentral pin'i (submodule havolasi) o'zgarganmi: agent keshi aynan shu pin'niki bo'lishi kerak.
+export function meshPinChanged(changedFiles) {
+  return changedFiles.includes('infra/meshcentral/upstream');
+}
+
 const RED = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
 const GREEN = new Set(['success', 'skipped', 'neutral']);
 
