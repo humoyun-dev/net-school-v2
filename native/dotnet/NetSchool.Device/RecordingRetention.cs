@@ -88,6 +88,15 @@ public static partial class RecordingRetention
         return removed;
     }
 
+    // Muddat sanaladigan soat. Yozuv vaqti hub soatida, kompyuter sanasi esa oldinda bo'lishi mumkin: fayl faqat ikkala soat bo'yicha ham eski bo'lsa
+    // o'chadi. Hub vaqti hali noma'lum bo'lsa birinchi ikki o'tishda 0 (muddat qoidasi yurmaydi, hajm qoidasi yuradi), keyin kompyuter soati:
+    // ro'yxatdan chiqarilgan kompyuterda yozuvlar abadiy qolmasin.
+    public static Func<long> Clock(Func<long?> hub, Func<long> wall)
+    {
+        var blind = 0;
+        return () => hub() is { } time ? Math.Min(time, wall()) : blind++ < 2 ? 0 : wall();
+    }
+
     // Bo'lak vaqti nomida; yaxlit videoniki (`RecordingVideo`) faylning o'zgargan vaqti: oxirgi bo'lak tugagan payt qo'yiladi. Yarim yozilgan `.part` niki ham.
     private static bool RecordedAt(FileInfo file, out long at)
     {
@@ -119,6 +128,8 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
     private Task _loop = Task.CompletedTask;
 
     public static readonly TimeSpan Every = TimeSpan.FromHours(1);
+    // Birinchi o'tishda agent hali hubga ulanmagan: hub vaqti kelgach muddat qoidasi bir soat kutmasin.
+    public static readonly TimeSpan Second = TimeSpan.FromMinutes(10);
     // Yozish davom etayotgan `.part` ni o'chirib qo'ymaslik uchun: ishga tushgandagi birinchi o'tishdan keyin shuncha eskisi.
     public static readonly TimeSpan StaleTemp = TimeSpan.FromMinutes(10);
 
@@ -204,6 +215,8 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
         using var timer = new PeriodicTimer(Every);
         try
         {
+            RunOnce();
+            await Task.Delay(Second, _stop.Token);
             do RunOnce();
             while (await timer.WaitForNextTickAsync(_stop.Token));
         }

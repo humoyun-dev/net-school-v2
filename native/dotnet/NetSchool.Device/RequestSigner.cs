@@ -25,6 +25,12 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
         lock (_gate) return wallMs() + _offsetMs;
     }
 
+    // null: hub `Date` hali ko'rilmagan, ya'ni faqat kompyuter soati bor.
+    public long? KnownHubTimeMs()
+    {
+        lock (_gate) return _skewMs == null ? null : wallMs() + _offsetMs;
+    }
+
     // Media token muddatini tekshirish uchun hub farqi: imzodagi 5 s o'lik zona bu yerga yaramaydi (hub 600 s token beradi,
     // Media.exe 600 s dan uzunini rad etadi), `Date` esa soniyaga kesiladi, shuning uchun ustiga 1 s. `Date` hali yo'q: 0.
     public long HubOffsetCeilingMs()

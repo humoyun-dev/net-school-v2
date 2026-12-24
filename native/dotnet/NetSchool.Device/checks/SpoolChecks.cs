@@ -23,6 +23,7 @@ internal static class SpoolChecks
         Retention();
         Maintenance();
         OldDisk();
+        WrongClock();
         await Task.CompletedTask;
     }
 
@@ -190,6 +191,38 @@ internal static class SpoolChecks
         leftovers = () => [oldSpool, oldArchive, oldTmp];
         maintenance.RunOnce();
         Check.True(!File.Exists(young) && !File.Exists(unsent) && !File.Exists(part), "xizmat to'xtamasa ham muddati kelgani keyingi soatlik o'tishda o'chadi");
+        Directory.Delete(root, true);
+    }
+
+    // Kompyuter sanasi noto'g'ri: yozuv vaqti hub soatida, muddat esa kompyuter soatida sanalsa bugungi video ham o'chardi.
+    private static void WrongClock()
+    {
+        const long day = 86_400_000L;
+        var spool = NewSpool(out var root);
+        string Video(string name, long at)
+        {
+            var path = Path.Combine(spool.ArchiveDir, name);
+            Directory.CreateDirectory(spool.ArchiveDir);
+            File.WriteAllBytes(path, Mp4);
+            File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime);
+            return path;
+        }
+        var (old, yesterday, today) = (Video("2027-01-06_imtihon.mp4", Now - 8 * day), Video("2027-01-13_imtihon.mp4", Now - day), Video("2027-01-14_imtihon.mp4", Now - 1_000));
+        long? hub = null;
+        var wall = Now + 30 * day;
+        var maintenance = new RecordingMaintenance(spool, RecordingRetention.Clock(() => hub, () => wall), free: () => 0);
+        maintenance.RunOnce();
+        maintenance.RunOnce();
+        Check.True(File.Exists(old) && File.Exists(yesterday) && File.Exists(today), "hub vaqti hali noma'lum: birinchi ikki o'tishda muddat bo'yicha hech narsa o'chmaydi");
+        hub = Now;
+        maintenance.RunOnce();
+        Check.True(!File.Exists(old) && File.Exists(yesterday) && File.Exists(today), "kompyuter sanasi 30 kun oldinda: faqat hub soatida 7 kundan o'tgan video o'chdi");
+        (hub, wall) = (Now + 30 * day, Now);
+        maintenance.RunOnce();
+        Check.True(File.Exists(yesterday) && File.Exists(today), "hub vaqti xato bo'lib oldinga ketsa ham yosh video qoladi");
+        (hub, wall) = (null, Now + 7 * day - 2_000);
+        maintenance.RunOnce();
+        Check.True(!File.Exists(yesterday) && File.Exists(today), "hub uzoq vaqt yo'q: muddat kompyuter soati bilan sanaladi, yozuv abadiy qolmaydi");
         Directory.Delete(root, true);
     }
 
