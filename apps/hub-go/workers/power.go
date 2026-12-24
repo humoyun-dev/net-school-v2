@@ -331,11 +331,18 @@ func (p *Power) claimWave(ctx context.Context, now time.Time, skipped *[]string,
 				{unbound, `status = 'failed', reason = 'unbound', finished_at = $3`},
 				{offline, `status = 'failed', reason = 'device_offline', finished_at = $3`},
 				{awake, `status = 'succeeded', finished_at = $3`},
-				{sent, `status = 'sent', sent_at = $3, retry_at = NULL, deferred_since = NULL`},
 			} {
 				if err := set(step.devices, step.assignments); err != nil {
 					return err
 				}
+			}
+			// Tekshiruv boshi emas, ro‘yxatdan keyingi vaqt: ro‘yxat sekin kelsa oradagi ulanish buyruqdan keyingi bo‘lib ko‘rinardi.
+			sentAt := p.now()
+			if sentAt.Before(now) {
+				sentAt = now
+			}
+			if err := set(sent, `status = 'sent', sent_at = $4, retry_at = NULL, deferred_since = NULL`, sentAt); err != nil {
+				return err
 			}
 		}
 		out = w

@@ -304,7 +304,9 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
         await set(unbound, { status: 'failed', reason: 'unbound', finishedAt: at });
         await set(offline, { status: 'failed', reason: 'device_offline', finishedAt: at });
         await set(awake, { status: 'succeeded', finishedAt: at });
-        await set(sent, { status: 'sent', sentAt: at, retryAt: null, deferredSince: null });
+        // Tekshiruv boshi emas, ro'yxatdan keyingi vaqt: ro'yxat sekin kelsa oradagi ulanish buyruqdan keyingi bo'lib ko'rinardi.
+        const sentAt = new Date(Math.max(now, this.now()));
+        await set(sent, { status: 'sent', sentAt, retryAt: null, deferredSince: null });
       }
       return { actionId: action.id, lessonId: action.lessonId, type, targets: toSend };
     });

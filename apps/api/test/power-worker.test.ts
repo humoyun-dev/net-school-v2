@@ -183,6 +183,24 @@ describe('power worker', () => {
     expect(await target(id)).toMatchObject({ status: 'unknown', forcedAt: null });
   });
 
+  // MeshCentral sekin: ro'yxat tekshiruv boshlanganidan ancha keyin keldi, agent shu orada (buyruqdan oldin) ulangan.
+  test('an agent that connected while the list was being read is still forced', async () => {
+    const d = await bound();
+    const node = mesh.nodes.get(d.nodeId);
+    const id = await act('shutdown', 1);
+    mesh.beforeList = async () => {
+      mesh.beforeList = null;
+      if (node) node.connectedAt = T0 + 5_000;
+      now = T0 + 10_000;
+    };
+    await worker().tick(T0);
+    expect((await target(id))?.sentAt?.getTime()).toBe(T0 + 10_000);
+    await worker().tick(T0 + 69_000);
+    expect(mesh.forcedRequests).toEqual([]);
+    await worker().tick(T0 + 70_000);
+    expect(mesh.forcedRequests).toHaveLength(1);
+  });
+
   test('sleep and devices with an unknown OS are never forced', async () => {
     const d = await bound();
     const sleep = await act('sleep', 1);

@@ -236,6 +236,25 @@ func TestPowerNotForcedAfterReconnect(t *testing.T) {
 	}
 }
 
+// MeshCentral sekin: ro‘yxat tekshiruv boshlanganidan ancha keyin keldi, agent shu orada (buyruqdan oldin) ulangan.
+func TestPowerForcedWhenConnectedDuringList(t *testing.T) {
+	f := newPower(t)
+	d := f.bound(true, f.Site)
+	id := f.act("shutdown", f.siteScope(f.Site), nil)
+	f.mesh.BeforeList = func() {
+		f.mesh.BeforeList = nil
+		connected := float64(sec(5).UnixMilli())
+		f.mesh.SetNode(d.node, meshcentral.FakeNode{Name: d.node, Online: true, ConnectedAt: &connected})
+		f.at = sec(10)
+	}
+	f.step(t0)
+	eq(t, "sent_at", f.one(`SELECT (extract(epoch FROM sent_at - $2::timestamptz))::int FROM power_action_targets WHERE action_id = $1`, id, t0), "10")
+	f.step(sec(69))
+	eq(t, "60 s dan oldin", len(f.mesh.ForcedRequests()), 0)
+	f.step(sec(70))
+	eq(t, "majburiy", len(f.mesh.ForcedRequests()), 1)
+}
+
 func TestPowerForcedOnceEvenOnFailure(t *testing.T) {
 	f := newPower(t)
 	f.bound(true, f.Site)
