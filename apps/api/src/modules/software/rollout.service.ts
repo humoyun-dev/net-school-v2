@@ -75,11 +75,13 @@ const emptySummary = () => Object.fromEntries(softwareTargetStatusSchema.options
 
 type PendingSoftware = Omit<NonNullable<HelperSoftwareAction['action']>, 'publishers'>;
 
+const examOn = sql`exists (select 1 from ${deviceRecordings}
+  where ${deviceRecordings.deviceId} = ${softwareActionTargets.deviceId} and ${deviceRecordings.disabledAt} is null)`;
+
 // Yangilanish Companion'ni qayta ishga tushiradi: darsda bloklangan ekran ochilardi, imtihonda yozuv uzilardi.
 const updateHeld = sql`(exists (select 1 from ${lessonDevices}
   where ${lessonDevices.deviceId} = ${softwareActionTargets.deviceId} and ${lessonDevices.releasedAt} is null)
-  or exists (select 1 from ${deviceRecordings}
-  where ${deviceRecordings.deviceId} = ${softwareActionTargets.deviceId} and ${deviceRecordings.disabledAt} is null))`;
+  or ${examOn})`;
 
 // Qurilmaga yetkaziladigan eng eski amal.
 export async function pendingSoftwareOf(db: Db, deviceId: string): Promise<PendingSoftware | null> {
@@ -408,15 +410,19 @@ export class RolloutService {
         await this.db.transaction(async (tx) => {
           const action = await this.#lock(tx, id);
           if (action.type === 'update') {
-            // Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi.
+            // Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi. Paketni
+            // olib bo'lib band bo'lgani ham o'rnatmaydi (mijoz oldin qayta so'raydi), u ham boshidan kutiladi. Yaqinda olgani esa
+            // allaqachon o'rnatayotgan bo'lishi mumkin: natijasi shu partiyada sanalsin.
             await tx
               .update(softwareActionTargets)
-              .set({ releasedAt: at })
+              .set({
+                releasedAt: at,
+                fetchedAt: sql`CASE WHEN ${softwareActionTargets.fetchedAt} > ${new Date(now - FETCH_WAIT_MS).toISOString()}::timestamptz THEN ${softwareActionTargets.fetchedAt} END`,
+              })
               .where(
                 and(
                   eq(softwareActionTargets.actionId, action.id),
                   eq(softwareActionTargets.status, 'pending'),
-                  isNull(softwareActionTargets.fetchedAt),
                   updateHeld,
                 ),
               );
@@ -463,23 +469,36 @@ export class RolloutService {
   // Chaqiruvchi amal qatorini qulflagan: partiya ikki marta ochilmaydi.
   async #advance(tx: Db, action: ActionRow, at: Date): Promise<void> {
     if (action.status !== 'running') return;
-    const targets = await tx.select().from(softwareActionTargets).where(eq(softwareActionTargets.actionId, action.id));
+    const mine = eq(softwareActionTargets.actionId, action.id);
+    const targets = await tx.select().from(softwareActionTargets).where(mine);
+    // Dars jadval bilan tugaydi, imtihon esa qo'lda o'chiriladi: unutilgan bitta kompyuter keyingi partiyalarni to'smasin.
+    const unfetched = and(mine, eq(softwareActionTargets.status, 'pending'), isNull(softwareActionTargets.fetchedAt));
+    const inExam =
+      action.type === 'update'
+        ? await tx
+            .select({ id: softwareActionTargets.deviceId })
+            .from(softwareActionTargets)
+            .where(and(unfetched, examOn))
+        : [];
+    const exam = new Set(inExam.map((t) => t.id));
     const released = targets.filter((t) => t.releasedAt !== null && t.batch !== null);
     const current = Math.max(...released.map((t) => t.batch as number), 0);
     const batch = released.filter((t) => t.batch === current);
     const waiting = batch.some(
       (t) =>
         t.status === 'pending' &&
+        !exam.has(t.deviceId) &&
         at.getTime() - (t.fetchedAt ?? t.releasedAt ?? at).getTime() < (t.fetchedAt ? RESULT_WAIT_MS : FETCH_WAIT_MS),
     );
-    if (waiting) return;
+    const done = batch.filter((t) => t.status === 'done').length;
+    const failed = batch.filter((t) => t.status === 'failed').length;
+    // Birinchi partiyada natija hali yo'q, kutilayotgani faqat imtihondagilar: isbotsiz davom ham etmaydi, to'xtamaydi ham.
+    if (waiting || (current === 0 && done + failed === 0 && batch.some((t) => exam.has(t.deviceId)))) return;
     const queued = targets.some((t) => t.status === 'queued');
     if (!queued) {
       if (!targets.some((t) => t.status === 'pending')) await this.#setStatus(tx, action.id, 'completed', at);
       return;
     }
-    const done = batch.filter((t) => t.status === 'done').length;
-    const failed = batch.filter((t) => t.status === 'failed').length;
     // Birinchi partiya hech narsani isbotlamasa ham to'xtaydi.
     if (failed > done || (current === 0 && done === 0)) {
       await this.#setStatus(tx, action.id, 'paused', at);

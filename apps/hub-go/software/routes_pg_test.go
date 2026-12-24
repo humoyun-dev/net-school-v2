@@ -104,3 +104,69 @@ func TestFetchHoldsUpdateDuringExam(t *testing.T) {
 		t.Fatalf("imtihondan keyin: %+v %v", got, err)
 	}
 }
+
+// Imtihon jadvalsiz: qo‘lda o‘chirilguncha turadi. Bitta unutilgan kompyuter qolgan maktabni yangilanishsiz qoldirmasin.
+func TestExamHeldComputersDoNotHoldBackLaterBatches(t *testing.T) {
+	c := testdb.NewClassroom(t)
+	var action string
+	if err := c.DB.QueryRow(`WITH p AS (INSERT INTO software_packages (organization_id, name, version, format, file_name, size, sha256, created_by, created_at)
+			VALUES ($1, 'NetSchool', '2', 'nsu', 'p.nsu', 1, 'sha', $2, now()) RETURNING id)
+		INSERT INTO software_actions (organization_id, package_id, type, scope, site_ids, batch_size, status, requested_by, created_at, updated_at)
+			SELECT $1, id, 'update', '{}', '[]', 2, 'running', $2, now(), now() FROM p RETURNING id`, c.Org, c.Admin).Scan(&action); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := c.DB.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	for i := range 6 {
+		id := c.Device(t, c.Room, nil)
+		status, released := "queued", any(nil)
+		if i < 2 {
+			status, released = "pending", now
+		}
+		exec(`INSERT INTO software_action_targets (action_id, device_id, organization_id, site_id, batch, status, released_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now())`, action, id, c.Org, c.Site, i/2, status, released)
+		ids = append(ids, id)
+	}
+	exam := func(i int) {
+		t.Helper()
+		exec(`INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) VALUES ($1, $2, $3, now(), $4)`, ids[i], c.Org, c.Site, c.Admin)
+	}
+	expect := func(name, want string) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		if err := AdvanceAll(t.Context(), c.DB, now); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := c.DB.QueryRow(`SELECT a.status || ':' || string_agg(t.status, ',' ORDER BY t.batch, t.status) FROM software_actions a
+			JOIN software_action_targets t ON t.action_id = a.id WHERE a.id = $1 GROUP BY a.status`, action).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: %q %v, kutilgan %q", name, got, err, want)
+		}
+	}
+	exam(0)
+	expect("ikkinchisi hali javob bermagan", "running:pending,pending,queued,queued,queued,queued")
+	exam(1)
+	expect("birinchi partiya butunlay imtihonda", "running:pending,pending,queued,queued,queued,queued")
+	// Paketni imtihon yoqilishidan oldin olgan: o‘rnatmaydi ham, javob ham bermaydi. Bir soatdan keyin ham "to‘xtatildi" emas.
+	exec(`UPDATE software_action_targets SET fetched_at = $2 WHERE action_id = $1 AND batch = 0`, action, now)
+	now = now.Add(2 * time.Hour)
+	expect("paketni olgach imtihonga tushgan", "running:pending,pending,queued,queued,queued,queued")
+	exec(`UPDATE device_recordings SET disabled_at = now() WHERE device_id = ANY($1)`, []string{ids[0], ids[1]})
+	expect("imtihon tugadi, endi o‘rnatadi", "running:pending,pending,queued,queued,queued,queued")
+	exam(0)
+	exec(`UPDATE software_action_targets SET status = 'done' WHERE device_id = $1`, ids[1])
+	expect("bittasi o‘rnatdi, bittasi imtihonda", "running:done,pending,pending,pending,queued,queued")
+	// Hozirgina olgan kompyuter o‘rnatayotgan bo‘lishi mumkin: natijasi (yiqilsa ham) shu partiyada sanalsin.
+	exec(`UPDATE software_action_targets SET fetched_at = $2 WHERE action_id = $1 AND batch = 1`, action, now)
+	exam(2)
+	exam(3)
+	expect("keyingi partiya o‘rnatayotganda imtihon yoqildi", "running:done,pending,pending,pending,queued,queued")
+	now = now.Add(fetchWait)
+	expect("keyingi partiya butunlay imtihonda", "running:done,pending,pending,pending,pending,pending")
+}

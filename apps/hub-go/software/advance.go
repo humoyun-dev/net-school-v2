@@ -78,10 +78,11 @@ func advanceOne(ctx context.Context, db *sql.DB, id string, at time.Time) error 
 		return err
 	}
 	if a.kind == "update" {
-		// Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi.
-		if _, err := tx.ExecContext(ctx, `UPDATE software_action_targets t SET released_at = $2
-			WHERE t.action_id = $1 AND t.status = 'pending' AND t.fetched_at IS NULL
-			AND `+devices.UpdateHeld, a.id, at); err != nil {
+		// Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi. Paketni
+		// olib bo'lib band bo'lgani ham o'rnatmaydi (mijoz oldin qayta so'raydi), u ham boshidan kutiladi. Yaqinda olgani esa
+		// allaqachon o'rnatayotgan bo'lishi mumkin: natijasi shu partiyada sanalsin.
+		if _, err := tx.ExecContext(ctx, `UPDATE software_action_targets t SET released_at = $2, fetched_at = CASE WHEN t.fetched_at > $3 THEN t.fetched_at END
+			WHERE t.action_id = $1 AND t.status = 'pending' AND `+devices.UpdateHeld, a.id, at, at.Add(-fetchWait)); err != nil {
 			return err
 		}
 	}
@@ -129,7 +130,8 @@ func advance(ctx context.Context, tx *sql.Tx, a locked, at time.Time) error {
 	if a.status != "running" {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT batch, status, released_at, fetched_at FROM software_action_targets WHERE action_id = $1`, a.id)
+	rows, err := tx.QueryContext(ctx, `SELECT t.batch, t.status, t.released_at, t.fetched_at, t.status = 'pending' AND t.fetched_at IS NULL AND a.type = 'update' AND `+devices.ExamOn+`
+		FROM software_action_targets t JOIN software_actions a ON a.id = t.action_id WHERE t.action_id = $1`, a.id)
 	if err != nil {
 		return err
 	}
@@ -137,11 +139,12 @@ func advance(ctx context.Context, tx *sql.Tx, a locked, at time.Time) error {
 		batch             sql.NullInt64
 		status            string
 		releasedAt, fetch sql.NullTime
+		exam              bool
 	}
 	var targets []target
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.batch, &t.status, &t.releasedAt, &t.fetch); err != nil {
+		if err := rows.Scan(&t.batch, &t.status, &t.releasedAt, &t.fetch, &t.exam); err != nil {
 			rows.Close()
 			return err
 		}
@@ -163,8 +166,13 @@ func advance(ctx context.Context, tx *sql.Tx, a locked, at time.Time) error {
 			batch = append(batch, t)
 		}
 	}
-	waiting, queued, pending, done, failed := false, false, false, 0, 0
+	waiting, held, queued, pending, done, failed := false, false, false, false, 0, 0
 	for _, t := range batch {
+		// Dars jadval bilan tugaydi, imtihon esa qo‘lda o‘chiriladi: unutilgan bitta kompyuter keyingi partiyalarni to‘smasin.
+		if t.exam {
+			held = true
+			continue
+		}
 		since, limit := t.releasedAt.Time, fetchWait
 		if t.fetch.Valid {
 			since, limit = t.fetch.Time, resultWait
@@ -179,7 +187,8 @@ func advance(ctx context.Context, tx *sql.Tx, a locked, at time.Time) error {
 			failed++
 		}
 	}
-	if waiting {
+	// Birinchi partiyada natija hali yo‘q, kutilayotgani faqat imtihondagilar: isbotsiz davom ham etmaydi, to‘xtamaydi ham.
+	if waiting || (held && current == 0 && done+failed == 0) {
 		return nil
 	}
 	for _, t := range targets {

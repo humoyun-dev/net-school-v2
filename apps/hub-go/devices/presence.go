@@ -297,8 +297,10 @@ func (p *Presence) ReportHelperStatus(ctx context.Context, device deviceauth.Dev
 
 // UpdateHeld NetSchool yangilanishi berilmaydigan qurilma (`t` — software_action_targets): u mijozni qayta ishga tushiradi,
 // darsda bloklangan ekran ochilardi, imtihonda yozuv uzilardi. Shu qoida `software` paketida ham.
-const UpdateHeld = `(EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL)
-	OR EXISTS (SELECT 1 FROM device_recordings dr WHERE dr.device_id = t.device_id AND dr.disabled_at IS NULL))`
+const UpdateHeld = `(EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL) OR ` + ExamOn + `)`
+
+// ExamOn imtihon yozuvi yoqiq qurilma (`t` — software_action_targets).
+const ExamOn = `EXISTS (SELECT 1 FROM device_recordings dr WHERE dr.device_id = t.device_id AND dr.disabled_at IS NULL)`
 
 // LockState contracts `helperLockStateSchema`; maydon tartibi Nest `lockStateOf` dagidek.
 type LockState struct {

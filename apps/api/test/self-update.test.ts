@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { makeBundle, rawPublicKey } from '../../../scripts/release/bundle.mjs';
-import { deviceCapabilities, deviceRecordings, devices, softwareActions } from '../src/db/schema.ts';
+import {
+  deviceCapabilities,
+  deviceRecordings,
+  devices,
+  softwareActions,
+  softwareActionTargets,
+} from '../src/db/schema.ts';
 import { readBundle } from '../src/modules/software/bundle.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
@@ -258,6 +264,69 @@ describe('update rollout', () => {
     await app.db.db.update(deviceRecordings).set({ disabledAt: new Date(now) });
     expect((await helper('/lock-state')).softwareAction).toEqual(expect.any(String));
     expect((await helper('/software-action')).action).toMatchObject({ type: 'update' });
+  });
+
+  // Imtihon jadvalsiz: qo'lda o'chirilguncha turadi, bitta unutilgan kompyuter qolgan maktabni yangilanishsiz qoldirmasin.
+  test('a computer left in exam recording does not hold back the later batches', async () => {
+    for (let i = 0; i < 5; i += 1)
+      await seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey, { roomId, helperKey: makeDeviceKey() });
+    const pkg = (await upload(bundle())).json;
+    const id = (
+      await call(
+        'POST',
+        '/software/actions',
+        boss,
+        { ...body(pkg.id, { batchSize: 2 }), confirmDeviceCount: 6 },
+        idem(),
+      )
+    ).json.id;
+    const targets = () => app.db.db.select().from(softwareActionTargets).where(eq(softwareActionTargets.actionId, id));
+    const ofBatch = async (batch: number) => (await targets()).filter((t) => t.batch === batch);
+    const statuses = async (batch: number) => (await ofBatch(batch)).map((t) => t.status).sort();
+    const exam = (deviceId = '') => seedExamWindow(app.db.db, orgId, siteId, deviceId, now - 1_000);
+    const set = (deviceId = '', values: Partial<typeof softwareActionTargets.$inferInsert> = {}) =>
+      app.db.db.update(softwareActionTargets).set(values).where(eq(softwareActionTargets.deviceId, deviceId));
+    const tick = async () => {
+      now += 60_000;
+      await app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
+    };
+    const [a, b] = (await ofBatch(0)).map((t) => t.deviceId);
+    await exam(a);
+    await tick();
+    // Imtihonda bo'lmagan ikkinchisi hali javob bermagan: kutiladi.
+    expect(await statuses(1)).toEqual(['queued', 'queued']);
+    await exam(b);
+    await tick();
+    // Hech kim o'rnatmagan: isbotsiz davom etmaydi, "to'xtatildi" ham demaydi.
+    expect(await statuses(1)).toEqual(['queued', 'queued']);
+    expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
+    // Paketni imtihon yoqilishidan oldin olgan: o'rnatmaydi ham, javob ham bermaydi. Bir soatdan keyin ham, imtihon tugagan
+    // zahoti ham "to'xtatildi" emas.
+    for (const id of [a, b]) await set(id, { fetchedAt: new Date(now) });
+    now += 2 * 3_600_000;
+    await tick();
+    expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
+    await app.db.db.update(deviceRecordings).set({ disabledAt: new Date(now) });
+    await tick();
+    expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
+    expect(await statuses(1)).toEqual(['queued', 'queued']);
+    await exam(a);
+    await set(b, { status: 'done' });
+    await tick();
+    expect(await statuses(0)).toEqual(['done', 'pending']);
+    expect(await statuses(1)).toEqual(['pending', 'pending']);
+    // Butun partiya imtihondagi xona: birinchi partiya paketni isbotlagan, keyingisi ochiladi.
+    // Hozirgina olgan kompyuter o'rnatayotgan bo'lishi mumkin: natijasi (yiqilsa ham) shu partiyada sanalsin.
+    for (const t of await ofBatch(1)) {
+      await set(t.deviceId, { fetchedAt: new Date(now) });
+      await exam(t.deviceId);
+    }
+    await tick();
+    expect(await statuses(2)).toEqual(['queued', 'queued']);
+    now += 15 * 60_000;
+    await tick();
+    expect(await statuses(2)).toEqual(['pending', 'pending']);
+    expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
   });
 
   test('is delivered once the lesson has ended', async () => {
