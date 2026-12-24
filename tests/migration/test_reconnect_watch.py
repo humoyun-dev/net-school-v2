@@ -65,7 +65,8 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(rows[0], ["device_id", "heartbeat_at", "polled_at", "room_id"])
         beats = [r[:2] for r in rows[1:] if not r[0].startswith("#")]
         self.assertEqual(beats, [[DEVICE, stamp(-3)], [OTHER, stamp(-2)], [DEVICE, stamp(7)], [OTHER, stamp(8)]])
-        self.assertEqual([r[0] for r in rows[1:] if r[0].startswith("#")], ["#start", "#end", "#gaps"])
+        self.assertEqual([r[0] for r in rows[1:] if r[0].startswith("#")], ["#start", "#poll", "#end", "#gaps"])
+        self.assertEqual([r[:3] for r in rows if r[0] == "#poll"], [["#poll", "", stamp(5)]])
         self.assertEqual(rows[-1][1], "")  # Uzilish yo'q.
         self.assertEqual(rows[1][:3], ["#start", "", stamp(0)])
         self.assertEqual([r[:3] for r in rows if r[0] == "#end"], [["#end", "", stamp(15)]])

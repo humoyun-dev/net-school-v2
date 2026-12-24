@@ -499,6 +499,28 @@ class ReportTest(unittest.TestCase):
             self.assertIn("jurnal", self.stderr)
         self.run_report(wrong, running("live.csv"), sends=self.sends(sent=60), expect=3, extra=[*extra, "--interim"])
 
+    def test_interim_does_not_take_a_quiet_stretch_for_a_gap(self):
+        # Haqiqiy yozuvchi: PC lar 30-soniyadan keyin jim (o'chirilgan). So'rov yiqilsa esa uzilish uzilishligicha qoladi.
+        wrong = self.report([target(1, lesson_room_id=OTHER_ROOM)])
+        for name, failed, code in (("broken.csv", range(80, 100), 2), ("quiet.csv", (), 3)):
+            now = iter(range(-60, 140, 5))
+            at = []
+
+            def fetch():
+                if at[-1] in failed:
+                    raise campus_report.reconnect_watch.FetchError("psql")
+                return {device(1): (iso(min(at[-1] // 10 * 10, 30)), ROOM)}
+
+            def clock():
+                at.append(next(now))
+                return (T0 + timedelta(seconds=at[-1])).timestamp()
+            path = self.dir / name
+            campus_report.reconnect_watch.record(fetch, path, interval=5, clock=clock, sleep=lambda _: None, max_polls=39)
+            path.write_text("".join(l for l in path.read_text(encoding="utf-8").splitlines(keepends=True)
+                                    if not l.startswith(("#end", "#gaps"))), encoding="utf-8")
+            self.run_report(wrong, path, sends=self.sends(sent=60), expect=code,
+                            extra=[*self.wave((ROOM, OTHER_ROOM)), "--interim"])
+
     def test_interim_needs_a_wave_and_stays_out_of_results(self):
         self.run_report(self.report([target(1)]), self.beats([1]), extra=["--interim"], expect=2)
         results = ROOT / "docs/poc/results"

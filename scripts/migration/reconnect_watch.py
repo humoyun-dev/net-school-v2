@@ -14,8 +14,9 @@ Kodlar: 0 chegarada, 1 chegaradan oshgan yoki qaytmagan qurilma bor, 2 o'lchov y
 bir keladi, shuning uchun har heartbeat vaqti saqlanadi. Jurnal `campus_report.py` ga «qurilma buyruq vaqtida
 onlayn edimi» degan savolga kun oxirida ham javob beradi (`devices.last_heartbeat_at` faqat oxirgi qiymatni saqlaydi).
 
-CSV: device_id, heartbeat_at, polled_at, room_id (qurilmaning o'sha paytdagi xonasi: K12 shu xonadan foydalanadi). `#start`, `#end` (birinchi va oxirgi muvaffaqiyatli so'rov) va `#gaps`
-(15 s dan katta uzilishlar, `boshlanish/tugash;...`) qatorlari belgi bilan ajratiladi. Ulanish PG* o'zgaruvchilari
+CSV: device_id, heartbeat_at, polled_at, room_id (qurilmaning o'sha paytdagi xonasi: K12 shu xonadan foydalanadi). `#start`, `#end` (birinchi va oxirgi muvaffaqiyatli so'rov), `#gaps`
+(15 s dan katta uzilishlar, `boshlanish/tugash;...`) va `#poll` (o'zgarish topmagan so'rov: yozilayotgan jurnalda tinch payt uzilishdan
+shu bilan farqlanadi) qatorlari belgi bilan ajratiladi. Ulanish PG* o'zgaruvchilari
 bilan (PGSSLMODE=verify-full); TLS bu yerda o'zgartirilmaydi. Ulanish faqat o'qish uchun
 (`default_transaction_read_only=on`); hisobot uchun alohida faqat-SELECT DB roli ishlating (runbook).
 """
@@ -125,14 +126,16 @@ def record(fetch, out, *, interval, clock=time.time, sleep=time.sleep, stop=lamb
                     rows = None
                 polls += 1
                 if rows is not None:
+                    changed = {device: state for device, state in rows.items() if seen.get(device) != state}
                     if previous is None:
                         writer.writerow(["#start", "", iso(now), ""])
                     elif now - previous > GAP_SECONDS:
                         gaps.append(f"{iso(previous)}/{iso(now)}")
-                    for device, state in rows.items():
-                        if seen.get(device) != state:
-                            seen[device] = state
-                            writer.writerow([device, state[0], iso(now), state[1]])
+                    if previous is not None and not changed:
+                        writer.writerow(["#poll", "", iso(now), ""])
+                    for device, state in changed.items():
+                        writer.writerow([device, state[0], iso(now), state[1]])
+                    seen.update(changed)
                     previous = now
                     handle.flush()
                 if stop() or (max_polls is not None and polls >= max_polls):

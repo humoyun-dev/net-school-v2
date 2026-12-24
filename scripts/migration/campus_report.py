@@ -109,7 +109,7 @@ def read_heartbeats(path, window, running=False):
     `running` (faqat --interim): yozuvchi kun oxirigacha ishlaydi, tugash va uzilishlar so'rov vaqtlaridan olinadi."""
     rows = read_csv(path, ("device_id", "heartbeat_at", "polled_at", "room_id"))
     meta = {r["device_id"]: r for r in rows if r["device_id"].startswith("#")}
-    if running and set(meta) == {"#start"}:
+    if running and "#start" in meta and not {"#end", "#gaps"} & set(meta):
         polls = sorted({moment(r["polled_at"], "polled_at") for r in rows})
         end = polls[-1]
         gaps = [(a, b) for a, b in zip(polls, polls[1:]) if (b - a).total_seconds() > reconnect_watch.GAP_SECONDS]
