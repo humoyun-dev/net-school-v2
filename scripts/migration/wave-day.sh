@@ -532,7 +532,8 @@ contract() { # contract <nom> <help matni> <bayroqlar...>: so'z bo'yicha moslik 
   local name=$1 text=$2 flag
   shift 2
   for flag in "$@"; do
-    printf '%s\n' "$text" | grep -Eq "(^|[^[:alnum:]-])$flag([^[:alnum:]-]|\$)" \
+    # Quvur emas: `grep -q` erta chiqsa pipefail bilan mos bayroq ham "yo'q" bo'lib qolardi (yuklama ostida).
+    grep -Eq "(^|[^[:alnum:]-])$flag([^[:alnum:]-]|\$)" <<<"$text" \
       || fail "$name --help da $flag yo'q: yig'uvchi bu skript va runbook bilan mos emas"
   done
 }
