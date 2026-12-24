@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { softwareActionTargets } from '../src/db/schema.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
@@ -118,6 +118,25 @@ describe.skipIf(!realPg)('software rollout under parallel results (real PostgreS
     });
     expect(resumed.status).toBe(200);
     expect(await pending()).toHaveLength(BATCH);
+  });
+
+  // Fayl nomi SHA-256: tozalash o'chirayotgan eski fayl shu paytda qayta yuklansa, yangi nusxa ham o'chib ketardi.
+  test('an upload waits for a running package purge', async () => {
+    const msi = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(50)]);
+    const files = () => readdirSync(dir).filter((f) => f.endsWith('.msi')).length;
+    const before = files();
+    let upload: Promise<{ status: number }> | undefined;
+    await app.db.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(7310003)`);
+      upload = app.request('POST', '/api/v1/software/packages?name=b&version=1&fileName=b.msi', {
+        cookie: boss,
+        raw: msi,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(files()).toBe(before);
+    });
+    expect((await upload)?.status).toBe(201);
+    expect(files()).toBe(before + 1);
   });
 
   test('cancel races results without deadlock and late results are kept', async () => {

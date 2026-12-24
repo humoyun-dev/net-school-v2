@@ -16,6 +16,7 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/media"
 	"github.com/humoyun-dev/net-school/apps/hub-go/recordings"
 	"github.com/humoyun-dev/net-school/apps/hub-go/remotesessions"
+	"github.com/humoyun-dev/net-school/apps/hub-go/software"
 	"github.com/lib/pq"
 )
 
@@ -49,6 +50,8 @@ type Maintenance struct {
 	// Files va Recordings nil bo‘lsa mos tozalash o‘tkazib yuboriladi (Nest: FILES_DIR yo‘q).
 	Files      *lessonfiles.Store
 	Recordings *recordings.Store
+	// PackagesDir bo‘sh bo‘lsa eski relizlar tozalanmaydi.
+	PackagesDir string
 	// Every tick oralig‘i (sinov uchun); 0 — MaintenanceInterval.
 	Every time.Duration
 
@@ -114,9 +117,12 @@ func (m *Maintenance) Tick(ctx context.Context, now time.Time) (Result, error) {
 	if last.IsZero() || now.Before(last) || now.Sub(last) >= purgeEvery {
 		bucket := func(t time.Time) int64 { return t.UnixMilli() / archiveScan.Milliseconds() }
 		scanArchive := last.IsZero() || now.Before(last) || bucket(last) != bucket(now)
+		packages := 0
+		settle("packages", func() (err error) { packages, err = software.Purge(ctx, m.DB, m.PackagesDir, now); return })
 		if res.Purged, err = m.purge(ctx, now, scanArchive); err != nil {
 			return res, err
 		}
+		res.Purged += packages
 		m.lastPurge = now
 	}
 	return res, errors.Join(failures...)

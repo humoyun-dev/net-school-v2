@@ -15,6 +15,7 @@ import { MediaService } from '../media/media.service.ts';
 import { SuspensionService } from '../policy/suspension.service.ts';
 import { RecordingsService } from '../recordings/recordings.service.ts';
 import { closeRemoteSessions } from '../remote-sessions/closing.ts';
+import { CatalogService } from '../software/catalog.service.ts';
 import { RolloutService } from '../software/rollout.service.ts';
 import { WORKERS_ENABLED } from './outbox.worker.ts';
 
@@ -43,6 +44,7 @@ export class MaintenanceWorker implements OnApplicationBootstrap, OnModuleDestro
     @Inject(AuditWriter) private readonly audit: AuditWriter,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(RolloutService) private readonly rollout: RolloutService,
+    @Inject(CatalogService) private readonly catalog: CatalogService,
     @Inject(LessonFilesService) private readonly files: LessonFilesService,
     @Inject(RecordingsService) private readonly recordings: RecordingsService,
     @Inject(MediaService) private readonly media: MediaService,
@@ -93,7 +95,8 @@ export class MaintenanceWorker implements OnApplicationBootstrap, OnModuleDestro
     if (last === undefined || now < last || now - last >= PURGE_EVERY_MS) {
       const scanArchive =
         last === undefined || now < last || Math.floor(last / ARCHIVE_SCAN_MS) !== Math.floor(now / ARCHIVE_SCAN_MS);
-      purged = await this.#purge(now);
+      purged = (await settle('packages', () => this.catalog.purge(now))) ?? 0;
+      purged += await this.#purge(now);
       try {
         purged += await this.files.purge(now);
       } finally {

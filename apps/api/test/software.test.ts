@@ -1,11 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { API_CONFIG, type ApiConfig } from '../src/config/config.ts';
-import { auditEvents, devices, softwarePackages } from '../src/db/schema.ts';
+import {
+  auditEvents,
+  campusActions,
+  campusHubs,
+  devices,
+  softwareActions,
+  softwareActionTargets,
+  softwarePackages,
+} from '../src/db/schema.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities } from './support/caps.ts';
@@ -95,6 +103,180 @@ describe('package catalog', () => {
     const again = await upload(file);
     expect(again.status).toBe(409);
     expect(again.json.error.reason).toBe('package_exists');
+  });
+});
+
+// maintenance_pg_test.go `TestMaintenanceKeepsTenReleases` va `...KeepsReleaseFilesInUse` bilan bir xil holatlar.
+describe('old NetSchool releases', () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  type Row = typeof softwarePackages.$inferSelect;
+  const tick = () => app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
+  const file = (p: Row) => join(dir, `${p.sha256}.msi`);
+  const here = (rows: Row[]) => rows.map((p) => existsSync(file(p)));
+  const all = (n: number, value: boolean) => Array<boolean>(n).fill(value);
+  let userId: string;
+  let seq: number;
+  beforeEach(async () => {
+    userId = await seedUser(app.db.db, orgId, 'publisher', [{ role: 'school_admin', siteId: null }]);
+    seq = 0;
+  });
+  // Har keyingisi oldingisidan yangi.
+  const release = async (over: Partial<Row> = {}): Promise<Row> => {
+    const content = randomBytes(40);
+    const values = { name: 'NetSchool', fileName: 'n.nsu', size: 40, format: 'nsu' as const, arch: 'amd64' };
+    const [row] = await app.db.db
+      .insert(softwarePackages)
+      .values({
+        ...values,
+        organizationId: orgId,
+        version: `0.9.${++seq}`,
+        sha256: sha(content),
+        createdBy: userId,
+        createdAt: new Date(now - 90 * DAY + seq * HOUR),
+        ...over,
+      })
+      .returning();
+    if (!row) throw new Error('seed package');
+    writeFileSync(file(row), content);
+    return row;
+  };
+  const releases = async (n: number, over: Partial<Row> = {}) => {
+    const rows: Row[] = [];
+    for (let i = 0; i < n; i++) rows.push(await release(over));
+    return rows;
+  };
+  const listed = async () =>
+    (await app.db.db.select().from(softwarePackages)).filter((p) => p.retiredAt === null).map((p) => p.id);
+  const ids = (rows: Row[]) => rows.map((p) => p.id);
+
+  test('the ten newest stay; older ones leave the list and their files go a day later', async () => {
+    // Boshqa dasturlar 10 tadan oshsa ham, ro'yxatdan olingan bo'lsa ham joyida qoladi.
+    const removedMsi = await release({ format: 'msi', arch: null, retiredAt: new Date(now - 30 * DAY) });
+    const others = [
+      ...(await releases(11, { name: '7-Zip', format: 'msi', arch: null })),
+      await release({ os: 'linux' }),
+      await release({ arch: 'arm64' }),
+    ];
+    const old = await releases(2);
+    const kept = await releases(10);
+    await tick();
+    expect((await listed()).sort()).toEqual(ids([...others, ...kept]).sort());
+    expect((await audit('software.package_retire')).map((e) => [e.targetId, e.actorUserId, e.details])).toEqual(
+      expect.arrayContaining(old.map((p) => [p.id, null, { name: 'NetSchool', version: p.version, reason: 'old' }])),
+    );
+    // Shu paytda yaratilayotgan amal hali ko'rinmasligi mumkin: fayl bir kun turadi.
+    now += DAY - 1;
+    await tick();
+    expect(here(old)).toEqual(all(2, true));
+    now += 60_000;
+    await tick();
+    expect(here(old)).toEqual(all(2, false));
+    expect(here([removedMsi, ...others, ...kept])).toEqual(all(24, true));
+    now += 60_000;
+    expect((await tick()).purged).toBe(0);
+    expect(await audit('software.package_retire')).toHaveLength(2);
+    // Yozuv (o'rnatish tarixi) qoladi.
+    expect(await app.db.db.select().from(softwarePackages)).toHaveLength(26);
+  });
+
+  test('releases still in the list are kept before removed ones, and ten files always stay', async () => {
+    const listedOnes = await releases(6);
+    const removed = await releases(5, { retiredAt: new Date(now - 30 * DAY) });
+    await tick();
+    expect(await listed()).toHaveLength(6);
+    expect(here(listedOnes)).toEqual(all(6, true));
+    expect(here(removed)).toEqual([false, true, true, true, true]);
+  });
+
+  // 0040 migratsiyasigacha yuklangan relizlarda `arch` yo'q; ular Windows x64 edi.
+  test('releases uploaded before the arch column count as Windows x64', async () => {
+    const [again, old] = (await releases(2, { arch: null, retiredAt: new Date(now - 30 * DAY) })) as [Row, Row];
+    const listedOld = await release({ arch: null });
+    const kept = await releases(9);
+    const uploaded = await release({ sha256: again.sha256 });
+    await tick();
+    expect((await listed()).sort()).toEqual(ids([...kept, uploaded]).sort());
+    expect(here([again, old, listedOld])).toEqual([true, false, true]);
+  });
+
+  test('a file that can still be downloaded stays until it cannot', async () => {
+    const long = new Date(now - 30 * DAY);
+    const old = await releases(5, { retiredAt: long });
+    const [rollout, paused, campus, recent, shared] = old as [Row, Row, Row, Row, Row];
+    await releases(10);
+    const device = await seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey);
+    const action = async (packageId: string, status: string, target: string) => {
+      const base = { organizationId: orgId, createdAt: long, updatedAt: long };
+      const [row] = await app.db.db
+        .insert(softwareActions)
+        .values({
+          ...base,
+          packageId,
+          type: 'update',
+          scope: {},
+          siteIds: [],
+          batchSize: 1,
+          status,
+          requestedBy: userId,
+        })
+        .returning();
+      if (!row) throw new Error('seed action');
+      await app.db.db.insert(softwareActionTargets).values({
+        ...{ actionId: row.id, deviceId: device, organizationId: orgId, siteId, batch: 0 },
+        ...{ status: target, updatedAt: long },
+      });
+    };
+    await action(rollout.id, 'completed', 'pending');
+    await action(paused.id, 'paused', 'queued');
+    const [hub] = await app.db.db
+      .insert(campusHubs)
+      .values({ organizationId: orgId, name: 'k', publicKey: randomBytes(44), createdBy: userId })
+      .returning();
+    const send = (p: Row, status: string, createdAt: Date) =>
+      app.db.db.insert(campusActions).values({
+        ...{
+          organizationId: orgId,
+          hubId: hub?.id as string,
+          kind: 'software',
+          payload: { package: { sha256: p.sha256 } },
+        },
+        ...{ requestedBy: userId, createdAt, expiresAt: new Date(now + DAY), status, updatedAt: createdAt },
+      });
+    await send(campus, 'delivered', long);
+    await send(recent, 'done', new Date(now - DAY + 120_000));
+    // Boshqa tashkilot katalogidagi ayni fayl.
+    const other = await seedOrg(app.db.db, 'Maktab 2');
+    const stranger = await seedUser(app.db.db, other.orgId, 'other', [{ role: 'school_admin', siteId: null }]);
+    const { id: _, ...copy } = shared;
+    await app.db.db
+      .insert(softwarePackages)
+      .values({ ...copy, organizationId: other.orgId, createdBy: stranger, retiredAt: null });
+    await tick();
+    expect(here(old)).toEqual(all(5, true));
+
+    await app.db.db.update(softwareActionTargets).set({ status: 'done' });
+    await app.db.db.update(softwareActions).set({ status: 'completed' });
+    await app.db.db.update(campusActions).set({ status: 'done' });
+    await app.db.db.delete(softwarePackages).where(eq(softwarePackages.organizationId, other.orgId));
+    now += 180_000;
+    await tick();
+    expect(here(old)).toEqual(all(5, false));
+  });
+
+  test('a file that cannot be removed is retried and does not hold back the rest', async () => {
+    const [stuck, next] = (await releases(2, { retiredAt: new Date(now - 30 * DAY) })) as [Row, Row];
+    await releases(10);
+    rmSync(file(stuck));
+    mkdirSync(join(file(stuck), 'x'), { recursive: true });
+    await expect(tick()).rejects.toThrow();
+    expect(here([stuck, next])).toEqual([true, false]);
+    rmdirSync(join(file(stuck), 'x'));
+    rmdirSync(file(stuck));
+    writeFileSync(file(stuck), 'x');
+    now += 60_000;
+    expect((await tick()).purged).toBe(1);
+    expect(existsSync(file(stuck))).toBe(false);
   });
 });
 

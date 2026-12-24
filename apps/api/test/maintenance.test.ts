@@ -13,6 +13,7 @@ import {
 import { LessonFilesService } from '../src/modules/lesson-files/lesson-files.service.ts';
 import { SuspensionService } from '../src/modules/policy/suspension.service.ts';
 import { RecordingsService } from '../src/modules/recordings/recordings.service.ts';
+import { CatalogService } from '../src/modules/software/catalog.service.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
@@ -223,6 +224,21 @@ describe('maintenance worker', () => {
       expect(recordings).toHaveBeenCalledTimes(1);
     } finally {
       files.mockRestore();
+      recordings.mockRestore();
+    }
+  });
+
+  test('a failed package purge does not hold back the recordings purge', async () => {
+    const packages = vi
+      .spyOn(app.get<CatalogService>(CatalogService), 'purge')
+      .mockRejectedValueOnce(new Error('disk'));
+    const recordings = vi.spyOn(app.get<RecordingsService>(RecordingsService), 'purge');
+    try {
+      now += 3_600_000;
+      await expect(worker.tick(now)).rejects.toThrow('disk');
+      expect(recordings).toHaveBeenCalledTimes(1);
+    } finally {
+      packages.mockRestore();
       recordings.mockRestore();
     }
   });

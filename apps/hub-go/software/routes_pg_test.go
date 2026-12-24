@@ -1,6 +1,7 @@
 package software
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/humoyun-dev/net-school/apps/hub-go/access"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/testdb"
@@ -169,4 +171,43 @@ func TestExamHeldComputersDoNotHoldBackLaterBatches(t *testing.T) {
 	expect("keyingi partiya o‘rnatayotganda imtihon yoqildi", "running:done,pending,pending,pending,queued,queued")
 	now = now.Add(fetchWait)
 	expect("keyingi partiya butunlay imtihonda", "running:done,pending,pending,pending,pending,pending")
+}
+
+// Fayl nomi SHA-256: tozalash o‘chirayotgan eski fayl shu paytda qayta yuklansa, yangi nusxa ham o‘chib ketardi.
+func TestUploadWaitsForPackagePurge(t *testing.T) {
+	c := testdb.NewClassroom(t)
+	dir := t.TempDir()
+	s := &Service{DB: c.DB, Config: &Config{Dir: dir, MaxBytes: 1000}}
+	admin := &access.Actor{UserID: c.Admin, OrganizationID: c.Org, Assignments: []access.Assignment{{Role: "school_admin", OrganizationID: c.Org}}}
+	content := append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, "paket"...)
+	file := PackageFile(dir, fmt.Sprintf("%x", sha256.Sum256(content)), "msi")
+
+	purge, err := c.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer purge.Rollback()
+	if _, err := purge.Exec(`SELECT pg_advisory_xact_lock($1)`, packagesLock); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Upload(t.Context(), admin, "c", Meta{Name: "a", Version: "1", FileName: "a.msi"}, bytes.NewReader(content))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("tozalash tugashini kutmadi: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("fayl tozalash tugamasdan joyiga qo‘yildi")
+	}
+	purge.Rollback()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
 }

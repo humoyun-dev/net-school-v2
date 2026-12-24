@@ -168,11 +168,7 @@ func buildRoutes(db *sql.DB, channels *commands.Channels, cfg settings, fallback
 	list = append(list, power.Routes(power.Deps{DB: db, Mesh: svc.mesh})...)
 	list = append(list, accounts.Routes(accounts.Deps{DB: db})...)
 	list = append(list, software.Routes(software.Deps{DB: db, Config: cfg.Software})...)
-	var packagesDir string
-	if cfg.Software != nil {
-		packagesDir = cfg.Software.Dir
-	}
-	list = append(list, campus.Routes(campus.Deps{DB: db, PackagesDir: packagesDir, TrustedProxies: cfg.TrustedProxies})...)
+	list = append(list, campus.Routes(campus.Deps{DB: db, PackagesDir: cfg.packagesDir(), TrustedProxies: cfg.TrustedProxies})...)
 	// Gibrid rejim: Go’da MeshCentral yo‘q, orqadagi NestJS esa fon ishchilari egasi. nestOwned yo‘llari ro‘yxatga olinmaydi va
 	// NestJS’ga uzatiladi. `go` egasida uzatilmaydi: masalan sessiyaning remote.revoke qatori bajarilmay qolardi.
 	served := list
@@ -200,6 +196,14 @@ func nestOwned(r httpx.Route) bool {
 	return false
 }
 
+// packagesDir paket ombori; PACKAGES_DIR berilmagan bo‘lsa bo‘sh.
+func (s settings) packagesDir() string {
+	if s.Software == nil {
+		return ""
+	}
+	return s.Software.Dir
+}
+
 // filesStore dars fayllari ombori; FILES_DIR bo‘sh bo‘lsa nil (fayl yo‘llari `capability_unavailable`, tozalash o‘tkazib yuboriladi).
 func (s settings) filesStore() *lessonfiles.Store {
 	if s.FilesDir == "" {
@@ -220,11 +224,12 @@ func (s settings) recordingsStore() *recordings.Store {
 // newMaintenance maintenance ishchisi: dars va ko‘rsatuv servislari HTTP yo‘llari bilan bir xil sozlamada.
 func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.Maintenance {
 	m := &workers.Maintenance{
-		DB:         db,
-		Lessons:    &lessons.Service{DB: db, RecordingEnabled: cfg.RecordingsEnabled},
-		Media:      &media.Service{DB: db, Config: cfg.Media, Rooms: rooms, PublicOrigin: cfg.PublicOrigin},
-		Recordings: cfg.recordingsStore(),
-		Files:      cfg.filesStore(),
+		DB:          db,
+		PackagesDir: cfg.packagesDir(),
+		Lessons:     &lessons.Service{DB: db, RecordingEnabled: cfg.RecordingsEnabled},
+		Media:       &media.Service{DB: db, Config: cfg.Media, Rooms: rooms, PublicOrigin: cfg.PublicOrigin},
+		Recordings:  cfg.recordingsStore(),
+		Files:       cfg.filesStore(),
 	}
 	return m
 }

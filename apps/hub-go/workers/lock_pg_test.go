@@ -90,7 +90,7 @@ func TestRunSingleHolder(t *testing.T) {
 }
 
 // Ishchi qulfi bigint kalit maydonida: hashtext int4, shuning uchun yuqori 32 bit 0 yoki 0xFFFFFFFF bo‘ladi va migrator
-// kaliti (0x4e534d4947520001, yuqori so‘zi 0x4e534d49) bilan to‘qnashmaydi. Nest yozuvlar arxivi kaliti (7310002) bilan ham.
+// kaliti (0x4e534d4947520001, yuqori so‘zi 0x4e534d49) bilan to‘qnashmaydi. Yozuvlar arxivi (7310002) va paketlar (7310003) kaliti bilan ham.
 func TestLockKeyAvoidsMigrator(t *testing.T) {
 	db := testdb.Empty(t)
 	const migrator = int64(0x4e534d4947520001)
@@ -99,8 +99,8 @@ func TestLockKeyAvoidsMigrator(t *testing.T) {
 		if err := db.QueryRowContext(t.Context(), `SELECT hashtext('netschool.worker.' || $1)::bigint`, name).Scan(&key); err != nil {
 			t.Fatal(err)
 		}
-		// 7310002 — NestJS recordings.service.ts dagi bigint pg_advisory_xact_lock kaliti.
-		if high := key >> 32; key == migrator || key == 7310002 || (high != 0 && high != -1) {
+		// 7310002 — recordings.service.ts, 7310003 — catalog.service.ts dagi bigint pg_advisory_xact_lock kaliti.
+		if high := key >> 32; key == migrator || key == 7310002 || key == 7310003 || (high != 0 && high != -1) {
 			t.Fatalf("%s: kalit %#x", name, key)
 		}
 	}

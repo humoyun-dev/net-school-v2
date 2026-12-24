@@ -223,6 +223,9 @@ func (s *Service) Upload(ctx context.Context, a *access.Actor, corr string, meta
 		return nil, err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, packagesLock); err != nil {
+		return nil, err
+	}
 	out := &Package{Kind: KindOf(format), Name: name, Version: version, FileName: meta.FileName, Size: got.Size, SHA256: got.SHA256}
 	var created time.Time
 	// Takror (parallel yuklash ham) qisman unique indeks bilan rad etiladi.
@@ -247,7 +250,8 @@ func (s *Service) Upload(ctx context.Context, a *access.Actor, corr string, meta
 	return out, tx.Commit()
 }
 
-// Retire DELETE /software/packages/:id. Fayl o‘chirilmaydi: boshlangan amallar uni hali yuklayotgan bo‘lishi mumkin.
+// Retire DELETE /software/packages/:id. Fayl bu yerda o‘chirilmaydi: boshlangan amallar uni hali yuklayotgan bo‘lishi mumkin
+// (NetSchool relizini Purge o‘chiradi).
 func (s *Service) Retire(ctx context.Context, a *access.Actor, corr, id string) error {
 	if err := s.publisher(ctx, a, corr, id); err != nil {
 		return err

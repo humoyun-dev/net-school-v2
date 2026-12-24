@@ -157,7 +157,7 @@ data-check.sh <manba DSN> <bo'sh DSN> <manba fayllar> <nishon fayllar> --out <js
 Ketma-ketlik: [`restore-check.sh`](migration-restore.md) manbani bo'sh nishonga tiklaydi, `netschool-admin migrate` faqat nishonda yuradi, so'ng solishtiriladi:
 
 - `public` dagi har jadval: qatorlar soni, kalitlar `md5`, manba ustunlari bo'yicha mazmun `md5`, FK. Yangi migratsiya jadvali bo'sh bo'lishi shart;
-- `lesson_files`, `lesson_recordings`, `software_packages` va oboi rasmi (`policy_versions`) fayllari: hajm va SHA-256. Manbada ham yo'q fayl xato hisoblanadi;
+- `lesson_files`, `lesson_recordings`, `software_packages` va oboi rasmi (`policy_versions`) fayllari: hajm va SHA-256. Manbada ham yo'q fayl xato hisoblanadi, ro'yxatdan chiqqan va hech kim kutmayotgan NetSchool relizidan tashqari: uni hub o'zi tozalaydi (ADR 0018);
 - qatori yo'q fayllar `orphans` deb sanaladi, yo'qotishga kirmaydi.
 
 | Kod | Ma'nosi |
@@ -495,6 +495,8 @@ docker compose exec -T postgres psql -X -q --single-transaction -v ON_ERROR_STOP
 ```
 
 Birinchi xatoda to'xtang va `up` qilmang. Tiklash bitta tranzaksiya: u yiqilsa yangi `netschool` bo'sh qoladi, sababni tuzatib faqat oxirgi qatorni qayta yuriting. `alter database ... rename` ni qayta yurgizmang: `netschool_failed` asl ma'lumot.
+
+Zaxira olingandan keyin tozalangan eski NetSchool relizi (ADR 0018) ro'yxatda qayta ko'rinadi, lekin fayli yo'q va o'rnatish `download_failed` beradi: uni Dasturlar sahifasida ro'yxatdan olib tashlang, kerak bo'lsa `.nsu` ni qayta yuklang.
 
 **N ga qaytish.** `git switch main`, `git rev-parse HEAD` 3-banddagi commit'ga teng bo'lsin (teng bo'lmasa `git switch --detach <N>`). Ayni `up -d --build`, `healthz` va xabar tasdig'i. So'ng vazifani qayta yoqing: [F07 §4](migration-f-load.md#4-tarqatish-rejasi-va-auto-update-f07reja), 6 va 7-bandlar.
 

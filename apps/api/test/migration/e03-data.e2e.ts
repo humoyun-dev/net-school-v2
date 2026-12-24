@@ -17,6 +17,8 @@ import {
   lessonRecordings,
   lessons,
   policyVersions,
+  softwareActions,
+  softwareActionTargets,
   softwarePackages,
   users,
 } from '../../src/db/schema.ts';
@@ -163,6 +165,62 @@ async function seed(db: Db, root: string) {
     createdAt: at,
   });
 
+  // Tozalangan eski NetSchool relizi: qatori qoladi, fayli yo'q (ADR 0018). Bu yo'qotish emas.
+  await db.insert(softwarePackages).values({
+    organizationId: one.orgId,
+    name: 'NetSchool',
+    version: '0.1.0',
+    fileName: 'n.nsu',
+    size: 10,
+    sha256: 'b'.repeat(64),
+    format: 'nsu',
+    createdBy: adminId,
+    createdAt: at,
+    retiredAt: at,
+  });
+
+  // Ro'yxatdan olingan, lekin kompyuter hali kutayotgan reliz: hub uni tozalamaydi, fayli shart.
+  const waiting = randomBytes(2048);
+  const waitingSha = createHash('sha256').update(waiting).digest('hex');
+  const [release] = await db
+    .insert(softwarePackages)
+    .values({
+      ...(await put(root, `packages/${waitingSha}.msi`, waiting)),
+      organizationId: one.orgId,
+      name: 'NetSchool',
+      version: '0.2.0',
+      fileName: 'n.nsu',
+      format: 'nsu',
+      createdBy: adminId,
+      createdAt: at,
+      retiredAt: at,
+    })
+    .returning();
+  const [action] = await db
+    .insert(softwareActions)
+    .values({
+      organizationId: one.orgId,
+      packageId: release?.id as string,
+      type: 'update',
+      scope: {},
+      siteIds: [],
+      batchSize: 1,
+      status: 'completed',
+      requestedBy: adminId,
+      createdAt: at,
+      updatedAt: at,
+    })
+    .returning();
+  await db.insert(softwareActionTargets).values({
+    actionId: action?.id as string,
+    deviceId: device,
+    organizationId: one.orgId,
+    siteId: one.siteId,
+    batch: 0,
+    status: 'pending',
+    updatedAt: at,
+  });
+
   const image = randomBytes(512);
   const imageSha = createHash('sha256').update(image).digest('hex');
   await put(root, `files/wallpapers/${imageSha}.png`, image);
@@ -191,6 +249,7 @@ async function seed(db: Db, root: string) {
     fileKeys,
     recordingKey: `recordings/${recording}`,
     packageKey: `packages/${sha}.msi`,
+    waitingKey: `packages/${waitingSha}.msi`,
     wallpaperKey: `files/wallpapers/${imageSha}.png`,
   };
 }
@@ -302,7 +361,7 @@ run(
         status: 'partial',
         value: 0,
         limit: 0,
-        details: { withinLimit: true, lostRows: 0, lostFiles: 0, orphans: 0, files: 6 },
+        details: { withinLimit: true, lostRows: 0, lostFiles: 0, orphans: 0, files: 7 },
       });
       expect(passed.expected).toBeGreaterThan(20);
       expect(passed.observed).toBe(passed.expected);
@@ -379,14 +438,18 @@ run(
       await rm(join(srcRoot, gone));
       await rm(join(dstRoot, data.packageKey));
       await rm(join(dstRoot, data.wallpaperKey));
+      const waiting = await readFile(join(srcRoot, data.waitingKey));
+      await rm(join(srcRoot, data.waitingKey));
+      await rm(join(dstRoot, data.waitingKey));
       const broken = check(verify);
       expect(broken.status, broken.stderr).toBe(1);
-      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey])
+      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, data.waitingKey])
         expect(broken.stderr).toContain(key);
-      expect((await broken.step()).value).toBe(5);
+      expect((await broken.step()).value).toBe(6);
       await writeFile(join(srcRoot, gone), original);
+      await writeFile(join(srcRoot, data.waitingKey), waiting);
       await rm(join(dstRoot, linked));
-      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey])
+      for (const key of [changed, linked, gone, data.packageKey, data.wallpaperKey, data.waitingKey])
         await cp(join(srcRoot, key), join(dstRoot, key));
       const repaired = check(verify);
       expect(repaired.status, repaired.stderr).toBe(0);

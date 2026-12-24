@@ -713,3 +713,181 @@ func TestConcurrentTicksAreIdempotent(t *testing.T) {
 		})
 	}
 }
+
+// release software.test.ts "old NetSchool releases": bazada paket qatori va diskda uning fayli; har keyingisi oldingisidan yangi.
+func (f *mfixture) release(dir string, n int, over map[string]any) (id, sha string) {
+	f.t.Helper()
+	v := map[string]any{"org": f.Org, "by": f.Admin, "format": "nsu", "os": "windows", "arch": "amd64", "retired": nil}
+	for k, x := range over {
+		v[k] = x
+	}
+	sha = fmt.Sprintf("%064x", n)
+	if s, ok := v["sha"]; ok {
+		sha = s.(string)
+	}
+	id = f.one(`INSERT INTO software_packages (organization_id, name, version, file_name, size, sha256, os, arch, format, created_by, created_at, retired_at)
+		VALUES ($1, 'NetSchool', $2, 'n.nsu', 1, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, v["org"], fmt.Sprintf("0.9.%d", n), sha, v["os"], v["arch"],
+		v["format"], v["by"], f.at.Add(-90*24*time.Hour+time.Duration(n)*time.Hour), v["retired"])
+	writeFile(f.t, dir, sha+".msi")
+	return id, sha
+}
+
+func present(dir string, shas []string) string {
+	var out []string
+	for _, sha := range shas {
+		out = append(out, fmt.Sprint(exists(dir, sha+".msi")))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestMaintenanceKeepsTenReleases(t *testing.T) {
+	f := newMaintenance(t)
+	dir, start := t.TempDir(), f.at
+	f.m.PackagesDir = dir
+	var others, old, kept []string
+	add := func(to *[]string, n int, over map[string]any) string {
+		id, sha := f.release(dir, n, over)
+		*to = append(*to, sha)
+		return id
+	}
+	// Boshqa dasturlar 10 tadan oshsa ham, ro‘yxatdan olingan bo‘lsa ham joyida qoladi.
+	add(&others, 1, map[string]any{"format": "msi", "arch": nil, "retired": start.Add(-30 * 24 * time.Hour)})
+	for n := 2; n <= 12; n++ {
+		add(&others, n, map[string]any{"format": "msi", "arch": nil})
+	}
+	add(&others, 13, map[string]any{"os": "linux"})
+	add(&others, 14, map[string]any{"arch": "arm64"})
+	first := add(&old, 15, nil)
+	add(&old, 16, nil)
+	for n := 17; n <= 26; n++ {
+		add(&kept, n, nil)
+	}
+	f.tick(start)
+	eq(t, "ro‘yxatdan chiqdi", f.one(`SELECT string_agg(sha256, ' ' ORDER BY sha256) FROM software_packages WHERE retired_at = $1`, start), strings.Join(old, " "))
+	eq(t, "audit", f.one(`SELECT (actor_user_id IS NULL)::text || details::text FROM audit_events WHERE action = 'software.package_retire' AND target_id = $1`, first),
+		`true{"name": "NetSchool", "reason": "old", "version": "0.9.15"}`)
+	// Shu paytda yaratilayotgan amal hali ko‘rinmasligi mumkin: fayl bir kun turadi.
+	f.tick(start.Add(24*time.Hour - time.Millisecond))
+	eq(t, "bir kun turadi", present(dir, old), "true true")
+	eq(t, "o‘chdi", f.tick(start.Add(24*time.Hour+time.Minute)).Purged, 2)
+	eq(t, "eski fayllar", present(dir, old), "false false")
+	eq(t, "qolganlari", present(dir, append(others, kept...)), strings.TrimSpace(strings.Repeat("true ", 24)))
+	eq(t, "takror", f.tick(start.Add(24*time.Hour+2*time.Minute)).Purged, 0)
+	eq(t, "audit takrorlanmaydi", f.count(`SELECT 1 FROM audit_events WHERE action = 'software.package_retire'`), 2)
+	eq(t, "tarix qoladi", f.count(`SELECT 1 FROM software_packages`), 26)
+}
+
+func TestMaintenanceKeepsListedReleasesBeforeRemovedOnes(t *testing.T) {
+	f := newMaintenance(t)
+	dir := t.TempDir()
+	f.m.PackagesDir = dir
+	var listed, removed []string
+	for n := 1; n <= 11; n++ {
+		if n <= 6 {
+			_, sha := f.release(dir, n, nil)
+			listed = append(listed, sha)
+			continue
+		}
+		_, sha := f.release(dir, n, map[string]any{"retired": f.at.Add(-30 * 24 * time.Hour)})
+		removed = append(removed, sha)
+	}
+	f.tick(f.at)
+	eq(t, "ro‘yxatda", f.count(`SELECT 1 FROM software_packages WHERE retired_at IS NULL`), 6)
+	eq(t, "ro‘yxatdagilar", present(dir, listed), "true true true true true true")
+	eq(t, "olib tashlanganlar", present(dir, removed), "false true true true true")
+}
+
+// 0040 migratsiyasigacha yuklangan relizlarda arch yo‘q; ular Windows x64 edi.
+func TestMaintenanceCountsReleasesWithoutArch(t *testing.T) {
+	f := newMaintenance(t)
+	dir := t.TempDir()
+	f.m.PackagesDir = dir
+	before := map[string]any{"arch": nil, "retired": f.at.Add(-30 * 24 * time.Hour)}
+	_, again := f.release(dir, 1, before)
+	_, old := f.release(dir, 2, before)
+	_, listedOld := f.release(dir, 3, map[string]any{"arch": nil})
+	for n := 4; n <= 12; n++ {
+		f.release(dir, n, nil)
+	}
+	f.release(dir, 13, map[string]any{"sha": again})
+	f.tick(f.at)
+	eq(t, "ro‘yxatdan chiqdi", f.one(`SELECT string_agg(sha256, ' ') FROM software_packages WHERE retired_at = $1`, f.at), listedOld)
+	eq(t, "fayllar", present(dir, []string{again, old, listedOld}), "true false true")
+}
+
+func TestMaintenanceKeepsReleaseFilesInUse(t *testing.T) {
+	f := newMaintenance(t)
+	dir, long := t.TempDir(), f.at.Add(-30*24*time.Hour)
+	f.m.PackagesDir = dir
+	var ids, old []string
+	for n := 1; n <= 5; n++ {
+		id, sha := f.release(dir, n, map[string]any{"retired": long})
+		ids, old = append(ids, id), append(old, sha)
+	}
+	for n := 6; n <= 15; n++ {
+		f.release(dir, n, nil)
+	}
+	device := f.Device(t, f.Room, nil)
+	action := func(pkg, status, target string) {
+		id := f.one(`INSERT INTO software_actions (organization_id, package_id, type, scope, site_ids, batch_size, status, requested_by, created_at, updated_at)
+			VALUES ($1, $2, 'update', '{}', '[]', 1, $3, $4, $5, $5) RETURNING id`, f.Org, pkg, status, f.Admin, long)
+		f.exec(`INSERT INTO software_action_targets (action_id, device_id, organization_id, site_id, batch, status, updated_at)
+			VALUES ($1, $2, $3, $4, 0, $5, $6)`, id, device, f.Org, f.Site, target, long)
+	}
+	action(ids[0], "completed", "pending")
+	action(ids[1], "paused", "queued")
+	hub := f.one(`INSERT INTO campus_hubs (organization_id, name, public_key, created_by) VALUES ($1, 'k', '\x01', $2) RETURNING id`, f.Org, f.Admin)
+	send := func(sha, status string, created time.Time) {
+		f.exec(`INSERT INTO campus_actions (organization_id, hub_id, kind, payload, requested_by, created_at, expires_at, status, updated_at)
+			VALUES ($1, $2, 'software', jsonb_build_object('package', jsonb_build_object('sha256', $3::text)), $4, $5, $7, $6, $5)`, f.Org, hub, sha, f.Admin, created, status, f.at.Add(24*time.Hour))
+	}
+	send(old[2], "delivered", long)
+	send(old[3], "done", f.at.Add(-24*time.Hour+2*time.Minute))
+	// Boshqa tashkilot katalogidagi ayni fayl.
+	org := f.one(`INSERT INTO organizations (name) VALUES ('Maktab 2') RETURNING id`)
+	stranger := f.one(`INSERT INTO users (organization_id, username, display_name, password_hash) VALUES ($1, 'x', 'x', 'x') RETURNING id`, org)
+	f.release(dir, 5, map[string]any{"org": org, "by": stranger, "sha": old[4]})
+	eq(t, "hammasi band", f.tick(f.at).Purged, 0)
+	eq(t, "fayllar", present(dir, old), "true true true true true")
+
+	f.exec(`UPDATE software_action_targets SET status = 'done'`)
+	f.exec(`UPDATE software_actions SET status = 'completed'`)
+	f.exec(`UPDATE campus_actions SET status = 'done'`)
+	f.exec(`DELETE FROM software_packages WHERE organization_id = $1`, org)
+	eq(t, "bo‘shadi", f.tick(f.at.Add(3*time.Minute)).Purged, 5)
+	eq(t, "fayllar", present(dir, old), "false false false false false")
+}
+
+// O‘chmagan fayl keyingi o‘tishda qayta uriniladi, qolganlarini va yozuvlar tozalashini to‘xtatmaydi.
+func TestMaintenanceRetriesStuckReleaseFile(t *testing.T) {
+	f := newMaintenance(t)
+	dir, archive := t.TempDir(), t.TempDir()
+	f.m.PackagesDir = dir
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	var old []string
+	for n := 1; n <= 12; n++ {
+		var over map[string]any
+		if n <= 2 {
+			over = map[string]any{"retired": f.at.Add(-30 * 24 * time.Hour)}
+		}
+		_, sha := f.release(dir, n, over)
+		old = append(old, sha)
+	}
+	recording := f.one(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 1, $4, 1000, 10, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, f.Device(t, f.Room, &f.at), f.at.Add(-8*24*time.Hour))
+	writeFile(t, archive, recording)
+	stuck := filepath.Join(dir, old[0]+".msi")
+	os.Remove(stuck)
+	if err := os.MkdirAll(filepath.Join(stuck, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Tick(t.Context(), f.at); err == nil {
+		t.Fatal("xato qaytishi kerak edi")
+	}
+	eq(t, "qolgani o‘chdi", present(dir, old[:2]), "true false")
+	eq(t, "yozuv ham", exists(archive, recording), false)
+	os.RemoveAll(stuck)
+	writeFile(t, dir, old[0]+".msi")
+	eq(t, "qayta urinish", f.tick(f.at.Add(time.Minute)).Purged, 1)
+	eq(t, "fayl", present(dir, old[:1]), "false")
+}

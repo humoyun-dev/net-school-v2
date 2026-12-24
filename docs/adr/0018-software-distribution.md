@@ -15,6 +15,7 @@ Sana: 2026-12-08 · Holat: qabul qilingan (egasi tekshiruvini kutmoqda) · Konte
 - winget, EXE, MSI parametrlari/transform'lari yo'q. macOS (`.pkg`) va Linux (`.deb`/`.rpm`) qisman qamrab olindi: [ADR 0028](0028-unix-software-restrictions.md) (Linux'da sha256 + hub kanali, GPG yo'q; macOS'da Developer ID, Team ID pinlanmaydi; haqiqiy kompyuterda sinalmagan). Yuqoridagi Authenticode va noshirlar ro'yxati faqat Windows'ga tegishli.
 - Sertifikat bekor qilinganligi tarmoqsiz tekshirilmaydi (`WTD_REVOKE_NONE`).
 - O'rnatilgan dasturlar inventari yo'q: hub faqat o'z amallari natijasini biladi.
-- Paket fayllari avtomatik o'chirilmaydi; zaxira rejasiga `packages` volume'i qo'shilsin.
+- *(2026-12-24, egasi tasdiqladi)* **Eski NetSchool relizlari o'zi tozalanadi.** Har tashkilot va platformada (`os`, `arch`) oxirgi 10 ta `nsu` qoladi, ro'yxatdagilari oldin sanaladi. Ortiqchasi ro'yxatdan chiqadi (audit `software.package_retire`, `reason: old`), fayli esa 24 soatdan keyin o'chadi: shu paytda yaratilayotgan amal ko'rinib ulguradi. Fayl tugamagan tarqatishda, kutayotgan kompyuterda, kampusga berilgan amalda (ADR 0025 yuklash sharti) yoki boshqa tashkilot katalogida kerak bo'lsa turadi. Qator o'chirilmaydi: o'rnatish tarixi unga bog'langan. Boshqa dasturlar (`msi`, `deb`, `rpm`, `pkg`) fayli avtomatik o'chirilmaydi, ro'yxatdan olingani ham.
+- Zaxira rejasiga `packages` volume'i qo'shilsin.
 - Katta paketni sekin tarmoqdan yuklash Node'ning so'rov vaqt chegarasiga (5 daqiqa) urilishi mumkin.
 - **Haqiqiy Windows kompyuterida sinalmagan** ([runbook](../poc/results/windows-x64-software-manual.md)).

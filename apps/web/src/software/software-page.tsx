@@ -105,6 +105,9 @@ function SoftwarePanel() {
               </ul>
             )}
           </div>
+          {packages?.some((p) => p.kind === 'netschool') && (
+            <p className="mt-2 text-sm text-muted-foreground">{t('software.releases.hint')}</p>
+          )}
         </section>
         <History hideEmpty={!packages?.length} onOpen={(id) => setParams({ action: id })} />
       </div>

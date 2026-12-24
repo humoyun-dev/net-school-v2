@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { SoftwarePackage } from '@netschool/contracts';
 import { authorize } from '@netschool/domain';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isUniqueViolation, isUuid } from '../../common/db-errors.ts';
@@ -64,8 +64,22 @@ export const presentPackage = (p: PackageRow): SoftwarePackage => ({
 export const packageFile = (dir: string, sha256: string, format: string) =>
   join(dir, `${sha256}.${format === 'deb' || format === 'rpm' || format === 'pkg' ? format : 'msi'}`);
 
+// apps/hub-go/software/purge.go bilan bir xil: kalit, son, muddat va so'rovlar.
+// Yuklash va tozalash bir-birini kutadi: fayl nomi SHA-256, qayta yuklangan nusxa eskisi bilan birga o'chib ketmasin.
+const lockPackages = (tx: Db) => tx.execute(sql`select pg_advisory_xact_lock(7310003)`);
+// Ro'yxatdan chiqqan fayl shuncha turadi: shu paytda yaratilayotgan amal ko'rinib ulgurishi va kampus yuklashi uchun.
+const FILE_GRACE_MS = 24 * 3_600_000;
+// Har platformada 10 ta NetSchool relizi qoladi, ro'yxatdagilari oldin. Boshqa dasturlar (msi, deb, …) bunga kirmaydi:
+// ularni faqat administrator olib tashlaydi. `arch` siz eski relizlar (0040 migratsiyasigacha) Windows x64 edi.
+const RELEASES = sql`with releases as (
+  select organization_id, sha256, row_number() over (partition by organization_id, os, coalesce(arch, 'amd64')
+    order by bool_or(retired_at is null) desc, max(created_at) desc, sha256) > 10 as old
+  from software_packages where format = 'nsu' group by organization_id, os, coalesce(arch, 'amd64'), sha256)`;
+
 @Injectable()
 export class CatalogService {
+  readonly #log = new Logger('CatalogService');
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CLOCK) private readonly now: Clock,
@@ -121,6 +135,7 @@ export class CatalogService {
         stored.os = expected.os;
       }
       return await this.db.transaction(async (tx) => {
+        await lockPackages(tx);
         // Takror (parallel yuklash ham) qisman unique indeks bilan rad etiladi.
         const [row] = await tx
           .insert(softwarePackages)
@@ -153,7 +168,7 @@ export class CatalogService {
     }
   }
 
-  // Fayl o'chirilmaydi: boshlangan amallar uni hali yuklayotgan bo'lishi mumkin.
+  // Fayl bu yerda o'chirilmaydi: boshlangan amallar uni hali yuklayotgan bo'lishi mumkin (NetSchool relizini `purge` o'chiradi).
   async retire(ctx: RequestContext, id: string): Promise<void> {
     const actor = await this.#publisher(ctx, id);
     await this.db.transaction(async (tx) => {
@@ -173,6 +188,66 @@ export class CatalogService {
       if (!row) throw new ApiError('not_found');
       await this.#ok(tx, ctx, 'software.package_retire', row.id, { name: row.name, version: row.version });
     });
+  }
+
+  // Eski NetSchool relizlari (maintenance ishchisi): avval ro'yxatdan chiqadi, fayli bir kundan keyin va hech kim yuklab
+  // olmaydigan bo'lgach o'chadi. Qatorlar qoladi: o'rnatish tarixi ularga bog'langan. O'chgan fayllar sonini qaytaradi.
+  async purge(now: number): Promise<number> {
+    const { software } = this.config;
+    if (!software) return 0;
+    const at = new Date(now).toISOString();
+    const cut = new Date(now - FILE_GRACE_MS).toISOString();
+    const failures: unknown[] = [];
+    let removed = 0;
+    await this.db.transaction(async (tx) => {
+      await lockPackages(tx);
+      const { rows: retired } = (await tx.execute(sql`${RELEASES}
+        update software_packages p set retired_at = ${at}::timestamptz from releases r
+        where r.old and p.organization_id = r.organization_id and p.sha256 = r.sha256 and p.format = 'nsu' and p.retired_at is null
+        returning p.id, p.organization_id, p.name, p.version`)) as unknown as {
+        rows: { id: string; organization_id: string; name: string; version: string }[];
+      };
+      for (const p of retired) {
+        await this.audit.write(
+          tx,
+          {
+            organizationId: p.organization_id,
+            actorUserId: null,
+            action: 'software.package_retire',
+            targetType: 'software_package',
+            targetId: p.id,
+            result: 'succeeded',
+            details: { name: p.name, version: p.version, reason: 'old' },
+          },
+          `maintenance-${randomUUID()}`,
+        );
+      }
+      // Fayl kerak: ayni fayl biror katalogda bor yoki yaqinda chiqqan; tugamagan tarqatish; kampusga berilgan amal
+      // (campus-actions.service.ts `downloadPackage` sharti).
+      const { rows: files } = (await tx.execute(sql`${RELEASES}
+        select r.sha256 from releases r group by r.sha256 having bool_and(r.old)
+          and not exists (select 1 from software_packages p where p.sha256 = r.sha256
+            and (p.retired_at is null or p.retired_at > ${cut}::timestamptz))
+          and not exists (select 1 from software_actions a join software_packages p on p.id = a.package_id where p.sha256 = r.sha256
+            and (a.status in ('running', 'paused')
+              or exists (select 1 from software_action_targets t where t.action_id = a.id and t.status = 'pending')))
+          and not exists (select 1 from campus_actions c where c.kind = 'software' and c.payload->'package'->>'sha256' = r.sha256
+            and (c.status in ('pending', 'delivered') or c.created_at >= ${cut}::timestamptz))
+        order by r.sha256`)) as unknown as { rows: { sha256: string }[] };
+      for (const { sha256 } of files) {
+        try {
+          await rm(packageFile(software.dir, sha256, 'nsu'));
+          removed += 1;
+          this.#log.log(`Old release file removed: ${sha256}`);
+        } catch (err) {
+          // Oldin o'chgan. Boshqa xato qolgan fayllarni to'xtatmaydi, keyingi o'tishda qayta uriniladi.
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(err);
+        }
+      }
+    });
+    if (failures.length > 0)
+      throw new AggregateError(failures, `${failures.length} old release files were not removed`);
+    return removed;
   }
 
   #publisher(ctx: RequestContext, target: string) {
