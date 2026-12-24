@@ -49,8 +49,8 @@ export const OVERLAY_LEASE_MS = 120_000;
 // Bo'lak 10 s: dars erta tugatilsa ochiq bo'lak saqlanmaydi, shuning uchun yo'qotish ham ko'pi bilan ~10 s (ADR 0030).
 export const RECORDING_DIRECTIVE = { segmentSeconds: 10, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
 
-// Imtihon yozuvi (darssiz doimiy): bo'lak 60 s (dars bo'lagi 10 s); darssiz uzilish xavfi kam.
-export const EXAM_RECORDING_DIRECTIVE = { segmentSeconds: 60, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
+// Imtihon yozuvi (darssiz doimiy): bo'lak darsdagidek 10 s, chunki kompyuter o'chsa tugamagan bo'lak yo'qoladi.
+export const EXAM_RECORDING_DIRECTIVE = { segmentSeconds: 10, fps: 2, maxWidth: 1920, bitrateKbps: 600 } as const;
 
 @Injectable()
 export class PresenceService {

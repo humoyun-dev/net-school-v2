@@ -231,7 +231,7 @@ describe('heartbeat recording directive', () => {
     await seedExamWindow(recApp.db.db, org.orgId, org.siteId, id, now - 2_000, now - 1_000);
     expect((await beat()).json.recordingLease).toBeUndefined();
     await seedExamWindow(recApp.db.db, org.orgId, org.siteId, id, now);
-    expect((await beat()).json.recordingLease).toMatchObject({ leaseMs: 20_000, segmentSeconds: 60 });
+    expect((await beat()).json.recordingLease).toMatchObject({ leaseMs: 20_000, segmentSeconds: 10 });
   });
 
   test('no lesson and recordings not configured means no recording directive', async () => {

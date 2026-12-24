@@ -184,9 +184,9 @@ func (p *Presence) examLease(ctx context.Context, deviceID string, now time.Time
 	case sql.ErrNoRows:
 		return nil, nil
 	case nil:
-		// Imtihon bo‘lagi 60 s (dars bo‘lagi 10 s): darssiz uzilish xavfi kam. Ekran o‘z o‘lchamida, 1080p qutisigacha.
+		// Bo‘lak darsdagidek 10 s: kompyuter o‘chsa tugamagan bo‘lak yo‘qoladi. Ekran o‘z o‘lchamida, 1080p qutisigacha.
 		started := httpx.Time(enabledAt)
-		return &RecordingLease{SegmentSeconds: 60, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: recordingLeaseMS,
+		return &RecordingLease{SegmentSeconds: 10, FPS: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: recordingLeaseMS,
 			ExpiresAt: httpx.Time(now.Add(recordingLeaseMS * time.Millisecond)), StartedAt: &started}, nil
 	default:
 		return nil, err

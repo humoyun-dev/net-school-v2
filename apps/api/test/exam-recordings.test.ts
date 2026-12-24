@@ -118,7 +118,7 @@ describe('exam recording heartbeat lease', () => {
     const on = await heartbeat();
     expect(on.json.lesson).toBeNull();
     expect(on.json.recordingLease).toMatchObject({
-      segmentSeconds: 60,
+      segmentSeconds: 10,
       fps: 2,
       maxWidth: 1920,
       bitrateKbps: 600,
@@ -134,7 +134,7 @@ describe('exam recording heartbeat lease', () => {
     await startLesson(app, teacher, roomId, { recordingAuthorized: true });
     const hb = await heartbeat();
     expect(hb.json.lesson.recordingLease).toMatchObject({ segmentSeconds: 10 });
-    expect(hb.json.recordingLease).toMatchObject({ segmentSeconds: 60 });
+    expect(hb.json.recordingLease).toMatchObject({ segmentSeconds: 10 });
   });
 });
 
