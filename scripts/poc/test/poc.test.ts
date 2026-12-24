@@ -21,13 +21,14 @@ let app: TestApp;
 let siteName: string;
 let orgId: string;
 let siteId: string;
-let stopDevice: () => void = () => {};
+// Sikl tugashini ham kutadi: aks holda yopilayotgan serverga ketgan so'rov tutilmagan ECONNRESET beradi.
+let stopDevice = async () => {};
 
 beforeAll(async () => {
   app = await startTestApp({ deviceManagement: mesh.factory, remote: remote.upstream, mesh: { connected: true } });
 });
 beforeEach(async () => {
-  stopDevice();
+  await stopDevice();
   mesh.nodes.clear();
   await app.db.reset();
   ({ orgId, siteId } = await seedOrg(app.db.db));
@@ -36,7 +37,7 @@ beforeEach(async () => {
   await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
 });
 afterAll(async () => {
-  stopDevice();
+  await stopDevice();
   await app?.close();
 });
 
@@ -67,9 +68,10 @@ async function enrollSimulatedDevice(roomId: string) {
       await new Promise((r) => setTimeout(r, 150));
     }
   };
-  void loop();
+  const done = loop();
   stopDevice = () => {
     running = false;
+    return done;
   };
   return id;
 }
