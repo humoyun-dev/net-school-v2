@@ -771,10 +771,16 @@ run(
       ts,
     );
     expect(ack.status).toBe(204);
-    const idle = Date.now();
-    const empty = await pull(second, 11);
-    expect([empty.status, empty.json]).toEqual([200, { commands: [] }]);
-    expect(Date.now() - idle).toBeGreaterThanOrEqual(10_900);
+    // Kechikkan ishora (NOTIFY yoki LISTEN qayta ulanishi) kutuvchini bir marta erta, bo‘sh javob bilan uyg‘otishi mumkin:
+    // kompyuter darhol qayta so‘raydi, shuning uchun sinov ham.
+    let waited = 0;
+    for (let i = 0; i < 3 && waited < 10_900; i++) {
+      const idle = Date.now();
+      const empty = await pull(second, 11);
+      expect([empty.status, empty.json]).toEqual([200, { commands: [] }]);
+      waited = Date.now() - idle;
+    }
+    expect(waited).toBeGreaterThanOrEqual(10_900);
   },
   30_000,
 );
