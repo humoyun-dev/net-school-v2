@@ -206,7 +206,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 16.4 | Bo'sh PC; `powercfg /requests` | So'rov ko'rinadi, PC uxlamaydi | — | ochiq |
 | 16.5 | MeshAgent ataylab qotiriladi | Qayta ishga tushiriladi | tiklanish vaqti | ochiq |
 | 16.6 | Go helper'dan o'tgan PC'da dastur va hisob amali | Go jurnallari o'qiladi, `packages` katalogi almashtiriladi | — | ochiq |
-| 16.7 | Saqlanmagan hujjat ochiq (o'chirishni to'sadi); paneldan «O'chirish», keyin alohida «Qayta yuklash» | 60 s dan keyin bir marta majburan bajariladi, panelda «Majburan»; shu 60 s ichida MeshAgent qayta ulanmaydi (ulansa ADR 0010 qoidasi majburlashni o'tkazib yuboradi, natija «noma'lum») | — | ochiq |
+| 16.7 | Saqlanmagan hujjat ochiq (o'chirishni to'sadi); paneldan «O'chirish», keyin alohida «Qayta yuklash» | 60 s dan keyin bir marta majburan bajariladi, panelda «majburiy buyruq yuborildi» izohi; shu 60 s ichida MeshAgent qayta ulanmaydi (ulansa ADR 0010 qoidasi majburlashni o'tkazib yuboradi, natija «noma'lum») | — | ochiq |
 
 ## Ro'yxatdan o'tish va o'rnatish (Task 17)
 
