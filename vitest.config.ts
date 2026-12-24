@@ -13,6 +13,8 @@ export default defineConfig({
             'infra/*/test/**/*.test.ts',
             'scripts/*/test/**/*.test.ts',
           ],
+          // Baza ochadigan yoki node jarayonlarini ishga tushiradigan testga to‘liq suite yukida 5 s yetmaydi.
+          testTimeout: 30_000,
         },
       },
       {
