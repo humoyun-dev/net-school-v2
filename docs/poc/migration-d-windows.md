@@ -102,6 +102,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 7.9 | Eski Companion papkalari (profil va `D:\NetSchool\yozuvlar`), 7 kundan eski fayllar | SYSTEM xizmati ularga tegmaydi; profildagisini UI o'quvchi huquqi bilan tozalaydi (7 kun / 2 GiB, ADR 0030) | — | ochiq |
 | 7.10 | O'qituvchi yozuvli darsni muddatidan oldin tugatadi | Hozirgi xatti-harakat: dars tugashidan keyin tugaydigan bo'lakni hub `403` bilan rad etadi va u PC'dan ham o'chadi (lab D09 da ko'rilgan). Yo'qolgan vaqt yoziladi | yo'qolgan yozuv, s (bo'lak 10 s, kutilgan ≤ ~10 s) | ochiq |
 | 7.11 | Imtihon yozuvi yoqilgan, kamida 1 soat; o'rtasida 2 marta tok tugmasi bilan o'chirib yoqiladi. Keyin `archive\<sana>_imtihon.mp4` Windows'ning o'z pleyerida ochiladi (videoni boshqa papkaga nusxalab) | Papkada shu kunga bitta video, bo'lak fayllari yo'q; ochiladi, oldinga/orqaga suriladi, uzilishdan oldingi qism joyida, sifat paneldagi bilan bir xil | hajmi, davomiyligi | ochiq |
+| 7.12 | Yozuv D: da; `%ProgramData%\NetSchool\service\recordings\archive` da (hamma daraja faqat SYSTEM va Administrators'niki, merossiz) 8 kunlik va 1 kunlik `<sana>_imtihon.mp4` turibdi, xizmat qayta ishga tushiriladi. Keyin shu `archive` ga meros yoqilib, 8 kunlik fayl qayta qo'yiladi va xizmat yana qayta ishga tushiriladi | Birinchisida 8 kunligi o'chadi, 1 kunligi qoladi, jurnalda ogohlantirish yo'q. Ikkinchisida hech narsa o'chmaydi, jurnalda bitta `recording: old disk prune failed` | — | ochiq |
 
 ## O'qituvchi WPF oynasi (Task 8)
 
