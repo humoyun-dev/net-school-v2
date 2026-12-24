@@ -7,7 +7,7 @@ import {
   roomSchema,
 } from '@netschool/contracts';
 import { ChevronLeft, ChevronRight, DoorOpen, Download, MonitorX, Play, VideoOff } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
@@ -294,7 +294,8 @@ function DayView(props: { room: Place; day: string; pc: string | null; set: SetP
             key={`${device.id}:${day}`}
             deviceId={device.id}
             from={dayRange(day).from}
-            to={dayRange(day).to}
+            // Kompyuter hozir ham yozayotgan bo'lsa yangi bo'laklar ochiq videoni o'zgartirib yubormasin: ro'yxatdagi oxirgi vaqtgacha.
+            to={chosen ? new Date(chosen.to).toISOString() : dayRange(day).to}
             name={device.hostname}
             time={chosen ? `${when(chosen.from)} – ${hhmm(chosen.to)}` : ''}
           />
@@ -348,26 +349,29 @@ function LessonsView(props: { roomId: string; set: SetParams }) {
               <div>
                 <p className="mb-2.5 text-sm text-muted-foreground">{t('recordings.pick')}</p>
                 <div className="flex flex-wrap gap-2">
-                  {lesson.devices
-                    .filter((d) => d.segments.length > 0)
-                    .map((d) => (
-                      <Button
-                        key={d.deviceId}
-                        variant="secondary"
-                        aria-pressed={open?.lessonId === lesson.lessonId && open.deviceId === d.deviceId}
-                        className="aria-pressed:border-primary aria-pressed:bg-selection aria-pressed:text-primary"
-                        onClick={() =>
-                          setOpen({
-                            lessonId: lesson.lessonId,
-                            deviceId: d.deviceId,
-                            to: lesson.endedAt ?? new Date().toISOString(),
-                          })
-                        }
-                      >
-                        <Play />
-                        {d.hostname ?? t('recordings.unknownDevice')}
-                      </Button>
-                    ))}
+                  {lesson.devices.map((d) => (
+                    <Button
+                      key={d.deviceId}
+                      variant="secondary"
+                      aria-pressed={open?.lessonId === lesson.lessonId && open.deviceId === d.deviceId}
+                      className="aria-pressed:border-primary aria-pressed:bg-selection aria-pressed:text-primary"
+                      onClick={() =>
+                        setOpen({
+                          lessonId: lesson.lessonId,
+                          deviceId: d.deviceId,
+                          // Davom etayotgan darsda oxirgi bo'lak hali yo'lda: u kelib, ochiq videoni o'zgartirib yubormasin.
+                          to:
+                            lesson.endedAt ??
+                            new Date(
+                              Math.max(Date.now(), Date.parse(lesson.startedAt) + 60_000) - 30_000,
+                            ).toISOString(),
+                        })
+                      }
+                    >
+                      <Play />
+                      {d.hostname ?? t('recordings.unknownDevice')}
+                    </Button>
+                  ))}
                 </div>
               </div>
               {open?.lessonId === lesson.lessonId && (
@@ -389,12 +393,22 @@ function LessonsView(props: { roomId: string; set: SetParams }) {
   );
 }
 
-// Yozuvni HAR DOIM bitta birlashtirilgan, yo'qotishsiz MP4 sifatida ko'rsatadi — bo'lak ro'yxati yo'q (egasi qarori 2026-12-23).
-// Server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulab, oqim qaytaradi. Boshqa kompyuter yoki kun — boshqa key.
+// Yozuvni HAR DOIM bitta birlashtirilgan, yo'qotishsiz video sifatida ko'rsatadi — bo'lak ro'yxati yo'q (egasi qarori 2026-12-23).
+// Server bo'laklarni `ffmpeg -c copy` bilan qayta kodlashsiz ulaydi (MP4, eski yozuvlar WebM). Boshqa kompyuter yoki kun — boshqa key.
 function MergedVideo(props: { deviceId: string; from: string; to: string; name: string; time: string }) {
   const t = useT();
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'failed' | 'mixed'>('loading');
   const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams({ from: props.from, to: props.to })}`;
+  // <video> xato sababini aytmaydi. 409 — oraliqda ikki xil formatli bo'lak bor: qayta urinish yordam bermaydi.
+  useEffect(() => {
+    if (state !== 'failed') return;
+    const abort = new AbortController();
+    fetch(url, { method: 'HEAD', signal: abort.signal }).then(
+      (res) => res.status === 409 && setState('mixed'),
+      () => {},
+    );
+    return () => abort.abort();
+  }, [state, url]);
   return (
     <section className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -410,7 +424,11 @@ function MergedVideo(props: { deviceId: string; from: string; to: string; name: 
         </Button>
       </div>
       <div className="relative grid aspect-video max-h-[75vh] w-full place-items-center overflow-hidden rounded-[var(--radius-group)] bg-black text-white">
-        {state === 'failed' ? (
+        {state === 'mixed' ? (
+          <p role="alert" className="px-5 text-center">
+            {t('recordings.mixed')}
+          </p>
+        ) : state === 'failed' ? (
           <div className="flex flex-col items-center gap-3 px-5 text-center">
             <p role="alert">{t('recordings.failed')}</p>
             <Button variant="secondary" onClick={() => setState('loading')}>

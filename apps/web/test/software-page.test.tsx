@@ -173,6 +173,8 @@ describe('software page', () => {
     expect(await openMenu('NetSchool abc1234')).toEqual(["Ro'yxatdan olib tashlash"]);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     await deploy('Yangilash: NetSchool abc1234');
+    // Dars va imtihon yozuvi vaqtida hub yangilanishni ushlab turadi: admin buni xato deb o'ylamasin.
+    expect(screen.getByText(/Dars yoki imtihon yozuvi ketayotgan kompyuterda/)).toBeTruthy();
     expect(sent[0]?.body).toMatchObject({ type: 'update', packageId: release.id });
   });
 

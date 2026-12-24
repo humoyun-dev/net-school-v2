@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ExamRecordingPage } from '../src/admin/exam-recording-page.tsx';
+import { ApiFailure } from '../src/api/client.ts';
 import { AT, type Fake, id, orgAdmin, renderPage, SITE, sites } from './support/admin.tsx';
 
 afterEach(() => {
@@ -13,7 +14,7 @@ const fake: Fake = {
   get: (p) => {
     if (p === '/api/v1/sites') return { sites };
     if (p === '/api/v1/exam-recordings')
-      return { devices: [{ deviceId: id(90), hostname: 'PC-7', siteId: id(2), enabledAt: AT }] };
+      return { devices: [{ deviceId: id(90), hostname: 'PC-7', siteId: id(2), enabledAt: AT, state: 'recording' }] };
     return undefined;
   },
   send: (_method, path) => {
@@ -34,7 +35,13 @@ const device = (n: string, deviceId: string, roomId: string | null, presence: st
   hostname: n,
   companion: { presence },
 });
-const recorded = (deviceId: string, hostname: string) => ({ deviceId, hostname, siteId: SITE, enabledAt: AT });
+const recorded = (deviceId: string, hostname: string, state = 'recording') => ({
+  deviceId,
+  hostname,
+  siteId: SITE,
+  enabledAt: AT,
+  state,
+});
 const placed = (devices: ReturnType<typeof recorded>[]): Fake => ({
   ...fake,
   get: (p) => {
@@ -88,6 +95,79 @@ describe('exam recording page', () => {
     presence = 'online';
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     expect(await screen.findByRole('heading', { name: 'Hozir 1 ta kompyuter yozilmoqda' })).toBeTruthy();
+  });
+
+  // Onlaynlik yozilayotganini bildirmaydi: eski dastur yoki hech kim kirmagan kompyuterdan video kelmaydi.
+  test('only computers whose video arrives are counted, the silent ones are a warning', async () => {
+    renderPage(
+      <ExamRecordingPage />,
+      orgAdmin,
+      placed([
+        recorded(PC7, 'PC-7'),
+        recorded(id(92), 'PC-9', 'silent'),
+        recorded(id(93), 'PC-10', 'starting'),
+        recorded(PC8, 'PC-8'),
+      ]),
+    );
+    const headline = await screen.findByRole('heading', { name: 'Hozir 1 ta kompyuter yozilmoqda' });
+    const banner = headline.closest('[role=status]') as HTMLElement;
+    expect(banner.textContent).toContain('Yana 1 tasidan birinchi video kutilmoqda');
+    expect(banner.textContent).toContain("Yana 1 tasi bilan aloqa yo'q");
+    expect(banner.querySelector('.animate-pulse')).toBeTruthy();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('1 ta kompyuterdan video kelmayapti');
+    expect(alert.textContent).toContain('hech kim kirmagan');
+    const row = (name: string) => screen.getByText(name).closest('li')?.textContent;
+    expect(row('PC-7')).toContain('Yozilmoqda');
+    expect(row('PC-9')).toContain('Video kelmayapti');
+    expect(row('PC-10')).toContain('Video kutilmoqda');
+    expect(row('PC-8')).toContain("Aloqa yo'q");
+  });
+
+  test('when every connected computer is silent nothing pulses and nothing is said to be recorded', async () => {
+    renderPage(<ExamRecordingPage />, orgAdmin, placed([recorded(PC7, 'PC-7', 'silent')]));
+    expect(await screen.findByRole('heading', { name: 'Yozuv yoqilgan, lekin video kelmayapti' })).toBeTruthy();
+    expect(document.querySelector('.animate-pulse')).toBeNull();
+  });
+
+  test('the list refreshes itself, and one failed refresh does not close what is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const base = placed([]);
+    let answer: () => unknown = () => ({ devices: [recorded(PC7, 'PC-7', 'starting')] });
+    renderPage(<ExamRecordingPage />, orgAdmin, {
+      ...base,
+      get: (p) => (p === '/api/v1/exam-recordings' ? answer() : base.get(p)),
+    });
+    await screen.findByRole('heading', { name: '1 ta kompyuterdan birinchi video kutilmoqda' });
+    expect(document.querySelector('.animate-pulse')).toBeNull();
+    answer = () => ({ devices: [recorded(PC7, 'PC-7')] });
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await screen.findByRole('heading', { name: 'Hozir 1 ta kompyuter yozilmoqda' });
+    fireEvent.click(screen.getByRole('button', { name: "To'xtatish: PC-7" }));
+    await screen.findByRole('dialog');
+    answer = () => {
+      throw new Error('hub qayta ishga tushyapti');
+    };
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(await screen.findByText(/Server bilan aloqa yo'q/)).toBeTruthy();
+    expect(screen.queryByText('Hozir 1 ta kompyuter yozilmoqda')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  test('recording switched off on the hub is said in those words', async () => {
+    renderPage(<ExamRecordingPage />, orgAdmin, {
+      ...placed([]),
+      send: (_method, path) => {
+        if (path === '/api/v1/power-actions/preview')
+          return { deviceCount: 1, unbound: 0, agentOnline: 1, agentOffline: 0 };
+        throw new ApiFailure(409, 'capability_unavailable', 'Recording is disabled', 'ref-1');
+      },
+    });
+    fireEvent.click(await screen.findByLabelText('101-xona'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yozuvni boshlash' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tasdiqlash' }));
+    expect(await within(dialog).findByText(/Hubda ekran yozuvi o'chirilgan/)).toBeTruthy();
   });
 
   test('stopping is per computer and only after confirmation', async () => {

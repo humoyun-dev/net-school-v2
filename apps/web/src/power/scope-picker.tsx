@@ -2,7 +2,8 @@ import { deviceSchema, type PowerScope, roomSchema, siteSchema } from '@netschoo
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { useApi } from '../api/api-context.tsx';
-import { useT } from '../i18n/i18n.tsx';
+import { useErrorText, useT } from '../i18n/i18n.tsx';
+import { Notice } from '../layout/toolbar.tsx';
 import { Button } from '../ui/button.tsx';
 import { Input, Select } from '../ui/input.tsx';
 import { Choice } from './choice.tsx';
@@ -30,6 +31,7 @@ export function ScopePicker(props: {
 }) {
   const api = useApi();
   const t = useT();
+  const errorText = useErrorText();
   const [kind, setKind] = useState<Kind>(props.kinds?.[0] ?? 'sites');
   const [sites, setSites] = useState<Item[]>([]);
   const [pickedSite, setSite] = useState<string>('');
@@ -37,9 +39,14 @@ export function ScopePicker(props: {
   const [items, setItems] = useState<Item[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [query, setQuery] = useState('');
+  const [sitesError, setSitesError] = useState<unknown>(null);
+  const [itemsError, setItemsError] = useState<unknown>(null);
+  // "Qayta urinish" bosilganda ikkala so'rov ham qayta yuboriladi.
+  const [attempt, setAttempt] = useState(0);
   const { onChange } = props;
 
   useEffect(() => {
+    setSitesError(null);
     const abort = new AbortController();
     api
       .get('/api/v1/sites', sitesSchema, abort.signal)
@@ -47,12 +54,13 @@ export function ScopePicker(props: {
         setSites(r.sites);
         setSite((s) => s || (r.sites[0]?.id ?? ''));
       })
-      .catch(() => {});
+      .catch((err: unknown) => !abort.signal.aborted && setSitesError(err));
     return () => abort.abort();
-  }, [api]);
+  }, [api, attempt]);
 
   useEffect(() => {
     setItems([]);
+    setItemsError(null);
     setQuery('');
     if ((kind !== 'rooms' && kind !== 'devices') || !site) return;
     const abort = new AbortController();
@@ -62,11 +70,13 @@ export function ScopePicker(props: {
         : api
             .get(`/api/v1/sites/${site}/devices`, devicesSchema, abort.signal)
             .then((r) => r.devices.map((d) => ({ id: d.id, name: d.hostname })));
-    load.then(setItems).catch(() => {});
+    load.then(setItems).catch((err: unknown) => !abort.signal.aborted && setItemsError(err));
     return () => abort.abort();
-  }, [api, kind, site]);
+  }, [api, kind, site, attempt]);
 
   const list = kind === 'sites' ? sites : items;
+  // Bino tashqaridan berilgan bo'lsa binolar ro'yxati kerak emas, butun universitet uchun esa hech narsa yuklanmaydi.
+  const error = kind === 'organization' ? null : (itemsError ?? (props.site === undefined ? sitesError : null));
   useEffect(() => {
     const names = list.filter((item) => chosen.includes(item.id)).map((item) => item.name);
     if (kind === 'organization') onChange({ kind: 'organization' }, []);
@@ -117,6 +127,19 @@ export function ScopePicker(props: {
             </option>
           ))}
         </Select>
+      )}
+      {error !== null && (
+        <Notice
+          tone="error"
+          className="group-box py-6"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              {t('common.retry')}
+            </Button>
+          }
+        >
+          {errorText(error)}
+        </Notice>
       )}
       {kind !== 'organization' && list.length > 0 && (
         <div className="group-box overflow-hidden">

@@ -44,7 +44,12 @@ export function CommandResults(props: { commands: Command[] }) {
             <li key={c.id} className="flex flex-wrap items-center gap-1.5 px-3 py-2">
               <strong className="mr-auto text-base font-medium">{t(`cmd.type.${c.type}` as StringKey)}</strong>
               {SHOWN.filter((s) => (c.summary[s] ?? 0) > 0).map((s) => (
-                <Badge key={s} tone={TONE[s] ?? 'neutral'} className={`count result-${s} tabular`}>
+                // Muddati o'tgan bloklash xato emas: kompyuter yoqilganda baribir bloklanadi (ADR 0006).
+                <Badge
+                  key={s}
+                  tone={(s === 'expired' && c.type === 'overlay.lock' ? null : TONE[s]) ?? 'neutral'}
+                  className={`count result-${s} tabular`}
+                >
                   {t(`target.${s}` as StringKey)}: {c.summary[s]}
                 </Badge>
               ))}

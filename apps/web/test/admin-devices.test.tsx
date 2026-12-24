@@ -205,7 +205,9 @@ describe('add computers page', () => {
     });
     // Har token — bitta kompyuter: har biriga o'z buyrug'i.
     expect(screen.getAllByTestId('enroll-command').map((e) => e.textContent)).toEqual(
-      ['nse_aaa', 'nse_bbb'].map((x) => `set "NETSCHOOL_ENROLL_TOKEN=${x}"\nenroll.cmd --hub ${location.origin}`),
+      ['nse_aaa', 'nse_bbb'].map(
+        (x) => `set "NETSCHOOL_ENROLL_TOKEN=${x}"\nstart /wait "" NetSchool-Student-Setup.exe --hub ${location.origin}`,
+      ),
     );
     // Tasodifiy Escape yoki fonga bosish tokenlarni yo'qotmaydi: faqat "Yopish".
     fireEvent.keyDown(await dialog(), { key: 'Escape' });
@@ -253,7 +255,7 @@ describe('add computers page', () => {
     expect(document.body.innerHTML).not.toContain('nsk_');
   });
 
-  test('panel creates a Windows room token and shows the setup.cmd command once', async () => {
+  test('panel creates a Windows room token and shows the install command once', async () => {
     const { sent } = renderPage(<EnrollmentsPage />, siteIt, fake());
     await screen.findByText('Ishlatilgan');
     await press('Butun Windows xonasi');
@@ -265,7 +267,13 @@ describe('add computers page', () => {
     // Standart chegara — 40 kompyuter.
     expect((within(d).getByLabelText("Ko'pi bilan nechta kompyuter (ixtiyoriy)") as HTMLInputElement).value).toBe('40');
     fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
-    expect(await screen.findByText(`setup.cmd --hub ${location.origin} --token nsk_zzz --ca hub-ca.pem`)).toBeTruthy();
+    expect(
+      await screen.findByText(
+        `start /wait "" NetSchool-Student-Setup.exe --hub ${location.origin} --token nsk_zzz --ca hub-ca.pem`,
+      ),
+    ).toBeTruthy();
+    // Eski paketning fayllari yangisida yo'q.
+    expect((await dialog()).textContent).not.toContain('.cmd');
     expect(screen.getByRole('button', { name: 'Buyruqni nusxalash' })).toBeTruthy();
     expect(sent[0]).toEqual({
       method: 'POST',
@@ -289,7 +297,7 @@ describe('add computers page', () => {
     expect(sent).toEqual([]);
     fireEvent.change(within(d).getByLabelText('Xona'), { target: { value: 'later' } });
     fireEvent.click(within(d).getByRole('button', { name: 'Kod olish' }));
-    await screen.findByText(/setup\.cmd --hub/);
+    await screen.findByText(/Setup\.exe --hub/);
     expect(sent[0]?.body).toEqual({ siteId: SITE, expiresInDays: 1, platform: 'windows' });
   });
 

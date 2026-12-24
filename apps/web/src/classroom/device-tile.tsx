@@ -1,5 +1,5 @@
 import type { Device } from '@netschool/contracts';
-import { Check, Hand, MonitorOff, TriangleAlert } from 'lucide-react';
+import { Check, Hand, Lock, MonitorOff, TriangleAlert } from 'lucide-react';
 import { useT } from '../i18n/i18n.tsx';
 import { type StringKey, strings } from '../i18n/strings.ts';
 import { hhmm } from '../policies/hhmm.ts';
@@ -39,6 +39,8 @@ export function DeviceTile(props: {
   const offlineText = props.compact && !on;
   // Ekran yozuvi uzilgan (Win+L, UAC, ekran o'zgarishi): Companion shu darsda qayta urinadi, panel buni ko'rsatadi.
   const recordingStopped = device.capabilities?.capabilities?.['classroom.recording']?.state === 'degraded';
+  // Bloklash hubda turadi: buyruq muddati o'tsa ham kompyuter yoqilishi bilan bloklanadi (ADR 0006), bu xato emas.
+  const lockWaits = device.locked && result?.type === 'overlay.lock' && result.status === 'expired';
   const chromeos = device.capabilities?.os === 'chromeos';
   // Receipt kodi matnga; noma'lum kod (yoki kodsiz qoida kaliti) o'zicha qoladi.
   const reasonText = (code: string) => {
@@ -106,6 +108,12 @@ export function DeviceTile(props: {
         {chromeos && <li>{t('tile.chromeos')}</li>}
         {offlineText && <li>{t(`presence.${device.companion.presence}`)}</li>}
         {!chromeos && on && device.agent !== 'online' && <li>{t(`agent.${device.agent}`)}</li>}
+        {device.locked && (
+          <li className="flex items-center gap-1.5 font-medium text-foreground">
+            <Lock aria-hidden className="size-4 shrink-0" />
+            {t(on ? 'tile.locked' : 'tile.lockedOffline')}
+          </li>
+        )}
         {recordingStopped && (
           <li className="text-warning" title={t('tile.recordingStoppedHint')}>
             {t('tile.recordingStopped')}
@@ -120,7 +128,7 @@ export function DeviceTile(props: {
             {t(`policy.status.${policy.status}`, { time: policy.until ? hhmm(policy.until) : '' })}
           </li>
         )}
-        {result && (
+        {result && !lockWaits && (
           <li
             className={cn(
               'result flex items-center gap-1.5',

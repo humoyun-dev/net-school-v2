@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { RecordingsPage } from '../src/admin/recordings-page.tsx';
 import { hhmm } from '../src/policies/hhmm.ts';
 import { type Fake, id, renderPage, SITE, siteAdmin, siteIt, sites } from './support/admin.tsx';
@@ -21,7 +21,7 @@ const lessons = [
     title: 'Algebra darsi',
     startedAt: iso(T0),
     endedAt: iso(T0 + 600_000),
-    devices: [{ deviceId: id(50), hostname: 'PC-101-01', segments: [seg(1, T0, 60_000), seg(2, T0 + 60_000, 60_000)] }],
+    devices: [{ deviceId: id(50), hostname: 'PC-101-01' }],
   },
 ];
 const fake: Fake = {
@@ -43,19 +43,48 @@ const computersFake = (): Fake => ({
   },
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('recordings page', () => {
   // Yozuv har doim bitta birlashtirilgan video; bo'lak ro'yxati ko'rsatilmaydi (egasi qarori).
   test('a lesson is shown as one merged video', async () => {
     renderPage(<RecordingsPage />, siteAdmin, fake, '/?view=lessons');
     expect(await screen.findByText('Algebra darsi')).toBeTruthy();
-    // Bo'laklar soni nechta bo'lsa ham kompyuterga bitta tugma, bitta video.
+    // Kompyuterga bitta tugma, bitta video.
     expect(document.querySelector('video')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'PC-101-01' }));
     expect(document.querySelectorAll('video')).toHaveLength(1);
     const src = document.querySelector('video')?.getAttribute('src') ?? '';
     expect(src).toContain(`/api/v1/devices/${id(50)}/recording.mp4?from=`);
+  });
+
+  // Kompyuter hali yozayotganda yangi bo'lak ochiq videoni almashtirmasin: so'rov ro'yxatdagi oxirgi vaqtda tugaydi.
+  test('a day still being recorded is asked for only up to what the list showed', async () => {
+    renderPage(<RecordingsPage />, siteAdmin, computersFake());
+    await waitFor(() => expect(document.querySelector('video')).toBeTruthy());
+    const src = document.querySelector('video')?.getAttribute('src') ?? '';
+    expect(new URL(src, location.origin).searchParams.get('to')).toBe(iso(T0 + 60_000));
+  });
+
+  test('a video that fails can be retried, but one in two formats says why instead', async () => {
+    let status = 500;
+    const head = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal('fetch', head);
+    renderPage(<RecordingsPage />, siteAdmin, computersFake());
+    const video = () => document.querySelector('video') as HTMLVideoElement;
+    await waitFor(() => expect(video()).toBeTruthy());
+    const src = video().getAttribute('src');
+    fireEvent.error(video());
+    expect(await screen.findByText(/Video ochilmadi/)).toBeTruthy();
+    expect(head).toHaveBeenCalledWith(src, expect.objectContaining({ method: 'HEAD' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Qayta urinish' }));
+    status = 409;
+    fireEvent.error(video());
+    expect(await screen.findByText(/ikki xil formatda yozilgan/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Qayta urinish' })).toBeNull();
   });
 
   // Standart ko'rinish — kompyuter; video darhol ochiladi (tugma bosmasdan).
@@ -138,7 +167,9 @@ describe('recordings page', () => {
     renderPage(<RecordingsPage />, siteAdmin, {
       get(path) {
         if (path === '/api/v1/exam-recordings')
-          return { devices: [{ deviceId: id(51), hostname: 'PC-102', siteId: SITE, enabledAt: iso(T0) }] };
+          return {
+            devices: [{ deviceId: id(51), hostname: 'PC-102', siteId: SITE, enabledAt: iso(T0), state: 'recording' }],
+          };
         if (path.endsWith('/rooms'))
           return {
             rooms: [

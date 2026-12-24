@@ -237,6 +237,44 @@ describe('room page', () => {
     await waitFor(() => expect(sent.some((s) => s.path.endsWith('/commands'))).toBe(true));
     expect(sent.find((s) => s.path.endsWith('/commands'))?.body).toEqual({ type: 'overlay.lock', payload: {} });
   });
+
+  test('a new command refreshes the lock state at once, not at the next poll', async () => {
+    let locked = false;
+    let next!: (page: unknown) => void;
+    const lock = {
+      id: id(20),
+      lessonId: lesson.id,
+      type: 'overlay.lock',
+      sequence: '1',
+      targets: [{ deviceId: id(10), status: 'expired' }],
+      summary: { expired: 1 },
+    };
+    const snapshot = { lesson, commands: [] as unknown[], remoteSessions: [], helpRequests: [] };
+    const { api } = fakeApi({
+      activeLesson: lesson,
+      get devices() {
+        return [{ ...device(10, 'pc-01'), locked }];
+      },
+      events: (path) => {
+        if (!path.includes('after=')) return { cursor: '1', resync: true, events: [], snapshot };
+        if (path.includes('after=1&'))
+          return new Promise((resolve) => {
+            next = resolve;
+          });
+      },
+    });
+    renderRoom(api);
+    await screen.findByText('pc-01');
+    expect(screen.queryByText('Ekran bloklangan')).toBeNull();
+    await waitFor(() => expect(next).toBeTypeOf('function'));
+    locked = true;
+    next({ cursor: '2', resync: true, events: [], snapshot: { ...snapshot, commands: [lock] } });
+    expect(await screen.findByText('Ekran bloklangan')).toBeTruthy();
+    // Buyruqlar tarixida ham muddati o'tgan bloklash qizil emas.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Buyruqlar natijasi' }), { key: 'Enter' });
+    expect((await screen.findByText("Muddati o'tdi: 1")).className).not.toContain('destructive');
+  });
+
   test('a school admin of another site sees the room but gets no commands or stream', async () => {
     const { api } = fakeApi({ activeLesson: lesson });
     const created: string[] = [];

@@ -35,7 +35,7 @@ const roomsSchema = z.object({ rooms: z.array(roomSchema) });
 const devicesSchema = z.object({ devices: z.array(deviceSchema) });
 type Room = z.infer<typeof roomSchema>;
 
-// single — bir martalik kod (enroll.cmd); windows va chromeos — ko'p martalik xona kodi.
+// single — bir martalik kod (har kompyuterga o'ziniki); windows va chromeos — ko'p martalik xona kodi.
 const KINDS = [
   ['windows', LayoutGrid],
   ['single', Monitor],
@@ -404,7 +404,10 @@ function IssueRoomDialog(props: {
   );
 }
 
-// O'rnatish papkasi: dastur taqiqi yoqilgan kompyuterda .cmd faqat Program Files ostidan ishlaydi (docs/install/windows.md).
+// Talaba paketi (packaging/windows/student/README.md). Dastur taqiqi yoqilgan kompyuterda u faqat Program Files ostidan
+// ishlaydi (docs/install/windows.md).
+// Setup oynali dastur: `start /wait` siz cmd uni kutmaydi va xabarlar buyruq satri bilan aralashib ketadi.
+const SETUP = 'start /wait "" NetSchool-Student-Setup.exe';
 const FOLDER = 'C:\\Program Files\\NetSchool-paket';
 
 function Step(props: { n: number; text: string; children?: ReactNode }) {
@@ -442,7 +445,7 @@ function IssuedRoomCode(props: { code: CreateChromeosTokenResponse; onClose: () 
             <Step n={3} text={t('tokens.step.run')}>
               <Copyable
                 command
-                text={`setup.cmd --hub ${window.location.origin} --token ${token} --ca hub-ca.pem`}
+                text={`${SETUP} --hub ${window.location.origin} --token ${token} --ca hub-ca.pem`}
                 label={t('tokens.copyCommand')}
               />
             </Step>
@@ -486,7 +489,7 @@ function IssuedCodes(props: {
   const many = props.list.length > 1;
   // Token bir martalik — har kompyuterga o'z buyrug'i. Ikki qator: cmd.exe `set X=... && ...` qiymat oxiriga
   // bo'sh joy qo'shadi.
-  const [before, after] = ['set "NETSCHOOL_ENROLL_TOKEN=', `"\nenroll.cmd --hub ${location.origin}`];
+  const [before, after] = ['set "NETSCHOOL_ENROLL_TOKEN=', `"\n${SETUP} --hub ${location.origin}`];
   const command = (token: string) => `${before}${token}${after}`;
   const download = () => {
     const csv = enrollmentsCsv(

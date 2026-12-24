@@ -5,10 +5,11 @@ import {
   type PowerScope,
   powerPreviewSchema,
 } from '@netschool/contracts';
-import { CircleDot, CircleOff, Play } from 'lucide-react';
+import { CircleDot, CircleOff, Play, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useApi } from '../api/api-context.tsx';
+import { ApiFailure } from '../api/client.ts';
 import { RequireRole } from '../auth/require-role.tsx';
 import { isOrgAdmin, useMe } from '../auth/session.tsx';
 import { useErrorText, useT } from '../i18n/i18n.tsx';
@@ -26,6 +27,9 @@ import { usePlaces } from './recordings-page.tsx';
 const REFRESH_MS = 15_000;
 
 type Recorded = ExamRecordingList['devices'][number];
+// Yozuv yoqilgan kompyuterning ahvoli. Onlaynlik yetarli emas: video kelayotganini hub `state` da aytadi.
+type Status = Recorded['state'] | 'offline';
+const STATUS_TONE = { recording: 'success', starting: 'info', silent: 'warning', offline: 'warning' } as const;
 
 export function ExamRecordingPage() {
   return (
@@ -45,11 +49,16 @@ function ExamRecordingPanel() {
   );
   // Xona nomi va aloqa faqat bezak: yuklanmasa ham ro'yxat va "To'xtatish" ishlayveradi.
   const { places, error: placesError, reload: reloadPlaces } = usePlaces();
-  // "Hozir yozilmoqda" jonli javob: aloqa holati eskirib qolmasin.
+  // "Hozir yozilmoqda" jonli javob: video kelishi ham, aloqa ham eskirib qolmasin.
+  const reloadList = list.reload;
   useEffect(() => {
-    const timer = setInterval(() => !document.hidden && reloadPlaces(), REFRESH_MS);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      reloadList();
+      reloadPlaces();
+    }, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [reloadPlaces]);
+  }, [reloadList, reloadPlaces]);
   // Yoqilgach forma bo'shatiladi: tanlov qolsa, hali yoqilmagandek ko'rinadi.
   const [round, setRound] = useState(0);
   const form = (
@@ -70,26 +79,40 @@ function ExamRecordingPanel() {
     .map((place) => ({ place, devices: recorded.filter((r) => place.devices.some((d) => d.id === r.deviceId)) }))
     .filter((g) => g.devices.length > 0);
   const unplaced = recorded.filter((r) => !known.has(r.deviceId));
-  const isOffline = (r: Recorded) => {
+  const statusOf = (r: Recorded): Status => {
     const d = known.get(r.deviceId);
-    return d !== undefined && !isOn(d);
+    return d !== undefined && !isOn(d) ? 'offline' : r.state;
   };
+  const counts = { recording: 0, starting: 0, silent: 0, offline: 0 };
+  for (const r of recorded) counts[statusOf(r)] += 1;
   const manySites = new Set(places?.map((p) => p.site.id)).size > 1;
   const row = (r: Recorded, link?: string) => (
-    <RecordedRow key={r.deviceId} device={r} link={link} offline={isOffline(r)} onDone={list.reload} />
+    <RecordedRow key={r.deviceId} device={r} link={link} status={statusOf(r)} onDone={list.reload} />
   );
 
   return (
     <>
       <Toolbar title={t('nav.examRecording')} subtitle={t('exam.subtitle')} />
       <div className="page">
-        {list.error ? (
-          <Notice tone="error">{errorText(list.error)}</Notice>
-        ) : !list.data || (!places && !placesError) ? (
-          <Notice>{t('common.loading')}</Notice>
+        {/* Avtomatik yangilanish bir marta yiqilsa ro'yxat va ochiq oyna qoladi, lekin sarlavhada eski "yozilmoqda" turmaydi. */}
+        {list.error ? <Notice tone="error">{errorText(list.error)}</Notice> : null}
+        {!list.data || (!places && !placesError) ? (
+          !list.error && <Notice>{t('common.loading')}</Notice>
         ) : (
           <>
-            <NowBanner total={recorded.length} offline={recorded.filter(isOffline).length} />
+            {!list.error && <NowBanner counts={counts} />}
+            {counts.silent > 0 && (
+              <p
+                role="alert"
+                className="flex items-start gap-2.5 rounded-[var(--radius-control)] bg-hand/15 px-4 py-3 text-warning"
+              >
+                <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0" />
+                <span>
+                  <strong className="font-semibold">{t('exam.silent', { n: counts.silent })}</strong>{' '}
+                  {t('exam.silentHint')}
+                </span>
+              </p>
+            )}
             {recorded.length === 0 ? (
               <div className="max-w-[640px]">{form}</div>
             ) : (
@@ -127,34 +150,42 @@ function ExamRecordingPanel() {
   );
 }
 
-// Sahifadagi birinchi javob: hozir yozilyaptimi? Aloqasi yo'q kompyuter "yozilmoqda" deb sanalmaydi.
-function NowBanner(props: { total: number; offline: number }) {
+// Sahifadagi birinchi javob: hozir yozilyaptimi? Faqat videosi hubga kelayotgan kompyuter "yozilmoqda" deb sanaladi.
+function NowBanner({ counts }: { counts: Record<Status, number> }) {
   const t = useT();
-  const live = props.total - props.offline;
-  const Icon = props.total > 0 ? CircleDot : CircleOff;
+  const { recording, starting, silent, offline } = counts;
+  const total = recording + starting + silent + offline;
+  const Icon = total > 0 ? CircleDot : CircleOff;
+  const [title, hint] =
+    total === 0
+      ? [t('exam.now.none'), t('exam.now.noneHint')]
+      : recording > 0
+        ? [t('exam.now.on', { n: recording }), t('exam.now.onHint')]
+        : starting > 0
+          ? [t('exam.now.starting', { n: starting }), t('exam.now.startingHint')]
+          : silent > 0
+            ? [t('exam.now.silent'), null]
+            : [t('exam.now.waiting'), t('exam.now.waitingHint')];
+  const rest = [
+    recording > 0 && starting > 0 && t('exam.now.moreStarting', { n: starting }),
+    recording + starting + silent > 0 && offline > 0 && t('exam.now.offline', { n: offline }),
+  ].filter(Boolean);
+  const text = rest.length > 0 ? rest.join('. ') : hint;
   return (
     <div
       role="status"
       className={cn(
         'flex items-center gap-4 rounded-[var(--radius-group)] border px-5 py-5 md:px-6',
-        props.total > 0 ? 'border-board bg-board text-chalk' : 'border-separator bg-card',
+        total > 0 ? 'border-board bg-board text-chalk' : 'border-separator bg-card',
       )}
     >
       <Icon
         aria-hidden
-        className={cn('size-9 shrink-0', live > 0 && 'animate-pulse', props.total === 0 && 'text-muted-foreground')}
+        className={cn('size-9 shrink-0', recording > 0 && 'animate-pulse', total === 0 && 'text-muted-foreground')}
       />
       <div className="min-w-0">
-        <h2 className="font-display text-xl font-semibold md:text-2xl">
-          {props.total === 0 ? t('exam.now.none') : live > 0 ? t('exam.now.on', { n: live }) : t('exam.now.waiting')}
-        </h2>
-        <p className={cn('mt-0.5', props.total > 0 ? 'text-chalk/85' : 'text-muted-foreground')}>
-          {props.total === 0
-            ? t('exam.now.noneHint')
-            : live > 0 && props.offline > 0
-              ? t('exam.now.offline', { n: props.offline })
-              : t(live > 0 ? 'exam.now.onHint' : 'exam.now.waitingHint')}
-        </p>
+        <h2 className="font-display text-xl font-semibold md:text-2xl">{title}</h2>
+        {text && <p className={cn('mt-0.5', total > 0 ? 'text-chalk/85' : 'text-muted-foreground')}>{text}</p>}
       </div>
     </div>
   );
@@ -198,7 +229,7 @@ function TurnOnForm(props: { orgWide: boolean; onDone: () => void }) {
   );
 }
 
-function RecordedRow(props: { device: Recorded; link: string | undefined; offline: boolean; onDone: () => void }) {
+function RecordedRow(props: { device: Recorded; link: string | undefined; status: Status; onDone: () => void }) {
   const t = useT();
   const when = useWhen();
   const request = useExamToggle(props.onDone);
@@ -209,7 +240,9 @@ function RecordedRow(props: { device: Recorded; link: string | undefined; offlin
       <div className="min-w-0 flex-1 basis-36">
         <div className="flex flex-wrap items-center gap-x-2.5">
           <span className="truncate font-medium">{name}</span>
-          {props.offline && <Badge tone="warning">{t('presence.stale')}</Badge>}
+          <Badge tone={STATUS_TONE[props.status]}>
+            {t(props.status === 'offline' ? 'presence.stale' : `exam.state.${props.status}`)}
+          </Badge>
         </div>
         <span className="tabular text-sm text-muted-foreground">{t('exam.since', { when: when(enabledAt) })}</span>
       </div>
@@ -254,13 +287,20 @@ function useExamToggle(onDone: () => void) {
       preview: ({ scope }) =>
         api.send('POST', '/api/v1/power-actions/preview', { type: 'reboot', scope }, powerPreviewSchema),
       submit: (body, count, key) =>
-        api.send(
-          'POST',
-          '/api/v1/exam-recordings',
-          { scope: body.scope, enabled: body.enabled, confirmDeviceCount: count },
-          null,
-          { idempotencyKey: key },
-        ),
+        api
+          .send(
+            'POST',
+            '/api/v1/exam-recordings',
+            { scope: body.scope, enabled: body.enabled, confirmDeviceCount: count },
+            null,
+            { idempotencyKey: key },
+          )
+          .catch((err: unknown) => {
+            // Umumiy matn "kompyuterda mavjud emas" deydi, bu yerda esa yozuv hubning o'zida o'chirilgan.
+            if (err instanceof ApiFailure && err.code === 'capability_unavailable')
+              throw new ApiFailure(err.status, err.code, err.message, err.correlationId, 'exam');
+            throw err;
+          }),
       title: ({ enabled }) => t(enabled ? 'exam.confirm.on' : 'exam.confirm.off'),
       facts: (_preview, { scope, enabled, names }) => (
         <>

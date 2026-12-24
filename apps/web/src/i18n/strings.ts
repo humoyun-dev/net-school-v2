@@ -57,7 +57,7 @@ export const uz = {
   'software.atOnce': 'Bir vaqtda nechta kompyuter',
   'software.more': "Qo'shimcha",
   'software.about.update':
-    "Tanlangan kompyuterlarda NetSchool'ning o'zi yangilanadi. Yangi versiya ishlamasa, eskisi qaytariladi.",
+    "Tanlangan kompyuterlarda NetSchool'ning o'zi yangilanadi. Yangi versiya ishlamasa, eskisi qaytariladi. Dars yoki imtihon yozuvi ketayotgan kompyuterda yangilanish ular tugagach o'rnatiladi.",
   'software.about.uninstall':
     "Dastur tanlangan kompyuterlardan o'chiriladi. U ro'yxatda qoladi, keyin yana o'rnatish mumkin.",
   'software.about.install':
@@ -141,6 +141,8 @@ export const uz = {
   'login.hide': 'Yashirish',
   'login.show': "Ko'rsatish",
   'login.help': "Loginingiz yo'qmi yoki parolni unutdingizmi? Administratorga ayting.",
+  'recordings.mixed':
+    "Bu vaqtdagi video ikki xil formatda yozilgan, shuning uchun uni bitta video qilib ochib bo'lmaydi. Yozuvning o'zi hubda saqlanib turibdi.",
   'recordings.failed': "Video ochilmadi. Birozdan keyin qayta urinib ko'ring",
   'recordings.preparing': 'Video tayyorlanmoqda…',
   'recordings.pick': "Videoni ko'rish uchun kompyuterni tanlang",
@@ -161,6 +163,16 @@ export const uz = {
   'exam.now.waiting': "Yozuv yoqilgan, lekin kompyuterlar bilan aloqa yo'q",
   'exam.now.offline': "Yana {n} tasi bilan aloqa yo'q. Yoqilishi bilan ular ham yoziladi",
   'exam.now.onHint': "Siz to'xtatmaguningizcha yozuv davom etadi",
+  'exam.now.starting': '{n} ta kompyuterdan birinchi video kutilmoqda',
+  'exam.now.startingHint': "Odatda 3 daqiqa ichida keladi. Sahifa o'zi yangilanadi",
+  'exam.now.moreStarting': 'Yana {n} tasidan birinchi video kutilmoqda',
+  'exam.now.silent': 'Yozuv yoqilgan, lekin video kelmayapti',
+  'exam.silent': '{n} ta kompyuterdan video kelmayapti.',
+  'exam.silentHint':
+    "Odatda kompyuterga hech kim kirmagan yoki undagi NetSchool dasturi eski va yoza olmaydi. Kompyuterga kirib ko'ring, yordam bermasa NetSchool'ni yangilang.",
+  'exam.state.recording': 'Yozilmoqda',
+  'exam.state.starting': 'Video kutilmoqda',
+  'exam.state.silent': 'Video kelmayapti',
   'exam.now.on': 'Hozir {n} ta kompyuter yozilmoqda',
   'suspend.until': '{time} gacha',
   'suspend.pickSite': "Dastur o'rnatish uchun taqiqni vaqtincha to'xtatish kerak bo'lsa, yuqorida binoni tanlang.",
@@ -214,7 +226,8 @@ export const uz = {
   'tokens.renew':
     "Kod muddati tugasa yoki to'xtatilsa, yangi Chromebook'lar qo'shilmaydi, qo'shilganlari esa keyingi foydalanuvchi almashganda ishlamay qoladi. Shuning uchun muddat tugashidan oldin yangi kod oling, uni Google Admin'ga qo'ying, keyin eskisini to'xtating.",
   'tokens.keepSafe': "Kodni begonalarga bermang. Hamma kompyuter qo'shilgach, uni ro'yxatda to'xtatib qo'ying.",
-  'tokens.done': "Tugagach kompyuter «Kompyuterlar» sahifasida paydo bo'ladi.",
+  'tokens.done':
+    "O'rnatish oynasiz ketadi va bir necha daqiqa davom etishi mumkin. Tugagach kompyuter «Kompyuterlar» sahifasida paydo bo'ladi.",
   'tokens.step.save': "Saqlang. Chromebook'lar sozlamani olgach o'zi qo'shiladi.",
   'tokens.step.policy': "NetSchool kengaytmasini tanlang va «Policy for extensions» maydoniga shu matnni qo'ying:",
   'tokens.step.google':
@@ -226,7 +239,8 @@ export const uz = {
     "Boshlash menyusiga cmd deb yozing va uni administrator sifatida oching. Ochilgan qora oynada shu papkaga o'ting:",
   'tokens.step.ca':
     "Hub o'rnatilganda olingan hub-ca.pem faylini ham shu papkaga qo'ying. Bunday fayl bo'lmasa, 3-qadamdagi buyruqdan --ca hub-ca.pem qismini olib tashlang.",
-  'tokens.step.folder': "NetSchool o'rnatish papkasini kompyuterga shu nom bilan ko'chiring: {folder}",
+  'tokens.step.folder':
+    "NetSchool-Student-Setup.exe faylini kompyuterdagi shu papkaga ko'chiring (papka yo'q bo'lsa, yarating): {folder}",
   'tokens.ready': 'Kod tayyor. Endi kompyuterni ulang',
   'tokens.roomLater': 'Keyin tanlayman',
   'tokens.get': 'Kod olish',
@@ -355,6 +369,7 @@ export const uz = {
   'error.not_found': 'Topilmadi',
   'error.conflict': "Holat o'zgargan, sahifani yangilang",
   'error.control_busy': 'Kompyuterni boshqa foydalanuvchi boshqaryapti',
+  'error.capability_unavailable.exam': "Hubda ekran yozuvi o'chirilgan. Uni hubni o'rnatgan IT mas'uli yoqadi.",
   'error.capability_unavailable': 'Bu imkoniyat kompyuterda mavjud emas',
   'error.confirmation_required': "Kompyuterlar soni o'zgardi, qayta tasdiqlang",
   'error.rate_limited': "Juda ko'p urinish, birozdan keyin qayta urining",
@@ -408,6 +423,8 @@ export const uz = {
   'agent.unbound': "Masofadan ko'rish bog'lanmagan",
   'help.raised': "Yordam so'rayapti",
   'help.clear': "Yordam so'rovini yopish",
+  'tile.locked': 'Ekran bloklangan',
+  'tile.lockedOffline': 'Yoqilishi bilan ekrani bloklanadi',
   'tile.noFrame': "Rasm yo'q",
   'tile.chromeos': 'ChromeOS · yumshoq blok',
   'tile.recordingStopped': "Yozuv to'xtadi",
@@ -1030,7 +1047,7 @@ const ru: Strings = {
   'software.atOnce': 'Сколько компьютеров одновременно',
   'software.more': 'Дополнительно',
   'software.about.update':
-    'На выбранных компьютерах обновится сам NetSchool. Если новая версия не заработает, вернётся прежняя.',
+    'На выбранных компьютерах обновится сам NetSchool. Если новая версия не заработает, вернётся прежняя. Если на компьютере идёт урок или запись экзамена, обновление установится после их окончания.',
   'software.about.uninstall':
     'Программа удалится с выбранных компьютеров. Она останется в списке, и её можно будет установить снова.',
   'software.about.install':
@@ -1114,6 +1131,8 @@ const ru: Strings = {
   'login.hide': 'Скрыть',
   'login.show': 'Показать',
   'login.help': 'Нет логина или забыли пароль? Обратитесь к администратору.',
+  'recordings.mixed':
+    'Видео за это время записано в двух разных форматах, поэтому открыть его одним видео нельзя. Сама запись хранится на хабе.',
   'recordings.failed': 'Не удалось открыть видео. Попробуйте чуть позже',
   'recordings.preparing': 'Видео готовится…',
   'recordings.pick': 'Чтобы посмотреть видео, выберите компьютер',
@@ -1134,6 +1153,16 @@ const ru: Strings = {
   'exam.now.waiting': 'Запись включена, но связи с компьютерами нет',
   'exam.now.offline': 'Ещё нет связи с компьютерами: {n}. Их запись начнётся, как только они включатся',
   'exam.now.onHint': 'Запись идёт, пока вы её не остановите',
+  'exam.now.starting': 'Ждём первое видео с компьютеров: {n}',
+  'exam.now.startingHint': 'Обычно оно приходит за 3 минуты. Страница обновляется сама',
+  'exam.now.moreStarting': 'Ещё ждём первое видео с компьютеров: {n}',
+  'exam.now.silent': 'Запись включена, но видео не поступает',
+  'exam.silent': 'Не поступает видео с компьютеров: {n}.',
+  'exam.silentHint':
+    'Обычно на компьютере никто не вошёл в систему или программа NetSchool на нём старая и не умеет записывать. Войдите на этом компьютере, а если не поможет, обновите NetSchool.',
+  'exam.state.recording': 'Записывается',
+  'exam.state.starting': 'Ждём видео',
+  'exam.state.silent': 'Нет видео',
   'exam.now.on': 'Сейчас записывается компьютеров: {n}',
   'suspend.until': 'Закончится: {time}',
   'suspend.pickSite': 'Чтобы временно приостановить запрет для установки программ, выберите вверху здание.',
@@ -1187,7 +1216,8 @@ const ru: Strings = {
   'tokens.renew':
     'Если срок кода истечёт или его остановят, новые Chromebook не добавятся, а добавленные перестанут работать при следующей смене пользователя. Поэтому до конца срока получите новый код, вставьте его в Google Admin и только потом остановите старый.',
   'tokens.keepSafe': 'Не передавайте код посторонним. Когда все компьютеры добавлены, остановите его в списке.',
-  'tokens.done': 'После этого компьютер появится на странице «Компьютеры».',
+  'tokens.done':
+    'Установка идёт без окна и может занять несколько минут. После этого компьютер появится на странице «Компьютеры».',
   'tokens.step.save': 'Сохраните. Chromebook добавятся сами, когда получат настройку.',
   'tokens.step.policy': 'Выберите расширение NetSchool и вставьте этот текст в поле «Policy for extensions»:',
   'tokens.step.google':
@@ -1199,7 +1229,8 @@ const ru: Strings = {
     'Введите cmd в меню «Пуск» и запустите от имени администратора. В чёрном окне перейдите в эту папку:',
   'tokens.step.ca':
     'Положите в эту же папку файл hub-ca.pem, полученный при установке хаба. Если такого файла нет, уберите из команды шага 3 часть --ca hub-ca.pem.',
-  'tokens.step.folder': 'Скопируйте установочную папку NetSchool на компьютер под именем: {folder}',
+  'tokens.step.folder':
+    'Скопируйте файл NetSchool-Student-Setup.exe на компьютер в эту папку (если её нет, создайте): {folder}',
   'tokens.ready': 'Код готов. Теперь подключите компьютер',
   'tokens.roomLater': 'Выберу позже',
   'tokens.get': 'Получить код',
@@ -1328,6 +1359,8 @@ const ru: Strings = {
   'error.not_found': 'Не найдено',
   'error.conflict': 'Состояние изменилось, обновите страницу',
   'error.control_busy': 'Компьютером управляет другой пользователь',
+  'error.capability_unavailable.exam':
+    'На хабе выключена запись экранов. Её включает IT-специалист, который установил хаб.',
   'error.capability_unavailable': 'Функция недоступна на компьютере',
   'error.confirmation_required': 'Число компьютеров изменилось, подтвердите снова',
   'error.rate_limited': 'Слишком много попыток, повторите позже',
@@ -1381,6 +1414,8 @@ const ru: Strings = {
   'agent.unbound': 'Удалённый просмотр не привязан',
   'help.raised': 'Просит помощь',
   'help.clear': 'Закрыть запрос помощи',
+  'tile.locked': 'Экран заблокирован',
+  'tile.lockedOffline': 'Экран заблокируется при включении',
   'tile.noFrame': 'Нет изображения',
   'tile.chromeos': 'ChromeOS · мягкая блокировка',
   'tile.recordingStopped': 'Запись остановлена',
@@ -1994,7 +2029,7 @@ const en: Strings = {
   'software.atOnce': 'Computers at a time',
   'software.more': 'More options',
   'software.about.update':
-    'NetSchool itself is updated on the computers you choose. If the new version does not work, the old one is restored.',
+    'NetSchool itself is updated on the computers you choose. If the new version does not work, the old one is restored. On a computer that is in a lesson or an exam recording, the update is installed after that ends.',
   'software.about.uninstall':
     'The program is removed from the computers you choose. It stays in the list, so you can install it again.',
   'software.about.install':
@@ -2076,6 +2111,8 @@ const en: Strings = {
   'login.hide': 'Hide',
   'login.show': 'Show',
   'login.help': 'No username, or forgot your password? Ask your administrator.',
+  'recordings.mixed':
+    'The video for this time was recorded in two different formats, so it cannot be opened as one video. The recording itself is still kept on the hub.',
   'recordings.failed': 'The video did not open. Try again in a moment',
   'recordings.preparing': 'Preparing the video…',
   'recordings.pick': 'Choose a computer to watch its video',
@@ -2096,6 +2133,16 @@ const en: Strings = {
   'exam.now.waiting': 'Recording is on, but the computers are not connected',
   'exam.now.offline': 'No connection to {n} more. They will be recorded as soon as they are on',
   'exam.now.onHint': 'Recording continues until you stop it',
+  'exam.now.starting': 'Waiting for the first video, computers: {n}',
+  'exam.now.startingHint': 'It usually arrives within 3 minutes. This page refreshes itself',
+  'exam.now.moreStarting': 'Still waiting for the first video from {n} more',
+  'exam.now.silent': 'Recording is on, but no video is arriving',
+  'exam.silent': 'Computers sending no video: {n}.',
+  'exam.silentHint':
+    'Usually nobody is signed in on the computer, or its NetSchool program is too old to record. Sign in on that computer and, if that does not help, update NetSchool.',
+  'exam.state.recording': 'Recording',
+  'exam.state.starting': 'Waiting for video',
+  'exam.state.silent': 'No video',
   'exam.now.on': 'Computers being recorded now: {n}',
   'suspend.until': 'Ends: {time}',
   'suspend.pickSite': 'To pause the block for installing apps, choose a building at the top.',
@@ -2149,7 +2196,8 @@ const en: Strings = {
   'tokens.renew':
     'If the code expires or is stopped, no new Chromebooks are added and the added ones stop working at their next user change. So before it expires get a new code, put it in Google Admin, and only then stop the old one.',
   'tokens.keepSafe': 'Keep the code private. Once every computer is added, stop it in the list.',
-  'tokens.done': 'When it finishes, the computer appears on the "Computers" page.',
+  'tokens.done':
+    'The installation shows no window and can take a few minutes. When it finishes, the computer appears on the "Computers" page.',
   'tokens.step.save': 'Save. The Chromebooks add themselves once they receive the setting.',
   'tokens.step.policy': 'Select the NetSchool extension and paste this text into the "Policy for extensions" field:',
   'tokens.step.google':
@@ -2160,7 +2208,8 @@ const en: Strings = {
   'tokens.step.admin': 'Type cmd in the Start menu and run it as administrator. In the black window go to that folder:',
   'tokens.step.ca':
     'Put the hub-ca.pem file from the hub install into the same folder. If there is no such file, drop --ca hub-ca.pem from the command in step 3.',
-  'tokens.step.folder': 'Copy the NetSchool setup folder to the computer as: {folder}',
+  'tokens.step.folder':
+    'Copy the file NetSchool-Student-Setup.exe to this folder on the computer (create it if it does not exist): {folder}',
   'tokens.ready': 'The code is ready. Now connect the computer',
   'tokens.roomLater': 'I will choose later',
   'tokens.get': 'Get code',
@@ -2287,6 +2336,8 @@ const en: Strings = {
   'error.not_found': 'Not found',
   'error.conflict': 'Something changed, please refresh',
   'error.control_busy': 'Another user is controlling this computer',
+  'error.capability_unavailable.exam':
+    'Screen recording is switched off on the hub. The IT person who installed the hub can turn it on.',
   'error.capability_unavailable': 'This is not available on the computer',
   'error.confirmation_required': 'The number of computers changed, please confirm again',
   'error.rate_limited': 'Too many attempts, try again later',
@@ -2339,6 +2390,8 @@ const en: Strings = {
   'agent.unbound': 'Remote view not linked',
   'help.raised': 'Asking for help',
   'help.clear': 'Dismiss help request',
+  'tile.locked': 'Screen locked',
+  'tile.lockedOffline': 'Will lock when it is switched on',
   'tile.noFrame': 'No picture',
   'tile.chromeos': 'ChromeOS · soft lock',
   'tile.recordingStopped': 'Recording stopped',

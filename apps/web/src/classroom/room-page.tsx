@@ -55,7 +55,7 @@ export function RoomPage(props: RoomProps) {
   const me = useMe();
   const rooms = useRooms();
   const [state, refresh] = useLessonEvents(roomId);
-  const devices = useRoomDevices(roomId);
+  const devices = useRoomDevices(roomId, state.commands.size);
   const [frames, setFrames] = useState<Record<string, string>>({});
   const lesson = state.lesson?.status === 'active' ? state.lesson : null;
   const members = useMemo(() => new Set(lesson?.deviceIds ?? []), [lesson?.deviceIds]);

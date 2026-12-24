@@ -6,8 +6,9 @@ import { useApi } from '../api/api-context.tsx';
 const devicesResponseSchema = z.object({ devices: z.array(deviceSchema) });
 const REFRESH_MS = 10_000;
 
-// Qurilmalar holati (presence voqealari yo'q): har 10 s so'raladi.
-export function useRoomDevices(roomId: string): Device[] {
+// Qurilmalar holati (presence voqealari yo'q): har 10 s so'raladi. `revision` o'zgarsa darhol: bloklash/ochish buyrug'i
+// `locked` ni o'zgartiradi, plitka 10 s eski holatni ko'rsatmasin.
+export function useRoomDevices(roomId: string, revision: number): Device[] {
   const api = useApi();
   const [devices, setDevices] = useState<Device[]>([]);
   useEffect(() => {
@@ -23,6 +24,6 @@ export function useRoomDevices(roomId: string): Device[] {
       abort.abort();
       clearInterval(timer);
     };
-  }, [api, roomId]);
+  }, [api, roomId, revision]);
   return devices;
 }

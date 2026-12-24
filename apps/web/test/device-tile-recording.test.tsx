@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
-import { DeviceTile } from '../src/classroom/device-tile.tsx';
+import { DeviceTile, type TileResult } from '../src/classroom/device-tile.tsx';
 import { LocaleProvider } from '../src/i18n/i18n.tsx';
 
 afterEach(cleanup);
 
-function renderTile(recording?: { state: string; reason?: string }) {
+function renderTile(
+  recording?: { state: string; reason?: string },
+  over: { presence?: string; locked?: boolean; result?: TileResult } = {},
+) {
   const capabilities = {
     protocolVersion: 1,
     os: 'windows',
@@ -14,14 +17,21 @@ function renderTile(recording?: { state: string; reason?: string }) {
     desktopSession: 'windows',
     capabilities: recording ? { 'classroom.recording': recording } : {},
   };
-  const device = { id: 'd1', hostname: 'pc-01', companion: { presence: 'online' }, agent: 'online', capabilities };
+  const device = {
+    id: 'd1',
+    hostname: 'pc-01',
+    companion: { presence: over.presence ?? 'online' },
+    agent: 'online',
+    capabilities,
+    locked: over.locked,
+  };
   render(
     <LocaleProvider initial="uz">
       <DeviceTile
         device={device as never}
         frameUrl={null}
         help={null}
-        result={null}
+        result={over.result ?? null}
         selected={false}
         canCommand={false}
         onToggle={() => {}}
@@ -43,5 +53,37 @@ describe('device tile recording badge', () => {
     cleanup();
     renderTile();
     expect(screen.queryByText("Yozuv to'xtadi")).toBeNull();
+  });
+});
+
+describe('device tile lock', () => {
+  const EXPIRED = /Muddati o'tdi/;
+
+  test('a locked computer says so whatever the newest command was', () => {
+    renderTile(undefined, { locked: true, result: { type: 'message.show', status: 'succeeded' } });
+    const line = screen.getByText('Ekran bloklangan');
+    expect(line.querySelector('svg')).toBeTruthy();
+    expect(document.querySelector('.result')?.textContent).toBe('Xabar: Bajarildi');
+  });
+
+  test('a locked computer that is off will lock later, so its expired command is not a failure', () => {
+    renderTile(undefined, {
+      locked: true,
+      presence: 'stale',
+      result: { type: 'overlay.lock', status: 'expired' },
+    });
+    expect(screen.getByText('Yoqilishi bilan ekrani bloklanadi')).toBeTruthy();
+    expect(screen.queryByText(EXPIRED)).toBeNull();
+  });
+
+  test('a computer that is not locked keeps the expired result and has no lock line', () => {
+    renderTile(undefined, { locked: false, result: { type: 'overlay.lock', status: 'expired' } });
+    expect(screen.getByText(EXPIRED)).toBeTruthy();
+    expect(screen.queryByText('Ekran bloklangan')).toBeNull();
+  });
+
+  test('a real failure to lock still shows', () => {
+    renderTile(undefined, { locked: true, result: { type: 'overlay.lock', status: 'failed' } });
+    expect(screen.getByText(/Bajarilmadi/)).toBeTruthy();
   });
 });
