@@ -125,6 +125,7 @@ internal static class RecordingAgentChecks
         await Checks.Eventually(() => rig.Ui.Statuses.LastOrDefault()?.Recording == "on", "holat: recording on");
         await Checks.Eventually(() => sink.Renews.Count >= 3, "har heartbeat ruxsatni sinkka yetkazadi (UI muddati yangilanadi)");
         Check.True(sink.Renews.All(ms => ms is > 15_000 and <= 19_000), "yangilangan muddat hub ruxsatidan (<= 20 s)");
+        Check.True(sink.RenewedClock is not null, "hub soati ham har heartbeat'da yangilanadi");
         Check.Eq(sink.Starts, 1, "ishlab turgan yozuv har heartbeat'da qayta boshlanmaydi");
 
         // Ruxsat yo'q: dars bor, lease yo'q. Yozuv boshlanmaydi (yozuv faqat ruxsatli darsda).
@@ -195,12 +196,15 @@ internal static class RecordingAgentChecks
 
         // leaseMs ham chegaralaydi: expiresAt uzoq, leaseMs qisqa (soat noto'g'ri).
         var skewed = new FakeSink();
-        await using var rig2 = AgentRig.Create(new AgentOptions { Heartbeat = TimeSpan.FromSeconds(30), PollWaitSeconds = 1, CapabilityCheck = TimeSpan.FromSeconds(30) }, recorder: new Recorder(skewed));
+        await using var rig2 = AgentRig.Create(new AgentOptions { Heartbeat = TimeSpan.FromSeconds(30), PollWaitSeconds = 1, CapabilityCheck = TimeSpan.FromSeconds(30) }, clock: new FakeClock { MonotonicMs = 5_000 }, recorder: new Recorder(skewed));
         rig2.Sim.Heartbeat = () => TestReply.Json(200, Lesson(Checks.Lesson, (600_000, 1_300)));
         var began = Environment.TickCount64;
         rig2.Agent.Start();
         await Checks.Eventually(() => skewed.Stops >= 1, "leaseMs qisqa: yozuv leaseMs - 500 ms da to'xtadi", 3_000);
         Check.True(Environment.TickCount64 - began < 1_300, "expiresAt uzoq bo'lsa ham leaseMs chegaralaydi");
+        // Hub shu kompyuterdan 598.7 s oldinda (expiresAt - leaseMs): bo'laklar hub soatiga shu farq bilan o'giriladi.
+        var ahead = skewed.Last!.HubClock + 5_000 - Now;
+        Check.True(ahead is > 595_000 and <= 598_700, $"hub soati ruxsatdan olindi: {ahead}");
 
         // Muddati o'tgan yoki 500 ms dan kam lease: yozuv boshlanmaydi.
         var late = new FakeSink();

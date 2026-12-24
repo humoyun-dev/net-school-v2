@@ -22,6 +22,8 @@ export interface RecordingOptions {
 
 export interface RecordingStartOptions extends RecordingOptions {
   lessonId: string;
+  // Hub vaqti minus shu jarayonning monoton soati (`performance.now()`), ruxsat kelgan lahzada.
+  hubClock: number;
 }
 
 // Bitta start()..stop() davomida har `segmentSeconds`da bitta bo'lak. seq qat'iy o'sadi va qayta ishga tushirishdan
@@ -29,6 +31,8 @@ export interface RecordingStartOptions extends RecordingOptions {
 // Sink bo'laklarni o'zi spool'ga yozadi (yadroga bayt bermaydi). start() rad etsa — shu qurilma ekranni yoza olmaydi.
 export interface RecordingSink {
   start(opts: RecordingStartOptions): Promise<void>;
+  // Ishlab turgan yozuvda har heartbeat: hub soati surilsa yoki soatlar farqi yig'ilsa keyingi bo'laklar to'g'ri belgilanadi.
+  renew(hubClock: number): void;
   // Bir marta ulanadi (ScreenRecorder konstruktorida): start() muvaffaqiyatli bo'lgach ekran olish uzilsa chaqiriladi.
   // `reason` — qisqa kod (masalan `track_ended`); start() xatosining `message`i ham shunday kod.
   onFailed(cb: (reason: string) => void): void;
@@ -140,6 +144,7 @@ export class ScreenRecorder {
       this.#retrying = opts.lessonId === this.#lessonId;
       this.#unsupported = false;
     }
+    if (this.#running) this.#sink.renew(opts.hubClock);
     if (this.#running || this.#unsupported) return;
     this.#running = true;
     this.#lessonId = opts.lessonId;
@@ -151,6 +156,7 @@ export class ScreenRecorder {
         fps: opts.fps,
         maxWidth: opts.maxWidth,
         bitrateKbps: opts.bitrateKbps,
+        hubClock: opts.hubClock,
       });
     } catch (err) {
       if (gen !== this.#gen) return; // kutish paytida stop() bo'lgan

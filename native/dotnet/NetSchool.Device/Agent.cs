@@ -546,7 +546,11 @@ public sealed class Agent
         var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
         if (stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
         {
-            var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining);
+            // `expiresAt - leaseMs` — javob tuzilgandagi hub vaqti. `HubTime` bu yerga yaramaydi: undagi 5 s o'lik zona sakrab turishi mumkin.
+            var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining)
+            {
+                HubClock = expires.ToUnixTimeMilliseconds() - lease.LeaseMs - _clock.MonotonicMs,
+            };
             ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn), start);
             _ = Task.Run(async () =>
             {

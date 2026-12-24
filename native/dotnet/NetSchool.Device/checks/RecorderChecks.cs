@@ -11,7 +11,8 @@ internal sealed class FakeSink : IRecordingSink
     public List<string> Events { get { lock (_gate) return [.. _events]; } }
     public List<int> Renews { get { lock (_gate) return [.. _renews]; } }
     private readonly List<int> _renews = [];
-    public void Renew(int leaseMs) { lock (_gate) _renews.Add(leaseMs); }
+    public long? RenewedClock { get; private set; }
+    public void Renew(int leaseMs, long? hubClock) { lock (_gate) { _renews.Add(leaseMs); RenewedClock = hubClock; } }
     public Func<RecordingStart, Exception?> StartResult { get; set; } = _ => null;
     public int Starts => Events.Count(e => e.StartsWith("start", StringComparison.Ordinal));
     public int Stops => Events.Count(e => e == "stop");

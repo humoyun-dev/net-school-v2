@@ -489,7 +489,7 @@ internal sealed class SyntheticRecordingSink(RecordingSpool spool, Action<JsonOb
         return Task.CompletedTask;
     }
 
-    public void Renew(int leaseMs) { }
+    public void Renew(int leaseMs, long? hubClock) { }
 
     public void OnFailed(Action<string> callback) { }
 

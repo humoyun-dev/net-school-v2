@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { ElectronRecorderSink } from '../src/main/recorder-capture.ts';
 
@@ -69,7 +71,14 @@ test.each(['revoked', 'hidden', 'IPC timeout', 'revoked before paint'])(
       ipcMain.emit('recorder:started', { sender: win.webContents });
     });
     const sink = new ElectronRecorderSink({ preload: 'unused', rendererDir: 'unused', spoolDir: 'unused' });
-    const start = sink.start({ lessonId: 'lesson', segmentSeconds: 60, fps: 2, maxWidth: 1280, bitrateKbps: 250 });
+    const start = sink.start({
+      lessonId: 'lesson',
+      segmentSeconds: 60,
+      fps: 2,
+      maxWidth: 1280,
+      bitrateKbps: 250,
+      hubClock: 0,
+    });
     await vi.waitFor(() => expect(win.loadFile).toHaveBeenCalled());
     expect(send).not.toHaveBeenCalled();
     if (mode === 'revoked before paint') {
@@ -87,6 +96,60 @@ test.each(['revoked', 'hidden', 'IPC timeout', 'revoked before paint'])(
     }
     expect(destroyed).toBe(true);
     expect(visible).toBe(false);
+  },
+);
+
+test.each([25_000, 300_000, -300_000])(
+  'pieces are stamped in hub time when the PC clock is %i ms off',
+  async (ahead) => {
+    const dir = await mkdtemp(join(tmpdir(), 'ns-rec-clock-'));
+    const web = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), send });
+    createWindow.mockImplementation((target) =>
+      Object.assign(target, {
+        webContents: web,
+        setMenu: vi.fn(),
+        setAlwaysOnTop: vi.fn(),
+        loadFile: vi.fn(async () => {}),
+        showInactive: vi.fn(),
+        isVisible: () => true,
+        isMinimized: () => false,
+        isDestroyed: () => false,
+        destroy: vi.fn(),
+        on: vi.fn(),
+        once: (_: string, ready: () => void) => ready(),
+      }),
+    );
+    const { ipcMain } = await import('electron');
+    send.mockReset().mockImplementation((channel: string) => {
+      ipcMain.emit(channel === 'recorder:stop' ? 'recorder:stopped' : 'recorder:started', { sender: web });
+    });
+    const sink = new ElectronRecorderSink({ preload: 'unused', rendererDir: 'unused', spoolDir: dir });
+    try {
+      const hubClock = Date.now() - ahead - performance.now();
+      // Hub soati yozuv paytida to'g'rilandi: keyingi heartbeat'dagi farq ishlatiladi.
+      await sink.start({
+        lessonId: 'lesson',
+        segmentSeconds: 10,
+        fps: 2,
+        maxWidth: 1280,
+        bitrateKbps: 250,
+        hubClock: 0,
+      });
+      sink.renew(hubClock);
+      const endedAt = Date.now();
+      // Bo'lak ichida kompyuter soati to'g'rilandi: hub vaqtiga ta'sir qilmaydi.
+      vi.spyOn(Date, 'now').mockReturnValue(endedAt - ahead);
+      ipcMain.emit('recorder:segment', { sender: web }, { durationMs: 10_000, bytes: new Uint8Array([1]) });
+      await sink.stop();
+      const [name] = await readdir(dir);
+      const [stamp, seq] = (name ?? '').split('_').map(Number) as [number, number];
+      expect(Math.abs(stamp - (endedAt - ahead - 10_000))).toBeLessThan(50);
+      expect(seq).toBe(Math.floor(stamp / 1000));
+    } finally {
+      vi.restoreAllMocks();
+      ipcMain.removeAllListeners();
+      await rm(dir, { recursive: true, force: true });
+    }
   },
 );
 
@@ -137,7 +200,10 @@ test('stopping a short recording ends the video track synchronously and delivers
     expect(track.stop).toHaveBeenCalledOnce();
     expect(bridge.stopped).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(bridge.stopped).toHaveBeenCalledOnce());
-    expect(bridge.segment).toHaveBeenCalledOnce();
+    expect(bridge.segment).toHaveBeenCalledExactlyOnceWith({
+      durationMs: expect.any(Number),
+      bytes: expect.any(ArrayBuffer),
+    });
     expect(bridge.segment.mock.invocationCallOrder[0]).toBeLessThan(Number(bridge.stopped.mock.invocationCallOrder[0]));
   } finally {
     vi.unstubAllGlobals();

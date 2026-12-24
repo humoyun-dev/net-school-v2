@@ -15,5 +15,5 @@ export interface NetschoolRecorderBridge {
   started(): void;
   // Ekran olinmadi, oqim uzildi yoki MediaRecorder yo'q. `reason` — qisqa kod (masalan `gum_NotReadableError`).
   failed(reason: string): void;
-  segment(seg: { startedAt: number; durationMs: number; bytes: ArrayBuffer }): void;
+  segment(seg: { durationMs: number; bytes: ArrayBuffer }): void;
 }

@@ -31,6 +31,7 @@ export class ElectronRecorderSink implements RecordingSink {
   readonly #page: string;
   readonly #spoolDir: string;
   #lessonId = '';
+  #hubClock = 0;
   // Hali diskka yozilayotgan bo'laklar: stop() ularni kutadi.
   readonly #writes = new Set<Promise<void>>();
   #flushed: (() => void) | null = null;
@@ -78,6 +79,10 @@ export class ElectronRecorderSink implements RecordingSink {
       await this.#closing;
       return this.#start(opts, gen);
     });
+  }
+
+  renew(hubClock: number): void {
+    this.#hubClock = hubClock;
   }
 
   // Renderer treklarni darhol to‘xtatadi. Indikator oxirgi bo‘lak kelguncha yoki IPC muddati tugaguncha turadi.
@@ -164,6 +169,7 @@ export class ElectronRecorderSink implements RecordingSink {
     win.setAlwaysOnTop(true, 'screen-saver');
     this.#win = win;
     this.#lessonId = opts.lessonId;
+    this.#hubClock = opts.hubClock;
     this.#lastSeq = -1;
     win.on('closed', () => this.#died(win, 'window_closed'));
 
@@ -221,7 +227,7 @@ export class ElectronRecorderSink implements RecordingSink {
     const reject = (why: string): void => {
       console.error(`recorder: segment rejected (${why})`);
     };
-    const seg = raw as { startedAt?: unknown; durationMs?: unknown; bytes?: unknown } | null;
+    const seg = raw as { durationMs?: unknown; bytes?: unknown } | null;
     // Renderer ArrayBuffer yuboradi; Uint8Array/Buffer ham qabul qilinadi.
     const bytes =
       seg?.bytes instanceof ArrayBuffer
@@ -237,15 +243,14 @@ export class ElectronRecorderSink implements RecordingSink {
       reject('too large');
       return;
     }
-    const { startedAt, durationMs } = seg;
-    if (typeof startedAt !== 'number' || !Number.isInteger(startedAt) || startedAt <= 0) {
-      reject('startedAt');
-      return;
-    }
+    const { durationMs } = seg;
     if (typeof durationMs !== 'number' || !Number.isInteger(durationMs) || durationMs < 1) {
       reject('durationMs');
       return;
     }
+    // Boshlanishi hub vaqtida: bo'lak tugashi bilan keladi. Kompyuter soati ishlatilmaydi: u noto'g'ri bo'lsa hub bo'lakni
+    // ruxsatdan tashqarida deb rad etar, u o'chirilardi.
+    const startedAt = Math.round(performance.now() + this.#hubClock - durationMs);
     // Bir soniyada ikkita bo'lak chiqsa ham seq qat'iy o'sadi.
     const seq = Math.max(Math.floor(startedAt / 1000), this.#lastSeq + 1);
     this.#lastSeq = seq;

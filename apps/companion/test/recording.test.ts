@@ -12,7 +12,7 @@ import {
   SpoolUploader,
 } from '../src/core/recording.ts';
 
-const DIRECTIVE = { lessonId: 'L1', segmentSeconds: 10, fps: 2, maxWidth: 1280, bitrateKbps: 300 };
+const DIRECTIVE = { lessonId: 'L1', segmentSeconds: 10, fps: 2, maxWidth: 1280, bitrateKbps: 300, hubClock: 0 };
 
 function entry(seq: number, size = 10): SpoolEntry {
   return { key: `k${seq}`, lessonId: 'L1', seq, startedAt: 1_000 * seq, durationMs: 10_000, size };
@@ -22,7 +22,11 @@ function sinkFake(opts: { sinkStart?: () => Promise<void>; now?: () => number } 
   let fail: (reason: string) => void = () => {};
   const sink = {
     started: [] as unknown[],
+    renewed: [] as number[],
     stops: 0,
+    renew: (hubClock: number) => {
+      sink.renewed.push(hubClock);
+    },
     start: async (o: unknown) => {
       sink.started.push(o);
       await opts.sinkStart?.();
@@ -33,7 +37,7 @@ function sinkFake(opts: { sinkStart?: () => Promise<void>; now?: () => number } 
     stop: async () => {
       sink.stops++;
     },
-  } satisfies RecordingSink & { started: unknown[]; stops: number };
+  } satisfies RecordingSink & { started: unknown[]; renewed: number[]; stops: number };
   return {
     sink,
     recorder: new ScreenRecorder({ sink, retryMs: 30_000, now: opts.now }),
@@ -114,8 +118,9 @@ describe('screen recorder (capture only)', () => {
   test('start() is idempotent while running and restarts cleanly after stop()', async () => {
     const f = sinkFake();
     await f.recorder.start(DIRECTIVE);
-    await f.recorder.start(DIRECTIVE);
+    await f.recorder.start({ ...DIRECTIVE, hubClock: 7 });
     expect(f.sink.started).toHaveLength(1);
+    expect(f.sink.renewed).toEqual([7]);
     await f.recorder.stop();
     await f.recorder.start(DIRECTIVE);
     expect(f.sink.started).toHaveLength(2);

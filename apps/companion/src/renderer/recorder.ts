@@ -42,7 +42,6 @@ window.netschoolRecorder.onStart(async (o) => {
   const record = () => {
     const recorder = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: o.bitrateKbps * 1000 });
     const chunks: Blob[] = [];
-    const startedAt = Date.now();
     const t0 = performance.now();
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
@@ -59,7 +58,7 @@ window.netschoolRecorder.onStart(async (o) => {
       writes = writes
         .then(async () => {
           const bytes = await new Blob(chunks).arrayBuffer();
-          if (durationMs && bytes.byteLength) bridge.segment({ startedAt, durationMs, bytes });
+          if (durationMs && bytes.byteLength) bridge.segment({ durationMs, bytes });
         })
         .catch(() => bridge.failed('segment_failed'));
       if (stopping) void writes.then(() => bridge.stopped());

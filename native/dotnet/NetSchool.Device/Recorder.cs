@@ -39,7 +39,11 @@ public sealed record RecordingLease
 
 // Sink'ga beriladigan sozlama. `LessonId` null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi (declare `captureMode: exam`).
 // `LeaseMs`: ruxsatning qolgan muddati; UI uni o'z monoton soatida sanaydi va xizmat yolg'iz qolsa (quvur uzilsa) ham o'zi to'xtaydi (overlay ijarasi kabi).
-public sealed record RecordingStart(Guid? LessonId, int SegmentSeconds, int Fps, int MaxWidth, int BitrateKbps, int LeaseMs);
+public sealed record RecordingStart(Guid? LessonId, int SegmentSeconds, int Fps, int MaxWidth, int BitrateKbps, int LeaseMs)
+{
+    // Hub vaqti minus shu kompyuterning monoton soati (ms), ruxsat kelgan lahzada. Bo'lak vaqti hubga shu soatda beriladi; null: noma'lum.
+    public long? HubClock { get; init; }
+}
 
 // Ekran olish chegarasi. `StartAsync` belgi chizilib tasdiqlangandan keyin tugaydi (undan oldin kadr olinmaydi) yoki sabab kodi
 // bilan istisno beradi; `ct` bekor qilinsa (to'xtatildi) OperationCanceledException. `OnFailed` bir marta ulanadi: start muvaffaqiyatli
@@ -47,8 +51,8 @@ public sealed record RecordingStart(Guid? LessonId, int SegmentSeconds, int Fps,
 public interface IRecordingSink
 {
     Task StartAsync(RecordingStart start, CancellationToken ct);
-    // Ishlab turgan yozuvga ruxsat yangilandi: `leaseMs` hozirdan qolgan muddat. Bloklamaydi, xato bermaydi.
-    void Renew(int leaseMs);
+    // Ishlab turgan yozuvga ruxsat yangilandi: `leaseMs` hozirdan qolgan muddat, `hubClock` — `RecordingStart.HubClock`. Bloklamaydi, xato bermaydi.
+    void Renew(int leaseMs, long? hubClock);
     void OnFailed(Action<string> callback);
     Task StopAsync();
 }
@@ -115,7 +119,7 @@ public sealed partial class Recorder
         }
         if (renew)
         {
-            try { _sink.Renew(start.LeaseMs); }
+            try { _sink.Renew(start.LeaseMs, start.HubClock); }
             catch (Exception) { }
         }
         if (stopping != null)

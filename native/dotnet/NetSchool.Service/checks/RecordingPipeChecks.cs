@@ -29,6 +29,7 @@ internal static class RecordingPipeChecks
         await Detached();
         await LateUi();
         await ClockBack();
+        await HubClock();
     }
 
     // Ishlab turgan sessiya paytida spool ajratilsa (tozalagich tekshiruvi yiqildi) jim tashlash emas: UI to'xtatiladi, Recorder `degraded`, seans saqlanadi.
@@ -268,7 +269,8 @@ internal static class RecordingPipeChecks
     private static async Task Lifecycle()
     {
         var spool = NewSpool(out var root);
-        var ui = new PipeStudentUi { Spool = spool };
+        // Turgan soat: haqiqiysida devor va monoton soat yaxlitlanishi 1 ms farq berib, aniq taqqoslashni goho buzardi.
+        var ui = new PipeStudentUi { Spool = spool, Clock = new FakeClock() };
         var logs = new List<string>();
         ui.RecordingLog = logs.Add;
         await Check.ThrowsAsync<InvalidOperationException>(() => ui.StartRecordingAsync(Start(), TimeSpan.FromSeconds(5), CancellationToken.None), "UI ulanmagan: yozuv boshlanmaydi (ui_unavailable)");
@@ -296,7 +298,7 @@ internal static class RecordingPipeChecks
         var lease = await PipeChecks.Next<RecordingLeaseMessage>(client);
         Check.True(lease.Gen == ask.Gen && lease.LeaseMs == 15_000, "ishlab turgan yozuvga recordingLease shu gen va muddat bilan boradi");
 
-        var t0 = Now;
+        var t0 = ui.Clock.WallMs;
         await Segment(client, ask.Gen, t0, 1_000, Mp4);
         await Wait(() => spool.List().Count == 1, "yaroqli bo'lak spool'ga yozildi");
         var entry = spool.List()[0];
@@ -372,8 +374,8 @@ internal static class RecordingPipeChecks
         Directory.Delete(root, true);
     }
 
-    // PC soati yozuv paytida bir soat orqaga surildi: yozuv yangi soat bilan shu sessiyada davom etadi, soat yetib olishini kutmaydi. Takroriy va
-    // eski soatdagi bo'laklar baribir rad etiladi, `seq` esa faqat o'sadi.
+    // PC soati yozuv paytida bir soat orqaga surildi: hech bir bo'lak yo'qolmaydi, yozuv shu sessiyada davom etadi. Takroriy, eski soatdagi va
+    // ma'nosiz vaqtli bo'laklar baribir rad etiladi, `seq` esa faqat o'sadi.
     private static async Task ClockBack()
     {
         var spool = NewSpool(out var root);
@@ -398,24 +400,74 @@ internal static class RecordingPipeChecks
         clock.Advance(10_000);
         clock.WallMs -= 3_600_000;
         await Segment(client, ask.Gen, t0 + 10_000, 10_000, Mp4);
-        await Wait(() => logs.Count == 1, "surilish ichidagi bo'lak rad etildi");
+        await Wait(() => spool.List().Count == 2, "surilish ichidagi bo'lak ham qabul qilindi");
         var t1 = clock.WallMs;
         clock.Advance(10_000);
         await Segment(client, ask.Gen, t1, 10_000, Mp4);
-        await Wait(() => spool.List().Count == 2, "keyingi bo'lak yangi soat bilan qabul qilindi: yozuv soat yetib olishini kutmadi");
+        await Wait(() => spool.List().Count == 3, "keyingi bo'lak yangi soat bilan qabul qilindi: yozuv soat yetib olishini kutmadi");
         clock.Advance(10_000);
         await Segment(client, ask.Gen, t1, 10_000, Mp4);
         await Segment(client, ask.Gen, t1 - 20_000, 10_000, Mp4);
         await Segment(client, ask.Gen, t0, 10_000, Mp4);
+        await Segment(client, ask.Gen, long.MaxValue, 10_000, Mp4);
         await Segment(client, ask.Gen, t1 + 10_000, 10_000, Mp4);
-        await Wait(() => spool.List().Count == 3, "yozuv davom etmoqda");
-        await Wait(() => logs.Count == 4, "takroriy, orqaga qaytgan va eski soatdagi bo'laklar rad etildi");
+        await Wait(() => spool.List().Count == 4, "yozuv davom etmoqda");
+        await Wait(() => logs.Count == 4, "takroriy, orqaga qaytgan, eski soatdagi va ma'nosiz vaqtli bo'laklar rad etildi");
         var seqs = spool.List().OrderBy(e => e.Seq).Select(e => e.StartedAt);
-        Check.True(seqs.SequenceEqual([t0, t1, t1 + 10_000]) && spool.List().Select(e => e.Seq).Distinct().Count() == 3, "seq yozilish tartibida o'sadi, takrorlanmaydi");
+        Check.True(seqs.SequenceEqual([t0, t1 - 10_000, t1, t1 + 10_000]) && spool.List().Select(e => e.Seq).Distinct().Count() == 4, "seq yozilish tartibida o'sadi, takrorlanmaydi");
         await client.DisposeAsync();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         await server.DisposeAsync();
         Directory.Delete(root, true);
+    }
+
+    // Kompyuter soati hubdan oldinda yoki orqada: bo'lak hub vaqti bilan yoziladi, aks holda hub uni ruxsatdan tashqarida deb rad etib, u o'chardi.
+    // Yozuv paytida soat to'g'rilansa ham (NTP) vaqt uzilmaydi.
+    private static async Task HubClock()
+    {
+        foreach (var ahead in new[] { 25_000L, 300_000, -300_000 })
+        {
+            var spool = NewSpool(out var root);
+            var clock = new FakeClock { MonotonicMs = 7_000 };
+            var hub = clock.WallMs - ahead;
+            var ui = new PipeStudentUi { Spool = spool, Clock = clock };
+            var (server, client) = await PipeChecks.Pair();
+            var run = ui.RunAsync(server, CancellationToken.None);
+            await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
+            await PipeChecks.Connected(ui);
+            var starting = ui.StartRecordingAsync(Start(10) with { HubClock = hub - clock.MonotonicMs }, TimeSpan.FromSeconds(10), CancellationToken.None);
+            var ask = await PipeChecks.Next<RecordingStartMessage>(client);
+            await PipeChecks.Send(client, new RecordingStartedMessage { Gen = ask.Gen });
+            await starting.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var t0 = clock.WallMs;
+            clock.Advance(10_000);
+            await Segment(client, ask.Gen, t0, 10_000, Mp4);
+            await Wait(() => spool.List().Count == 1, $"{ahead}: birinchi bo'lak");
+            // Ikkinchi bo'lak o'rtasida soat hub vaqtiga to'g'rilandi: boshi eski soatda yozilgan.
+            clock.Advance(5_000);
+            clock.WallMs -= ahead;
+            clock.Advance(5_000);
+            await Segment(client, ask.Gen, t0 + 10_000, 10_000, Mp4);
+            await Wait(() => spool.List().Count == 2, $"{ahead}: surilish ichidagi bo'lak ham yozildi");
+            var t2 = clock.WallMs;
+            clock.Advance(10_000);
+            await Segment(client, ask.Gen, t2, 10_000, Mp4);
+            long[] want = [hub, hub + 10_000, hub + 20_000];
+            await Wait(() => spool.List().Count == 3, $"{ahead}: soat to'g'rilangandan keyin ham yoziladi");
+            Check.True(spool.List().Select(e => e.StartedAt).SequenceEqual(want), $"{ahead}: bo'laklar hub vaqtida: {string.Join(", ", spool.List().Select(e => e.StartedAt - hub))}");
+            // Hubning o'z soati 25 s orqaga to'g'rilandi: keyingi heartbeat'dan bo'laklar yangi hub vaqtida (aks holda dars oxirigacha rad etilardi).
+            ui.RenewRecording(15_000, hub + 30_000 - 25_000 - clock.MonotonicMs);
+            await PipeChecks.Next<RecordingLeaseMessage>(client);
+            var t3 = clock.WallMs;
+            clock.Advance(10_000);
+            await Segment(client, ask.Gen, t3, 10_000, Mp4);
+            await Wait(() => spool.List().Any(e => e.StartedAt == hub + 5_000), $"{ahead}: hub soati o'zgarsa bo'lak yangi hub vaqtida");
+            await client.DisposeAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            await server.DisposeAsync();
+            Directory.Delete(root, true);
+        }
     }
 
     // Boshqa oqimda bajariladigan o'zgarishni kutish.
@@ -437,7 +489,7 @@ internal static class RecordingPipeChecks
     private static async Task Rejections()
     {
         var spool = NewSpool(out var root);
-        var ui = new PipeStudentUi { Spool = spool };
+        var ui = new PipeStudentUi { Spool = spool, Clock = new FakeClock() };
         var logs = new List<string>();
         ui.RecordingLog = logs.Add;
         var (server, client) = await PipeChecks.Pair();
@@ -445,7 +497,7 @@ internal static class RecordingPipeChecks
         await PipeChecks.Send(client, new HelloMessage { Version = "0.2.0" });
         await PipeChecks.Connected(ui);
 
-        var t0 = Now;
+        var t0 = ui.Clock.WallMs;
         await Segment(client, 1, t0, 1_000, Mp4);
         await Task.Delay(100);
         Check.Eq(spool.List().Count, 0, "yozuv sessiyasi yo'q: bo'lak qabul qilinmaydi (so'ralmagan)");

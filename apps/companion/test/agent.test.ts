@@ -20,8 +20,9 @@ import { HubClient, HubError } from '../src/core/hub-client.ts';
 import { type DeviceIdentity, generateDeviceKey, RequestSigner } from '../src/core/identity.ts';
 import { OverlayController } from '../src/core/overlay.ts';
 import { hubPolicyDeps, PolicySync } from '../src/core/policy-sync.ts';
-import type { ScreenRecorder } from '../src/core/recording.ts';
+import type { RecordingStartOptions, ScreenRecorder } from '../src/core/recording.ts';
 import type { ThumbnailUploader } from '../src/core/thumbnails.ts';
+import { HubRecordingUploader } from '../src/main/recording-upload.ts';
 
 // Har test to'liq hub (ilova, DB, TLS) ishga tushiradi: to'liq suite yukida 5 s yetmaydi.
 vi.setConfig({ testTimeout: 30_000 });
@@ -60,10 +61,11 @@ interface World {
   close(): Promise<void>;
 }
 
-async function world(opts: { recordings?: boolean } = {}): Promise<World> {
+async function world(opts: { recordings?: boolean; now?: () => number } = {}): Promise<World> {
   const recDir = opts.recordings ? mkdtempSync(join(tmpdir(), 'ns-agent-rec-')) : null;
-  const app = await startTestApp(
-    recDir
+  const app = await startTestApp({
+    now: opts.now,
+    ...(recDir
       ? {
           recordings: {
             captureEnabled: true,
@@ -73,8 +75,8 @@ async function world(opts: { recordings?: boolean } = {}): Promise<World> {
             retentionDays: 7,
           },
         }
-      : {},
-  );
+      : {}),
+  });
   const { orgId, siteId } = await seedOrg(app.db.db);
   await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId }]);
   const admin = await loginAs(app, 'admin1');
@@ -481,6 +483,7 @@ describe('companion agent', () => {
         fps: 2,
         maxWidth: 1920,
         bitrateKbps: 600,
+        hubClock: expect.any(Number),
       });
       await eventually(() => run.last().recording === 'on');
       state = 'unsupported';
@@ -575,26 +578,33 @@ describe('companion agent', () => {
     }
   });
 
-  test('a PC clock 25 s ahead of the hub still records for the whole lease', async () => {
-    const w = await world({ recordings: true });
+  // Imzo oynasi 30 s: 401 ham, soat tuzatilishi ham bo'lmaydi. Ilgari yozuv ketar, hub esa har bo'lakni 403 bilan qaytarar edi.
+  test('a PC clock 25 s ahead of the hub records for the whole lease and the hub accepts the pieces', async () => {
+    const w = await world({ recordings: true, now: () => Date.now() - 25_000 });
+    const dir = mkdtempSync(join(tmpdir(), 'ns-agent-up-'));
     try {
-      const { identity } = await lessonWithDevice(w, true);
-      const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => 'on' };
+      const { identity, lessonId } = await lessonWithDevice(w, true);
+      const recorder = {
+        start: vi.fn(async (_: RecordingStartOptions) => {}),
+        stop: vi.fn(async () => {}),
+        state: () => 'on',
+      };
       const run = makeAgent(w.app.origin, w.app.ca, identity, { recording: recorder as unknown as ScreenRecorder });
-      const call = run.hub.json.bind(run.hub);
-      vi.spyOn(run.hub, 'json').mockImplementation(async (...args) => {
-        const result = await call(...args);
-        // 25 s oldinda ketgan soat uchun hub bergan `expiresAt` 25 s ertaroq ko'rinadi (imzo oynasi 30 s: 401 yo'q).
-        const lease = (result as { lesson?: { recordingLease?: { expiresAt: string } } } | undefined)?.lesson
-          ?.recordingLease;
-        if (lease) lease.expiresAt = new Date(Date.parse(lease.expiresAt) - 25_000).toISOString();
-        return result;
-      });
       await run.agent.start();
+      await eventually(() => recorder.start.mock.calls.length >= 1, 3_000);
+      const [startedAt, mono] = [Date.now(), performance.now()];
       await eventually(() => recorder.start.mock.calls.length >= 3, 3_000);
       expect(recorder.stop).not.toHaveBeenCalled();
+      const hubClock = recorder.start.mock.calls[0]?.[0].hubClock ?? 0;
+      const bytes = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(60)]);
+      const uploader = new HubRecordingUploader({ hub: run.hub, dir });
+      const upload = (at: number, seq: number) =>
+        uploader.upload({ lessonId, seq, startedAt: at, durationMs: 50, bytes });
+      await expect(upload(startedAt, 1)).rejects.toMatchObject({ status: 403 });
+      await upload(Math.round(mono + hubClock), 2);
     } finally {
       await w.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

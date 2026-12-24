@@ -87,21 +87,23 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
     // Xato sabablari uchun (bayt va yo'lsiz qisqa kod); xizmat jurnaliga boradi.
     public Action<string>? RecordingLog { get; set; }
 
-    private sealed class RecordingRun(long gen, Guid? lesson, int segmentSeconds, IClock clock)
+    private sealed class RecordingRun(long gen, RecordingStart start, IClock clock)
     {
         public long Gen { get; } = gen;
         // null: darssiz (imtihon) yozuvi — bo'lak darsga bog'lanmaydi.
-        public Guid? Lesson { get; } = lesson;
-        public int SegmentSeconds { get; } = segmentSeconds;
-        public long StartedWall { get; set; } = clock.WallMs;
-        // Devor va monoton soat farqi (oxirgi qabul qilingan bo'lakda): kamaysa PC soati orqaga surilgan.
+        public Guid? Lesson { get; } = start.LessonId;
+        public int SegmentSeconds { get; } = start.SegmentSeconds;
+        // Har heartbeat'da yangilanadi: hub soati surilsa yoki uzoq yozuvda soatlar farqi yig'ilsa keyingi bo'laklar to'g'ri belgilanadi.
+        public long? HubClock { get; set; } = start.HubClock;
+        public long StartedMono { get; } = clock.MonotonicMs;
+        // Devor va monoton soat farqi (oxirgi qabul qilingan bo'lakda): o'zgarsa kompyuter soati surilgan.
         public long ClockOffset { get; set; } = clock.WallMs - clock.MonotonicMs;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Running { get; set; }
         // `recordingStop` bu sessiya uchun allaqachon yuborilgan (ikki marta yuborilmaydi).
         public bool StopSent { get; set; }
-        public long Last { get; set; }
+        public long LastMono { get; set; } = long.MinValue;
     }
 
     // UI belgini chizib ko'rsatgach (`recordingStarted`) tugaydi; UI yo'q, muddat yoki UI xatosi bo'lsa sabab kodi bilan InvalidOperationException.
@@ -123,7 +125,7 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
             lock (_recGate)
             {
                 if (_rec is { } old) _out.Writer.TryWrite(new RecordingStopMessage { Gen = old.Gen });
-                run = _rec = new RecordingRun(++_recGen, start.LessonId, start.SegmentSeconds, Clock);
+                run = _rec = new RecordingRun(++_recGen, start, Clock);
             }
             _out.Writer.TryWrite(new RecordingStartMessage
             {
@@ -153,11 +155,15 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
     }
 
     // Ishlab turgan (UI tasdiqlagan) yozuv muddatini UI ga yetkazadi; yozuv yo'q yoki hali boshlanmagan bo'lsa hech narsa.
-    public void RenewRecording(int leaseMs)
+    public void RenewRecording(int leaseMs, long? hubClock = null)
     {
         lock (_gate)
             lock (_recGate)
-                if (_out != null && _rec is { Running: true } run) _out.Writer.TryWrite(new RecordingLeaseMessage { Gen = run.Gen, LeaseMs = leaseMs });
+                if (_out != null && _rec is { Running: true } run)
+                {
+                    run.HubClock = hubClock ?? run.HubClock;
+                    _out.Writer.TryWrite(new RecordingLeaseMessage { Gen = run.Gen, LeaseMs = leaseMs });
+                }
     }
 
     // `recordingStop` yuboradi va UI oxirgi bo'lakni berib yopilishini `timeout` gacha kutadi (kechikkan bo'lak shu vaqtgacha qabul qilinadi).
@@ -207,9 +213,11 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
     private async Task AcceptSegmentAsync(RecordingSegmentMessage segment, byte[] bytes)
     {
         RecordingRun? run;
-        lock (_recGate) run = _rec;
+        long? hubClock;
+        lock (_recGate) (run, hubClock) = (_rec, _rec?.HubClock);
         var now = Clock.WallMs;
-        var offset = now - Clock.MonotonicMs;
+        var mono = Clock.MonotonicMs;
+        var offset = now - mono;
         // UI `recordingStarted` yuborguncha (belgi tasdiqlanmaguncha) bo'lak qabul qilinmaydi; to'xtatilayotgan (`Stopping`) sessiyaga esa oxirgi bo'lak.
         if (run == null || run.Gen != segment.Gen || !run.Running) return;
         // Ishlab turgan sessiya paytida spool ajratildi (tozalagich tekshiruvi yiqildi): Add yiqilgandek, UI to'xtatiladi va Recorder `degraded` bo'ladi.
@@ -219,21 +227,27 @@ internal sealed class PipeStudentUi : IStudentUi, IShowChannel, IFileSaver
             SpoolLost(run, "spool detached");
             return;
         }
-        // Vaqt mantiqan to'g'ri bo'lsin: sessiya boshlanishidan oldin emas, kelajakda emas, bo'lak davomiyligi yo'riqnoma doirasida.
-        if (segment.StartedAt < run.StartedWall - 1_000 || segment.StartedAt > now + 5_000 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000 ||
-            segment.StartedAt <= run.Last)
+        // UI bo'lak boshini kompyuter soatida beradi, tekshiruv va tartib esa monoton soatda: soat yozuv paytida surilsa ham bo'lak yo'qolmaydi.
+        // Bo'lak ichida surilgan bo'lsa boshi eski soatda: tugashini hozirga yaqin chiqaradigan farq olinadi.
+        if (segment.StartedAt is < 0 or > long.MaxValue / 2 || segment.DurationMs < 1 || segment.DurationMs > run.SegmentSeconds * 1000L + 5_000)
         {
-            // Soat orqaga surilgan bo'lsa sessiya vaqti shu ondan qayta boshlanadi: aks holda soat eski joyiga yetguncha (soatlab) har bo'lak
-            // tashlanardi. Rad etilgan bo'lakning o'zi va undan oldingilar baribir qabul qilinmaydi.
-            var stepped = offset < run.ClockOffset - 1_000;
-            if (stepped) (run.StartedWall, run.Last, run.ClockOffset) = (now, now - 1_000, offset);
-            RecordingLog?.Invoke(stepped ? "recording: segment rejected (clock moved back)" : "recording: segment rejected (time)");
+            RecordingLog?.Invoke("recording: segment rejected (time)");
             return;
         }
+        var ended = segment.StartedAt + segment.DurationMs - mono;
+        var started = segment.StartedAt - (Math.Abs(ended - run.ClockOffset) < Math.Abs(ended - offset) ? run.ClockOffset : offset);
+        // Sessiya boshlanishidan oldin emas, kelajakda emas, oldingi bo'lakdan keyin.
+        if (started < run.StartedMono - 1_000 || started > mono + 5_000 || started <= run.LastMono)
+        {
+            RecordingLog?.Invoke("recording: segment rejected (time)");
+            return;
+        }
+        // Spool'ga (va hubga) hub soatida: kompyuter soati noto'g'ri bo'lsa hub bo'lakni ruxsatdan tashqarida deb rad etar, u o'chirilardi.
+        var startedAt = started + (hubClock ?? offset);
         try
         {
-            await Task.Run(() => spool.Add(run.Lesson, segment.StartedAt, segment.DurationMs, bytes));
-            (run.Last, run.ClockOffset) = (segment.StartedAt, offset);
+            await Task.Run(() => spool.Add(run.Lesson, startedAt, segment.DurationMs, bytes));
+            (run.LastMono, run.ClockOffset) = (started, offset);
         }
         catch (Exception e) when (e is InvalidDataException)
         {

@@ -200,8 +200,9 @@ export class CompanionAgent {
           if (lessonId && lease && stopIn > 0 && disconnects === this.#disconnects) {
             clearTimeout(this.#recordingTimer);
             this.#recordingTimer = setTimeout(() => void this.#stopRecording(), stopIn);
-            const { expiresAt: _, leaseMs: __, ...options } = lease;
-            void recorder.start({ ...options, lessonId });
+            const { expiresAt, leaseMs, ...options } = lease;
+            const hubClock = Date.parse(expiresAt) - leaseMs - performance.now();
+            void recorder.start({ ...options, lessonId, hubClock });
           } else await this.#stopRecording();
         }
 
