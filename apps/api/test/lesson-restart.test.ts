@@ -273,9 +273,16 @@ describe('no unintended reboot', () => {
   test('a computer in exam recording is not rebooted after the lesson', async () => {
     const power = await dueReboot();
     await seedExamWindow(app.db.db, orgId, siteId, a.id, now - 30_000);
+    mesh.beforeList = async () => {
+      mesh.beforeList = null;
+      now += 9_000; // ro'yxat sekin keldi
+    };
     await power.tick(now);
     expect(mesh.powerRequests).toEqual([]);
-    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled' }]);
+    // Tugash vaqti yuborish vaqtidan oldin emas.
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([
+      { status: 'cancelled', sentAt: new Date(now), finishedAt: new Date(now) },
+    ]);
   });
 
   test('a soft reboot cannot escalate once exam recording starts', async () => {

@@ -568,8 +568,10 @@ func TestPowerExamBusyCancelsLessonRestart(t *testing.T) {
 	exam := f.bound(true, f.Site)
 	action := restart(exam)
 	open(exam)
+	f.mesh.BeforeList = func() { f.mesh.BeforeList, f.at = nil, sec(9) } // ro‘yxat sekin keldi
 	f.step(t0)
 	eq(t, "imtihonda bekor", f.target(action, exam), "cancelled")
+	eq(t, "tugash yuborishdan oldin emas", f.one(`SELECT finished_at >= sent_at FROM power_action_targets WHERE action_id = $1`, action), "true")
 	eq(t, "yuborilmadi", f.sent(), 0)
 
 	f.at = sec(10)

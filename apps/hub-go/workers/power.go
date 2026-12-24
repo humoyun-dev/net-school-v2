@@ -44,6 +44,14 @@ func (p *Power) now() time.Time {
 	return time.Now().UTC().Truncate(time.Millisecond)
 }
 
+// nowAfter hozirgi vaqt, lekin tekshiruv boshidan oldin emas.
+func (p *Power) nowAfter(tick time.Time) time.Time {
+	if at := p.now(); at.After(tick) {
+		return at
+	}
+	return tick
+}
+
 // Run ishchini "power" qulfi ostida yuritadi; ctx tugaguncha qaytmaydi.
 func (p *Power) Run(ctx context.Context) {
 	run(ctx, p.DB, "power", cmpOr(p.Every, PowerInterval), nil, func(ctx context.Context) error { return p.Tick(ctx, p.now()) })
@@ -337,11 +345,7 @@ func (p *Power) claimWave(ctx context.Context, now time.Time, skipped *[]string,
 				}
 			}
 			// Tekshiruv boshi emas, ro‘yxatdan keyingi vaqt: ro‘yxat sekin kelsa oradagi ulanish buyruqdan keyingi bo‘lib ko‘rinardi.
-			sentAt := p.now()
-			if sentAt.Before(now) {
-				sentAt = now
-			}
-			if err := set(sent, `status = 'sent', sent_at = $4, retry_at = NULL, deferred_since = NULL`, sentAt); err != nil {
+			if err := set(sent, `status = 'sent', sent_at = $4, retry_at = NULL, deferred_since = NULL`, p.nowAfter(now)); err != nil {
 				return err
 			}
 		}
@@ -388,12 +392,8 @@ func (p *Power) sendOne(ctx context.Context, w wave, t waveTarget, now time.Time
 	if err != nil || !attempted || result.Accepted {
 		return err
 	}
-	at := p.now()
-	if at.Before(now) {
-		at = now
-	}
 	_, err = p.DB.ExecContext(ctx, `UPDATE power_action_targets SET status = 'failed', reason = $3, finished_at = $4, updated_at = $4
-		WHERE action_id = $1 AND device_id = $2 AND status = 'sent'`, w.action, t.device, result.Reason, at)
+		WHERE action_id = $1 AND device_id = $2 AND status = 'sent'`, w.action, t.device, result.Reason, p.nowAfter(now))
 	return err
 }
 
@@ -422,7 +422,7 @@ func (p *Power) sendIfLessonFree(ctx context.Context, lesson *string, actionID, 
 		}
 		if busy {
 			_, err := tx.ExecContext(ctx, `UPDATE power_action_targets SET status = 'cancelled', finished_at = $3, updated_at = $3
-				WHERE action_id = $1 AND device_id = $2`, actionID, deviceID, now)
+				WHERE action_id = $1 AND device_id = $2`, actionID, deviceID, p.nowAfter(now))
 			return err
 		}
 		attempted = true

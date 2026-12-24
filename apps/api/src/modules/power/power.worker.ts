@@ -390,7 +390,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
         .from(deviceRecordings)
         .where(and(eq(deviceRecordings.deviceId, deviceId), isNull(deviceRecordings.disabledAt)));
       if (busy || exam) {
-        const at = new Date(now);
+        const at = new Date(Math.max(now, this.now()));
         await tx.update(powerActionTargets).set({ status: 'cancelled', finishedAt: at, updatedAt: at }).where(target);
         return;
       }
