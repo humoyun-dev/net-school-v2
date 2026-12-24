@@ -7,6 +7,7 @@ import (
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
+	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 )
 
@@ -23,11 +24,9 @@ type HelperAction struct {
 // Fetch GET /device/helper/software-action: qurilmaning eng eski kutilayotgan amali; olib ketilgan payt yoziladi.
 func (s *Service) Fetch(ctx context.Context, device deviceauth.Device) (*HelperAction, error) {
 	var out HelperAction
-	// Yangilanish Companion’ni qayta ishga tushiradi (bloklangan ekran ochiladi): dars tugaguncha berilmaydi.
 	err := s.DB.QueryRowContext(ctx, `SELECT a.id, a.type, p.format, p.sha256, p.size FROM software_action_targets t
 		JOIN software_actions a ON a.id = t.action_id JOIN software_packages p ON p.id = a.package_id
-		WHERE t.device_id = $1 AND t.status = 'pending' AND NOT (a.type = 'update' AND EXISTS (
-			SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL))
+		WHERE t.device_id = $1 AND t.status = 'pending' AND NOT (a.type = 'update' AND `+devices.UpdateHeld+`)
 		ORDER BY a.created_at, a.id LIMIT 1`, device.ID).Scan(&out.ID, &out.Type, &out.Format, &out.SHA256, &out.Size)
 	if err == sql.ErrNoRows {
 		return nil, nil

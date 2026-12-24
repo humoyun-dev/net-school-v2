@@ -25,6 +25,7 @@ import { DB, type Db } from '../../db/client.ts';
 import {
   campusActionReceipts,
   deviceCapabilities,
+  deviceRecordings,
   devices,
   lessonDevices,
   softwareActions,
@@ -74,8 +75,11 @@ const emptySummary = () => Object.fromEntries(softwareTargetStatusSchema.options
 
 type PendingSoftware = Omit<NonNullable<HelperSoftwareAction['action']>, 'publishers'>;
 
-const inLesson = sql`exists (select 1 from ${lessonDevices}
-  where ${lessonDevices.deviceId} = ${softwareActionTargets.deviceId} and ${lessonDevices.releasedAt} is null)`;
+// Yangilanish Companion'ni qayta ishga tushiradi: darsda bloklangan ekran ochilardi, imtihonda yozuv uzilardi.
+const updateHeld = sql`(exists (select 1 from ${lessonDevices}
+  where ${lessonDevices.deviceId} = ${softwareActionTargets.deviceId} and ${lessonDevices.releasedAt} is null)
+  or exists (select 1 from ${deviceRecordings}
+  where ${deviceRecordings.deviceId} = ${softwareActionTargets.deviceId} and ${deviceRecordings.disabledAt} is null))`;
 
 // Qurilmaga yetkaziladigan eng eski amal.
 export async function pendingSoftwareOf(db: Db, deviceId: string): Promise<PendingSoftware | null> {
@@ -94,8 +98,7 @@ export async function pendingSoftwareOf(db: Db, deviceId: string): Promise<Pendi
       and(
         eq(softwareActionTargets.deviceId, deviceId),
         eq(softwareActionTargets.status, 'pending'),
-        // Yangilanish Companion'ni qayta ishga tushiradi (bloklangan ekran ochiladi): dars tugaguncha berilmaydi.
-        sql`not (${softwareActions.type} = 'update' and ${inLesson})`,
+        sql`not (${softwareActions.type} = 'update' and ${updateHeld})`,
       ),
     )
     .orderBy(asc(softwareActions.createdAt), asc(softwareActions.id))
@@ -405,7 +408,7 @@ export class RolloutService {
         await this.db.transaction(async (tx) => {
           const action = await this.#lock(tx, id);
           if (action.type === 'update') {
-            // Darsdagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti dars tugagach boshlanadi.
+            // Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi.
             await tx
               .update(softwareActionTargets)
               .set({ releasedAt: at })
@@ -414,7 +417,7 @@ export class RolloutService {
                   eq(softwareActionTargets.actionId, action.id),
                   eq(softwareActionTargets.status, 'pending'),
                   isNull(softwareActionTargets.fetchedAt),
-                  inLesson,
+                  updateHeld,
                 ),
               );
           }

@@ -275,7 +275,7 @@ func (m *Maintenance) expireSessions(ctx context.Context, now time.Time) (int, e
 	return closed, err
 }
 
-// purge idempotentlik kalitlari, bajarilgan outbox, eski voqealar va muddati o‘tgan kuzatuvlar, so‘ng fayllar va yozuvlar. Birinchi xatoda to‘xtaydi
+// purge idempotentlik kalitlari, bajarilgan outbox, eski voqealar, muddati o‘tgan kuzatuvlar va kirish sessiyalari, so‘ng fayllar va yozuvlar. Birinchi xatoda to‘xtaydi
 // (lastPurge o‘rnatilmaydi, keyingi tick qayta urinadi).
 func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool) (int, error) {
 	total := 0
@@ -288,6 +288,8 @@ func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool
 		{`DELETE FROM events WHERE at <= $1`, now.Add(-eventsRetention)},
 		// O‘lgan shlyuz qoldirgan kuzatuv qatorlari (heartbeat muddati o‘tganini o‘zi e’tiborsiz qoldiradi; bu faqat tozalash).
 		{`DELETE FROM thumbnail_watches WHERE watched_until <= $1`, now},
+		// Brauzer yopilgach cookie qaytib kelmaydi: muddati o‘tgan sessiyani boshqa hech kim o‘chirmaydi.
+		{`DELETE FROM auth_sessions WHERE expires_at <= $1`, now},
 	} {
 		res, err := m.DB.ExecContext(ctx, q.query, q.cut)
 		if err != nil {
@@ -296,10 +298,8 @@ func (m *Maintenance) purge(ctx context.Context, now time.Time, scanArchive bool
 		n, _ := res.RowsAffected()
 		total += int(n)
 	}
-	files, err := m.Files.Purge(ctx, m.DB, now)
-	if err != nil {
-		return total, err
-	}
+	// Yozuv hajmi chegarasini faqat shu tozalash ushlaydi: dars fayllaridagi xato uni to‘xtatib qo‘ymasin.
+	files, filesErr := m.Files.Purge(ctx, m.DB, now)
 	archived, err := m.Recordings.Purge(ctx, m.DB, now, scanArchive)
-	return total + files + archived, err
+	return total + files + archived, errors.Join(filesErr, err)
 }

@@ -4,7 +4,7 @@ import { and, eq, inArray, isNotNull, lte } from 'drizzle-orm';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { ApiError } from '../../common/errors.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { commands, commandTargets, events, idempotencyKeys, lessons, outbox } from '../../db/schema.ts';
+import { authSessions, commands, commandTargets, events, idempotencyKeys, lessons, outbox } from '../../db/schema.ts';
 import { AccountsService } from '../accounts/accounts.service.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { CampusActionsService } from '../campus/campus-actions.service.ts';
@@ -93,8 +93,13 @@ export class MaintenanceWorker implements OnApplicationBootstrap, OnModuleDestro
     if (last === undefined || now < last || now - last >= PURGE_EVERY_MS) {
       const scanArchive =
         last === undefined || now < last || Math.floor(last / ARCHIVE_SCAN_MS) !== Math.floor(now / ARCHIVE_SCAN_MS);
-      purged =
-        (await this.#purge(now)) + (await this.files.purge(now)) + (await this.recordings.purge(now, scanArchive));
+      purged = await this.#purge(now);
+      try {
+        purged += await this.files.purge(now);
+      } finally {
+        // Yozuv hajmi chegarasini faqat shu tozalash ushlaydi: dars fayllaridagi xato uni to'xtatib qo'ymasin.
+        purged += await this.recordings.purge(now, scanArchive);
+      }
       this.#lastPurge = now;
     }
     if (failures.length === 1) throw failures[0];
@@ -205,7 +210,12 @@ export class MaintenanceWorker implements OnApplicationBootstrap, OnModuleDestro
       .delete(events)
       .where(lte(events.at, new Date(now - RETENTION.eventsMs)))
       .returning({ seq: events.seq });
-    return keys.length + done.length + old.length;
+    // Brauzer yopilgach cookie qaytib kelmaydi: muddati o'tgan sessiyani boshqa hech kim o'chirmaydi.
+    const sessions = await this.db
+      .delete(authSessions)
+      .where(lte(authSessions.expiresAt, new Date(now)))
+      .returning({ id: authSessions.id });
+    return keys.length + done.length + old.length + sessions.length;
   }
 
   async #safeTick(): Promise<void> {

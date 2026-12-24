@@ -40,7 +40,6 @@ export type DeclareRecordingRequest = z.infer<typeof declareRecordingRequestSche
 // E'lon javobi: baytlar `PUT /api/v1/device/recordings/:id/content`ga yuklanadi.
 export const declareRecordingResponseSchema = z.object({ id: z.uuid() });
 
-// Admin ko'rinishi: dars -> qurilma -> segmentlar.
 export const recordingSegmentSchema = z.object({
   id: z.uuid(),
   seq: z.int().nonnegative(),
@@ -50,18 +49,14 @@ export const recordingSegmentSchema = z.object({
 });
 export type RecordingSegment = z.infer<typeof recordingSegmentSchema>;
 
+// Admin ko'rinishi: dars -> yozuvi bor kompyuterlar. Bo'laklar ro'yxati yuborilmaydi: panel faqat bitta yaxlit videoni ochadi,
+// 10 soniyalik bo'laklar esa xona bo'yicha yuz minglab qator bo'lardi.
 export const lessonRecordingsSchema = z.object({
   lessonId: z.uuid(),
   title: z.string().nullable(),
   startedAt: timestamp,
   endedAt: timestamp.nullable(),
-  devices: z.array(
-    z.object({
-      deviceId: z.uuid(),
-      hostname: z.string().nullable(),
-      segments: z.array(recordingSegmentSchema),
-    }),
-  ),
+  devices: z.array(z.object({ deviceId: z.uuid(), hostname: z.string().nullable() })),
 });
 export type LessonRecordings = z.infer<typeof lessonRecordingsSchema>;
 
@@ -89,11 +84,15 @@ export const examRecordingResultSchema = z.object({
 export type ExamRecordingResult = z.infer<typeof examRecordingResultSchema>;
 
 // Hozir imtihon yozuvi yoqilgan qurilmalar (admin ko'rinishi).
+// `state` — hubga haqiqatan video kelyaptimi (qurilma onlaynligi yetarli isbot emas): `recording` — oxirgi bo'lak
+// EXAM_CONFIRM_MS ichida tugagan; `starting` — hali bo'lak yo'q, lekin yoqilganiga EXAM_CONFIRM_MS bo'lmagan; `silent` — video kelmayapti.
+export const EXAM_CONFIRM_MS = 180_000;
 export const examRecordingDeviceSchema = z.object({
   deviceId: z.uuid(),
   hostname: z.string().nullable(),
   siteId: z.uuid(),
   enabledAt: timestamp,
+  state: z.enum(['recording', 'starting', 'silent']),
 });
 export const examRecordingListSchema = z.object({ devices: z.array(examRecordingDeviceSchema) });
 export type ExamRecordingList = z.infer<typeof examRecordingListSchema>;

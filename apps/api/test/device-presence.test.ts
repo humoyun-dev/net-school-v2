@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { auditEvents, deviceCapabilities, devices } from '../src/db/schema.ts';
 import { ThumbnailWatch } from '../src/modules/thumbnails/thumbnail-watch.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
-import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, seedExamWindow } from './support/device.ts';
 import { endLesson, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
@@ -196,7 +196,7 @@ describe('heartbeat recording directive', () => {
         now,
       );
     };
-    return { teacher, roomId, beat };
+    return { teacher, roomId, beat, id, org };
   };
 
   test('active lesson with recordings configured carries the directive', async () => {
@@ -224,6 +224,14 @@ describe('heartbeat recording directive', () => {
     const res = await beat();
     expect(res.json.lesson).toBeNull();
     expect(res.json.recording ?? res.json.recordingLease).toBeUndefined();
+  });
+
+  test('only an open exam window carries the lessonless directive', async () => {
+    const { beat, id, org } = await setup(recApp);
+    await seedExamWindow(recApp.db.db, org.orgId, org.siteId, id, now - 2_000, now - 1_000);
+    expect((await beat()).json.recordingLease).toBeUndefined();
+    await seedExamWindow(recApp.db.db, org.orgId, org.siteId, id, now);
+    expect((await beat()).json.recordingLease).toMatchObject({ leaseMs: 20_000, segmentSeconds: 60 });
   });
 
   test('no lesson and recordings not configured means no recording directive', async () => {

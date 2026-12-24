@@ -64,3 +64,34 @@ func TestBinaryRequiresTheExactContentType(t *testing.T) {
 		}
 	}
 }
+
+// Pleyer uchun: SendStream’dan farqli ravishda bayt oralig‘i, kuchli ETag va davom ettirish (If-Range).
+func TestSendSeekable(t *testing.T) {
+	for name, c := range map[string]struct {
+		method string
+		header map[string]string
+		status int
+		body   string
+	}{
+		"to‘liq":             {"GET", nil, 200, "hello"},
+		"oraliq":             {"GET", map[string]string{"Range": "bytes=1-2"}, 206, "el"},
+		"oxiridan":           {"GET", map[string]string{"Range": "bytes=-2", "If-Range": `"k"`}, 206, "lo"},
+		"boshqa fayl":        {"GET", map[string]string{"Range": "bytes=1-2", "If-Range": `"eski"`}, 200, "hello"},
+		"chegaradan chiqqan": {"GET", map[string]string{"Range": "bytes=9-"}, 416, "invalid range: failed to overlap\n"},
+		"HEAD":               {"HEAD", nil, 200, ""},
+	} {
+		r := httptest.NewRequest(c.method, "/", nil)
+		for key, value := range c.header {
+			r.Header.Set(key, value)
+		}
+		w := httptest.NewRecorder()
+		SendSeekable(w, r, strings.NewReader("hello"), "video/webm", Inline("f"), "k")
+		h := w.Header()
+		if w.Code != c.status || w.Body.String() != c.body {
+			t.Errorf("%s: %d %q", name, w.Code, w.Body)
+		}
+		if c.status != 416 && (h.Get("Content-Type") != "video/webm" || h.Get("Content-Disposition") != Inline("f") || h.Get("ETag") != `"k"` || h.Get("Accept-Ranges") != "bytes") {
+			t.Errorf("%s: %v", name, h)
+		}
+	}
+}

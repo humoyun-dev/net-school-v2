@@ -9,7 +9,7 @@ import { auditEvents, devices, softwarePackages } from '../src/db/schema.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities } from './support/caps.ts';
-import { type DeviceKey, helperRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { type DeviceKey, helperRequest, makeDeviceKey, seedDevice, seedExamWindow } from './support/device.ts';
 import { idem } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedUser } from './support/seed.ts';
@@ -332,6 +332,14 @@ describe('staged rollout', () => {
     expect(done.status).toBe('completed');
     expect(done.summary).toMatchObject({ done: 3, pending: 0, queued: 0 });
     expect(await audit('software.result')).toHaveLength(3);
+  });
+
+  // Faqat NetSchool yangilanishi kutadi (self-update.test.ts): oddiy dastur mijozni qayta ishga tushirmaydi.
+  test('an install still reaches a computer in exam recording', async () => {
+    const a = await pc('a');
+    await seedExamWindow(app.db.db, orgId, siteId, a.id, now - 1_000);
+    await deploy(msi(), 1);
+    expect(await pendingFor(a)).toMatchObject({ type: 'install' });
   });
 
   test('pauses when more fail than succeed and continues only when told', async () => {

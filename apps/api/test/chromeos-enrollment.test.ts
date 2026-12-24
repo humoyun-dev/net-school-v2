@@ -316,6 +316,62 @@ describe('Windows room tokens', () => {
     expect(rows[0]?.helperPublicKey).toBe(before?.helperPublicKey);
   });
 
+  // Hub claim'ni yozib bo'ldi, javob esa yo'lda yo'qoldi: PC o'sha token va kalitlar bilan qayta uradi.
+  test('an exact replay returns the same device and counts once, even on a full token', async () => {
+    const { token } = await createWinToken({ maxDevices: 1 });
+    const [key, helper] = [makeDeviceKey(), makeDeviceKey()];
+    const keys = {
+      helperPublicKey: helper.publicKey,
+      helperProof: helper.sign(`NSCLAIM1\n${token}\n${helper.publicKey}`),
+    };
+    const first = await winClaim(token, key, keys);
+    expect(first.status).toBe(201);
+    const [before] = await app.db.db.select().from(devices);
+    const again = await winClaim(token, key, { ...keys, hostname: 'boshqa-nom' });
+    expect(again.status).toBe(201);
+    expect(again.json).toEqual(first.json);
+    expect(await app.db.db.select().from(devices)).toEqual([before]);
+    expect(await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'device.claim'))).toHaveLength(1);
+  });
+
+  test('a replay with another key, helper key, machineId or token is refused as before', async () => {
+    const created = await createWinToken();
+    const [key, helper] = [makeDeviceKey(), makeDeviceKey()];
+    const keys = (token: string, h = helper) => ({
+      helperPublicKey: h.publicKey,
+      helperProof: h.sign(`NSCLAIM1\n${token}\n${h.publicKey}`),
+    });
+    expect((await winClaim(created.token, key, keys(created.token))).status).toBe(201);
+    const [before] = await app.db.db.select().from(devices);
+    const other = await createWinToken();
+    const { token } = created;
+    for (const [res, reason] of [
+      [await winClaim(token, makeDeviceKey(), keys(token)), 'already_enrolled'],
+      [await winClaim(token, key, keys(token, makeDeviceKey())), 'already_enrolled'],
+      [await winClaim(token, key, { helperPublicKey: undefined, helperProof: undefined }), 'already_enrolled'],
+      [await winClaim(other.token, key, keys(other.token)), 'already_enrolled'],
+      [await winClaim(token, key, { ...keys(token), machineId: 'guid-2' }), undefined],
+    ] as const) {
+      expect(res.status).toBe(409);
+      expect(res.json.error.reason).toBe(reason);
+    }
+    // Bekor qilingan token bilan aynan takror ham o'tmaydi.
+    expect(
+      (await app.request('POST', `/api/v1/enrollments/chromeos/${created.id}/revoke`, { cookie: admin })).status,
+    ).toBe(204);
+    expect((await winClaim(token, key, keys(token))).status).toBe(401);
+    expect(await app.db.db.select().from(devices)).toEqual([before]);
+  });
+
+  test('a retired device does not come back with its old keys', async () => {
+    const { token } = await createWinToken();
+    const key = makeDeviceKey();
+    expect((await winClaim(token, key)).status).toBe(201);
+    await app.db.db.update(devices).set({ retiredAt: new Date(now) });
+    expect((await winClaim(token, key)).status).toBe(409);
+    expect(await app.db.db.select().from(devices)).toHaveLength(1);
+  });
+
   test('refused windows room claims write one failed device.claim audit row with the reason, never the token', async () => {
     const created = await createWinToken({ maxDevices: 1 });
     expect((await winClaim(created.token, makeDeviceKey(), { machineId: 'guid-a' })).status).toBe(201);

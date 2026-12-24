@@ -183,6 +183,10 @@ export const auditEvents = pgTable(
     ),
     index('audit_events_campus_pending').on(t.at, t.id).where(sql`${t.campusPending}`),
     index('audit_events_org_at').on(t.organizationId, t.at.desc()),
+    // Har bir yangi kompyuterda bino guruhi shu yozuvdan topiladi (mesh-binding `siteGroupId`).
+    index('audit_events_mesh_installer')
+      .on(t.organizationId, t.siteId, t.at.desc())
+      .where(sql`${t.action} = 'mesh.agent_installer'`),
   ],
 );
 
@@ -495,20 +499,24 @@ export const lessonRecordingGrants = pgTable(
   ],
 );
 
-// Imtihon yozuvi (doimiy, darssiz): qator bor ⟺ shu qurilmada yozuv yoqilgan. Admin qamrovga yoqadi (qator qo'shiladi),
-// o'chiradi (qator o'chadi). Yoqilganda heartbeat darssiz yozuv ruxsatini (lease) beradi; bo'lak `enabled_at` dan keyin
-// ro'yxatga olinsa, darssiz (`lesson_id` null) qabul qilinadi (recordings.service `authorizedDevice`).
+// Imtihon yozuvi (doimiy, darssiz) oynalari: `disabled_at` null qator bor ⟺ shu qurilmada yozuv yoqilgan. Admin qamrovga yoqadi
+// (yangi oyna), o'chiradi (oyna yopiladi). Ochiq oynada heartbeat darssiz yozuv ruxsatini (lease) beradi; istalgan oynada boshlangan
+// bo'lak darssiz (`lesson_id` null) qabul qilinadi (recordings.service `authorizedDevice`).
 export const deviceRecordings = pgTable(
   'device_recordings',
   {
-    deviceId: uuid('device_id').primaryKey(),
+    deviceId: uuid('device_id').notNull(),
     organizationId: uuid('organization_id').notNull(),
     siteId: uuid('site_id').notNull(),
     enabledAt: timestamp('enabled_at', { withTimezone: true }).notNull(),
+    // null — hozir yoqilgan. O'chirilgan oyna saqlash muddati tugaguncha qoladi: kompyuterda qolgan bo'laklar keyin ham qabul qilinadi.
+    disabledAt: timestamp('disabled_at', { withTimezone: true }),
     enabledBy: uuid('enabled_by').notNull(),
   },
   (t) => [
+    primaryKey({ columns: [t.deviceId, t.enabledAt] }),
     foreignKey({ columns: [t.deviceId], foreignColumns: [devices.id] }).onDelete('cascade'),
+    uniqueIndex('device_recordings_active').on(t.deviceId).where(sql`${t.disabledAt} is null`),
     index('device_recordings_site').on(t.siteId),
   ],
 );

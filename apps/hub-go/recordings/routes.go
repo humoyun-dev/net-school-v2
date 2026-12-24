@@ -158,25 +158,20 @@ func Routes(d Deps) []httpx.Route {
 				httpx.Respond(c, httpx.Validation)
 				return
 			}
-			ctx, cancel := httpx.Work(c)
-			defer cancel()
-			// ffmpeg birlashmasi sekin bo‘lishi mumkin: yozish muddatini oldindan uzaytiramiz (yuklash yo‘llaridek).
+			// So‘rovning o‘z konteksti: mijoz ketsa birlashtirish to‘xtaydi. Yozish muddati oldindan uzayadi: HTTP/2 da tugagan muddat
+			// (standart 10 s) oqimni uzadi, keyin uzaytirib bo‘lmaydi. Ortiqcha daqiqa — chegaraga yetgan birlashtirish xatosi javobga yetsin.
+			httpx.Stretch(c.W, transferWindow+time.Minute)
+			video, err := s.Merge(c.R.Context(), c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), from, to)
+			if err != nil {
+				if c.R.Context().Err() == nil {
+					httpx.Respond(c, err)
+				}
+				return
+			}
+			defer video.File.Close()
 			httpx.Stretch(c.W, transferWindow)
-			file, err := s.Merge(ctx, c.Actor, c.CorrelationID, c.R.PathValue("deviceId"), from, to)
-			if err != nil {
-				httpx.Respond(c, err)
-				return
-			}
-			defer os.Remove(file.Path)
-			// Bitta lossless MP4: panelda joyida ijro etiladi (inline); yuklab olish havolasi `download` bilan ishlaydi.
-			meta := httpx.FileMeta{ContentType: "video/mp4", Disposition: httpx.Inline(file.Name), Length: file.Size}
-			f, err := os.Open(file.Path)
-			if err != nil {
-				httpx.SendFileMissing(c.W, c.R, meta)
-				return
-			}
-			defer f.Close()
-			httpx.SendStream(c.W, c.R, f, meta)
+			// Panelda joyida ijro etiladi (inline); yuklab olish havolasi `download` bilan ishlaydi.
+			httpx.SendSeekable(c.W, c.R, video.File, "video/"+video.Extension, httpx.Inline(video.Name), video.Key)
 		}},
 	}
 }

@@ -12,6 +12,7 @@ import {
   commands,
   commandTargets,
   deviceCapabilities,
+  deviceRecordings,
   devices,
   lessonDevices,
   lessons,
@@ -152,12 +153,15 @@ export class DevicesService {
   // Qurilma identity'si bekor qilinadi: imzolangan so'rovlar rad, MeshAgent bog'lanishi o'chiriladi.
   async retire(ctx: RequestContext, deviceId: string): Promise<void> {
     const device = await this.manageable(ctx, deviceId);
+    const at = new Date(this.now());
     await this.db.transaction(async (tx) => {
-      await tx
-        .update(devices)
-        .set({ retiredAt: new Date(this.now()) })
-        .where(eq(devices.id, device.id));
+      await tx.update(devices).set({ retiredAt: at }).where(eq(devices.id, device.id));
       await tx.delete(meshBindings).where(eq(meshBindings.deviceId, device.id));
+      // Ochiq imtihon oynasi qolsa uni paneldan yopib bo'lmaydi: qamrov chiqarilgan qurilmani o'tkazib yuboradi.
+      await tx
+        .update(deviceRecordings)
+        .set({ disabledAt: at })
+        .where(and(eq(deviceRecordings.deviceId, device.id), isNull(deviceRecordings.disabledAt)));
       await this.#leaveLesson(tx, ctx, device.id);
       await this.ok(tx, ctx, 'device.retire', device);
     });
@@ -279,6 +283,7 @@ export class DevicesService {
       agent,
       capabilities: effectiveCapabilities(report, row.helperStatus, row.helperStatusAt, locked, this.now()),
       helperVersion: helperStatusSchema.safeParse(row.helperStatus).data?.version ?? null,
+      locked,
     };
   }
 

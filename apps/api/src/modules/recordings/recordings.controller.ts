@@ -9,11 +9,12 @@ import {
   Put,
   Query,
   Req,
+  Res,
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { declareRecordingRequestSchema, examRecordingRequestSchema } from '@netschool/contracts';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError } from '../../common/errors.ts';
 import { requestContext } from '../../common/request-context.ts';
@@ -87,16 +88,32 @@ export class AdminRecordingsController {
     return attachment(await this.recordings.view(requestContext(req), id));
   }
 
-  // Bitta lossless MP4 (video/mp4), yuklab olinadi.
+  // Bitta yaxlit video, qayta kodlashsiz. Pleyer istalgan joyga o'tishi uchun bayt oralig'i (Range) bilan beriladi.
   @Get('devices/:deviceId/recording.mp4')
-  async merge(@Param('deviceId') deviceId: string, @Query() query: unknown, @Req() req: Request) {
+  async merge(
+    @Param('deviceId') deviceId: string,
+    @Query() query: unknown,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
     const { from, to } = parseBody(rangeSchema, query);
-    const file = await this.recordings.merge(requestContext(req), deviceId, from, to);
-    return new StreamableFile(file.stream as never, {
-      type: 'video/mp4',
-      length: file.size,
-      // Inline: panel imtihon videosini joyida ijro etadi; yuklab olish havolasi `download` atributi bilan ishlaydi.
-      disposition: `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    // Ruxsat tekshirilguncha uzilib bo'lgan so'rovga `close` qayta kelmaydi.
+    if (res.destroyed) gone.abort();
+    const file = await this.recordings.merge(requestContext(req), deviceId, from, to, gone.signal);
+    res.setHeader('etag', file.etag);
+    res.setHeader('content-type', file.contentType);
+    // Inline: panel imtihon videosini joyida ijro etadi; yuklab olish havolasi `download` atributi bilan ishlaydi.
+    res.setHeader('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    // Yozuv umumiy keshga tushmasin: sendFile'ning standart `public` sarlavhasi yozilmaydi.
+    res.sendFile(file.path, { cacheControl: false, lastModified: false, dotfiles: 'allow' }, (err) => {
+      if (!err) return;
+      if (res.headersSent) return void res.destroy();
+      // Noto'g'ri oraliq (416) va shart (412): Content-Range'ni sendFile qo'ygan.
+      res.removeHeader('content-type');
+      res.removeHeader('content-disposition');
+      res.status((err as { status?: number }).status ?? 500).end();
     });
   }
 

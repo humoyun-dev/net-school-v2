@@ -86,7 +86,16 @@ func (s *Service) Claim(ctx context.Context, in ClaimInput, clientIP, corr strin
 			WHERE token_hash = $1 AND claimed_at IS NULL AND revoked_at IS NULL AND expires_at > $2
 			RETURNING id, organization_id, site_id, room_id`, tokenHash, now).Scan(&enrollment.id, &enrollment.org, &enrollment.site, &room)
 		if err == sql.ErrNoRows {
-			return nil, nil
+			// Javobi yo‘qolgan claim’ning aynan takrori (o‘sha qurilma va helper kaliti): o‘sha qurilma qaytadi, hech narsa yozilmaydi.
+			// Yuqoridagi UPDATE’dan keyin: parallel ketayotgan birinchi claim qator qulfida kutiladi, so‘ng uning qurilmasi ko‘rinadi.
+			same := Claimed{HeartbeatIntervalSeconds: heartbeatIntervalSeconds}
+			err := tx.QueryRowContext(ctx, `SELECT d.id, d.site_id FROM enrollments e JOIN devices d ON d.id = e.device_id
+				WHERE e.token_hash = $1 AND e.revoked_at IS NULL AND e.expires_at > $2 AND d.retired_at IS NULL
+				  AND d.public_key = $3 AND d.helper_public_key IS NOT DISTINCT FROM $4`, tokenHash, now, der, helperKey).Scan(&same.DeviceID, &same.SiteID)
+			if err == sql.ErrNoRows {
+				return nil, nil
+			}
+			return &same, err
 		}
 		if err != nil {
 			return nil, err
@@ -202,7 +211,13 @@ func (s *Service) claimWindowsRoom(ctx context.Context, tx *sql.Tx, in ClaimInpu
 		return nil, err
 	}
 	var existing string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM devices WHERE site_id = $1 AND machine_id = $2 AND retired_at IS NULL`, t.site, *in.MachineID).Scan(&existing)
+	var replay bool
+	err = tx.QueryRowContext(ctx, `SELECT id, chromeos_token_id IS NOT DISTINCT FROM $3 AND public_key = $4 AND helper_public_key IS NOT DISTINCT FROM $5
+		FROM devices WHERE site_id = $1 AND machine_id = $2 AND retired_at IS NULL`, t.site, *in.MachineID, t.id, der, helperKey).Scan(&existing, &replay)
+	if err == nil && replay {
+		// Javobi yo‘qolgan claim’ning aynan takrori (token, qurilma va helper kaliti o‘sha): yangi qurilma ham, audit ham yo‘q.
+		return &Claimed{existing, t.site, heartbeatIntervalSeconds}, nil
+	}
 	if err == nil {
 		return nil, conflict("Device is already enrolled", "already_enrolled")
 	}

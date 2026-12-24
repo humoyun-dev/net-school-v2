@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -74,6 +75,9 @@ func TestRosterPresenceCapabilitiesAndScope(t *testing.T) {
 		}
 	}
 	r.Agents = nil
+	if list[0].Locked || list[1].Locked {
+		t.Fatalf("darssiz bloklangan: %+v", list)
+	}
 	if raw, _ := jsonord.Marshal(list[0].Capabilities); string(raw) != `{"os":"windows","architecture":"x64","capabilities":{"classroom.overlay":{"state":"available","enforcement":"hard"},"classroom.sas_block":{"state":"available"}},"desktopSession":"windows","protocolVersion":1}` {
 		t.Fatalf("capabilities: %s", raw)
 	}
@@ -90,6 +94,13 @@ func TestRosterPresenceCapabilitiesAndScope(t *testing.T) {
 		t.Fatal("qulflangan qurilma")
 	} else if raw, _ := jsonord.Marshal(list[0].Capabilities); !strings.Contains(string(raw), `"enforcement":"soft","reason":"hook_failed"`) {
 		t.Fatalf("locked: %s", raw)
+	}
+	// Panel katagi bloklanganini shu maydondan biladi (oxirgi buyruqdan emas), o‘chiq kompyuterda ham.
+	if site, err := r.ListSite(t.Context(), admin, "corr", site); err != nil || !list[0].Locked || list[1].Locked || !site[0].Locked || site[1].Locked {
+		t.Fatalf("locked maydoni: %+v %+v %v", list, site, err)
+	}
+	if raw, _ := json.Marshal(list[2]); !strings.HasSuffix(string(raw), `,"helperVersion":null,"locked":false}`) {
+		t.Fatalf("maydon tartibi: %s", raw)
 	}
 	other := scan(`INSERT INTO organizations (name) VALUES ('X') RETURNING id`)
 	foreign := &access.Actor{UserID: admin.UserID, OrganizationID: other, Assignments: []access.Assignment{{Role: access.RoleSchoolAdmin, OrganizationID: other}}}

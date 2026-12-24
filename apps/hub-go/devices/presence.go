@@ -175,10 +175,10 @@ func (p *Presence) Heartbeat(ctx context.Context, device deviceauth.Device, visi
 	return out, nil
 }
 
-// examLease device_recordings qatori bo‘lsa (admin yoqqan) imtihon lease’i; grant jadvalisiz, har heartbeat’da qayta beriladi.
+// examLease ochiq device_recordings oynasi bo‘lsa (admin yoqqan) imtihon lease’i; grant jadvalisiz, har heartbeat’da qayta beriladi.
 func (p *Presence) examLease(ctx context.Context, deviceID string, now time.Time) (*RecordingLease, error) {
 	var one int
-	switch err := p.DB.QueryRowContext(ctx, `SELECT 1 FROM device_recordings WHERE device_id = $1`, deviceID).Scan(&one); err {
+	switch err := p.DB.QueryRowContext(ctx, `SELECT 1 FROM device_recordings WHERE device_id = $1 AND disabled_at IS NULL`, deviceID).Scan(&one); err {
 	case sql.ErrNoRows:
 		return nil, nil
 	case nil:
@@ -295,6 +295,11 @@ func (p *Presence) ReportHelperStatus(ctx context.Context, device deviceauth.Dev
 	return err
 }
 
+// UpdateHeld NetSchool yangilanishi berilmaydigan qurilma (`t` — software_action_targets): u mijozni qayta ishga tushiradi,
+// darsda bloklangan ekran ochilardi, imtihonda yozuv uzilardi. Shu qoida `software` paketida ham.
+const UpdateHeld = `(EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL)
+	OR EXISTS (SELECT 1 FROM device_recordings dr WHERE dr.device_id = t.device_id AND dr.disabled_at IS NULL))`
+
 // LockState contracts `helperLockStateSchema`; maydon tartibi Nest `lockStateOf` dagidek.
 type LockState struct {
 	Locked             bool                   `json:"locked"`
@@ -341,11 +346,11 @@ func (p *Presence) LockStateOf(ctx context.Context, device deviceauth.Device) (*
 		WHERE t.device_id = $1 AND t.status = 'pending' AND a.expires_at > $2 ORDER BY a.created_at, a.id LIMIT 1`, device.ID, now); err != nil {
 		return nil, err
 	}
-	// rollout.service.ts `pendingSoftwareOf`: yangilanish Companion’ni qayta ishga tushiradi, a’zolik tugaguncha berilmaydi.
+	// rollout.service.ts `pendingSoftwareOf`.
 	if out.SoftwareAction, err = pending(`SELECT a.id FROM software_action_targets t JOIN software_actions a ON a.id = t.action_id
 		JOIN software_packages p ON p.id = a.package_id
 		WHERE t.device_id = $1 AND t.status = 'pending'
-		  AND NOT (a.type = 'update' AND EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL))
+		  AND NOT (a.type = 'update' AND `+UpdateHeld+`)
 		ORDER BY a.created_at, a.id LIMIT 1`, device.ID); err != nil {
 		return nil, err
 	}

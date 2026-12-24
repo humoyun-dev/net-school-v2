@@ -344,6 +344,13 @@
       "when": 1798030229329,
       "tag": "0048_handy_speed",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798102249808,
+      "tag": "0049_old_slayback",
+      "breakpoints": true
     }
   ]
 }

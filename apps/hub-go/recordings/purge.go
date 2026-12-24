@@ -44,11 +44,15 @@ func (s *Store) Purge(ctx context.Context, db *sql.DB, now time.Time, scanArchiv
 	if _, err := tx.ExecContext(ctx, `DELETE FROM lesson_recording_grants WHERE expires_at < $1`, now.Add(-retention)); err != nil {
 		return 0, err
 	}
+	// Saqlash muddatidan eski bo‘lak baribir rad etiladi, yopilgan imtihon oynasi endi kerak emas.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_recordings WHERE disabled_at < $1`, now.Add(-retention)); err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE lesson_recordings SET status = 'deleting'
 		WHERE started_at < $1 OR (status = 'pending' AND created_at < $2)`, now.Add(-retention), now.Add(-pendingTTL)); err != nil {
 		return 0, err
 	}
-	if _, err := queueOverQuota(ctx, tx, s.QuotaBytes); err != nil {
+	if err := queueOverQuota(ctx, tx, s.QuotaBytes); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -72,24 +76,17 @@ func (s *Store) Purge(ctx context.Context, db *sql.DB, now time.Time, scanArchiv
 	return removed + orphans, nil
 }
 
-// queueOverQuota recordings.service.ts `#queueOverQuota`: hajm limitdan oshsa yangisidan boshlab sig‘adigan bo‘laklar qoladi, qolgani
-// `deleting` (ID ro‘yxati bazadan chiqmaydi). Faqat `deleting` hajmi oshirsa ham true (o‘chirish navbati bor).
-func queueOverQuota(ctx context.Context, tx *sql.Tx, limit int64) (bool, error) {
-	var ready, total int64
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size) FILTER (WHERE status = 'ready'), 0), coalesce(sum(size), 0)
-		FROM lesson_recordings WHERE status IN ('ready', 'deleting')`).Scan(&ready, &total); err != nil {
-		return false, err
-	}
-	if total <= limit {
-		return false, nil
-	}
-	if ready <= limit {
-		return true, nil
+// queueOverQuota recordings.service.ts `#queueOverQuota`: tayyor bo‘laklar hajmi limitdan oshsa yangisidan boshlab sig‘adiganlari
+// qoladi, qolgani `deleting` (ID ro‘yxati bazadan chiqmaydi).
+func queueOverQuota(ctx context.Context, tx *sql.Tx, limit int64) error {
+	var ready int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size), 0) FROM lesson_recordings WHERE status = 'ready'`).Scan(&ready); err != nil || ready <= limit {
+		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE lesson_recordings SET status = 'deleting' WHERE id IN (
 		SELECT id FROM (SELECT id, sum(size) OVER (ORDER BY created_at DESC, id DESC) AS bytes FROM lesson_recordings WHERE status = 'ready') ranked
 		WHERE bytes > $1)`, limit)
-	return true, err
+	return err
 }
 
 // drain `deleting` qatorlarini sahifalab o‘chiradi. Katalog ulanmagan bo‘lsa ENOENT faylning o‘chganini isbotlamaydi:

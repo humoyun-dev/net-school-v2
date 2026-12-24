@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { auditEvents, powerActions, powerActionTargets } from '../src/db/schema.ts';
 import { PowerWorker } from '../src/modules/power/power.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
+import { seedExamWindow } from './support/device.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
 import { confirmedPower, seedBoundDevice, setSiteDomain } from './support/power.ts';
@@ -115,6 +116,15 @@ describe('power worker', () => {
     setOnline(d.nodeId, true);
     await worker().tick(T0 + 40_000);
     expect(await target(id)).toMatchObject({ status: 'succeeded' });
+  });
+
+  test('a reboot ordered by an admin is sent to a computer in exam recording', async () => {
+    const d = await bound();
+    await seedExamWindow(app.db.db, orgId, siteId, d.deviceId, T0 - 60_000);
+    const id = await act('reboot', 1);
+    await worker().tick(T0);
+    expect(mesh.powerRequests).toHaveLength(1);
+    expect(await target(id)).toMatchObject({ status: 'sent' });
   });
 
   // P0c: Windows'da ochiq dastur yumshoq o'chirishni to'sib qo'ydi. 60 s dan keyin ham onlayn — bir marta majburiy.

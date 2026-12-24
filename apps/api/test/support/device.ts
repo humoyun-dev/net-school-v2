@@ -1,6 +1,6 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import type { Db } from '../../src/db/client.ts';
-import { devices } from '../../src/db/schema.ts';
+import { deviceRecordings, devices } from '../../src/db/schema.ts';
 import type { TestApp, TestResponse } from './app.ts';
 
 export interface DeviceKey {
@@ -82,4 +82,23 @@ export async function seedDevice(
     .returning();
   if (!row) throw new Error('seed device');
   return row.id;
+}
+
+// Imtihon yozuvi oynasi (admin yoqqan holat); `disabledAt` berilmasa ochiq.
+export async function seedExamWindow(
+  db: Db,
+  orgId: string,
+  siteId: string,
+  deviceId: string,
+  enabledAt: number,
+  disabledAt?: number,
+): Promise<void> {
+  await db.insert(deviceRecordings).values({
+    deviceId,
+    organizationId: orgId,
+    siteId,
+    enabledAt: new Date(enabledAt),
+    disabledAt: disabledAt === undefined ? null : new Date(disabledAt),
+    enabledBy: randomUUID(),
+  });
 }

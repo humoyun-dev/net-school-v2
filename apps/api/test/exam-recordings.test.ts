@@ -1,12 +1,14 @@
-import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { examRecordingListSchema } from '@netschool/contracts';
+import { EXAM_CONFIRM_MS, examRecordingListSchema } from '@netschool/contracts';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, deviceRecordings, lessonRecordings } from '../src/db/schema.ts';
+import { API_CONFIG, type ApiConfig } from '../src/config/config.ts';
+import { auditEvents, deviceRecordings, devices, lessonRecordings } from '../src/db/schema.ts';
+import { RecordingsService } from '../src/modules/recordings/recordings.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
 import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, signingInput } from './support/device.ts';
@@ -16,7 +18,6 @@ import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'ns-exam-'));
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
-const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
 let now = 1_820_000_000_000;
 let app: TestApp;
@@ -73,6 +74,8 @@ const heartbeat = (recording = true) =>
 const examPost = (cookie: string, body: unknown) => app.request('POST', '/api/v1/exam-recordings', { cookie, body });
 const examList = (cookie: string) => app.request('GET', '/api/v1/exam-recordings', { cookie });
 const enablePc = () => examPost(admin, { scope: { kind: 'devices', deviceIds: [pc.id] }, enabled: true });
+const disablePc = () => examPost(admin, { scope: { kind: 'devices', deviceIds: [pc.id] }, enabled: false });
+const windows = () => app.db.db.select().from(deviceRecordings).orderBy(deviceRecordings.enabledAt);
 
 function putContent(id: string, body: Buffer): Promise<number> {
   now += 1;
@@ -98,12 +101,12 @@ function putContent(id: string, body: Buffer): Promise<number> {
   });
 }
 
-const declareExam = (startedAt: number, seq = 0, body = randomBytes(200)) =>
+const declareExam = (startedAt: number, seq = 0, body = randomBytes(200), durationMs = 1) =>
   asDevice('POST', '/api/v1/device/recordings', {
     captureMode: 'exam',
     seq,
     startedAt: new Date(startedAt).toISOString(),
-    durationMs: 1,
+    durationMs,
     size: body.length,
     sha256: sha(body),
   });
@@ -153,8 +156,44 @@ describe('exam recording segment declare', () => {
     expect(existsSync(join(dir, declared.json.id))).toBe(true);
   });
 
-  test('declare is denied when exam recording is off for the device', async () => {
+  test('declare is denied when exam recording was never on for the device', async () => {
     expect((await declareExam(now - 1, 0)).status).toBe(403);
+  });
+
+  // Ilgari o'chirish qatorni o'chirar, qayta yoqish esa `enabled_at`ni surar edi: hub 403 berar, kompyuter bo'lakni o'chirar edi.
+  test('pieces that began inside any window are accepted after Stop, and pieces begun after Stop are not', async () => {
+    const first = now;
+    await enablePc();
+    now += 60_000;
+    const stopped = now;
+    await disablePc();
+    now += 60_000;
+    const second = now;
+    await enablePc();
+    now += 60_000;
+    await disablePc();
+    now += 60_000;
+    const body = randomBytes(200);
+    // To'xtatish paytida ochiq turgan bo'lak (boshi oynada, oxiri undan keyin): e'lon va baytlar.
+    const open = await declareExam(stopped - 1000, 1, body, 30_000);
+    expect(open.status).toBe(201);
+    expect(await putContent(open.json.id, body)).toBe(204);
+    // Yuborilmay qolgan eskilar: ikkala oynaning birinchi va oxirgi lahzasi.
+    expect((await declareExam(first, 2)).status).toBe(201);
+    expect((await declareExam(stopped, 3)).status).toBe(201);
+    expect((await declareExam(second, 4)).status).toBe(201);
+    // Oynadan oldin, oynalar orasida va oxirgi to'xtatishdan keyin boshlanganlari.
+    expect((await declareExam(first - 1, 5)).status).toBe(403);
+    expect((await declareExam(stopped + 1, 6)).status).toBe(403);
+    expect((await declareExam(second - 1, 7)).status).toBe(403);
+    expect((await declareExam(second + 60_001, 8)).status).toBe(403);
+  });
+
+  test('a PC clock up to 30 seconds ahead of the hub does not lose its piece', async () => {
+    await enablePc();
+    // declareExam soatni 1 ms suradi: tugash hub vaqtidan aynan 30 s va 30 s + 1 ms keyin.
+    expect((await declareExam(now + 1, 0, randomBytes(200), 30_000)).status).toBe(201);
+    expect((await declareExam(now + 1, 1, randomBytes(200), 30_001)).status).toBe(403);
   });
 });
 
@@ -164,11 +203,123 @@ describe('exam recording admin toggle + list', () => {
     const listed = examRecordingListSchema.parse((await examList(admin)).json);
     expect(listed.devices).toHaveLength(1);
     expect(listed.devices[0]).toMatchObject({ deviceId: pc.id, hostname: 'pc-01', siteId });
-    const off = await examPost(admin, { scope: { kind: 'devices', deviceIds: [pc.id] }, enabled: false });
+    const off = await disablePc();
     expect(off.json).toEqual({ enabled: false, devices: 1 });
     expect((await examList(admin)).json.devices).toHaveLength(0);
     const audit = (await app.db.db.select().from(auditEvents)).filter((e) => e.action === 'recording.exam');
     expect(audit).toHaveLength(2);
+  });
+
+  test('enabling a wider scope keeps the window that is already open', async () => {
+    const enabledAt = now;
+    await enablePc();
+    now += 60_000;
+    const scope = { kind: 'sites', siteIds: [siteId] };
+    expect((await examPost(admin, { scope, enabled: true, confirmDeviceCount: 2 })).json.devices).toBe(2);
+    const rows = await windows();
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.deviceId === pc.id)?.enabledAt.getTime()).toBe(enabledAt);
+    expect((await declareExam(enabledAt, 0)).status).toBe(201);
+  });
+
+  test('stop closes the window instead of deleting it, and on/off/on in one millisecond ends up on', async () => {
+    for (const press of [enablePc, disablePc, enablePc]) expect((await press()).status).toBe(200);
+    expect(await windows()).toMatchObject([{ deviceId: pc.id, disabledAt: null }]);
+    now += 1000;
+    await disablePc();
+    expect(await windows()).toMatchObject([{ deviceId: pc.id, disabledAt: new Date(now) }]);
+    now += 1000;
+    await enablePc();
+    expect((await windows()).map((w) => w.disabledAt?.getTime() ?? null)).toEqual([now - 1000, null]);
+    expect((await examList(admin)).json.devices).toMatchObject([{ enabledAt: new Date(now).toISOString() }]);
+  });
+
+  test('an administrator pressing while another is still being served joins the same window', async () => {
+    const enabledAt = new Date(now - 1000);
+    let press: ReturnType<typeof enablePc> | undefined;
+    await app.db.db.transaction(async (tx) => {
+      await tx.select().from(devices).where(eq(devices.id, pc.id)).for('update');
+      await tx
+        .insert(deviceRecordings)
+        .values({ deviceId: pc.id, organizationId: orgId, siteId, enabledAt, enabledBy: randomUUID() });
+      press = enablePc();
+      // Haqiqiy PostgreSQL'da ikkinchi so'rov shu orada qurilma qulfiga yetib keladi.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect((await press)?.status).toBe(200);
+    expect(await windows()).toMatchObject([{ enabledAt, disabledAt: null }]);
+  });
+
+  test('with capture disabled on the hub Start is refused and Stop still works', async () => {
+    await enablePc();
+    const store = app.get<ApiConfig>(API_CONFIG).recordings;
+    if (!store) throw new Error('recording fixture missing');
+    store.captureEnabled = false;
+    try {
+      const on = await enablePc();
+      expect([on.status, on.json.error.code]).toEqual([409, 'capability_unavailable']);
+      expect((await disablePc()).status).toBe(200);
+    } finally {
+      store.captureEnabled = true;
+    }
+    expect(await windows()).toMatchObject([{ disabledAt: new Date(now) }]);
+  });
+
+  test('a retired PC leaves the list', async () => {
+    await enablePc();
+    await app.db.db
+      .update(devices)
+      .set({ retiredAt: new Date(now) })
+      .where(eq(devices.id, pc.id));
+    expect((await examList(admin)).json.devices).toEqual([]);
+  });
+
+  test('state tells whether video of this window really reaches the hub', async () => {
+    const state = async () => examRecordingListSchema.parse((await examList(admin)).json).devices[0]?.state;
+    const piece = (seq: number, endedAt: number, status = 'ready') =>
+      app.db.db.insert(lessonRecordings).values({
+        id: randomUUID(),
+        organizationId: orgId,
+        siteId,
+        lessonId: null,
+        deviceId: pc.id,
+        seq,
+        startedAt: new Date(endedAt - 60_000),
+        durationMs: 60_000,
+        size: 1,
+        sha256: 'a'.repeat(64),
+        status,
+        createdAt: new Date(now),
+      });
+    const enabledAt = now;
+    await enablePc();
+    await piece(0, enabledAt + 59_999); // oynadan oldin boshlangan
+    await piece(1, enabledAt + EXAM_CONFIRM_MS, 'pending');
+    now = enabledAt + EXAM_CONFIRM_MS;
+    expect(await state()).toBe('starting');
+    now += 1;
+    expect(await state()).toBe('silent');
+    now += 60_000;
+    await piece(2, now - EXAM_CONFIRM_MS);
+    expect(await state()).toBe('recording');
+    now += 1;
+    expect(await state()).toBe('silent');
+    await piece(3, now);
+    expect(await state()).toBe('recording');
+  });
+
+  test('purge forgets a closed window after the retention and keeps open ones', async () => {
+    await enablePc();
+    now += 1000;
+    await disablePc();
+    const closedAt = now;
+    now += 1000;
+    await enablePc();
+    const service = app.get<RecordingsService>(RecordingsService);
+    await service.purge(closedAt + 7 * 86_400_000);
+    expect(await windows()).toHaveLength(2);
+    await service.purge(closedAt + 7 * 86_400_000 + 1);
+    expect(await windows()).toMatchObject([{ disabledAt: null }]);
   });
 
   test('multi-device scope needs an exact confirm count (409)', async () => {
@@ -195,69 +346,5 @@ describe('exam recording admin toggle + list', () => {
       403,
     );
     expect((await examList(adminB)).json.devices).toHaveLength(0);
-  });
-});
-
-describe('exam recording merge', () => {
-  // Tayyor darssiz segment qatori + diskdagi bayt.
-  const seedSegment = async (seq: number, startedAt: number, data: Buffer) => {
-    const id = randomUUID();
-    await app.db.db.insert(lessonRecordings).values({
-      id,
-      organizationId: orgId,
-      siteId,
-      lessonId: null,
-      deviceId: pc.id,
-      seq,
-      startedAt: new Date(startedAt),
-      durationMs: 200,
-      size: data.length,
-      sha256: sha(data),
-      status: 'ready',
-      createdAt: new Date(now),
-    });
-    writeFileSync(join(dir, id), data);
-  };
-  const mergeUrl = (from: number, to: number) =>
-    `/api/v1/devices/${pc.id}/recording.mp4?from=${new Date(from).toISOString()}&to=${new Date(to).toISOString()}`;
-
-  test.runIf(hasFfmpeg)('merges ready segments into one mp4 (stream copy)', async () => {
-    const at = now;
-    for (const seq of [0, 1]) {
-      const tmp = join(dir, `src-${seq}.mp4`);
-      const r = spawnSync('ffmpeg', [
-        '-y',
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc=duration=0.2:size=128x96:rate=5',
-        '-pix_fmt',
-        'yuv420p',
-        tmp,
-      ]);
-      expect(r.status).toBe(0);
-      const data = readFileSync(tmp);
-      rmSync(tmp);
-      await seedSegment(seq, at + seq, data);
-    }
-    const res = await app.request('GET', mergeUrl(at - 1, at + 10_000), { cookie: admin });
-    expect(res.status).toBe(200);
-  });
-
-  test('invalid or unmergeable segments return 500 internal', async () => {
-    const at = now;
-    await seedSegment(0, at, Buffer.from('not-a-video'));
-    await seedSegment(1, at + 1, Buffer.from('still-not'));
-    const res = await app.request('GET', mergeUrl(at - 1, at + 10_000), { cookie: admin });
-    expect(res.status).toBe(500);
-    expect(res.json.error.code).toBe('internal');
-  });
-
-  test('404 when there are no segments in range', async () => {
-    const res = await app.request('GET', mergeUrl(now, now + 1000), { cookie: admin });
-    expect(res.status).toBe(404);
   });
 });

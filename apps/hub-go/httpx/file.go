@@ -104,6 +104,16 @@ func SendStream(w http.ResponseWriter, r *http.Request, body io.Reader, m FileMe
 	}
 }
 
+// SendSeekable diskdagi tayyor faylni bayt oralig‘i bilan beradi (`Range` — 206 yoki 416, `Accept-Ranges`, kuchli ETag): video pleyer
+// istalgan joyga o‘ta oladi va uzilgan oqimni davom ettiradi. HEAD’da tanasiz. etag qo‘shtirnoqsiz.
+func SendSeekable(w http.ResponseWriter, r *http.Request, file io.ReadSeeker, contentType, disposition, etag string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Disposition", disposition)
+	h.Set("ETag", `"`+etag+`"`)
+	http.ServeContent(w, r, "", time.Time{}, file)
+}
+
 // SendFileMissing Nest StreamableFile `errorHandler`: oqim sarlavhadan oldin ochilmasa (fayl diskda yo‘q) 400 `Bad Request` matni,
 // Content-Disposition qoladi, Content-Type `…; charset=utf-8` bo‘ladi va Express ETag qo‘shadi. Yo‘l javobga chiqmaydi.
 func SendFileMissing(w http.ResponseWriter, r *http.Request, m FileMeta) {

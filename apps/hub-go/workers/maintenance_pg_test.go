@@ -217,7 +217,12 @@ func TestMaintenancePurge(t *testing.T) {
 	for _, until := range []time.Time{f.at, f.at.Add(time.Millisecond)} {
 		f.exec(`INSERT INTO thumbnail_watches (device_id, organization_id, watched_until) VALUES ($1, $2, $3)`, f.Device(t, f.Room, nil), f.Org, until)
 	}
-	eq(t, "o‘chirildi", f.tick(f.at).Purged, 4)
+	for i, expires := range []time.Time{f.at, f.at.Add(time.Millisecond)} {
+		f.exec(`INSERT INTO auth_sessions (user_id, token_hash, last_seen_at, expires_at) VALUES ($1, $2, $3, $4)`, f.Teacher, []byte{byte(i)}, f.at, expires)
+	}
+	eq(t, "o‘chirildi", f.tick(f.at).Purged, 5)
+	eq(t, "sessiya", f.count(`SELECT 1 FROM auth_sessions WHERE expires_at > $1`, f.at), 1)
+	eq(t, "eski sessiya", f.count(`SELECT 1 FROM auth_sessions`), 1)
 	eq(t, "kuzatuv", f.count(`SELECT 1 FROM thumbnail_watches`), 1)
 	eq(t, "kalit", f.one(`SELECT key FROM idempotency_keys`), "new-key-1")
 	eq(t, "outbox", f.count(`SELECT 1 FROM outbox`), 2)
@@ -334,6 +339,17 @@ func TestMaintenanceAdvancesSoftwareRollouts(t *testing.T) {
 	f.tick(f.at.Add(18 * time.Minute))
 	eq(t, "darsda", tstatus(update, d6), "pending")
 	eq(t, "kutish yangilandi", f.count(`SELECT 1 FROM software_action_targets WHERE action_id = $1 AND released_at > $2`, update, old), 1)
+
+	// Darssiz imtihon yozuvidagi kompyuter ham shunday; o‘chirilgach kutish odatdagidek tugaydi.
+	d7 := f.Device(t, "", nil)
+	f.exec(`INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) VALUES ($1, $2, $3, $4, $5)`, d7, f.Org, f.Site, f.at, f.Admin)
+	examUpdate := action("update")
+	target(examUpdate, d7, 0, "pending", &old, nil)
+	f.tick(f.at.Add(19 * time.Minute))
+	eq(t, "imtihonda", tstatus(examUpdate, d7), "pending")
+	f.exec(`UPDATE device_recordings SET disabled_at = $1`, f.at)
+	f.tick(f.at.Add(25 * time.Hour))
+	eq(t, "imtihondan keyin", tstatus(examUpdate, d7), "expired")
 }
 
 func TestMaintenanceOneFailingStepDoesNotStopOthers(t *testing.T) {
@@ -588,6 +604,28 @@ func TestMaintenanceFilesContinuePastUnlinkErrors(t *testing.T) {
 	}
 	eq(t, "ikkinchi fayl", exists(files, ids[1]) || exists(files, ids[2]), false)
 	eq(t, "qatorlar", f.count(`SELECT 1 FROM lesson_files`), 0)
+}
+
+// Yozuv hajmi va muddatini faqat shu tozalash ushlaydi: dars fayllaridagi xato uni to‘xtatmaydi, xato esa qaytariladi.
+func TestMaintenancePurgesRecordingsWhenLessonFilesFail(t *testing.T) {
+	f := newMaintenance(t)
+	files, archive := t.TempDir(), t.TempDir()
+	writeFile(t, files, arch.Sentinel)
+	f.m.Files = &lessonfiles.Store{Dir: files, RetentionDays: 30}
+	f.m.Recordings = &recordings.Store{Dir: archive, RetentionDays: 7, QuotaBytes: 1 << 40}
+	old := f.at.Add(-31 * 24 * time.Hour)
+	stuck := f.one(`INSERT INTO lesson_files (organization_id, site_id, lesson_id, kind, name, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 'material', 'a', 1, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, f.Lesson(t, f.Room, f.Teacher, f.at), old)
+	if err := os.MkdirAll(filepath.Join(files, stuck, "x"), 0o700); err != nil { // bo‘sh bo‘lmagan katalog o‘chmaydi
+		t.Fatal(err)
+	}
+	video := f.one(`INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 1, $4, 1000, 10, 'sha', 'ready', $4) RETURNING id`, f.Org, f.Site, f.Device(t, f.Room, &f.at), old)
+	writeFile(t, archive, video)
+	if _, err := f.m.Tick(t.Context(), f.at); err == nil {
+		t.Fatal("dars fayllari xatosi yo‘qoldi")
+	}
+	eq(t, "eski yozuv o‘chdi", exists(archive, video), false)
 }
 
 // Arxiv papkasidagi simvolik havola va fayl bo‘lmagan yozuvlar reconcile'da e‘tiborga olinmaydi, havola nishoniga tegilmaydi.

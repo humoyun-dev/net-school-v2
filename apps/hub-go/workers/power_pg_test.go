@@ -504,3 +504,50 @@ func TestPowerLessonActionMissesAfterTwoMinutes(t *testing.T) {
 	f.step(t0.Add(2*time.Minute + time.Millisecond))
 	eq(t, "o‘tib ketgan", f.status(action), "missed")
 }
+
+// Dars tugashi amali imtihon yozuvi yoqiq qurilmaga bormaydi (dars yo‘q bo‘lsa ham), yumshoq amaldan keyin yoqilsa majburiysi ham.
+// Yopiq oyna to‘smaydi, admin qo‘lda buyurgan qayta yuklash esa boradi.
+func TestPowerExamBusyCancelsLessonRestart(t *testing.T) {
+	f := newPower(t)
+	open := func(d boundDevice) {
+		f.exec(`INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) VALUES ($1, $2, $3, $4, $5)`,
+			d.device, f.Org, f.Site, f.at, f.Admin)
+	}
+	restart := func(d boundDevice) string {
+		f.exec(`UPDATE devices SET room_id = $2 WHERE id = $1`, d.device, f.Room)
+		lesson := f.Lesson(t, f.Room, f.Teacher, f.at.Add(-time.Hour))
+		f.exec(`UPDATE lessons SET status = 'ended', ended_at = $2, end_reason = 'timeout' WHERE id = $1`, lesson, f.at)
+		f.exec(`UPDATE lesson_devices SET released_at = $2 WHERE lesson_id = $1`, lesson, f.at)
+		return f.one(`INSERT INTO power_actions (organization_id, type, scope, site_ids, status, run_at, lesson_id, created_at)
+			VALUES ($1, 'reboot', jsonb_build_object('kind', 'devices', 'deviceIds', jsonb_build_array($2::text)), ARRAY[$3::uuid], 'scheduled', $4, $5, $4)
+			RETURNING id`, f.Org, d.device, f.Site, f.at, lesson)
+	}
+	exam := f.bound(true, f.Site)
+	action := restart(exam)
+	open(exam)
+	f.step(t0)
+	eq(t, "imtihonda bekor", f.target(action, exam), "cancelled")
+	eq(t, "yuborilmadi", f.sent(), 0)
+
+	f.at = sec(10)
+	manual := f.act("reboot", power.Scope{Kind: "devices", IDs: []string{exam.device}}, nil)
+	f.step(sec(10))
+	eq(t, "qo‘lda", f.target(manual, exam), "sent")
+	eq(t, "qo‘lda yuborildi", f.sent(), 1)
+
+	late := f.bound(true, f.Site)
+	f.at = sec(20)
+	open(late)
+	f.exec(`UPDATE device_recordings SET disabled_at = $2 WHERE device_id = $1`, late.device, sec(21))
+	f.at = sec(30)
+	action = restart(late)
+	f.step(sec(30))
+	eq(t, "yopiq oyna", f.target(action, late), "sent")
+	eq(t, "yopiq oyna yuborildi", f.sent(), 2)
+	open(late)
+	f.step(sec(90))
+	eq(t, "majburiy bosqich", f.target(action, late), "cancelled")
+	forced := f.mesh.ForcedRequests()
+	eq(t, "majburlangan", len(forced), 1)
+	eq(t, "faqat qo‘lda buyurilgani", forced[0].Upstream.NodeID, exam.node)
+}

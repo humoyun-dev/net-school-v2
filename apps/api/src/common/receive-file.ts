@@ -21,6 +21,7 @@ export async function receiveFile(body: Readable, path: string, maxBytes: number
       done(null, chunk);
     },
   });
-  await pipeline(body, inspect, createWriteStream(path, { flags: 'wx' }));
+  // flush: yopishdan oldin fsync. Chaqiruvchi shundan keyin bazaga `ready` yozadi: elektr o'chsa fayl bo'sh qolmasin.
+  await pipeline(body, inspect, createWriteStream(path, { flags: 'wx', flush: true }));
   return { size, sha256: hash.digest('hex'), head, tooLarge };
 }

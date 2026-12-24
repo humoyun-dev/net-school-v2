@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/audit"
+	"github.com/humoyun-dev/net-school/apps/hub-go/devices"
 	"github.com/humoyun-dev/net-school/apps/hub-go/internal/uuid"
 )
 
@@ -77,10 +78,10 @@ func advanceOne(ctx context.Context, db *sql.DB, id string, at time.Time) error 
 		return err
 	}
 	if a.kind == "update" {
-		// Darsdagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti dars tugagach boshlanadi.
+		// Darsdagi yoki imtihon yozuvidagi kompyuter "javob bermadi" hisoblanmaydi: kutish vaqti u tugagach boshlanadi.
 		if _, err := tx.ExecContext(ctx, `UPDATE software_action_targets t SET released_at = $2
 			WHERE t.action_id = $1 AND t.status = 'pending' AND t.fetched_at IS NULL
-			AND EXISTS (SELECT 1 FROM lesson_devices ld WHERE ld.device_id = t.device_id AND ld.released_at IS NULL)`, a.id, at); err != nil {
+			AND `+devices.UpdateHeld, a.id, at); err != nil {
 			return err
 		}
 	}

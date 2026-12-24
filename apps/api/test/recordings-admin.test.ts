@@ -76,22 +76,27 @@ const audits = async () =>
   (await app.db.db.select().from(auditEvents)).filter((e) => e.action === 'recording.view' && e.result === 'succeeded');
 
 describe('admin reads recordings', () => {
-  test('school admin sees segments ordered by seq with the gap visible', async () => {
+  test('school admin sees each PC with a ready piece once, by name', async () => {
+    const pc = (hostname: string) =>
+      seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey, { roomId, hostname });
+    const [second, silent] = [await pc('PC-00'), await pc('pc-02')];
     await seg(3);
     await seg(1);
-    await seg(2, { status: 'pending' });
+    await seg(1, { deviceId: second });
+    await seg(1, { deviceId: silent, status: 'pending' });
     const res = await list(admin);
     expect(res.status).toBe(200);
     const [l] = lessonRecordingsSchema.array().parse(res.json);
     expect(l).toMatchObject({ lessonId, title: 'Algebra', endedAt: null });
-    expect(l?.devices).toHaveLength(1);
-    expect(l?.devices[0]).toMatchObject({ deviceId: pcId, hostname: 'pc-01' });
-    expect(l?.devices[0]?.segments.map((s) => s.seq)).toEqual([1, 3]);
+    expect(res.json[0].devices).toEqual([
+      { deviceId: second, hostname: 'PC-00' },
+      { deviceId: pcId, hostname: 'pc-01' },
+    ]);
   });
 
   test('capture disabled preserves existing archive listing and download', async () => {
     const id = await seg(1);
-    expect((await list(admin)).json[0].devices[0].segments[0].id).toBe(id);
+    expect((await list(admin)).json[0].devices[0].deviceId).toBe(pcId);
     expect((await app.request('GET', `/api/v1/recordings/${id}/content`, { cookie: admin })).status).toBe(200);
   });
 

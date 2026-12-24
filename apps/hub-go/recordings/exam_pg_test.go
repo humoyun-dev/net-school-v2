@@ -1,10 +1,8 @@
 package recordings
 
 import (
+	"bytes"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -49,10 +47,177 @@ func TestExamDeclareAuthorization(t *testing.T) {
 		want string
 	}{
 		"yoqilishdan oldin": {examDeclare(1, lessonStart.Add(-time.Second), time.Minute, webm), "scope_denied"},
-		"kelajak":           {examDeclare(2, clock.Add(-time.Second), 2*time.Second, webm), "scope_denied"},
+		"kelajak":           {examDeclare(2, clock, 30*time.Second+time.Millisecond, webm), "scope_denied"},
+		"soati 30 s oldin":  {examDeclare(3, clock, 30*time.Second, webm), ""},
 	} {
-		if _, err := f.svc.Declare(ctx, f.device, c.in); code(err) != c.want {
+		if _, err := f.svc.Declare(ctx, f.device, c.in); code(err) != c.want || (c.want == "" && err != nil) {
 			t.Errorf("%s: %v, kutilgan %s", name, err, c.want)
+		}
+	}
+}
+
+// exam qamrov — f.device; now — hub vaqti.
+func (f *fixture) exam(t *testing.T, on bool, now time.Time) {
+	t.Helper()
+	f.svc.Now = func() time.Time { return now }
+	if _, err := f.svc.SetExam(t.Context(), f.admin(), "corr", ExamInput{Scope: power.Scope{Kind: "devices", IDs: []string{f.device.ID}}, Enabled: on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Stop bosilganda ochiq bo‘lak va hali yuklanmagan navbat keyin keladi: istalgan (yopilgan ham) oynada boshlangani qabul qilinadi.
+func TestExamPiecesArriveAfterTheWindowCloses(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	at := func(minute int) time.Time { return lessonStart.Add(time.Duration(minute) * time.Minute) }
+	f.exam(t, true, at(0))
+	f.exam(t, true, at(5)) // takroriy yoqish (kengroq qamrov) enabled_at ni surmaydi
+	f.exam(t, false, at(10))
+	f.exam(t, true, at(20))
+	f.exam(t, false, at(30))
+	f.svc.Now = func() time.Time { return clock }
+	for i, c := range []struct {
+		name  string
+		start time.Time
+		want  string
+	}{
+		{"takroriy yoqishdan oldingi navbat", at(1), ""},
+		{"Stop paytida ochiq bo‘lak", at(10).Add(-time.Second), ""},
+		{"Stop lahzasida", at(10), ""},
+		{"Stopdan keyin boshlangan", at(10).Add(time.Millisecond), "scope_denied"},
+		{"oynalar orasida", at(15), "scope_denied"},
+		{"ikkinchi oyna", at(25), ""},
+		{"ikkinchi Stopdan keyin", at(31), "scope_denied"},
+	} {
+		id, err := f.svc.Declare(ctx, f.device, examDeclare(int64(i), c.start, time.Minute, webm))
+		if code(err) != c.want || (c.want == "" && err != nil) {
+			t.Errorf("%s: %v, kutilgan %q", c.name, err, c.want)
+			continue
+		}
+		if c.want == "" {
+			if err := f.svc.Receive(ctx, f.device, id, int64(len(webm)), bytes.NewReader(webm)); err != nil {
+				t.Errorf("%s: yuklash: %v", c.name, err)
+			}
+		}
+	}
+	// Saqlash muddatidan eski yopilgan oynalar o‘chadi, ochig‘i qoladi.
+	f.exam(t, true, clock)
+	if _, err := f.svc.Store.Purge(ctx, f.DB, at(20).Add(7*day), false); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM device_recordings WHERE enabled_at = $1`, at(0)); n != 0 {
+		t.Fatalf("eski oyna qoldi: %d", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM device_recordings`); n != 2 {
+		t.Fatalf("yangi va ochiq oyna: %d", n)
+	}
+}
+
+func TestExamOnOffOnWithinOneMillisecond(t *testing.T) {
+	f := newFixture(t)
+	for _, on := range []bool{true, false, true} {
+		f.exam(t, on, clock)
+	}
+	if n := f.count(t, `SELECT count(*) FROM device_recordings WHERE disabled_at IS NULL`); n != 1 {
+		t.Fatalf("ochiq oyna: %d", n)
+	}
+}
+
+// Yozuv hubda o‘chiq bo‘lsa yoqish dars yozuvi kabi rad etiladi, o‘chirish esa doim mumkin.
+func TestExamNeedsCaptureOnlyToEnable(t *testing.T) {
+	f := newFixture(t)
+	f.exam(t, true, clock)
+	f.svc.Store.CaptureEnabled = false
+	if _, err := f.svc.SetExam(t.Context(), f.admin(), "corr", ExamInput{Scope: power.Scope{Kind: "organization"}, Enabled: true}); code(err) != "capability_unavailable" {
+		t.Fatalf("yoqish: %v", err)
+	}
+	f.exam(t, false, clock)
+	if n := f.count(t, `SELECT count(*) FROM device_recordings WHERE disabled_at IS NULL`); n != 0 {
+		t.Fatalf("o‘chirilmadi: %d", n)
+	}
+}
+
+// Ikki admin birga bossa yoki kompyuter shu payt hisobdan chiqarilsa SetExam qatorni kutadi va commit’dan keyingi holatni ko‘radi.
+func TestExamWaitsForConcurrentChanges(t *testing.T) {
+	for name, c := range map[string]struct {
+		query string
+		open  int
+	}{
+		"boshqa admin yoqdi": {`WITH d AS (SELECT * FROM devices WHERE id = $1 FOR UPDATE)
+			INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) SELECT id, organization_id, site_id, now(), id FROM d`, 1},
+		"hisobdan chiqdi": {`UPDATE devices SET retired_at = now() WHERE id = $1`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			tx, err := f.DB.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.Exec(c.query, f.device.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.svc.SetExam(t.Context(), f.admin(), "corr", ExamInput{Scope: power.Scope{Kind: "devices", IDs: []string{f.device.ID}}, Enabled: true})
+				done <- err
+			}()
+			for f.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+				select {
+				case err := <-done:
+					t.Fatalf("kutmadi: %v", err)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("SetExam: %v", err)
+			}
+			if n := f.count(t, `SELECT count(*) FROM device_recordings WHERE disabled_at IS NULL`); n != c.open {
+				t.Fatalf("ochiq oyna: %d", n)
+			}
+		})
+	}
+}
+
+// Panel "yozilyapti" ni qurilma onlaynligidan emas, hubga kelgan oxirgi bo‘lakdan biladi.
+func TestExamListState(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	hour := clock.Add(-time.Hour)
+	states := map[string]string{}
+	open := func(enabled time.Time, want string) string {
+		id := f.Device(t, f.Room, &clock)
+		f.exec(t, `INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) VALUES ($1, $2, $3, $4, $5)`, id, f.Org, f.Site, enabled, f.Admin)
+		states[id] = want
+		return id
+	}
+	open(hour, "silent")
+	open(clock.Add(-examConfirm), "starting")
+	f.piece(t, open(hour, "recording"), 0, clock.Add(-examConfirm-time.Minute), webm) // tugashi aynan chegarada
+	f.piece(t, open(hour, "silent"), 0, clock.Add(-examConfirm-time.Minute-time.Millisecond), webm)
+	f.piece(t, open(clock.Add(-examConfirm-time.Millisecond), "silent"), 0, clock.Add(-examConfirm-2*time.Millisecond), webm) // yoqilishdan oldingi bo‘lak isbot emas
+	lesson := open(hour, "recording")
+	f.exec(t, `INSERT INTO lesson_recordings (organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, $4, 0, $5, 10000, 5, $6, 'ready', $5)`, f.Org, f.Site, f.lesson, lesson, clock.Add(-time.Minute), sum(nil))
+	pending := open(hour, "silent")
+	f.exec(t, `INSERT INTO lesson_recordings (organization_id, site_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, 0, $4, 10000, 5, $5, 'pending', $4)`, f.Org, f.Site, pending, clock.Add(-time.Minute), sum(nil))
+	retired := open(hour, "")
+	f.exec(t, `UPDATE devices SET retired_at = $2 WHERE id = $1`, retired, clock)
+	closed := open(hour, "")
+	f.exec(t, `UPDATE device_recordings SET disabled_at = $2 WHERE device_id = $1`, closed, clock)
+	delete(states, retired)
+	delete(states, closed)
+	list, err := f.svc.ExamRecordings(ctx, f.admin())
+	if err != nil || len(list.Devices) != len(states) {
+		t.Fatalf("%+v %v", list, err)
+	}
+	for _, d := range list.Devices {
+		if d.State != states[d.DeviceID] {
+			t.Errorf("%s: %q, kutilgan %q", d.DeviceID, d.State, states[d.DeviceID])
 		}
 	}
 }
@@ -76,8 +241,11 @@ func TestExamToggleAndList(t *testing.T) {
 	if err != nil || off.Enabled {
 		t.Fatalf("o‘chirish: %+v %v", off, err)
 	}
-	if n := f.count(t, `SELECT count(*) FROM device_recordings`); n != 0 {
-		t.Fatalf("o‘chmadi: %d", n)
+	if n := f.count(t, `SELECT count(*) FROM device_recordings WHERE disabled_at = $1`, clock); n != 1 {
+		t.Fatalf("oyna yopilmadi: %d", n)
+	}
+	if list, err := f.svc.ExamRecordings(ctx, f.admin()); err != nil || len(list.Devices) != 0 {
+		t.Fatalf("yopilgan oyna ro‘yxatda: %+v %v", list, err)
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_events WHERE action = 'recording.exam' AND result = 'succeeded'`); n != 2 {
 		t.Fatalf("audit: %d", n)
@@ -111,49 +279,5 @@ func TestExamToggleTeacherDenied(t *testing.T) {
 	// power.Authorize rad etsa access.ErrDenied qaytadi (handler 403 scope_denied).
 	if _, err := f.svc.SetExam(ctx, teacher, "corr", ExamInput{Scope: power.Scope{Kind: "devices", IDs: []string{f.device.ID}}, Enabled: true}); !errors.Is(err, access.ErrDenied) {
 		t.Fatalf("o‘qituvchi: %v", err)
-	}
-}
-
-func TestExamMerge(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg yo‘q: merge sinovi o‘tkazilmadi")
-	}
-	f := newFixture(t)
-	ctx := t.Context()
-	// ffmpeg bilan ikki haqiqiy MP4 bo‘lak yaratib, tayyor qator va fayl sifatida joylaymiz (darssiz).
-	gen := func(seq int64, start time.Time) {
-		tmp := filepath.Join(t.TempDir(), "seg.mp4")
-		cmd := exec.Command("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-			"-i", "testsrc=duration=0.2:size=128x96:rate=5", "-pix_fmt", "yuv420p", tmp)
-		if err := cmd.Run(); err != nil {
-			t.Skipf("ffmpeg testsrc ishlamadi: %v", err)
-		}
-		data, err := os.ReadFile(tmp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var id string
-		if err := f.DB.QueryRow(`INSERT INTO lesson_recordings (organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
-			VALUES ($1, $2, NULL, $3, $4, $5, 200, $6, $7, 'ready', $8) RETURNING id`,
-			f.Org, f.Site, f.device.ID, seq, start, len(data), sum(data), clock).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(f.dir, id), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	gen(0, lessonStart.Add(10*time.Minute))
-	gen(1, lessonStart.Add(11*time.Minute))
-	opened, err := f.svc.Merge(ctx, f.admin(), "corr", f.device.ID, lessonStart, clock)
-	if err != nil {
-		t.Fatalf("merge: %v", err)
-	}
-	defer os.Remove(opened.Path)
-	if opened.Size == 0 {
-		t.Fatal("bo‘sh mp4")
-	}
-	// Bo‘lak bo‘lmagan qurilma: 404.
-	if _, err := f.svc.Merge(ctx, f.admin(), "corr", f.Device(t, f.Room, &clock), lessonStart, clock); code(err) != "not_found" {
-		t.Fatalf("bo‘sh oraliq: %v", err)
 	}
 }

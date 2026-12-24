@@ -33,6 +33,19 @@ type ChromeosTokenRow = typeof chromeosEnrollmentTokens.$inferSelect;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest();
 
+type DeviceRow = typeof devices.$inferSelect;
+
+const claimed = (device: DeviceRow) => ({
+  deviceId: device.id,
+  siteId: device.siteId,
+  heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000,
+});
+
+// Javobi yo'qolgan claim'ning aynan takrori: ikkala kalit ham o'sha (egaligi proof bilan isbotlangan). O'sha qurilma
+// qaytadi, hech narsa yozilmaydi; boshqa kalitga hech qachon berilmaydi.
+const isReplay = (device: DeviceRow, der: Buffer, helperKey: string | null) =>
+  device.keyFingerprint === keyFingerprint(der) && device.helperPublicKey === helperKey;
+
 @Injectable()
 export class EnrollmentsService {
   readonly #log = new Logger('Enrollments');
@@ -310,7 +323,22 @@ export class EnrollmentsService {
             ),
           )
           .returning();
-        if (!enrollment) return null;
+        // Avval sarflashga urinish: parallel birinchi claim shu qator qulfida kutiladi, so'ng uning qurilmasi ko'rinadi.
+        if (!enrollment) {
+          const [spent] = await tx
+            .select({ device: devices })
+            .from(enrollments)
+            .innerJoin(devices, eq(devices.id, enrollments.deviceId))
+            .where(
+              and(
+                eq(enrollments.tokenHash, tokenHash),
+                isNull(enrollments.revokedAt),
+                gt(enrollments.expiresAt, now),
+                isNull(devices.retiredAt),
+              ),
+            );
+          return spent && isReplay(spent.device, der, helperKey) ? claimed(spent.device) : null;
+        }
         const device = await this.#insertWindowsDevice(tx, enrollment, input, der, helperKey, now);
         await tx.update(enrollments).set({ deviceId: device.id }).where(eq(enrollments.id, enrollment.id));
         await this.audit.write(
@@ -327,7 +355,7 @@ export class EnrollmentsService {
           },
           correlationId,
         );
-        return { deviceId: device.id, siteId: device.siteId, heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000 };
+        return claimed(device);
       });
       return result ?? this.#claimFailed(tokenHash, 'invalid_token', correlationId, input.platform);
     } catch (err) {
@@ -423,10 +451,13 @@ export class EnrollmentsService {
       .for('update');
     if (!token) return null;
     const [existing] = await tx
-      .select({ id: devices.id })
+      .select()
       .from(devices)
       .where(and(eq(devices.siteId, token.siteId), eq(devices.machineId, machineId), isNull(devices.retiredAt)));
-    if (existing) throw new ApiError('conflict', 'Device is already enrolled', 'already_enrolled');
+    if (existing) {
+      if (existing.chromeosTokenId === token.id && isReplay(existing, der, helperKey)) return claimed(existing);
+      throw new ApiError('conflict', 'Device is already enrolled', 'already_enrolled');
+    }
     if (token.maxDevices !== null) {
       const [enrolled] = await tx
         .select({ n: count() })
@@ -454,7 +485,7 @@ export class EnrollmentsService {
       },
       correlationId,
     );
-    return { deviceId: device.id, siteId: device.siteId, heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000 };
+    return claimed(device);
   }
 
   // ChromeOS claim: token ko'p martalik (sarflanmaydi). Shu site'da shu machineId'li faol qurilma bo'lsa yangi qurilma
@@ -560,7 +591,7 @@ export class EnrollmentsService {
       },
       correlationId,
     );
-    return { deviceId: device.id, siteId: device.siteId, heartbeatIntervalSeconds: HEARTBEAT_INTERVAL_MS / 1000 };
+    return claimed(device);
   }
 
   // Companion xatosi — 401; helper kaliti yoki proof'i noto'g'ri bo'lsa — 400 (so'rov tuzilishi xato, token sarflanmaydi).

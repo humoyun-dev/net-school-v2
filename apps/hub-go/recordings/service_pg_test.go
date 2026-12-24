@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +40,7 @@ func newFixture(t *testing.T) *fixture {
 	dir := t.TempDir()
 	f := &fixture{Classroom: c, dir: dir}
 	f.svc = &Service{DB: c.DB, Now: func() time.Time { return clock },
-		Store: &Store{Dir: dir, RetentionDays: 7, QuotaBytes: 1 << 20, MaxSegmentBytes: 1000, CaptureEnabled: true}}
+		Store: &Store{Dir: dir, RetentionDays: 7, QuotaBytes: 1 << 20, MaxSegmentBytes: 1000, CaptureEnabled: true}, MergeDir: filepath.Join(t.TempDir(), "merge")}
 	f.device = deviceauth.Device{ID: c.Device(t, c.Room, &clock), OrganizationID: c.Org, SiteID: c.Site}
 	f.lesson = c.Lesson(t, c.Room, c.Teacher, lessonStart)
 	f.exec(t, `UPDATE lessons SET recording_authorized = true, title = 'Algebra' WHERE id = $1`, f.lesson)
@@ -106,13 +108,17 @@ func TestDeclareIsIdempotentAndWindowed(t *testing.T) {
 		want string
 	}{
 		"katta":               {f.declare(make([]byte, 1001), 1, start, time.Minute), "validation_failed"},
-		"kelajak":             {f.declare(webm, 2, clock.Add(-time.Second), 2*time.Second), "scope_denied"},
+		"kelajak":             {f.declare(webm, 2, clock, 30*time.Second+time.Millisecond), "scope_denied"},
 		"dars boshidan oldin": {f.declare(webm, 3, lessonStart.Add(-time.Second), time.Minute), "scope_denied"},
 		"ruxsatdan keyin":     {f.declare(webm, 4, lessonStart.Add(89*time.Minute), 2*time.Minute), "scope_denied"},
 	} {
 		if _, err := f.svc.Declare(ctx, f.device, c.in); code(err) != c.want {
 			t.Errorf("%s: %v, kutilgan %s", name, err, c.want)
 		}
+	}
+	// Kompyuter soati 30 s gacha oldinda bo‘lishi mumkin (imzo oynasi): bo‘lagi yo‘qolmaydi.
+	if _, err := f.svc.Declare(ctx, f.device, f.declare(webm, 6, clock, 30*time.Second)); err != nil {
+		t.Fatalf("30 s oldinda: %v", err)
 	}
 	other := deviceauth.Device{ID: f.Device(t, f.Room, &clock), OrganizationID: f.Org, SiteID: f.Site}
 	if _, err := f.svc.Declare(ctx, other, f.declare(webm, 5, start, time.Minute)); code(err) != "scope_denied" {
@@ -154,7 +160,7 @@ func TestTailSegmentAfterTheLessonEnds(t *testing.T) {
 	}
 }
 
-func TestReceiveStreamsVerifiesAndEvictsOldest(t *testing.T) {
+func TestReceiveStreamsAndVerifies(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	start := lessonStart.Add(10 * time.Minute)
@@ -185,12 +191,19 @@ func TestReceiveStreamsVerifiesAndEvictsOldest(t *testing.T) {
 			t.Fatalf("vaqtinchalik fayl qoldi: %s", e.Name())
 		}
 	}
-	// Kvota: yangisi sig‘masa eng eskisi o‘chiriladi (yangisidan boshlab sig‘adiganlari qoladi).
+	// Kvotadan oshgan yuklash qabul qilinadi; eng eskisini keyingi Purge o‘chiradi (yangisidan boshlab sig‘adiganlari qoladi).
 	f.svc.Store.QuotaBytes = int64(len(webm)) + 10
 	next := f.declare(mp4(), 1, start.Add(time.Minute), time.Minute)
 	second, _ := f.svc.Declare(ctx, f.device, next)
 	if err := f.svc.Receive(ctx, f.device, second, int64(len(mp4())), bytes.NewReader(mp4())); err != nil {
 		t.Fatalf("kvota: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM lesson_recordings WHERE status = 'ready'`); n != 2 {
+		t.Fatalf("yuklash kvotani hisoblamaydi: %d", n)
+	}
+	f.exec(t, `UPDATE lesson_recordings SET created_at = created_at - interval '1 second' WHERE id = $1`, id)
+	if _, err := f.svc.Store.Purge(ctx, f.DB, clock, false); err != nil {
+		t.Fatal(err)
 	}
 	if n := f.count(t, `SELECT count(*) FROM lesson_recordings WHERE status = 'ready'`); n != 1 {
 		t.Fatalf("tayyor: %d", n)
@@ -248,7 +261,11 @@ func TestAdminListings(t *testing.T) {
 	f.exec(t, `INSERT INTO lesson_devices (lesson_id, device_id, organization_id, site_id, joined_at) VALUES ($1, $2, $3, $4, $5)`, f.lesson, second.ID, f.Org, f.Site, lessonStart)
 	f.exec(t, `INSERT INTO lesson_recording_grants (organization_id, site_id, lesson_id, device_id, starts_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
 		f.Org, f.Site, f.lesson, second.ID, lessonStart, lessonStart.Add(90*time.Minute))
-	for i, d := range []deviceauth.Device{f.device, second} {
+	// Bir kompyuterning bir necha bo‘lagi ro‘yxatda bitta qator; kutilayotgan (yuklanmagan) bo‘lakning o‘zi kompyuterni qo‘shmaydi.
+	pending := deviceauth.Device{ID: f.Device(t, f.Room, &clock), OrganizationID: f.Org, SiteID: f.Site}
+	f.exec(t, `INSERT INTO lesson_recordings (organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
+		VALUES ($1, $2, $3, $4, 0, $5, 1000, 5, $6, 'pending', $5)`, f.Org, f.Site, f.lesson, pending.ID, clock, sum(nil))
+	for i, d := range []deviceauth.Device{f.device, second, second} {
 		body := append([]byte{0x1a, 0x45, 0xdf, 0xa3}, byte(i))
 		start := lessonStart.Add(time.Duration(10+i) * time.Minute)
 		id, err := f.svc.Declare(ctx, d, f.declare(body, int64(i), start, time.Minute))
@@ -266,6 +283,10 @@ func TestAdminListings(t *testing.T) {
 	// `localeCompare`: "PC-02" < "pc-10" (katta-kichik harfsiz, so‘ng raqam).
 	if *lessons[0].Devices[0].Hostname != "PC-02" || lessons[0].Title == nil || *lessons[0].Title != "Algebra" {
 		t.Fatalf("tartib: %+v", lessons[0])
+	}
+	want := fmt.Sprintf(`"devices":[{"deviceId":"%s","hostname":"PC-02"},{"deviceId":"%s","hostname":"pc-10"}]`, second.ID, f.device.ID)
+	if raw, _ := json.Marshal(lessons[0]); !strings.Contains(string(raw), want) {
+		t.Fatalf("shakl: %s", raw)
 	}
 	out, err := f.svc.OfDevice(ctx, f.admin(), "c2", f.device.ID, lessonStart, lessonStart.Add(2*time.Hour))
 	if err != nil || len(out.Segments) != 1 || out.Segments[0].LessonID == nil || *out.Segments[0].LessonID != f.lesson {

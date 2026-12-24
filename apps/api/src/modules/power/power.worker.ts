@@ -17,7 +17,15 @@ import { and, asc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'dri
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
-import { lessonDevices, lessons, meshBindings, powerActions, powerActionTargets, sites } from '../../db/schema.ts';
+import {
+  deviceRecordings,
+  lessonDevices,
+  lessons,
+  meshBindings,
+  powerActions,
+  powerActionTargets,
+  sites,
+} from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
 import { DEVICE_MANAGEMENT, type DeviceManagementFactory, requirePort } from '../devices/mesh.ts';
 import { MESH_LINK, type MeshLink } from '../health/health.controller.ts';
@@ -346,6 +354,7 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // Claim avval commit qilinadi. Dars amali adapterga ketayotganda cancelRestarts shu target qulfida kutadi.
+  // Dars tugagach admin imtihon yozuvini yoqqan kompyuter ham band: qayta yuklash ishni va yozuvni uzardi.
   async #sendIfLessonFree<T>(
     lessonId: string | null,
     actionId: string,
@@ -374,7 +383,11 @@ export class PowerWorker implements OnApplicationBootstrap, OnModuleDestroy {
           and(eq(lessons.status, 'active'), or(inArray(lessons.roomId, originRoom), inArray(lessons.id, deviceLesson))),
         )
         .limit(1);
-      if (busy) {
+      const [exam] = await tx
+        .select({ deviceId: deviceRecordings.deviceId })
+        .from(deviceRecordings)
+        .where(and(eq(deviceRecordings.deviceId, deviceId), isNull(deviceRecordings.disabledAt)));
+      if (busy || exam) {
         const at = new Date(now);
         await tx.update(powerActionTargets).set({ status: 'cancelled', finishedAt: at, updatedAt: at }).where(target);
         return;

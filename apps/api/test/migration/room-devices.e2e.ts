@@ -40,6 +40,7 @@ function bare(siteId: string, roomId: string, hostname: string, id: string = ran
     agent: 'unbound',
     capabilities: null,
     helperVersion: null,
+    locked: false,
   };
 }
 
@@ -192,7 +193,10 @@ test.each(['https', 'dotnet', 'go'] as const)('%s reads the v1 room device roste
           }),
         )
       : await probe(app, reader, correlationId, requests);
-  for (const [i, { name, expected }] of cases.entries()) {
+  for (const [i, { name, expected: sent }] of cases.entries()) {
+    // .NET ilovasi `locked`ni o'qimaydi: u qayta yozgan ro'yxatda maydon yo'q.
+    const expected =
+      reader === 'dotnet' && sent.http === 200 ? list(...sent.body.devices.map(({ locked: _, ...d }) => d)) : sent;
     expect(rows[i], name).toStrictEqual(
       expected.http === 200
         ? expected

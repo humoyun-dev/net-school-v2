@@ -57,3 +57,23 @@ func TestFileReadErrorIsReturned(t *testing.T) {
 type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// Bazadagi `ready` faqat diskka tushgan faylga yoziladi: fsync butun fayl yozilgach, yopishdan oldin; xatosi yuklash xatosi.
+func TestFileIsForcedToDisk(t *testing.T) {
+	defer func(old func(*os.File) error) { syncFile = old }(syncFile)
+	boom := errors.New("disk")
+	for _, want := range []error{nil, boom} {
+		var synced int64
+		syncFile = func(f *os.File) error {
+			info, err := f.Stat() // yopilgan faylda xato
+			if err != nil {
+				t.Fatal(err)
+			}
+			synced = info.Size()
+			return want
+		}
+		if _, err := File(bytes.NewReader([]byte("abc")), filepath.Join(t.TempDir(), "f"), 100, 0); !errors.Is(err, want) || synced != 3 {
+			t.Fatalf("%v, diskka %d bayt", err, synced)
+		}
+	}
+}

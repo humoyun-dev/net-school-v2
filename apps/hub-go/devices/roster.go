@@ -31,6 +31,7 @@ type Device struct {
 	Agent         string     `json:"agent"`
 	Capabilities  any        `json:"capabilities"`
 	HelperVersion *string    `json:"helperVersion"`
+	Locked        bool       `json:"locked"`
 }
 
 // Roster GET /rooms/:roomId/devices va GET /sites/:siteId/devices. Now nil bo‘lsa soat vaqti.
@@ -166,6 +167,7 @@ func (x rawDevice) present(agent string, locked bool, now time.Time) (Device, er
 		}
 	}
 	d.Agent = agent
+	d.Locked = locked
 	var report any
 	if x.report.Valid {
 		var err error

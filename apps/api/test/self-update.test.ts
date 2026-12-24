@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { makeBundle, rawPublicKey } from '../../../scripts/release/bundle.mjs';
-import { deviceCapabilities, devices, softwareActions } from '../src/db/schema.ts';
+import { deviceCapabilities, deviceRecordings, devices, softwareActions } from '../src/db/schema.ts';
 import { readBundle } from '../src/modules/software/bundle.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
-import { type DeviceKey, helperRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { type DeviceKey, helperRequest, makeDeviceKey, seedDevice, seedExamWindow } from './support/device.ts';
 import { idem, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
@@ -72,9 +72,9 @@ const body = (packageId: string, over: Record<string, unknown> = {}) => ({
   batchSize: 1,
   ...over,
 });
-const deploy = async (cookie = boss) => {
+const deploy = async (cookie = boss, confirmDeviceCount = 1) => {
   const pkg = (await upload(bundle(release.privateKey, `v${now}`))).json;
-  return call('POST', '/software/actions', cookie, { ...body(pkg.id), confirmDeviceCount: 1 }, idem());
+  return call('POST', '/software/actions', cookie, { ...body(pkg.id), confirmDeviceCount }, idem());
 };
 const helper = async (path: string) => {
   now += 1;
@@ -240,6 +240,24 @@ describe('update rollout', () => {
       await app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
     }
     expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
+  });
+
+  // Imtihon darssiz yoziladi: mijoz qayta ishga tushsa yozuv uzilardi.
+  test('waits while the computer is in exam recording, without pausing the rollout', async () => {
+    await seedExamWindow(app.db.db, orgId, siteId, pc.id, now - 1_000);
+    // Navbatda ikkinchi kompyuter bor: javobsiz birinchi partiya tarqatishni to'xtatib qo'yardi.
+    await seedDevice(app.db.db, orgId, siteId, makeDeviceKey().publicKey, { roomId, helperKey: makeDeviceKey() });
+    expect((await deploy(boss, 2)).status).toBe(202);
+    expect((await helper('/lock-state')).softwareAction).toBeNull();
+    expect((await helper('/software-action')).action).toBeNull();
+    for (let i = 0; i < 4; i += 1) {
+      now += 10 * 60_000;
+      await app.get<MaintenanceWorker>(MaintenanceWorker).tick(now);
+    }
+    expect((await app.db.db.select().from(softwareActions))[0]?.status).toBe('running');
+    await app.db.db.update(deviceRecordings).set({ disabledAt: new Date(now) });
+    expect((await helper('/lock-state')).softwareAction).toEqual(expect.any(String));
+    expect((await helper('/software-action')).action).toMatchObject({ type: 'update' });
   });
 
   test('is delivered once the lesson has ended', async () => {

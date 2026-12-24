@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/humoyun-dev/net-school/apps/hub-go/access"
@@ -26,8 +24,14 @@ import (
 	"github.com/lib/pq"
 )
 
-// maxLessons saqlash muddati ichidagi darslar ko‘rsatiladi; bu — xonaga bitta so‘rovda qaytadigan darslarning yuqori chegarasi.
-const maxLessons = 200
+const (
+	// maxLessons saqlash muddati ichidagi darslar ko‘rsatiladi; bu — xonaga bitta so‘rovda qaytadigan darslarning yuqori chegarasi.
+	maxLessons = 200
+	// futureSkew qurilma imzosi oynasi bilan bir xil: soati bir necha soniya oldinda bo‘lgan kompyuterning bo‘lagi 403 bilan yo‘qolmasin.
+	futureSkew = 30 * time.Second
+	// examConfirm contracts `EXAM_CONFIRM_MS`.
+	examConfirm = 180 * time.Second
+)
 
 // Store config.ts `recordings`: yozuvlar arxivi. CaptureEnabled — RECORDINGS_ENABLED (qurilma segment e’lon qilishi mumkin).
 type Store struct {
@@ -39,10 +43,13 @@ type Store struct {
 }
 
 // Service recordings.service.ts. Now nil bo‘lsa soat vaqti. Store nil bo‘lsa admin ro‘yxatlari bo‘sh, yuklash `capability_unavailable`.
+// MergeDir birlashtirilgan videolarning alohida papkasi (bo‘sh — `<temp>/netschool-merge`): birinchi ishlatishda butunlay tozalanadi.
 type Service struct {
-	DB    *sql.DB
-	Now   func() time.Time
-	Store *Store
+	DB       *sql.DB
+	Now      func() time.Time
+	Store    *Store
+	MergeDir string
+	joins    joinCache
 }
 
 func (s *Service) now() time.Time {
@@ -86,12 +93,12 @@ type lessonOf struct{ lessonID, organizationID, siteID string }
 
 // authorizedLesson recordings.service.ts `#authorizedLesson`: segment [start, start+durationMs] to‘liq ruxsat oynasida bo‘lishi shart —
 // dars (boshlanish, rejalangan tugash, haqiqiy tugash), a’zolik (qo‘shilish, chiqish) va yozuv ruxsati (grant) oralig‘ida, hozirgidan
-// keyin emas va saqlash muddatidan eski emas. Dars holati emas, vaqt oynasi tekshiriladi.
+// keyin emas (futureSkew aniqlikda) va saqlash muddatidan eski emas. Dars holati emas, vaqt oynasi tekshiriladi.
 func (s *Service) authorizedLesson(ctx context.Context, q queryRower, deviceID string, lessonID *string, start time.Time, durationMs int64) (*lessonOf, error) {
 	end := start.Add(time.Duration(durationMs) * time.Millisecond)
 	now := s.now()
 	denied := &httpx.APIError{Code: "scope_denied"}
-	if lessonID == nil || end.After(now) {
+	if lessonID == nil || end.After(now.Add(futureSkew)) {
 		return nil, denied
 	}
 	store, err := s.store()
@@ -116,13 +123,14 @@ func (s *Service) authorizedLesson(ctx context.Context, q queryRower, deviceID s
 	return &l, err
 }
 
-// authorizedDevice imtihon (darssiz) segmenti: qurilmada device_recordings qatori bor, segment boshlanishi enabled_at dan keyin,
-// [start, start+durationMs] hozirgidan oshmaydi va saqlash muddatidan eski emas. org_id/site_id device_recordings qatoridan.
+// authorizedDevice imtihon (darssiz) segmenti: boshlanishi qurilmaning device_recordings oynalaridan birida (yopilgan oyna ham: Stop
+// paytida ochiq qolgan bo‘lak va navbatdagi bo‘laklar keyin keladi), tugashi hozirgidan (futureSkew aniqlikda) oshmaydi va saqlash
+// muddatidan eski emas. org_id/site_id shu oynadan.
 func (s *Service) authorizedDevice(ctx context.Context, q queryRower, deviceID string, start time.Time, durationMs int64) (*lessonOf, error) {
 	end := start.Add(time.Duration(durationMs) * time.Millisecond)
 	now := s.now()
 	denied := &httpx.APIError{Code: "scope_denied"}
-	if end.After(now) {
+	if end.After(now.Add(futureSkew)) {
 		return nil, denied
 	}
 	store, err := s.store()
@@ -133,8 +141,8 @@ func (s *Service) authorizedDevice(ctx context.Context, q queryRower, deviceID s
 		return nil, denied
 	}
 	var l lessonOf // lessonID bo‘sh qoladi (darssiz).
-	err = q.QueryRowContext(ctx, `SELECT organization_id, site_id FROM device_recordings WHERE device_id = $1 AND enabled_at <= $2`,
-		deviceID, start).Scan(&l.organizationID, &l.siteID)
+	err = q.QueryRowContext(ctx, `SELECT organization_id, site_id FROM device_recordings
+		WHERE device_id = $1 AND enabled_at <= $2 AND (disabled_at IS NULL OR disabled_at >= $2) ORDER BY enabled_at DESC LIMIT 1`, deviceID, start).Scan(&l.organizationID, &l.siteID)
 	if err == sql.ErrNoRows {
 		return nil, denied
 	}
@@ -269,60 +277,36 @@ func (s *Service) Receive(ctx context.Context, device deviceauth.Device, id stri
 	if got.TooLarge || got.Size != row.size || got.SHA256 != row.sha256 {
 		return &httpx.APIError{Code: "validation_failed", Message: "Content does not match the declaration"}
 	}
-	// Joy yetishmasa avval o‘chirish navbati commit qilinadi. Keyingi urinish kvotani qayta tekshiradi.
-	finish := func() (bool, error) {
-		tx, err := s.DB.BeginTx(ctx, nil)
-		if err != nil {
-			return false, err
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, archive.Lock); err != nil {
-			return false, err
-		}
-		var status string
-		err = tx.QueryRowContext(ctx, `SELECT status FROM lesson_recordings WHERE id = $1 FOR UPDATE`, id).Scan(&status)
-		if err != nil && err != sql.ErrNoRows {
-			return false, err
-		}
-		if status == "ready" {
-			return true, tx.Commit()
-		}
-		if status != "pending" {
-			return false, &httpx.APIError{Code: "upstream_unavailable", Message: "Recording declaration expired"}
-		}
-		if _, err := s.authorizedSegment(ctx, tx, device.ID, row.lessonID, row.startedAt, row.durationMs); err != nil {
-			return false, err
-		}
-		over, err := queueOverQuota(ctx, tx, store.QuotaBytes-row.size)
-		if err != nil {
-			return false, err
-		}
-		if over {
-			return false, tx.Commit()
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE lesson_recordings SET status = 'ready' WHERE id = $1`, id); err != nil {
-			return false, err
-		}
-		if err := os.Rename(temp, filepath.Join(store.Dir, id)); err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
-	}
-	done, err := finish()
-	if err != nil || done {
-		return err
-	}
-	trusted, err := archive.Trusted(ctx, s.DB, "recordings", store.Dir, archive.RecordingsRows)
+	// Kvota bu yerda hisoblanmaydi (har yuklashda butun jadval yig‘indisi bo‘lardi): uni shu qulf ostida har daqiqalik Purge ushlaydi.
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if _, err := store.drain(ctx, s.DB, trusted); err != nil {
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, archive.Lock); err != nil {
 		return err
 	}
-	if done, err = finish(); err != nil || done {
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT status FROM lesson_recordings WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	return &httpx.APIError{Code: "upstream_unavailable", Message: "Recording quota exceeded"}
+	if status == "ready" {
+		return tx.Commit()
+	}
+	if status != "pending" {
+		return &httpx.APIError{Code: "upstream_unavailable", Message: "Recording declaration expired"}
+	}
+	if _, err := s.authorizedSegment(ctx, tx, device.ID, row.lessonID, row.startedAt, row.durationMs); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE lesson_recordings SET status = 'ready' WHERE id = $1`, id); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, filepath.Join(store.Dir, id)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Segment contracts `recordingSegmentSchema`.
@@ -334,11 +318,10 @@ type Segment struct {
 	Size       int64      `json:"size"`
 }
 
-// DeviceSegments lessonRecordingsSchema dagi bitta kompyuter bo‘lagi.
-type DeviceSegments struct {
-	DeviceID string    `json:"deviceId"`
-	Hostname *string   `json:"hostname"`
-	Segments []Segment `json:"segments"`
+// RecordedDevice lessonRecordingsSchema dagi yozuvi bor kompyuter.
+type RecordedDevice struct {
+	DeviceID string  `json:"deviceId"`
+	Hostname *string `json:"hostname"`
 }
 
 // LessonRecordings contracts `lessonRecordingsSchema`.
@@ -347,11 +330,10 @@ type LessonRecordings struct {
 	Title     *string          `json:"title"`
 	StartedAt httpx.Time       `json:"startedAt"`
 	EndedAt   *httpx.Time      `json:"endedAt"`
-	Devices   []DeviceSegments `json:"devices"`
+	Devices   []RecordedDevice `json:"devices"`
 }
 
-// OfRoom GET /rooms/:roomId/recordings: xonaning oxirgi darslari yozuvlari: kompyuter bo‘yicha, seq tartibida (seq bo‘shlig‘i — uzilgan
-// oraliq). Faqat admin.
+// OfRoom GET /rooms/:roomId/recordings: xonaning oxirgi darslari va har birida kamida bitta tayyor bo‘lagi bor kompyuterlar. Faqat admin.
 func (s *Service) OfRoom(ctx context.Context, a *access.Actor, corr, roomID string) ([]LessonRecordings, error) {
 	if a == nil {
 		return nil, access.ErrUnauthenticated
@@ -404,64 +386,44 @@ func (s *Service) OfRoom(ctx context.Context, a *access.Actor, corr, roomID stri
 	for i, l := range recent {
 		ids[i] = l.id
 	}
-	segs, err := s.DB.QueryContext(ctx, `SELECT r.lesson_id, r.device_id, d.hostname, r.id, r.seq, r.started_at, r.duration_ms, r.size
-		FROM lesson_recordings r LEFT JOIN devices d ON d.id = r.device_id WHERE r.lesson_id = ANY($1::uuid[]) AND r.status = 'ready' ORDER BY r.seq`, pq.Array(ids))
+	pairs, err := s.DB.QueryContext(ctx, `SELECT r.lesson_id, r.device_id, d.hostname FROM lesson_recordings r LEFT JOIN devices d ON d.id = r.device_id
+		WHERE r.lesson_id = ANY($1::uuid[]) AND r.status = 'ready' GROUP BY r.lesson_id, r.device_id, d.hostname ORDER BY min(r.seq), r.device_id`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
-	defer segs.Close()
-	type row struct {
-		lesson, device string
-		hostname       *string
-		seg            Segment
-	}
-	var all []row
-	for segs.Next() {
-		var r row
-		var started time.Time
-		if err := segs.Scan(&r.lesson, &r.device, &r.hostname, &r.seg.ID, &r.seg.Seq, &started, &r.seg.DurationMs, &r.seg.Size); err != nil {
+	defer pairs.Close()
+	recorded := map[string][]RecordedDevice{}
+	for pairs.Next() {
+		var lesson string
+		var d RecordedDevice
+		if err := pairs.Scan(&lesson, &d.DeviceID, &d.Hostname); err != nil {
 			return nil, err
 		}
-		r.seg.StartedAt = httpx.Time(started)
-		all = append(all, r)
+		recorded[lesson] = append(recorded[lesson], d)
 	}
-	if err := segs.Err(); err != nil {
+	if err := pairs.Err(); err != nil {
 		return nil, err
 	}
-	for _, l := range recent {
-		var devices []*DeviceSegments
-		for _, r := range all {
-			if r.lesson != l.id {
-				continue
-			}
-			i := slices.IndexFunc(devices, func(d *DeviceSegments) bool { return d.DeviceID == r.device })
-			if i < 0 {
-				devices = append(devices, &DeviceSegments{DeviceID: r.device, Hostname: r.hostname, Segments: []Segment{}})
-				i = len(devices) - 1
-			}
-			devices[i].Segments = append(devices[i].Segments, r.seg)
+	// `.sort((a, b) => (a.hostname ?? a.deviceId).localeCompare(b.hostname ?? b.deviceId))`: barqaror tartiblash.
+	name := func(d RecordedDevice) string {
+		if d.Hostname != nil {
+			return *d.Hostname
 		}
+		return d.DeviceID
+	}
+	for _, l := range recent {
+		devices := recorded[l.id]
 		if len(devices) == 0 {
 			continue
 		}
-		// `.sort((a, b) => (a.hostname ?? a.deviceId).localeCompare(b.hostname ?? b.deviceId))`: barqaror tartiblash.
-		name := func(d *DeviceSegments) string {
-			if d.Hostname != nil {
-				return *d.Hostname
-			}
-			return d.DeviceID
-		}
-		slices.SortStableFunc(devices, func(a, b *DeviceSegments) int { return collate.Compare(name(a), name(b)) })
-		item := LessonRecordings{LessonID: l.id, StartedAt: httpx.Time(l.started), Devices: make([]DeviceSegments, len(devices))}
+		slices.SortStableFunc(devices, func(a, b RecordedDevice) int { return collate.Compare(name(a), name(b)) })
+		item := LessonRecordings{LessonID: l.id, StartedAt: httpx.Time(l.started), Devices: devices}
 		if l.title.Valid {
 			item.Title = &l.title.String
 		}
 		if l.ended.Valid {
 			t := httpx.Time(l.ended.Time)
 			item.EndedAt = &t
-		}
-		for i, d := range devices {
-			item.Devices[i] = *d
 		}
 		out = append(out, item)
 	}
@@ -613,97 +575,6 @@ func extensionOf(path string) string {
 	return Kind(head[:n]).Extension
 }
 
-// Merge GET /devices/:deviceId/recording.mp4?from=&to=: [from, to) oralig‘idagi tayyor bo‘laklarni (darsli va darssiz) vaqt
-// tartibida bitta MP4 ga ffmpeg stream-copy bilan birlashtiradi (qayta kodlamaydi — sifat o‘zgarmaydi). Bo‘lak yo‘q — 404.
-// Ruxsat OfDevice’nikidek (recording.view). Vaqtinchalik fayl yo‘lini qaytaradi; chaqiruvchi oqimdan keyin o‘chiradi.
-func (s *Service) Merge(ctx context.Context, a *access.Actor, corr, deviceID string, from, to time.Time) (*Opened, error) {
-	if a == nil {
-		return nil, access.ErrUnauthenticated
-	}
-	on := audit.Target{TargetType: "device", TargetID: deviceID}
-	var site string
-	var hostname *string
-	err := sql.ErrNoRows
-	if httpx.IsUUID(deviceID) {
-		err = s.DB.QueryRowContext(ctx, `SELECT site_id, hostname FROM devices WHERE id = $1 AND organization_id = $2`, deviceID, a.OrganizationID).Scan(&site, &hostname)
-	}
-	if err == sql.ErrNoRows {
-		return nil, access.Deny(ctx, s.DB, a, corr, "recording.view", on, nil)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := access.Require(ctx, s.DB, a, corr, "recording.view", access.Target{OrganizationID: a.OrganizationID, SiteID: &site}, on); err != nil {
-		return nil, err
-	}
-	store, err := s.store()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM lesson_recordings WHERE device_id = $1 AND organization_id = $2 AND status = 'ready'
-		AND started_at >= $3 AND started_at < $4 ORDER BY started_at, seq`, deviceID, a.OrganizationID, from, to)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var paths []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		path := filepath.Join(store.Dir, id)
-		if _, err := os.Stat(path); err == nil {
-			paths = append(paths, path)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(paths) == 0 {
-		return nil, &httpx.APIError{Code: "not_found"}
-	}
-	// Vaqtinchalik fayllar arxiv katalogidan tashqarida (tozalash skaneri UUID/.upload- nomlarini biladi, .merge- ni yo‘q).
-	// concat demuxer ro‘yxati: har yo‘l bitta qo‘shtirnoqda, ichidagi ' ekranlanadi.
-	var list strings.Builder
-	for _, p := range paths {
-		list.WriteString("file '")
-		list.WriteString(strings.ReplaceAll(p, "'", `'\''`))
-		list.WriteString("'\n")
-	}
-	listPath := filepath.Join(os.TempDir(), "ns-merge-"+uuid.New())
-	if err := os.WriteFile(listPath, []byte(list.String()), 0o600); err != nil {
-		return nil, err
-	}
-	defer os.Remove(listPath)
-	out := filepath.Join(os.TempDir(), "ns-merge-"+uuid.New()+".mp4")
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferWindow)
-	defer cancel()
-	// Stderr nil — /dev/null (ffmpeg -loglevel error faqat xatoda chiqaradi, u ham server logiga chiqmaydi).
-	cmd := exec.CommandContext(cctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", out)
-	if err := cmd.Run(); err != nil {
-		os.Remove(out)
-		return nil, &httpx.APIError{Code: "internal", Message: "Recording merge failed"}
-	}
-	info, err := os.Stat(out)
-	if err != nil {
-		os.Remove(out)
-		return nil, err
-	}
-	// Audit faqat birlashma muvaffaqiyatli bo‘lsa (haqiqiy ko‘rish): View kabi metadata, baytsiz.
-	details := map[string]any{"deviceId": deviceID, "from": iso(from), "to": iso(to), "segments": len(paths)}
-	if err := audit.Write(ctx, s.DB, audit.Entry{OrganizationID: &a.OrganizationID, SiteID: &site, ActorUserID: &a.UserID, Action: "recording.view",
-		TargetType: "device", TargetID: deviceID, Result: "succeeded", Details: details}, corr); err != nil {
-		os.Remove(out)
-		return nil, err
-	}
-	name := deviceID
-	if hostname != nil {
-		name = *hostname
-	}
-	return &Opened{Name: name + ".mp4", Size: info.Size(), Path: out}, nil
-}
-
 // ExamInput `examRecordingRequestSchema` natijasi.
 type ExamInput struct {
 	Scope   power.Scope
@@ -718,7 +589,8 @@ type ExamResult struct {
 }
 
 // SetExam POST /exam-recordings: admin qamrovga imtihon yozuvini yoqadi/o‘chiradi. Ruxsat va qurilmalar power moduli bilan
-// (power.manage), ko‘p qurilmada tasdiq soni (409) power/software kabi. Yoqilganda device_recordings qatori upsert, o‘chirilganda o‘chadi.
+// (power.manage), ko‘p qurilmada tasdiq soni (409) power/software kabi. Yoqish yangi oyna ochadi (ochig‘i borida tegilmaydi: enabled_at
+// surilsa undan oldingi yuklanmagan bo‘laklar rad etilardi), o‘chirish oynani yopadi, lekin o‘chirmaydi (authorizedDevice).
 func (s *Service) SetExam(ctx context.Context, a *access.Actor, corr string, in ExamInput) (*ExamResult, error) {
 	if a == nil {
 		return nil, access.ErrUnauthenticated
@@ -727,6 +599,11 @@ func (s *Service) SetExam(ctx context.Context, a *access.Actor, corr string, in 
 	if err != nil {
 		return nil, err
 	}
+	if in.Enabled {
+		if _, err := s.captureStore(); err != nil {
+			return nil, err
+		}
+	}
 	found, err := power.Resolve(ctx, s.DB, a.OrganizationID, in.Scope)
 	if err != nil {
 		return nil, err
@@ -734,28 +611,32 @@ func (s *Service) SetExam(ctx context.Context, a *access.Actor, corr string, in 
 	if err := power.RequireConfirmation(len(found), in.Confirm); err != nil {
 		return nil, err
 	}
-	now := s.now()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	ids, siteIDs := make([]string, len(found)), make([]string, len(found))
+	ids := make([]string, len(found))
 	for i, d := range found {
-		ids[i], siteIDs[i] = d.ID, d.SiteID
+		ids[i] = d.ID
 	}
-	if len(found) > 0 {
-		if in.Enabled {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by)
-				SELECT d, $2, s, $3, $4 FROM unnest($1::uuid[], $5::uuid[]) AS x(d, s)
-				ON CONFLICT (device_id) DO UPDATE SET organization_id = EXCLUDED.organization_id, site_id = EXCLUDED.site_id, enabled_at = EXCLUDED.enabled_at, enabled_by = EXCLUDED.enabled_by`,
-				pq.Array(ids), a.OrganizationID, now, a.UserID, pq.Array(siteIDs)); err != nil {
-				return nil, err
-			}
-		} else if _, err := tx.ExecContext(ctx, `DELETE FROM device_recordings WHERE organization_id = $1 AND device_id = ANY($2::uuid[])`,
-			a.OrganizationID, pq.Array(ids)); err != nil {
+	// Bir vaqtda bosgan ikki admin (yoki hisobdan chiqarish) navbat bilan o‘tadi; id tartibi — o‘zaro qulflanib qolmaslik uchun.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM devices WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, pq.Array(ids)); err != nil {
+		return nil, err
+	}
+	now := s.now() // qulfdan keyin: navbatdagi o‘chirish oynani ochilishidan oldingi vaqt bilan yopmasin
+	if in.Enabled {
+		// Konflikt — oyna shu millisekundda ochilib yopilgan: qayta ochiladi.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by)
+			SELECT d.id, d.organization_id, d.site_id, $2, $3 FROM devices d WHERE d.id = ANY($1::uuid[]) AND d.retired_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM device_recordings w WHERE w.device_id = d.id AND w.disabled_at IS NULL)
+			ON CONFLICT (device_id, enabled_at) DO UPDATE SET disabled_at = NULL, enabled_by = EXCLUDED.enabled_by`,
+			pq.Array(ids), now, a.UserID); err != nil {
 			return nil, err
 		}
+	} else if _, err := tx.ExecContext(ctx, `UPDATE device_recordings SET disabled_at = $3
+		WHERE organization_id = $1 AND device_id = ANY($2::uuid[]) AND disabled_at IS NULL`, a.OrganizationID, pq.Array(ids), now); err != nil {
+		return nil, err
 	}
 	entry := audit.Entry{OrganizationID: &a.OrganizationID, ActorUserID: &a.UserID, Action: "recording.exam", TargetType: "recording_scope",
 		TargetID: in.Scope.Kind, Result: "succeeded", Details: a.Stamp(map[string]any{"enabled": in.Enabled, "scope": in.Scope.Summary(), "deviceCount": len(found)})}
@@ -771,12 +652,13 @@ func (s *Service) SetExam(ctx context.Context, a *access.Actor, corr string, in 
 	return &ExamResult{Enabled: in.Enabled, Devices: len(found)}, nil
 }
 
-// ExamDevice contracts `examRecordingDeviceSchema`.
+// ExamDevice contracts `examRecordingDeviceSchema`. State — hubga haqiqatan video kelyaptimi (qurilma onlaynligi isbot emas).
 type ExamDevice struct {
 	DeviceID  string     `json:"deviceId"`
 	Hostname  *string    `json:"hostname"`
 	SiteID    string     `json:"siteId"`
 	EnabledAt httpx.Time `json:"enabledAt"`
+	State     string     `json:"state"`
 }
 
 // ExamList contracts `examRecordingListSchema`.
@@ -794,8 +676,12 @@ func (s *Service) ExamRecordings(ctx context.Context, a *access.Actor) (*ExamLis
 	if !all && len(visible) == 0 {
 		return out, nil
 	}
-	query, args := `SELECT dr.device_id, d.hostname, dr.site_id, dr.enabled_at FROM device_recordings dr JOIN devices d ON d.id = dr.device_id
-		WHERE dr.organization_id = $1`, []any{a.OrganizationID}
+	// Oxirgi bo‘lak har kompyuter uchun (device_id, started_at) indeksidan bitta qator.
+	query, args := `SELECT dr.device_id, d.hostname, dr.site_id, dr.enabled_at, (
+			SELECT r.started_at + r.duration_ms * interval '1 millisecond' FROM lesson_recordings r
+			WHERE r.device_id = dr.device_id AND r.status = 'ready' AND r.started_at >= dr.enabled_at ORDER BY r.started_at DESC LIMIT 1)
+		FROM device_recordings dr JOIN devices d ON d.id = dr.device_id
+		WHERE dr.organization_id = $1 AND dr.disabled_at IS NULL AND d.retired_at IS NULL`, []any{a.OrganizationID}
 	if !all {
 		query += ` AND dr.site_id = ANY($2::uuid[])`
 		args = append(args, pq.Array(visible))
@@ -806,13 +692,23 @@ func (s *Service) ExamRecordings(ctx context.Context, a *access.Actor) (*ExamLis
 		return nil, err
 	}
 	defer rows.Close()
+	confirmed := s.now().Add(-examConfirm)
 	for rows.Next() {
 		var e ExamDevice
 		var enabledAt time.Time
-		if err := rows.Scan(&e.DeviceID, &e.Hostname, &e.SiteID, &enabledAt); err != nil {
+		var lastEnd sql.NullTime
+		if err := rows.Scan(&e.DeviceID, &e.Hostname, &e.SiteID, &enabledAt, &lastEnd); err != nil {
 			return nil, err
 		}
 		e.EnabledAt = httpx.Time(enabledAt)
+		switch {
+		case lastEnd.Valid && !lastEnd.Time.Before(confirmed):
+			e.State = "recording"
+		case !enabledAt.Before(confirmed):
+			e.State = "starting"
+		default:
+			e.State = "silent"
+		}
 		// SQL filtri ustidan ikkinchi himoya (power.List `manageable` kabi).
 		if access.Authorize(*a, "power.manage", access.Target{OrganizationID: a.OrganizationID, SiteID: &e.SiteID}) {
 			out.Devices = append(out.Devices, e)

@@ -6,6 +6,7 @@ import {
   commands,
   commandTargets,
   controlLeases,
+  deviceRecordings,
   devices,
   enrollments,
   helpRequests,
@@ -213,6 +214,25 @@ describe('device invariants', () => {
     await rejects(binding(d2, 'node-1'));
     await rejects(binding(d1, 'node-2'));
     await expect(binding(d2, 'node-2')).resolves.toBeDefined();
+  });
+
+  test('a device has one open exam window and keeps the closed ones', async () => {
+    const s = await twoSites();
+    const d = await device(s.orgId, s.siteId);
+    const window = (enabledAt: number, disabledAt: number | null) =>
+      t.db.insert(deviceRecordings).values({
+        deviceId: d.id,
+        organizationId: s.orgId,
+        siteId: s.siteId,
+        enabledAt: new Date(enabledAt),
+        disabledAt: disabledAt === null ? null : new Date(disabledAt),
+        enabledBy: d.id,
+      });
+    await window(1_000, 2_000);
+    await window(3_000, 4_000);
+    await window(5_000, null);
+    await rejects(window(6_000, null));
+    expect(await t.db.select().from(deviceRecordings)).toHaveLength(3);
   });
 
   test('binding site must match device site', async () => {

@@ -1,7 +1,18 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { auditEvents, commandTargets, events, idempotencyKeys, lessons, outbox, users } from '../src/db/schema.ts';
+import {
+  auditEvents,
+  authSessions,
+  commandTargets,
+  events,
+  idempotencyKeys,
+  lessons,
+  outbox,
+  users,
+} from '../src/db/schema.ts';
+import { LessonFilesService } from '../src/modules/lesson-files/lesson-files.service.ts';
 import { SuspensionService } from '../src/modules/policy/suspension.service.ts';
+import { RecordingsService } from '../src/modules/recordings/recordings.service.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
@@ -158,6 +169,28 @@ describe('maintenance worker', () => {
     expect(await app.db.db.select().from(events)).toHaveLength(1);
   });
 
+  // Brauzer yopilsa cookie yo'qoladi: qatorni sessiya egasi hech qachon qayta ko'rsatmaydi. Audit — tarix, qoladi.
+  test('expired sessions are purged; live ones and audit rows stay', async () => {
+    const [user] = await app.db.db.select().from(users);
+    if (!user) throw new Error('user');
+    const before = await app.db.db.select().from(auditEvents);
+    expect(before.length).toBeGreaterThan(0);
+    now += 60_000; // tozalash daqiqada bir marta
+    const row = (tokenHash: string, expiresAt: number) => ({
+      userId: user.id,
+      tokenHash: Buffer.from(tokenHash),
+      lastSeenAt: new Date(now),
+      expiresAt: new Date(expiresAt),
+    });
+    await app.db.db.insert(authSessions).values([row('expired', now), row('live', now + 1)]);
+    expect((await worker.tick(now)).purged).toBe(1);
+    const left = (await app.db.db.select().from(authSessions)).map((s) => Buffer.from(s.tokenHash).toString());
+    expect(left).toContain('live');
+    expect(left).not.toContain('expired');
+    expect((await app.request('GET', '/api/v1/me', { cookie: teacher })).status).toBe(200);
+    expect(await app.db.db.select().from(auditEvents)).toHaveLength(before.length);
+  });
+
   test('hot maintenance queries are indexed', async () => {
     const result = (await app.db.db.execute(
       sql`select indexname, indexdef from pg_indexes where schemaname = 'public'`,
@@ -176,6 +209,22 @@ describe('maintenance worker', () => {
     }
     // Parked qatorlar due indeksidan chiqadi.
     expect(byName.get('outbox_due')).toMatch(/attempts/);
+  });
+
+  // Yozuv hajmi chegarasini faqat shu tozalash ushlaydi.
+  test('a failed lesson-files purge does not hold back the recordings purge', async () => {
+    const files = vi
+      .spyOn(app.get<LessonFilesService>(LessonFilesService), 'purge')
+      .mockRejectedValueOnce(new Error('disk'));
+    const recordings = vi.spyOn(app.get<RecordingsService>(RecordingsService), 'purge');
+    try {
+      now += 3_600_000;
+      await expect(worker.tick(now)).rejects.toThrow('disk');
+      expect(recordings).toHaveBeenCalledTimes(1);
+    } finally {
+      files.mockRestore();
+      recordings.mockRestore();
+    }
   });
 
   test('purge runs at most once a minute', async () => {

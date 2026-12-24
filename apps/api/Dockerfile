@@ -13,6 +13,10 @@ RUN pnpm install --frozen-lockfile --filter @netschool/api... --filter @netschoo
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production
+# Yozuv bo'laklarini bitta videoga qayta kodlashsiz birlashtirish uchun (ADR 0030).
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/apps/api
 COPY --from=deps /src/node_modules /app/node_modules
 COPY --from=deps /src/apps/api/node_modules /app/apps/api/node_modules

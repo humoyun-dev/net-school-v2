@@ -1,8 +1,9 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, devices } from '../src/db/schema.ts';
+import { auditEvents, deviceRecordings, devices, lessonDevices } from '../src/db/schema.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
-import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, seedExamWindow } from './support/device.ts';
+import { endLesson, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { seedOrg, seedRoom, seedUser } from './support/seed.ts';
 
@@ -76,6 +77,33 @@ describe('devices', () => {
     expect(liveLater.companion.presence).toBe('stale');
   });
 
+  test('room and site lists say which computers the teacher locked, offline ones too', async () => {
+    await seedUser(app.db.db, orgId, 'teacher1', [{ role: 'teacher', siteId }], { roomIds: [roomId] });
+    await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
+    const teacher = await loginAs(app, 'teacher1');
+    const admin = await loginAs(app, 'admin1');
+    const locked = await device(siteId, roomId, 'pc-locked');
+    await device(siteId, roomId, 'pc-open');
+    const lesson = (await startLesson(app, teacher, roomId)).json.id as string;
+    await app.db.db.update(lessonDevices).set({ overlayLocked: true }).where(eq(lessonDevices.deviceId, locked.id));
+    const flags = async (path: string, cookie: string) =>
+      (await app.request('GET', path, { cookie })).json.devices.map((d: { hostname: string; locked: unknown }) => [
+        d.hostname,
+        d.locked,
+      ]);
+    const expected = [
+      ['pc-locked', true],
+      ['pc-open', false],
+    ];
+    expect(await flags(`/api/v1/rooms/${roomId}/devices`, teacher)).toEqual(expected);
+    expect(await flags(`/api/v1/sites/${siteId}/devices`, admin)).toEqual(expected);
+    expect((await endLesson(app, teacher, lesson)).status).toBe(200);
+    expect(await flags(`/api/v1/rooms/${roomId}/devices`, teacher)).toEqual([
+      ['pc-locked', false],
+      ['pc-open', false],
+    ]);
+  });
+
   test('teacher cannot list site devices or other rooms', async () => {
     await seedUser(app.db.db, orgId, 'teacher1', [{ role: 'teacher', siteId }], { roomIds: [roomId] });
     const teacher = await loginAs(app, 'teacher1');
@@ -133,5 +161,26 @@ describe('devices', () => {
     expect((await heartbeat(d)).status).toBe(401);
     const retired = await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'device.retire'));
     expect(retired).toHaveLength(1);
+  });
+
+  // Aks holda oyna ochiq qolardi: chiqarilgan qurilma qamrovga kirmaydi, uni paneldan o'chirib bo'lmaydi.
+  test('retiring a device closes its open exam window and leaves the others alone', async () => {
+    await seedUser(app.db.db, orgId, 'admin1', [{ role: 'school_admin', siteId: null }]);
+    const admin = await loginAs(app, 'admin1');
+    const [gone, stays] = [await device(siteId, roomId, 'pc-1'), await device(siteId, roomId, 'pc-2')];
+    await seedExamWindow(app.db.db, orgId, siteId, gone.id, now - 5_000, now - 4_000);
+    await seedExamWindow(app.db.db, orgId, siteId, gone.id, now - 3_000);
+    await seedExamWindow(app.db.db, orgId, siteId, stays.id, now - 3_000);
+    expect((await app.request('DELETE', `/api/v1/devices/${gone.id}`, { cookie: admin })).status).toBe(204);
+    const closedAt = async (id: string) =>
+      (
+        await app.db.db
+          .select()
+          .from(deviceRecordings)
+          .where(eq(deviceRecordings.deviceId, id))
+          .orderBy(asc(deviceRecordings.enabledAt))
+      ).map((w) => w.disabledAt?.getTime() ?? null);
+    expect(await closedAt(gone.id)).toEqual([now - 4_000, now]);
+    expect(await closedAt(stays.id)).toEqual([null]);
   });
 });

@@ -170,6 +170,106 @@ describe('enrollments', () => {
     expect(statuses[second.id]).toBe('pending');
   });
 
+  // Hub claim'ni yozib bo'ldi, javob esa yo'lda yo'qoldi: PC o'sha token va kalitlar bilan qayta uradi.
+  describe('replay of a claim whose reply was lost', () => {
+    const helperOf = (token: string, helper: DeviceKey) => ({
+      helperPublicKey: helper.publicKey,
+      helperProof: helper.sign(`NSCLAIM1\n${token}\n${helper.publicKey}`),
+    });
+    // Aynan bugungi rad: 401, `invalid_token` auditi, yangi qurilma yo'q.
+    const refused = async (res: Awaited<ReturnType<typeof claim>>) => {
+      expect(res.status).toBe(401);
+      expect(res.json.error.code).toBe('unauthenticated');
+      expect((await claimAudits()).map((a) => [a.result, (a.details as { reason?: string }).reason])).toEqual([
+        ['succeeded', undefined],
+        ['failed', 'invalid_token'],
+      ]);
+      expect(await app.db.db.select().from(devices)).toHaveLength(1);
+    };
+
+    test('the same token and keys get the same device; nothing is written again', async () => {
+      const { token } = await createToken();
+      const [key, helper] = [makeDeviceKey(), makeDeviceKey()];
+      const first = await claim(token, key, helperOf(token, helper));
+      expect(first.status).toBe(201);
+      const state = () =>
+        Promise.all([
+          app.db.db.select().from(devices),
+          app.db.db.select().from(deviceCapabilities),
+          app.db.db.select().from(enrollments),
+          claimAudits(),
+        ]);
+      const before = await state();
+      now += 10_000;
+      const again = await claim(token, key, { ...helperOf(token, helper), hostname: 'boshqa-nom' });
+      expect(again.status).toBe(201);
+      expect(again.json).toEqual(first.json);
+      expect(await state()).toEqual(before);
+    });
+
+    // PC taymeri hubdan oldin tugasa takror birinchi claim yozilayotganda keladi.
+    test('replays racing the first claim all get its device', async () => {
+      const { token } = await createToken();
+      const key = makeDeviceKey();
+      const results = await Promise.all(Array.from({ length: 5 }, () => claim(token, key)));
+      expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+      expect(new Set(results.map((r) => r.json.deviceId)).size).toBe(1);
+      expect(await app.db.db.select().from(devices)).toHaveLength(1);
+      expect(await claimAudits()).toHaveLength(1);
+    });
+
+    test('a claim without a helper key replays too, but not with a helper key added', async () => {
+      const { token } = await createToken();
+      const key = makeDeviceKey();
+      const first = await claim(token, key);
+      expect((await claim(token, key)).json).toEqual(first.json);
+      await refused(await claim(token, key, helperOf(token, makeDeviceKey())));
+    });
+
+    test('another device key is refused', async () => {
+      const { token } = await createToken();
+      const helper = makeDeviceKey();
+      expect((await claim(token, makeDeviceKey(), helperOf(token, helper))).status).toBe(201);
+      await refused(await claim(token, makeDeviceKey(), helperOf(token, helper)));
+    });
+
+    test('another or a missing helper key is refused', async () => {
+      const { token } = await createToken();
+      const key = makeDeviceKey();
+      expect((await claim(token, key, helperOf(token, makeDeviceKey()))).status).toBe(201);
+      await refused(await claim(token, key, helperOf(token, makeDeviceKey())));
+      expect((await claim(token, key)).status).toBe(401);
+    });
+
+    test('an invalid proof is refused even with the right keys', async () => {
+      const { token } = await createToken();
+      const key = makeDeviceKey();
+      expect((await claim(token, key)).status).toBe(201);
+      const bad = await claim(token, key, { proof: key.sign(`NSCLAIM1\nother\n${key.publicKey}`) });
+      expect(bad.status).toBe(401);
+      expect((await claimAudits()).at(-1)?.details).toEqual({ reason: 'invalid_proof' });
+    });
+
+    test('a retired device does not come back', async () => {
+      const { token } = await createToken();
+      const key = makeDeviceKey();
+      expect((await claim(token, key)).status).toBe(201);
+      await app.db.db.update(devices).set({ retiredAt: new Date(now) });
+      await refused(await claim(token, key));
+    });
+
+    test('an expired or revoked token does not replay', async () => {
+      const { token } = await createToken({ siteId, expiresInMinutes: 5 });
+      const key = makeDeviceKey();
+      expect((await claim(token, key)).status).toBe(201);
+      await app.db.db.update(enrollments).set({ revokedAt: new Date(now) });
+      await refused(await claim(token, key));
+      await app.db.db.update(enrollments).set({ revokedAt: null });
+      now += 5 * 60_000;
+      expect((await claim(token, key)).status).toBe(401);
+    });
+  });
+
   test('claim is rate limited per IP', async () => {
     const token = `nse_${'Q'.repeat(43)}`;
     for (let i = 0; i < 30; i++) expect((await claim(token)).status).toBe(401);

@@ -391,7 +391,7 @@ func (p *Power) sendOne(ctx context.Context, w wave, t waveTarget, now time.Time
 }
 
 // sendIfLessonFree claim avval commit qilingan. Dars amali adapterga ketayotganda `cancelRestarts` shu target qulfida
-// kutadi; xonada yoki qurilmada faol dars bo‘lsa target bekor qilinadi. attempted=false — yuborilmadi.
+// kutadi; xonada yoki qurilmada faol dars, yoki qurilmada imtihon yozuvi bo‘lsa target bekor qilinadi. attempted=false — yuborilmadi.
 func (p *Power) sendIfLessonFree(ctx context.Context, lesson *string, actionID, deviceID string, now time.Time,
 	send func(*sql.Tx) error) (attempted bool, err error) {
 	if lesson == nil {
@@ -409,7 +409,8 @@ func (p *Power) sendIfLessonFree(ctx context.Context, lesson *string, actionID, 
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM lessons WHERE status = 'active' AND (
 			room_id IN (SELECT room_id FROM lessons WHERE id = $1)
-			OR id IN (SELECT lesson_id FROM lesson_devices WHERE device_id = $2 AND released_at IS NULL)))`, *lesson, deviceID).Scan(&busy); err != nil {
+			OR id IN (SELECT lesson_id FROM lesson_devices WHERE device_id = $2 AND released_at IS NULL)))
+			OR EXISTS (SELECT 1 FROM device_recordings WHERE device_id = $2 AND disabled_at IS NULL)`, *lesson, deviceID).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {

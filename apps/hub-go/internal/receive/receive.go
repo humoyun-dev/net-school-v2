@@ -20,6 +20,9 @@ type Result struct {
 
 const chunk = 256 << 10
 
+// syncFile sinovda almashtiriladi: fsync natijasini boshqa yo‘l bilan kuzatib bo‘lmaydi.
+var syncFile = (*os.File).Sync
+
 // File tanani yangi faylga (O_EXCL) yozadi va shu paytda hash’laydi; butun fayl xotiraga olinmaydi (xotira chunk bilan cheklangan).
 // Chegaradan oshsa TooLarge: tana oxirigacha o‘qiladi (mijoz javobni olsin), lekin diskka yozilmaydi. Yozish xatosi (disk to‘la,
 // huquq yo‘q) so‘rovning xatosi bo‘ladi. Chaqiruvchi faylni har holda o‘chiradi yoki joyiga ko‘chiradi.
@@ -55,6 +58,10 @@ func File(body io.Reader, path string, maxBytes int64, headBytes int) (Result, e
 			}
 			break
 		}
+	}
+	// Chaqiruvchi shundan keyin bazaga `ready` yozadi: elektr o‘chsa qator bor, fayl esa bo‘sh qolmasin.
+	if failure == nil {
+		failure = syncFile(out)
 	}
 	if err := out.Close(); failure == nil {
 		failure = err

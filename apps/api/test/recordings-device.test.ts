@@ -149,31 +149,15 @@ describe('device uploads recording segments', () => {
     expect(existsSync(join(dir, json.id))).toBe(false);
   });
 
-  test('quota admission waits for actual removal and retries the same pending upload', async () => {
-    const id = crypto.randomUUID();
-    await seedRow(id, 1, 11_000, now - DAY);
-    const path = join(dir, id);
-    rmSync(path);
-    mkdirSync(path);
-    const body = randomBytes(3000);
-    const { json } = await declare(body, { seq: 2 });
-    expect(await put(json.id, body)).toBe(503);
-    expect(existsSync(join(dir, json.id))).toBe(false);
-    expect(await app.db.db.select().from(lessonRecordings).where(eq(lessonRecordings.id, id))).toMatchObject([
-      { status: 'deleting', size: 11000 },
-    ]);
-    rmSync(path, { recursive: true });
-    writeFileSync(path, 'video');
-    expect(await put(json.id, body)).toBe(204);
-    expect(existsSync(path)).toBe(false);
-  });
-
-  test('an upload over the quota evicts the oldest ready segment and stores the new one', async () => {
+  // Kvota har yuklashda hisoblanmaydi (butun jadval yig'indisi edi): ortiqchani daqiqalik tozalash eng eskisidan o'chiradi.
+  test('an upload over the quota is stored at once and the purge evicts the oldest ready segment', async () => {
     const oldId = '00000000-0000-4000-8000-000000000001';
     await seedRow(oldId, 1, 10_000, now - 3_600_000);
     const body = randomBytes(3000); // 10_000 + 3000 > 12_000
     const { json } = await declare(body, { seq: 2 });
     expect(await put(json.id, body)).toBe(204);
+    expect(existsSync(join(dir, oldId))).toBe(true);
+    expect(await app.get<RecordingsService>(RecordingsService).purge(now)).toBe(1);
     expect(existsSync(join(dir, oldId))).toBe(false);
     expect(existsSync(join(dir, json.id))).toBe(true);
     const rows = await app.db.db.select().from(lessonRecordings);
@@ -234,6 +218,18 @@ describe('device uploads recording segments', () => {
     expect((await declare(body, duration(0))).status).toBe(201);
     now += 60_000;
     expect(await put(pending.json.id, body)).toBe(204);
+  });
+
+  // Kompyuter soati bir necha soniya oldinda: ruxsat (20 s) ichidagi bo'lak hub vaqtidan keyin tugasa ham qabul qilinadi.
+  test('a piece ending slightly after the hub clock is accepted, the grant still bounds it', async () => {
+    const at = now;
+    const body = randomBytes(200);
+    const ahead = (seq: number, durationMs: number) =>
+      declare(body, { seq, startedAt: new Date(at).toISOString(), durationMs });
+    const accepted = await ahead(1, 15_000);
+    expect(accepted.status).toBe(201);
+    expect(await put(accepted.json.id, body)).toBe(204);
+    expect((await ahead(2, 25_000)).status).toBe(403);
   });
 
   test('a released member can send earlier media but cannot cross its release time', async () => {

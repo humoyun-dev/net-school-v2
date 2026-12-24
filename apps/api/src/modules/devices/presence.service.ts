@@ -209,12 +209,12 @@ export class PresenceService {
     };
   }
 
-  // device_recordings qatori bo'lsa (admin yoqqan) imtihon lease'i; grant jadvalisiz, har heartbeat'da qayta beriladi.
+  // Ochiq device_recordings oynasi bo'lsa (admin yoqqan) imtihon lease'i; grant jadvalisiz, har heartbeat'da qayta beriladi.
   async #examLease(deviceId: string, now: number) {
     const [row] = await this.db
       .select({ deviceId: deviceRecordings.deviceId })
       .from(deviceRecordings)
-      .where(eq(deviceRecordings.deviceId, deviceId))
+      .where(and(eq(deviceRecordings.deviceId, deviceId), isNull(deviceRecordings.disabledAt)))
       .limit(1);
     if (!row) return undefined;
     return {

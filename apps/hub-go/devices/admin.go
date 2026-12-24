@@ -152,6 +152,10 @@ func (s *Admin) Retire(ctx context.Context, a *access.Actor, corr, deviceID stri
 	if _, err := tx.ExecContext(ctx, `DELETE FROM mesh_bindings WHERE device_id = $1`, device.id); err != nil {
 		return err
 	}
+	// Ochiq imtihon oynasi qolsa uni paneldan yopib bo‘lmaydi: qamrov chiqarilgan qurilmani o‘tkazib yuboradi.
+	if _, err := tx.ExecContext(ctx, `UPDATE device_recordings SET disabled_at = $2 WHERE device_id = $1 AND disabled_at IS NULL`, device.id, now); err != nil {
+		return err
+	}
 	if err := leaveLesson(ctx, tx, a, corr, device.id, now); err != nil {
 		return err
 	}

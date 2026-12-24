@@ -1,21 +1,21 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, opendir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, open, opendir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type {
-  DeclareRecordingRequest,
-  DeviceRecordings,
-  ExamRecordingList,
-  ExamRecordingRequest,
-  ExamRecordingResult,
-  LessonRecordings,
+import {
+  type DeclareRecordingRequest,
+  type DeviceRecordings,
+  EXAM_CONFIRM_MS,
+  type ExamRecordingList,
+  type ExamRecordingRequest,
+  type ExamRecordingResult,
+  type LessonRecordings,
 } from '@netschool/contracts';
 import { authorize } from '@netschool/domain';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, min, or, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isUuid } from '../../common/db-errors.ts';
@@ -34,25 +34,39 @@ import {
   rooms,
 } from '../../db/schema.ts';
 import { AuditWriter } from '../audit/audit.writer.ts';
-import type { AuthenticatedDevice } from '../devices/device-auth.guard.ts';
+import { type AuthenticatedDevice, SIGNATURE_WINDOW_MS } from '../devices/device-auth.guard.ts';
 import { requireConfirmation, visibleSitesFilter } from '../power/power.service.ts';
 import { authorizeScope, resolveScope, scopeSummary } from '../power/power-scope.ts';
+import { type MediaKind, MergeCache, type MergedVideo } from './merge-cache.ts';
 
 // E'lon qilingan, lekin baytlari kelmagan segment.
 const PENDING_TTL_MS = 60 * 60_000;
 const ARCHIVE_PAGE = 500;
+const MERGE_MAX_MS = 30 * 60_000;
 
 // Ekran yozuvi segmentlari. Media baytlari faqat diskda; DB'da metadata. Audit yozilmaydi (yuklash — heartbeat
 // darajasidagi shovqin); faqat admin ko'rishi auditga tushadi (metadata, baytsiz).
 // Saqlash muddati ichidagi darslar ko'rsatiladi; bu — xonaga bitta so'rovda qaytadigan darslarning yuqori chegarasi.
 const MAX_LESSONS = 200;
 
-// Kvota tekshiruvi va arxivga rename parallel qabul/tozalash bilan bitta tartibda bajariladi.
+// Arxivga rename va kvota tozalashi parallel qabul bilan bitta tartibda bajariladi.
 const lockArchive = (tx: Db) => tx.execute(sql`select pg_advisory_xact_lock(7310002)`);
+
+// ISO-BMFF `ftyp` — MP4 (.NET mijozi), qolgani WebM (Companion). Bazada tur ustuni yo'q.
+async function kindOf(path: string): Promise<MediaKind> {
+  const file = await open(path);
+  try {
+    const { buffer } = await file.read(Buffer.alloc(8), 0, 8, 0);
+    return buffer.toString('latin1', 4) === 'ftyp' ? 'mp4' : 'webm';
+  } finally {
+    await file.close();
+  }
+}
 
 @Injectable()
 export class RecordingsService {
   readonly #log = new Logger('RecordingsService');
+  readonly merged = new MergeCache();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -117,7 +131,7 @@ export class RecordingsService {
   }
 
   async receive(device: AuthenticatedDevice, id: string, length: number, body: Readable): Promise<void> {
-    const { dir, quotaBytes } = this.#captureStore();
+    const { dir } = this.#captureStore();
     const [row] = isUuid(id)
       ? await this.db
           .select()
@@ -139,30 +153,22 @@ export class RecordingsService {
       if (got.tooLarge || got.size !== row.size || got.sha256 !== row.sha256) {
         throw new ApiError('validation_failed', 'Content does not match the declaration');
       }
-      // Joy yetishmasa avval o'chirish navbati commit qilinadi. Keyingi urinish kvotani qayta tekshiradi.
-      const finish = () =>
-        this.db.transaction(async (tx) => {
-          await lockArchive(tx);
-          const [current] = await tx.select().from(lessonRecordings).where(eq(lessonRecordings.id, id)).for('update');
-          if (current?.status === 'ready') return true;
-          if (current?.status !== 'pending')
-            throw new ApiError('upstream_unavailable', 'Recording declaration expired');
-          await this.#authorizedSegment(tx, device.id, row.lessonId, row.startedAt, row.durationMs);
-          if (await this.#queueOverQuota(tx, quotaBytes - row.size)) return false;
-          await tx.update(lessonRecordings).set({ status: 'ready' }).where(eq(lessonRecordings.id, id));
-          await rename(temp, join(dir, id));
-          return true;
-        });
-      if (!(await finish())) {
-        await this.#drain(dir);
-        if (!(await finish())) throw new ApiError('upstream_unavailable', 'Recording quota exceeded');
-      }
+      // Kvota shu yerda hisoblanmaydi (har yuklashda butun jadval yig'indisi edi): uni daqiqalik tozalash ushlab turadi.
+      await this.db.transaction(async (tx) => {
+        await lockArchive(tx);
+        const [current] = await tx.select().from(lessonRecordings).where(eq(lessonRecordings.id, id)).for('update');
+        if (current?.status === 'ready') return;
+        if (current?.status !== 'pending') throw new ApiError('upstream_unavailable', 'Recording declaration expired');
+        await this.#authorizedSegment(tx, device.id, row.lessonId, row.startedAt, row.durationMs);
+        await tx.update(lessonRecordings).set({ status: 'ready' }).where(eq(lessonRecordings.id, id));
+        await rename(temp, join(dir, id));
+      });
     } finally {
       await rm(temp, { force: true });
     }
   }
 
-  // Xonaning oxirgi darslari yozuvlari: kompyuter bo'yicha, seq tartibida (seq bo'shlig'i — uzilgan oraliq). Faqat admin.
+  // Xonaning oxirgi darslari: har birida yozuvi bor kompyuterlar. Faqat admin.
   async ofRoom(ctx: RequestContext, roomId: string): Promise<LessonRecordings[]> {
     const actor = this.access.actor(ctx);
     const on = { targetType: 'room', targetId: roomId };
@@ -189,8 +195,12 @@ export class RecordingsService {
       .orderBy(desc(lessons.startedAt))
       .limit(MAX_LESSONS);
     if (recent.length === 0) return [];
-    const rows = await this.db
-      .select({ rec: lessonRecordings, hostname: devices.hostname })
+    const pairs = await this.db
+      .select({
+        lessonId: lessonRecordings.lessonId,
+        deviceId: lessonRecordings.deviceId,
+        hostname: devices.hostname,
+      })
       .from(lessonRecordings)
       .leftJoin(devices, eq(devices.id, lessonRecordings.deviceId))
       .where(
@@ -202,32 +212,21 @@ export class RecordingsService {
           eq(lessonRecordings.status, 'ready'),
         ),
       )
-      .orderBy(asc(lessonRecordings.seq));
-    const out: LessonRecordings[] = [];
-    for (const l of recent) {
-      const devs = new Map<string, LessonRecordings['devices'][number]>();
-      for (const { rec, hostname } of rows) {
-        if (rec.lessonId !== l.id) continue;
-        const d = devs.get(rec.deviceId) ?? { deviceId: rec.deviceId, hostname, segments: [] };
-        devs.set(rec.deviceId, d);
-        d.segments.push({
-          id: rec.id,
-          seq: rec.seq,
-          startedAt: rec.startedAt.toISOString(),
-          durationMs: rec.durationMs,
-          size: rec.size,
-        });
-      }
-      if (devs.size === 0) continue;
-      out.push({
+      .groupBy(lessonRecordings.lessonId, lessonRecordings.deviceId, devices.hostname)
+      // Bir xil nomli kompyuterlar tartibi: birinchi bo'lagi bo'yicha.
+      .orderBy(min(lessonRecordings.seq), asc(lessonRecordings.deviceId));
+    return recent
+      .map((l) => ({
         lessonId: l.id,
         title: l.title,
         startedAt: l.startedAt.toISOString(),
         endedAt: l.endedAt?.toISOString() ?? null,
-        devices: [...devs.values()].sort((a, b) => (a.hostname ?? a.deviceId).localeCompare(b.hostname ?? b.deviceId)),
-      });
-    }
-    return out;
+        devices: pairs
+          .filter((p) => p.lessonId === l.id)
+          .map(({ deviceId, hostname }) => ({ deviceId, hostname }))
+          .sort((a, b) => (a.hostname ?? a.deviceId).localeCompare(b.hostname ?? b.deviceId)),
+      }))
+      .filter((l) => l.devices.length > 0);
   }
 
   // Bitta kompyuterning [from, to) oralig'idagi tayyor bo'laklari (darsdagi va darssiz), vaqt tartibida. Faqat admin.
@@ -323,9 +322,10 @@ export class RecordingsService {
     };
   }
 
-  // [from, to) oralig'idagi tayyor bo'laklarni (darsli va darssiz) bitta lossless MP4 ga ffmpeg stream-copy bilan birlashtiradi
-  // (qayta kodlamaydi — sifat o'zgarmaydi). Ruxsat ofDevice'nikidek (recording.view). Bo'lak yo'q — 404; ffmpeg xatosi — 500.
-  async merge(ctx: RequestContext, deviceId: string, from: Date, to: Date) {
+  // [from, to) oralig'idagi tayyor bo'laklarni (darsli va darssiz) bitta videoga ffmpeg stream-copy bilan birlashtiradi
+  // (qayta kodlamaydi — sifat o'zgarmaydi). Ruxsat ofDevice'nikidek (recording.view), har so'rovda. Bo'lak yo'q — 404;
+  // ffmpeg xatosi — 500. `signal` — so'rovni ochgan odam ketdi: birlashtirish ham to'xtaydi.
+  async merge(ctx: RequestContext, deviceId: string, from: Date, to: Date, signal: AbortSignal) {
     const actor = this.access.actor(ctx);
     const on = { targetType: 'device', targetId: deviceId };
     const [device] = isUuid(deviceId)
@@ -342,7 +342,7 @@ export class RecordingsService {
       on,
     );
     const { dir } = this.#store();
-    const rows = await this.db
+    const pieces = await this.db
       .select({ id: lessonRecordings.id })
       .from(lessonRecordings)
       .where(
@@ -355,124 +355,149 @@ export class RecordingsService {
         ),
       )
       .orderBy(asc(lessonRecordings.startedAt), asc(lessonRecordings.seq));
-    const paths: string[] = [];
-    for (const r of rows) {
-      const path = join(dir, r.id);
-      try {
-        await stat(path);
-        paths.push(path);
-      } catch {}
-    }
-    if (!paths.length) throw new ApiError('not_found');
-    // Vaqtinchalik fayllar arxiv katalogidan tashqarida (tozalash skaneri .merge- nomlarini bilmaydi).
-    // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
-    const listPath = join(tmpdir(), `ns-merge-${randomUUID()}`);
-    const out = join(tmpdir(), `ns-merge-${randomUUID()}.mp4`);
-    await writeFile(listPath, paths.map((p) => `file '${p.replaceAll("'", "'\\''")}'\n`).join(''));
-    try {
-      await this.#ffmpegConcat(listPath, out);
-    } catch {
-      await rm(out, { force: true });
-      await rm(listPath, { force: true });
-      throw new ApiError('internal', 'Recording merge failed');
-    }
-    await rm(listPath, { force: true });
-    const info = await stat(out);
+    if (!pieces.length) throw new ApiError('not_found');
+    const ids = pieces.map((p) => p.id);
+    const key = createHash('sha256').update(ids.join('\n')).digest('hex');
+    const video = (await this.merged.find(key)) ?? (await this.#join(dir, ids, key, signal));
     // Audit faqat birlashma muvaffaqiyatli bo'lsa (haqiqiy ko'rish): metadata, baytsiz.
-    await this.audit.write(
-      this.db,
-      {
-        organizationId: actor.organizationId,
-        siteId: device.siteId,
-        actorUserId: actor.userId,
-        action: 'recording.view',
-        targetType: 'device',
-        targetId: deviceId,
-        result: 'succeeded',
-        details: { deviceId, from: from.toISOString(), to: to.toISOString(), segments: paths.length },
-      },
-      ctx.correlationId,
-    );
-    const stream = createReadStream(out);
-    const cleanup = () => {
-      rm(out, { force: true }).catch(() => {});
+    let audited = video.viewers.get(actor.userId);
+    if (!audited) {
+      audited = this.audit.write(
+        this.db,
+        {
+          organizationId: actor.organizationId,
+          siteId: device.siteId,
+          actorUserId: actor.userId,
+          action: 'recording.view',
+          targetType: 'device',
+          targetId: deviceId,
+          result: 'succeeded',
+          details: { deviceId, from: from.toISOString(), to: to.toISOString(), segments: ids.length },
+        },
+        ctx.correlationId,
+      );
+      video.viewers.set(actor.userId, audited);
+      audited.catch(() => video.viewers.delete(actor.userId));
+    }
+    await audited;
+    return {
+      path: video.path,
+      name: `${device.hostname ?? deviceId}.${video.kind}`,
+      contentType: `video/${video.kind}`,
+      etag: `"${key}"`,
     };
-    stream.on('close', cleanup);
-    stream.on('error', cleanup);
-    return { name: `${device.hostname ?? deviceId}.mp4`, size: info.size, stream };
   }
 
-  #ffmpegConcat(listPath: string, out: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const proc = spawn(
-        'ffmpeg',
-        [
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-f',
-          'concat',
-          '-safe',
-          '0',
-          '-i',
-          listPath,
-          '-c',
-          'copy',
-          '-movflags',
-          '+faststart',
-          out,
-        ],
-        { stdio: 'ignore' },
+  // MP4 va WebM bitta faylga qayta kodlashsiz sig'maydi, shuning uchun aralash oraliq (navbat kutmasdan) rad etiladi.
+  async #join(dir: string, ids: string[], key: string, signal: AbortSignal): Promise<MergedVideo> {
+    const paths: string[] = [];
+    const kinds = new Set<MediaKind>();
+    for (const id of ids) {
+      const path = join(dir, id);
+      try {
+        kinds.add(await kindOf(path));
+        paths.push(path);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+    }
+    const [kind] = kinds;
+    if (!kind) throw new ApiError('not_found');
+    if (kinds.size > 1)
+      throw new ApiError(
+        'capability_unavailable',
+        'Recordings in this range use different video formats and cannot be joined',
       );
-      proc.on('error', reject);
-      proc.on('close', (codeNum) => (codeNum === 0 ? resolve() : reject(new Error(`ffmpeg exited ${codeNum}`))));
+    // concat demuxer ro'yxati: har yo'l bitta qo'shtirnoqda, ichidagi ' ekranlanadi.
+    const pieces = paths.map((p) => `file '${p.replaceAll("'", "'\\''")}'\n`).join('');
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(MERGE_MAX_MS)]);
+    return this.merged.add(key, kind, limit, async (out) => {
+      const list = `${out}.txt`;
+      try {
+        await writeFile(list, pieces);
+        await this.#ffmpegConcat(list, out, kind, limit);
+      } finally {
+        await rm(list, { force: true });
+      }
+    });
+  }
+
+  #ffmpegConcat(list: string, out: string, kind: MediaKind, signal: AbortSignal): Promise<void> {
+    // WebM'ga tasodifiy UID yozilmasin (bitexact): ETag qayta birlashtirilgan faylga ham mos qoladi.
+    const container = kind === 'mp4' ? ['-movflags', '+faststart'] : ['-fflags', '+bitexact'];
+    const args = ['-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy'];
+    return new Promise((resolve, reject) => {
+      const proc = spawn('ffmpeg', [...args, ...container, '-f', kind, out], {
+        stdio: 'ignore',
+        signal,
+        killSignal: 'SIGKILL',
+      });
+      // Ishga tushmasa ham, to'xtatilsa ham `close` keladi: fayl faqat jarayon tugagach o'chiriladi.
+      proc.on('error', () => {});
+      proc.on('close', (code) => (code === 0 ? resolve() : reject(new ApiError('internal', 'Recording merge failed'))));
     });
   }
 
   // Admin qamrovga imtihon yozuvini yoqadi/o'chiradi. Ruxsat va qurilmalar power moduli bilan (power.manage), ko'p qurilmada
-  // tasdiq soni (409) power/software kabi. Yoqilganda device_recordings qatori upsert (enabled_at=now), o'chirilganda o'chadi.
+  // tasdiq soni (409) power/software kabi. Yoqish yangi oyna ochadi, o'chirish oynani yopadi (o'chirmaydi): kompyuterda qolgan
+  // bo'laklar keyin ham qabul qilinadi. Ochiq oyna o'zgarmaydi, aks holda navbatdagi bo'laklar undan tashqarida qolardi.
   async setExam(ctx: RequestContext, input: ExamRecordingRequest): Promise<ExamRecordingResult> {
     const actor = this.access.actor(ctx);
     const siteIds = await authorizeScope(this.db, this.access, ctx, input.scope, {
       targetType: 'recording_scope',
       targetId: input.scope.kind,
     });
+    if (input.enabled) this.#captureStore();
     const found = await resolveScope(this.db, actor.organizationId, input.scope);
     requireConfirmation(found.length, input.confirmDeviceCount);
-    const now = new Date(this.now());
     await this.db.transaction(async (tx) => {
       if (found.length) {
-        if (input.enabled) {
-          await tx
-            .insert(deviceRecordings)
-            .values(
-              found.map((d) => ({
-                deviceId: d.id,
-                organizationId: actor.organizationId,
-                siteId: d.siteId,
-                enabledAt: now,
-                enabledBy: actor.userId,
-              })),
-            )
-            .onConflictDoUpdate({
-              target: deviceRecordings.deviceId,
-              set: {
-                organizationId: sql`excluded.organization_id`,
-                siteId: sql`excluded.site_id`,
-                enabledAt: sql`excluded.enabled_at`,
-                enabledBy: sql`excluded.enabled_by`,
-              },
-            });
-        } else {
-          await tx.delete(deviceRecordings).where(
+        // Bir vaqtda bosgan ikki admin navbat bilan ishlaydi; id tartibi — o'zaro qulflanib qolmaslik uchun.
+        const locked = await tx
+          .select({ id: devices.id, siteId: devices.siteId })
+          .from(devices)
+          .where(
             and(
-              eq(deviceRecordings.organizationId, actor.organizationId),
               inArray(
-                deviceRecordings.deviceId,
+                devices.id,
                 found.map((d) => d.id),
               ),
+              isNull(devices.retiredAt),
             ),
-          );
+          )
+          .orderBy(asc(devices.id))
+          .for('update');
+        const now = new Date(this.now());
+        const open = and(
+          inArray(
+            deviceRecordings.deviceId,
+            locked.map((d) => d.id),
+          ),
+          isNull(deviceRecordings.disabledAt),
+        );
+        if (input.enabled) {
+          const rows = await tx.select({ deviceId: deviceRecordings.deviceId }).from(deviceRecordings).where(open);
+          const on = new Set(rows.map((r) => r.deviceId));
+          const off = locked.filter((d) => !on.has(d.id));
+          if (off.length)
+            await tx
+              .insert(deviceRecordings)
+              .values(
+                off.map((d) => ({
+                  deviceId: d.id,
+                  organizationId: actor.organizationId,
+                  siteId: d.siteId,
+                  enabledAt: now,
+                  enabledBy: actor.userId,
+                })),
+              )
+              // Shu millisekundda ochilib yopilgan oyna qayta ochiladi.
+              .onConflictDoUpdate({
+                target: [deviceRecordings.deviceId, deviceRecordings.enabledAt],
+                set: { disabledAt: null, enabledBy: actor.userId },
+              });
+        } else {
+          await tx.update(deviceRecordings).set({ disabledAt: now }).where(open);
         }
       }
       await this.audit.write(
@@ -503,22 +528,42 @@ export class RecordingsService {
     const actor = this.access.actor(ctx);
     const visible = visibleSitesFilter(actor); // null — org admin (hammasi)
     if (visible !== null && visible.length === 0) return { devices: [] };
+    // Oyna ochilgandan beri kelgan eng yangi bo'lak (lesson_recordings_device_time indeksi bo'yicha oxiridan bitta qator).
+    const newest = this.db
+      .select({ startedAt: lessonRecordings.startedAt, durationMs: lessonRecordings.durationMs })
+      .from(lessonRecordings)
+      .where(
+        and(
+          eq(lessonRecordings.deviceId, deviceRecordings.deviceId),
+          eq(lessonRecordings.status, 'ready'),
+          gte(lessonRecordings.startedAt, deviceRecordings.enabledAt),
+        ),
+      )
+      .orderBy(desc(lessonRecordings.startedAt))
+      .limit(1)
+      .as('newest');
     const rows = await this.db
       .select({
         deviceId: deviceRecordings.deviceId,
         hostname: devices.hostname,
         siteId: deviceRecordings.siteId,
         enabledAt: deviceRecordings.enabledAt,
+        lastStartedAt: newest.startedAt,
+        lastDurationMs: newest.durationMs,
       })
       .from(deviceRecordings)
       .innerJoin(devices, eq(devices.id, deviceRecordings.deviceId))
+      .leftJoinLateral(newest, sql`true`)
       .where(
         and(
           eq(deviceRecordings.organizationId, actor.organizationId),
+          isNull(deviceRecordings.disabledAt),
+          isNull(devices.retiredAt),
           visible === null ? undefined : inArray(deviceRecordings.siteId, visible),
         ),
       )
       .orderBy(asc(devices.hostname), asc(deviceRecordings.deviceId));
+    const since = this.now() - EXAM_CONFIRM_MS;
     return {
       devices: rows
         // SQL filtri ustidan ikkinchi himoya (power.list `manageable` kabi).
@@ -530,6 +575,12 @@ export class RecordingsService {
           hostname: r.hostname,
           siteId: r.siteId,
           enabledAt: r.enabledAt.toISOString(),
+          state:
+            r.lastStartedAt && r.lastStartedAt.getTime() + (r.lastDurationMs ?? 0) >= since
+              ? 'recording'
+              : r.enabledAt.getTime() >= since
+                ? 'starting'
+                : 'silent',
         })),
     };
   }
@@ -537,7 +588,12 @@ export class RecordingsService {
   async #authorizedLesson(db: Db, deviceId: string, lessonId: string | null, start: Date, durationMs: number) {
     const end = new Date(start.getTime() + durationMs);
     const now = this.now();
-    if (!lessonId || end.getTime() > now || start.getTime() < now - this.#store().retentionDays * 86_400_000)
+    // Bir necha soniya oldinda yuradigan kompyuter soati videoni yo'qotmasin: imzo oynasi bilan bir xil bardosh.
+    if (
+      !lessonId ||
+      end.getTime() > now + SIGNATURE_WINDOW_MS ||
+      start.getTime() < now - this.#store().retentionDays * 86_400_000
+    )
       throw new ApiError('scope_denied');
     const [lesson] = await db
       .select({ lessonId: lessons.id, organizationId: lessons.organizationId, siteId: lessons.siteId })
@@ -566,17 +622,24 @@ export class RecordingsService {
     return lesson;
   }
 
-  // Imtihon (darssiz) segmenti: device_recordings qatori bor, boshlanishi enabled_at dan keyin, [start, start+durationMs]
-  // hozirdan oshmaydi va saqlash muddatidan eski emas. org_id/site_id device_recordings qatoridan.
+  // Imtihon (darssiz) segmenti: qaysidir yozuv oynasi ichida boshlangan (yopilgan oyna ham: o'chirish paytida ochiq turgan yoki
+  // yuborilmay qolgan bo'lak keyin keladi), saqlash muddatidan eski emas. org_id/site_id o'sha oynadan.
   async #authorizedDevice(db: Db, deviceId: string, start: Date, durationMs: number) {
     const end = new Date(start.getTime() + durationMs);
     const now = this.now();
-    if (end.getTime() > now || start.getTime() < now - this.#store().retentionDays * 86_400_000)
+    if (end.getTime() > now + SIGNATURE_WINDOW_MS || start.getTime() < now - this.#store().retentionDays * 86_400_000)
       throw new ApiError('scope_denied');
     const [row] = await db
       .select({ organizationId: deviceRecordings.organizationId, siteId: deviceRecordings.siteId })
       .from(deviceRecordings)
-      .where(and(eq(deviceRecordings.deviceId, deviceId), lte(deviceRecordings.enabledAt, start)))
+      .where(
+        and(
+          eq(deviceRecordings.deviceId, deviceId),
+          lte(deviceRecordings.enabledAt, start),
+          or(isNull(deviceRecordings.disabledAt), gte(deviceRecordings.disabledAt, start)),
+        ),
+      )
+      .orderBy(desc(deviceRecordings.enabledAt))
       .limit(1);
     if (!row) throw new ApiError('scope_denied');
     return { lessonId: null as string | null, organizationId: row.organizationId, siteId: row.siteId };
@@ -595,15 +658,15 @@ export class RecordingsService {
     const { dir, retentionDays, quotaBytes } = this.config.recordings;
     await this.db.transaction(async (tx) => {
       await lockArchive(tx);
-      await tx
-        .delete(lessonRecordingGrants)
-        .where(lt(lessonRecordingGrants.expiresAt, new Date(now - retentionDays * 86_400_000)));
+      const cutoff = new Date(now - retentionDays * 86_400_000);
+      await tx.delete(lessonRecordingGrants).where(lt(lessonRecordingGrants.expiresAt, cutoff));
+      await tx.delete(deviceRecordings).where(lt(deviceRecordings.disabledAt, cutoff));
       await tx
         .update(lessonRecordings)
         .set({ status: 'deleting' })
         .where(
           or(
-            lt(lessonRecordings.startedAt, new Date(now - retentionDays * 86_400_000)),
+            lt(lessonRecordings.startedAt, cutoff),
             and(eq(lessonRecordings.status, 'pending'), lt(lessonRecordings.createdAt, new Date(now - PENDING_TTL_MS))),
           ),
         );
@@ -615,14 +678,12 @@ export class RecordingsService {
     return removed + orphans;
   }
 
-  async #queueOverQuota(tx: Db, limit: number): Promise<boolean> {
-    const usage = await tx
-      .select({ status: lessonRecordings.status, bytes: sql<number>`sum(${lessonRecordings.size})`.mapWith(Number) })
+  async #queueOverQuota(tx: Db, limit: number): Promise<void> {
+    const [ready] = await tx
+      .select({ bytes: sql<number>`sum(${lessonRecordings.size})`.mapWith(Number) })
       .from(lessonRecordings)
-      .where(inArray(lessonRecordings.status, ['ready', 'deleting']))
-      .groupBy(lessonRecordings.status);
-    if (usage.reduce((sum, r) => sum + r.bytes, 0) <= limit) return false;
-    if ((usage.find((r) => r.status === 'ready')?.bytes ?? 0) <= limit) return true;
+      .where(eq(lessonRecordings.status, 'ready'));
+    if ((ready?.bytes ?? 0) <= limit) return;
     // Yangisidan boshlab sig'adigan bo'laklar qoladi. ID ro'yxati bazadan chiqmaydi.
     const ranked = tx
       .select({
@@ -637,7 +698,6 @@ export class RecordingsService {
       .as('ranked');
     const over = tx.select({ id: ranked.id }).from(ranked).where(gt(ranked.bytes, limit));
     await tx.update(lessonRecordings).set({ status: 'deleting' }).where(inArray(lessonRecordings.id, over));
-    return true;
   }
 
   async #drain(dir: string): Promise<number> {

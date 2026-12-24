@@ -5,7 +5,7 @@ import { PowerWorker } from '../src/modules/power/power.worker.ts';
 import { MaintenanceWorker } from '../src/modules/workers/maintenance.worker.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { setCapabilities, setHeartbeat } from './support/caps.ts';
-import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice } from './support/device.ts';
+import { type DeviceKey, deviceRequest, makeDeviceKey, seedDevice, seedExamWindow } from './support/device.ts';
 import { idem, issueCommand, startLesson } from './support/lesson.ts';
 import { loginAs } from './support/login.ts';
 import { FakeMesh } from './support/mesh.ts';
@@ -244,7 +244,7 @@ describe('no unintended reboot', () => {
     expect(target?.status).toBe('cancelled');
   });
 
-  async function sentReboot() {
+  async function dueReboot() {
     mesh.powerRequests.length = 0;
     mesh.forcedRequests.length = 0;
     await setSiteDomain(app.db.db, siteId, '');
@@ -258,12 +258,41 @@ describe('no unintended reboot', () => {
     });
     mesh.nodes.set(a.id, { domain: '', name: 'pc', online: true });
     await endRestart();
-    const power = app.get<PowerWorker>(PowerWorker);
     now += 60_000;
+    return app.get<PowerWorker>(PowerWorker);
+  }
+
+  async function sentReboot() {
+    const power = await dueReboot();
     await power.tick(now);
     expect(mesh.powerRequests.map((r) => r.type)).toEqual(['reboot']);
     return power;
   }
+
+  // Dars tugagach admin imtihon yozuvini darssiz yoqdi: qayta yuklash ishni va yozuvni uzardi.
+  test('a computer in exam recording is not rebooted after the lesson', async () => {
+    const power = await dueReboot();
+    await seedExamWindow(app.db.db, orgId, siteId, a.id, now - 30_000);
+    await power.tick(now);
+    expect(mesh.powerRequests).toEqual([]);
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled' }]);
+  });
+
+  test('a soft reboot cannot escalate once exam recording starts', async () => {
+    const power = await sentReboot();
+    await seedExamWindow(app.db.db, orgId, siteId, a.id, now + 30_000);
+    now += 61_000;
+    await power.tick(now);
+    expect(mesh.forcedRequests).toEqual([]);
+    expect(await app.db.db.select().from(powerActionTargets)).toMatchObject([{ status: 'cancelled', forcedAt: null }]);
+  });
+
+  test('a finished exam recording does not hold the reboot back', async () => {
+    const power = await dueReboot();
+    await seedExamWindow(app.db.db, orgId, siteId, a.id, now - 30_000, now - 10_000);
+    await power.tick(now);
+    expect(mesh.powerRequests.map((r) => r.type)).toEqual(['reboot']);
+  });
 
   test('a soft reboot cannot escalate in the next lesson', async () => {
     const power = await sentReboot();
