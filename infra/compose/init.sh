@@ -1,11 +1,46 @@
 #!/bin/sh
 # Yangi hub'ni bir marta sozlaydi: sirlar, lokal CA bilan imzolangan TLS sertifikati va .env.
 #   ./init.sh <hub'ning LAN IP'si yoki DNS nomi>
+#   ./init.sh --renew-cert   # ishlab turgan hub: faqat TLS sertifikati, shu CA, shu kalit va shu manzil bilan
 # CA maxfiy kaliti hub sirlaridan tashqarida turadi: ${NETSCHOOL_CA_DIR:-~/.netschool}/hub-ca.key. Uni oflayn
-# zaxiralang: hub IP'si o'zgarsa yangi sertifikat shu kalit bilan chiqariladi, aks holda har kompyuterga yangi CA kerak.
+# zaxiralang: sertifikat muddati tugaganda yangisi shu kalit bilan chiqariladi, aks holda har kompyuterga yangi CA kerak.
 set -eu
-host=${1:?usage: ./init.sh <hub IP or DNS name>}
+host=${1:?usage: ./init.sh <hub IP or DNS name> | --renew-cert}
 cd "$(dirname "$0")"
+ca=${NETSCHOOL_CA_DIR:-$HOME/.netschool}
+umask 077
+
+# secrets/api_tls_key uchun sertifikat; $1 — SAN. Kompyuterlar ishonadigan CA (secrets/hub-ca.pem) bilan tekshirilmaguncha eskisi joyida
+# qoladi. 825 kun — Apple qabul qiladigan eng uzun muddat.
+leaf() {
+  cn=${1%%,*}
+  printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' "$1" > secrets/leaf.ext
+  openssl req -new -key secrets/api_tls_key -subj "/CN=${cn#*:}" -out secrets/api_tls.csr 2>/dev/null &&
+    openssl x509 -req -in secrets/api_tls.csr -CA secrets/hub-ca.pem -CAkey "$ca/hub-ca.key" \
+      -set_serial "0x$(openssl rand -hex 16)" -days 825 -extfile secrets/leaf.ext -out secrets/api_tls_cert.new 2>/dev/null &&
+    openssl verify -CAfile secrets/hub-ca.pem secrets/api_tls_cert.new > /dev/null 2>&1 &&
+    chmod 644 secrets/api_tls_cert.new && mv secrets/api_tls_cert.new secrets/api_tls_cert && done=1 || done=
+  rm -f secrets/api_tls.csr secrets/leaf.ext secrets/api_tls_cert.new
+  [ -n "$done" ]
+}
+
+if [ "$host" = --renew-cert ]; then
+  for f in secrets/api_tls_cert secrets/api_tls_key secrets/hub-ca.pem "$ca/hub-ca.key"; do
+    [ -e "$f" ] || { echo "init.sh: $f topilmadi, hech narsa o'zgartirilmadi" >&2; exit 1; }
+  done
+  san=$(openssl x509 -in secrets/api_tls_cert -noout -text | sed -n '/Subject Alternative Name/{n;s/^ *//;s/IP Address:/IP:/g;s/, /,/g;p;}')
+  if [ -z "$san" ] || ! leaf "$san"; then
+    echo "init.sh: sertifikat chiqmadi ($ca/hub-ca.key shu hubning CA kalitimi?), eskisi joyida" >&2
+    exit 1
+  fi
+  echo "Yangilandi ($san): $(openssl x509 -in secrets/api_tls_cert -noout -enddate)"
+  # CA eskirgach kompyuterlar yangi sertifikatni ham rad etadi.
+  openssl x509 -in secrets/hub-ca.pem -noout -checkend $((825 * 86400)) > /dev/null ||
+    echo "DIQQAT: hub CA bundan oldin tugaydi ($(openssl x509 -in secrets/hub-ca.pem -noout -enddate)): ungacha har kompyuterga yangi CA kerak" >&2
+  echo "Hubga yuklash: docker compose up -d --force-recreate api"
+  exit 0
+fi
+
 if [ -e .env ] || [ -e secrets/api_tls_cert ]; then
   echo "init.sh: hub allaqachon sozlangan (.env yoki secrets/api_tls_cert bor), hech narsa o'zgartirilmadi" >&2
   exit 1
@@ -16,7 +51,6 @@ case $host in
   *) san="IP:$host" node_ip=$host media=:compose.media.yaml ;;
 esac
 
-umask 077
 mkdir -p secrets
 chmod 700 secrets
 for s in postgres_superuser_password netschool_db_password meshcentral_db_password; do
@@ -26,22 +60,16 @@ printf 'postgres://netschool:%s@postgres:5432/netschool' "$(cat secrets/netschoo
 # MeshCentral passwordRequirements (min 16, har sinfdan 1) uchun `-Aa1` qo'shimchasi.
 printf '%s-Aa1' "$(openssl rand -hex 24)" > secrets/meshcentral_service_password
 
-ca=${NETSCHOOL_CA_DIR:-$HOME/.netschool}
 mkdir -p "$ca"
 if [ ! -e "$ca/hub-ca.key" ]; then
   openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=NetSchool hub CA" \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -keyout "$ca/hub-ca.key" -out "$ca/hub-ca.pem" 2>/dev/null
 fi
-# 825 kun — Apple qabul qiladigan eng uzun muddat; muddat tugashidan oldin shu CA bilan qayta chiqariladi.
-openssl req -newkey rsa:2048 -nodes -subj "/CN=$host" -keyout secrets/api_tls_key -out secrets/api_tls.csr 2>/dev/null
-printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' "$san" > secrets/leaf.ext
-openssl x509 -req -in secrets/api_tls.csr -CA "$ca/hub-ca.pem" -CAkey "$ca/hub-ca.key" \
-  -set_serial "0x$(openssl rand -hex 16)" -days 825 -extfile secrets/leaf.ext -out secrets/api_tls_cert 2>/dev/null
-rm secrets/api_tls.csr secrets/leaf.ext
-openssl verify -CAfile "$ca/hub-ca.pem" secrets/api_tls_cert > /dev/null
 # O'quvchi kompyuterlari ishonadigan ochiq CA (maxfiy kalit emas).
 cp "$ca/hub-ca.pem" secrets/hub-ca.pem
+openssl genrsa -out secrets/api_tls_key 2048 2>/dev/null
+leaf "$san"
 # Konteyner ichidagi postgres/node userlari o'qishi uchun 644; host'da himoya — papka 700.
 chmod 644 secrets/*
 

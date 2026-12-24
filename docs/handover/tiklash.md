@@ -297,7 +297,13 @@ Har biri oflayn, shifrlangan va paketlardan alohida saqlanadi. Qiymatlar hujjatg
 | Kampus kaliti (ulangan bo'lsa) | `infra/compose/secrets/campus/hub.key` | Markaz bilan qayta juftlanadi ([compose README](../../infra/compose/README.md)) |
 | Baza va xizmat parollari, LiveKit kalitlari | `infra/compose/secrets/`, `.env` | Parolni almashtirish: [compose README, «Cheklovlar»](../../infra/compose/README.md) |
 
-TLS sertifikati 825 kun amal qiladi. Muddati tugashidan oldin yoki hub IP'si o'zgarsa shu CA bilan qayta chiqariladi. **Buning buyrug'i repoda yo'q.** Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
+TLS sertifikati 825 kun amal qiladi. Muddati tugashidan oldin hubda (dars yo'q paytda, CA kaliti joyida):
+
+```bash
+infra/compose/init.sh --renew-cert && cd infra/compose && docker compose up -d --force-recreate api
+```
+
+Kompyuterlarda hech narsa qilinmaydi: CA, hub kaliti va manzil o'zgarmaydi. CA kaliti shu hubniki bo'lmasa buyruq rad etadi va eski sertifikat joyida qoladi. Hub IP'si o'zgarganda bu yordam bermaydi: kompyuterlar eski manzilni saqlaydi, shuning uchun eski IP hubga qaytariladi (router'da DHCP bandlash). Tugash sanasi (`infra/compose` ichida): `openssl x509 -in secrets/api_tls_cert -noout -enddate`. Sana:
 
 Unutilgan panel paroli: Go hubda `docker compose run --rm api-migrate netschool-admin reset-password <username>`; NestJS hubda (H04 gacha) `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>`.
 
