@@ -544,6 +544,27 @@ internal static class RecordingPipeChecks
         local2.Verify();
         Check.Eq(localChecks.Count, 4, "ProgramData zanjiri ham Verify da tekshiriladi (yaratmasdan)");
 
+        // Yozuv D: da: ProgramData'da oldin qolgan papkalar faqat tekshirilib beriladi (yaratilmaydi, chetga olinmaydi).
+        var data = Directory.CreateTempSubdirectory("ns-old-disk-").FullName;
+        var chain = new List<string>();
+        string? distrusted = null;
+        var moved = RecordingDirs.Resolve(data, d, _ => true, _ => { }, _ => throw new InvalidOperationException("ProgramData tayyorlanmasligi kerak"),
+            dir => { chain.Add(dir); if (dir == distrusted) throw new UnauthorizedAccessException("x"); }, logs.Add);
+        Check.True(moved.Leftovers!().Length == 0 && chain.Count == 0 && !Directory.EnumerateFileSystemEntries(data).Any(), "C: da eski yozuv yo'q: hech narsa tekshirilmaydi va yaratilmaydi");
+        var oldRoot = Path.Combine(data, "NetSchool", "service", "recordings");
+        string[] oldDirs = [Path.Combine(oldRoot, "spool"), Path.Combine(oldRoot, "archive"), Path.Combine(oldRoot, "upload-tmp")];
+        foreach (var dir in oldDirs) Directory.CreateDirectory(dir);
+        Check.True(moved.Leftovers().SequenceEqual(oldDirs), "yozuv D: ga o'tgan: C: dagi spool, arxiv va upload-tmp muddatli tozalashga beriladi");
+        string[] levels = [Path.Combine(data, "NetSchool"), Path.Combine(data, "NetSchool", "service"), oldRoot, .. oldDirs];
+        Check.True(chain.SequenceEqual(levels), "NetSchool dan boshlab har daraja tekshirildi");
+        foreach (var level in levels)
+        {
+            distrusted = level;
+            Check.Throws<UnauthorizedAccessException>(() => moved.Leftovers(), $"{Path.GetRelativePath(data, level)} ishonchsiz: SYSTEM eski papkaga tegmaydi");
+        }
+        Directory.Delete(data, true);
+        Check.True(onD.Leftovers != null && notFixed.Leftovers == null && untrusted.Leftovers == null, "yozuv C: da: D: dagi papka (ishonchsiz bo'lishi mumkin) tozalashga berilmaydi");
+
         // Hajm ildizi DACL'i: ishonchsiz SID'ga ildizning o'ziga o'chirish/DACL/ega huquqi berilgan bo'lsa D: tanlanmaydi.
         const string students = "S-1-5-21-1-2-3-513", everyone = "S-1-1-0", system = "S-1-5-18", admins = "S-1-5-32-544";
         RootAce Ace(string sid, bool allow = true, bool root = true, bool del = false, bool dac = false, bool own = false) => new(sid, allow, root, del, dac, own);

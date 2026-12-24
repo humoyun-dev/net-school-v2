@@ -5,7 +5,9 @@ namespace NetSchool.Service;
 // Yozuv papkalari: `spool` (hubga yuboriladigan), `archive` (dars/kun videolari, 7 kun), `upload-tmp` (yarim yozilgan `.part` va
 // ulanayotgan videoning `.moov` nusxasi: usiz tok uzilgan video tiklanmaydi).
 // `Verify`: zanjir hamon ishonchli ekanini qayta tekshiradi (har yozish, arxivlash va tozalashdan oldin; ishonchsiz bo'lsa istisno).
-internal sealed record RecordingPaths(string Root, string Spool, string Archive, string UploadTmp, bool OnDDrive, Action Verify);
+// `Leftovers`: yozuv D: ga o'tgan bo'lsa ProgramData'da qolgan papkalar (yo'q bo'lsa bo'sh, zanjir ishonchsiz bo'lsa istisno). Teskarisi yo'q:
+// D: ishonchsiz bo'lgani uchun tashlangan bo'lsa SYSTEM undagi hech narsaga tegmaydi.
+internal sealed record RecordingPaths(string Root, string Spool, string Archive, string UploadTmp, bool OnDDrive, Action Verify, Func<string[]>? Leftovers = null);
 
 // Hajm ildizi DACL'idagi bitta ruxsat yozuvi (faqat tekshiruv uchun).
 internal sealed record RootAce(string Sid, bool Allow, bool AppliesToRoot, bool DeleteChild, bool WriteDac, bool WriteOwner);
@@ -41,9 +43,18 @@ internal static class RecordingDirs
     public static RecordingPaths Resolve(string programData, string dRoot, Func<string, bool> fixedNtfs, Action<string> ensureD, Action<string> ensureLocal,
         Action<string> verifyLocal, Action<string> log)
     {
+        var service = Path.Combine(programData, "NetSchool", "service");
+        var local = Layout(Path.Combine(service, "recordings"), onD: false, verifyLocal);
+        // Faqat tekshiradi: yaratmaydi, ACL qo'ymaydi, chetga olmaydi. Yuborilmagan bo'lak ham muddatida o'chadi: hub 7 kundan eskisini qabul qilmaydi.
+        string[] Leftovers()
+        {
+            string[] old = [.. new[] { local.Spool, local.Archive, local.UploadTmp }.Where(Directory.Exists)];
+            if (old.Length > 0) foreach (var dir in (string[])[Path.GetDirectoryName(service)!, service, local.Root, .. old]) verifyLocal(dir);
+            return old;
+        }
         if (fixedNtfs(dRoot))
         {
-            var d = Layout(Path.Combine(dRoot, "service"), onD: true, ensureD);
+            var d = Layout(Path.Combine(dRoot, "service"), onD: true, ensureD) with { Leftovers = Leftovers };
             try
             {
                 foreach (var dir in new[] { d.Root, d.Spool, d.Archive, d.UploadTmp }) ensureD(dir);
@@ -54,8 +65,6 @@ internal static class RecordingDirs
                 log($"recording: D: folder unavailable, using ProgramData ({e.GetType().Name})");
             }
         }
-        var service = Path.Combine(programData, "NetSchool", "service");
-        var local = Layout(Path.Combine(service, "recordings"), onD: false, verifyLocal);
         foreach (var dir in new[] { service, local.Root, local.Spool, local.Archive, local.UploadTmp }) ensureLocal(dir);
         return local;
     }

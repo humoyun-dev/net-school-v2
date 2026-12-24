@@ -88,11 +88,11 @@ public static partial class RecordingRetention
         return removed;
     }
 
-    // Bo'lak vaqti nomida; yaxlit videoniki (`RecordingVideo`) faylning o'zgargan vaqti: oxirgi bo'lak tugagan payt qo'yiladi.
+    // Bo'lak vaqti nomida; yaxlit videoniki (`RecordingVideo`) faylning o'zgargan vaqti: oxirgi bo'lak tugagan payt qo'yiladi. Yarim yozilgan `.part` niki ham.
     private static bool RecordedAt(FileInfo file, out long at)
     {
         at = 0;
-        if (RecordingVideo.IsName(file.Name))
+        if (RecordingVideo.IsName(file.Name) || file.Extension == ".part")
         {
             at = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds();
             return true;
@@ -109,7 +109,9 @@ public static partial class RecordingRetention
 // Ishga tushganda va keyin har soatda: yozuv papkasi hamon ishonchli ekani qayta tekshiriladi (`spool.Verify`), qolib ketgan `.part` fayllar
 // tozalanadi va xizmatning O'Z arxivi yaxlit videoga ulanadi va (alohida hisob: 7 kun, `RecordingRetention.Limit`) tozalanadi. O'quvchi yoza oladigan eski Companion papkalariga tegilmaydi:
 // ularni o'quvchi sessiyasidagi UI tozalaydi. Agent (profil) holatiga bog'liq emas. Xatolar faqat qisqa kod bilan `log` ga yoziladi.
-public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null, Action<bool>? trust = null, Func<long>? free = null) : IDisposable
+// `leftovers`: yozuv boshqa diskka o'tgach eskisida qolgan papkalar, hozir ishonchlilari (`RecordingPaths.Leftovers`).
+public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now = null, Action<string>? log = null, Action<bool>? trust = null, Func<long>? free = null,
+    Func<string[]>? leftovers = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _gate = new();
@@ -154,6 +156,7 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
                 log?.Invoke($"recording: temp cleanup failed ({e.GetType().Name})");
             }
             _ran = true;
+            var at = now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             try
             {
                 if (spool.Join() is > 0 and var unreadable) log?.Invoke($"recording: {unreadable} archived pieces unreadable, not joined");
@@ -166,12 +169,20 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             {
                 var dir = new DirectoryInfo(spool.ArchiveDir);
                 var archived = dir.Exists ? dir.EnumerateFiles().Sum(f => f.Length) : 0;
-                RecordingRetention.Prune([spool.ArchiveDir], now?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
+                RecordingRetention.Prune([spool.ArchiveDir], at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
             }
             catch (Exception e)
             {
                 log?.Invoke($"recording: archive prune failed ({e.GetType().Name})");
+            }
+            try
+            {
+                // Faqat muddat bo'yicha va alohida: eski diskdagi hajm hozirgi arxiv hisobiga kirsa bugungi videolarni o'chirtirardi.
+                if (leftovers != null) RecordingRetention.Prune(leftovers(), at, RecordingLimits.ArchiveMaxAge, long.MaxValue);
+            }
+            catch (Exception e)
+            {
+                log?.Invoke($"recording: old disk prune failed ({e.GetType().Name})");
             }
             return true;
         }

@@ -22,6 +22,7 @@ internal static class SpoolChecks
         SpoolStore();
         Retention();
         Maintenance();
+        OldDisk();
         await Task.CompletedTask;
     }
 
@@ -139,6 +140,56 @@ internal static class SpoolChecks
                 Check.True(!File.Exists(goodStale), "xatodan keyin qolgan arxiv tozalandi");
             }
         }
+        Directory.Delete(root, true);
+    }
+
+    // Yozuv boshqa diskka o'tgan: eski diskdagi video va yuborilmagan bo'laklar faqat 7 kunda o'chadi (xizmat qayta ishga tushmasa ham).
+    private static void OldDisk()
+    {
+        const long day = 86_400_000L;
+        var spool = NewSpool(out var root);
+        Directory.CreateDirectory(spool.ArchiveDir);
+        var current = Seg(spool.ArchiveDir, Now - 3 * day, 10, "webm");
+        var (oldSpool, oldArchive) = (Directory.CreateDirectory(Path.Combine(root, "old-spool")).FullName, Directory.CreateDirectory(Path.Combine(root, "old-archive")).FullName);
+        string Video(string name, long at, long size = 10)
+        {
+            var path = Path.Combine(oldArchive, name);
+            using (var file = File.Create(path)) file.SetLength(size);
+            File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime);
+            return path;
+        }
+        var video = Video("2027-01-07_imtihon.mp4", Now - 8 * day);
+        // Katta yosh video (Windows'da siyrak emas): hajm uchun o'chmaydi va hozirgi arxivni ham siqib chiqarmaydi.
+        var young = Video("2027-01-12_imtihon.mp4", Now - 2 * day, OperatingSystem.IsWindows() ? 10 : 3L << 30);
+        var (unsentOld, unsent) = (Seg(oldSpool, Now - 8 * day, 10), Seg(oldSpool, Now - 2 * day, 10));
+        // Yarim yozilgan qoldiq (yozish paytida tok o'chdi).
+        var oldTmp = Directory.CreateDirectory(Path.Combine(root, "old-tmp")).FullName;
+        string Part(string name, long at)
+        {
+            var path = Path.Combine(oldTmp, name);
+            File.WriteAllBytes(path, Mp4);
+            File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime);
+            return path;
+        }
+        var (partOld, part) = (Part("a.part", Now - 8 * day), Part("b.part", Now - 2 * day));
+        var now = Now;
+        var logs = new List<string>();
+        Func<string[]> leftovers = () => [];
+        var maintenance = new RecordingMaintenance(spool, () => now, logs.Add, free: () => 0, leftovers: () => leftovers());
+        maintenance.RunOnce();
+        Check.True(File.Exists(video) && File.Exists(unsentOld) && logs.Count == 0, "eski papka berilmasa hech narsa o'chmaydi");
+        leftovers = () => [oldSpool, oldArchive, oldTmp];
+        maintenance.RunOnce();
+        Check.True(!File.Exists(video) && !File.Exists(unsentOld) && !File.Exists(partOld), "eski diskda 7 kundan o'tgan video, yuborilmagan bo'lak va .part o'chdi");
+        Check.True(File.Exists(young) && File.Exists(unsent) && File.Exists(part) && File.Exists(current) && logs.Count == 0, "eski diskdagi yosh 3 GiB video qoldi va hozirgi arxivni o'chirtirmadi");
+        now += 5 * day + 1; // eski diskdagi hammasining muddati o'tgan
+        leftovers = () => throw new UnauthorizedAccessException("ishonchsiz");
+        maintenance.RunOnce();
+        Check.True(File.Exists(young) && File.Exists(unsent) && File.Exists(part) && !File.Exists(current) && logs is ["recording: old disk prune failed (UnauthorizedAccessException)"],
+            "eski papka ishonchsiz: unga tegilmaydi, sabab jurnalda, hozirgi arxiv baribir tozalandi");
+        leftovers = () => [oldSpool, oldArchive, oldTmp];
+        maintenance.RunOnce();
+        Check.True(!File.Exists(young) && !File.Exists(unsent) && !File.Exists(part), "xizmat to'xtamasa ham muddati kelgani keyingi soatlik o'tishda o'chadi");
         Directory.Delete(root, true);
     }
 
