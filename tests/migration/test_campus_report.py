@@ -483,6 +483,22 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("environment", out)
         self.assertFalse((self.dir / "lab" / "out-rooms.csv").exists())
 
+    def test_interim_reads_the_journal_while_it_is_still_being_recorded(self):
+        def running(name, drop=()):
+            path = self.beats([1], end=130, name=name)
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            path.write_text("".join(l for n, l in enumerate(lines) if not l.startswith(("#end", "#gaps")) and n not in drop),
+                            encoding="utf-8")
+            return path
+        wrong = self.report([target(1, lesson_room_id=OTHER_ROOM)])
+        extra = self.wave((ROOM, OTHER_ROOM))
+        # Kun oxiridagi hisobot yakunlangan jurnalni talab qiladi; oyna ichidagi uzilish va qoplanmagan oxiri ham rad etiladi.
+        self.run_report(wrong, running("live.csv"), sends=self.sends(sent=60), expect=2, extra=extra)
+        for name, drop in (("gap.csv", range(10, 13)), ("short.csv", range(18, 40))):
+            self.run_report(wrong, running(name, drop), sends=self.sends(sent=60), expect=2, extra=[*extra, "--interim"])
+            self.assertIn("jurnal", self.stderr)
+        self.run_report(wrong, running("live.csv"), sends=self.sends(sent=60), expect=3, extra=[*extra, "--interim"])
+
     def test_interim_needs_a_wave_and_stays_out_of_results(self):
         self.run_report(self.report([target(1)]), self.beats([1]), extra=["--interim"], expect=2)
         results = ROOT / "docs/poc/results"

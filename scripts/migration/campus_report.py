@@ -104,21 +104,29 @@ def read_report(path):
     return targets, moment(total["window_from"], "window_from"), moment(total["window_to"], "window_to")
 
 
-def read_heartbeats(path, window):
-    """(qurilma -> tartiblangan heartbeat vaqtlari, qurilma -> jurnaldagi xonalar). Jurnal oynani qoplamasa ReportError."""
+def read_heartbeats(path, window, running=False):
+    """(qurilma -> tartiblangan heartbeat vaqtlari, qurilma -> jurnaldagi xonalar). Jurnal oynani qoplamasa ReportError.
+    `running` (faqat --interim): yozuvchi kun oxirigacha ishlaydi, tugash va uzilishlar so'rov vaqtlaridan olinadi."""
     rows = read_csv(path, ("device_id", "heartbeat_at", "polled_at", "room_id"))
     meta = {r["device_id"]: r for r in rows if r["device_id"].startswith("#")}
-    if not {"#start", "#end", "#gaps"} <= set(meta):
+    if running and set(meta) == {"#start"}:
+        polls = sorted({moment(r["polled_at"], "polled_at") for r in rows})
+        end = polls[-1]
+        gaps = [(a, b) for a, b in zip(polls, polls[1:]) if (b - a).total_seconds() > reconnect_watch.GAP_SECONDS]
+    elif {"#start", "#end", "#gaps"} <= set(meta):
+        end = moment(meta["#end"]["polled_at"], "#end")
+        gaps = [tuple(moment(part, "#gaps") for part in gap.split("/"))
+                for gap in filter(None, meta["#gaps"]["heartbeat_at"].split(";"))]
+    else:
         raise ReportError(f"{path}: jurnal yakunlanmagan (#start, #end yoki #gaps yo'q)")
-    start, end = moment(meta["#start"]["polled_at"], "#start"), moment(meta["#end"]["polled_at"], "#end")
+    start = moment(meta["#start"]["polled_at"], "#start")
     begin, finish = window
     if start > begin or end < finish:
         raise ReportError(f"heartbeat jurnali oynani qoplamaydi: jurnal {start:%H:%M:%S}–{end:%H:%M:%S}, "
                           f"oyna {begin:%H:%M:%S}–{finish:%H:%M:%S}")
-    for gap in filter(None, meta["#gaps"]["heartbeat_at"].split(";")):
-        left, right = (moment(part, "#gaps") for part in gap.split("/"))
+    for left, right in gaps:
         if left < finish and right > begin:
-            raise ReportError(f"heartbeat jurnalida oyna ichida uzilish bor: {gap}")
+            raise ReportError(f"heartbeat jurnalida oyna ichida uzilish bor: {left.isoformat()}/{right.isoformat()}")
     beats, rooms = {}, {}
     for row in rows:
         if not row["device_id"].startswith("#"):
@@ -217,12 +225,12 @@ def stop_reasons(steps, files_lost):
     return [dict(code=code, step=step, value=count) for code, step, count in found if count > 0]
 
 
-def analyse(report, heartbeats, sends, scope, split_inputs=None):
+def analyse(report, heartbeats, sends, scope, split_inputs=None, running=False):
     targets, begin, finish = report
     if sends is not None:
         # `missing` faqat fanout buyrug'i uchun ma'noli: tanlangan qurilmalarga yuborilgan buyruq boshqa a'zolarni «yo'qotilgan» qilmasin.
         targets = [t for t in targets if t["kind"] == "target" or t["command_id"] in sends]
-    beats, logged = read_heartbeats(heartbeats, (begin, finish))
+    beats, logged = read_heartbeats(heartbeats, (begin, finish), running)
     for t in targets:
         t["online"] = online(beats, t["device_id"], t["issued"])
         seen = logged.get(t["device_id"])
@@ -398,7 +406,7 @@ def run(argv=None):
         rooms, unmeasured = wave_rooms(args, report)
         sends = read_sends(args.sends) if args.sends else None
         steps, table = analyse(report, args.heartbeats, sends, args.scope,
-                               (args.sends, args.frames) if args.frames else None)
+                               (args.sends, args.frames) if args.frames else None, running=args.interim)
         if args.frames:
             require_complete(steps[0], args.expect_targets)
         full = bool(rooms) and args.wave == "G05" and len(rooms) >= FULL_CAMPUS_ROOMS and not unmeasured
