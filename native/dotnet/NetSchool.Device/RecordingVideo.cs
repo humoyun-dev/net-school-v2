@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace NetSchool.Device;
 
-// Kompyuterdagi nusxa: har dars va har imtihon uchun BITTA yaxlit MP4, alohida papkalarda (egasi qarorlari, 2026-12-24 va 2026-12-25):
+// Kompyuterdagi nusxa: har dars va har imtihon (uzog'ida har kun) uchun BITTA yaxlit MP4, alohida papkalarda (egasi qarorlari, 2026-12-24 va 2026-12-25):
 // `darslar\<sana>\<soat-daqiqa>_dars_<id>.mp4`, `imtihonlar\<sana>\<soat-daqiqa-soniya>_imtihon.mp4`. Hub qabul qilgan har bo'lakning
 // namuna baytlari video oxiriga o'zgarishsiz qo'shiladi: qayta kodlanmaydi, sifat bir xil. Fayl har doim oddiy MP4 (`ftyp`, `mdat`, `moov`),
 // yozuv davom etayotganda ham ochiladi.
@@ -34,18 +34,21 @@ internal static partial class RecordingVideo
     }
 
     // Arxivga nisbatan yo'l, kengaytmasiz (kompyuterning mahalliy vaqti). Darsning fayli bor bo'lsa o'sha davom etadi; imtihon nomi boshlangan
-    // paytidan, shuning uchun o'chib yonganda ham, kun almashganda ham o'zgarmaydi. `exam` null (eski hub): kuniga bitta.
+    // paytidan, shuning uchun o'chib yonganda ham o'zgarmaydi. Yarim tundan o'tgan imtihon har kuni yangi fayl (`00-00-00_imtihon`; egasi qarori,
+    // 2026-12-25): bir haftalik yozuv bitta ulkan fayl bo'lib diskni to'ldirmasin. `exam` null (eski hub): kuniga bitta.
     public static string BaseName(string archiveDir, Guid? lesson, long? exam, long startedAt)
     {
         string At(long ms, string format) => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.ToString(format, CultureInfo.InvariantCulture);
         // 0.9.14 papkasiz qoldirgan kunlik fayl: tok uzilib chala qolgan bo'lsa ham `.moov` nusxasidan tiklanib davom etadi.
         if (lesson == null && exam == null && $"{At(startedAt, "yyyy-MM-dd")}_imtihon" is var flat && File.Exists(Path.Combine(archiveDir, flat + ".mp4"))) return flat;
         if (lesson is not { } id)
-            return exam is { } at ? Path.Combine("imtihonlar", At(at, "yyyy-MM-dd"), At(at, "HH-mm-ss") + "_imtihon") : Path.Combine("imtihonlar", At(startedAt, "yyyy-MM-dd"), "imtihon");
+            return exam is { } at && Math.Max(at, Midnight(startedAt)) is var from ? Path.Combine("imtihonlar", At(from, "yyyy-MM-dd"), At(from, "HH-mm-ss") + "_imtihon") : Path.Combine("imtihonlar", At(startedAt, "yyyy-MM-dd"), "imtihon");
         return Files(archiveDir, $"*_dars_{id}.mp4").Where(p => IsName(Path.GetFileName(p)))
                 .Select(p => Path.ChangeExtension(Path.GetRelativePath(archiveDir, p), null)).Min(StringComparer.Ordinal)
             ?? Path.Combine("darslar", At(startedAt, "yyyy-MM-dd"), $"{At(startedAt, "HH-mm")}_dars_{id}");
     }
+
+    private static long Midnight(long ms) => new DateTimeOffset(DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.Date).ToUnixTimeMilliseconds();
 
     // Bo'lakni shu nomli videoga qo'shadi. Tasvir formati boshqa bo'lsa (masalan, ekran o'lchami o'zgarib 720p/1080p almashdi) yoki video
     // buzuq bo'lsa keyingi raqamli fayl (`_2`, `_3`): bitta trekka ikki formatni qo'shsak video ochilmay qolardi.

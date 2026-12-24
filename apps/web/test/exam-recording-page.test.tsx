@@ -132,6 +132,68 @@ describe('exam recording page', () => {
     expect(query().get('to')).toBe(at(6));
   });
 
+  // Egasi qarori (2026-12-25): yarim tundan o'tgan imtihon har kuni alohida video.
+  test('an exam that runs past midnight has one video per day', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 3, 15, 0, 5) });
+    const local = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
+    const started = local(1, 9);
+    const running = {
+      startedAt: started,
+      endedAt: null,
+      devices: [
+        // Birinchi bo'lak yoqilishidan sal oldin boshlangan.
+        { deviceId: PC7, hostname: 'PC-7', from: new Date(Date.parse(started) - 5000).toISOString(), to: local(3, 15) },
+        { deviceId: PC8, hostname: 'PC-8', from: local(1, 10), to: local(1, 17) },
+      ],
+    };
+    renderPage(<ExamRecordingPage />, orgAdmin, placed([{ ...recorded(PC7, 'PC-7'), enabledAt: started }], [running]));
+    const query = () =>
+      new URL(document.querySelector('video')?.getAttribute('src') ?? '', location.origin).searchParams;
+    const span = () => [new Date(query().get('from') ?? '').toISOString(), query().get('to')];
+    const section = (await screen.findByRole('heading', { name: 'Imtihon videolari' })).closest('section');
+    const days = () => [...(section?.querySelectorAll('details') ?? [])] as HTMLElement[];
+    expect(days().map((d) => within(d).getAllByRole('button', { hidden: true }).length)).toEqual([1, 1, 2]);
+    expect(days().map((d) => d.textContent?.includes('hozir'))).toEqual([true, false, false]);
+    // Ketayotgan imtihon bugungi videosini ochadi.
+    fireEvent.click(screen.getByRole('button', { name: "Yozuvni ko'rish: PC-7" }));
+    expect(span()).toEqual([local(3, 0), local(3, 15)]);
+    fireEvent.click(within(days()[1] as HTMLElement).getByRole('button', { name: 'PC-7', hidden: true }));
+    expect(span()).toEqual([local(2, 0), local(3, 0)]);
+    fireEvent.click(within(days()[2] as HTMLElement).getByRole('button', { name: 'PC-7', hidden: true }));
+    expect(span()).toEqual([running.devices[0]?.from, local(2, 0)]);
+    fireEvent.click(within(days()[2] as HTMLElement).getByRole('button', { name: 'PC-8', hidden: true }));
+    expect(span()).toEqual([local(1, 10), local(1, 17)]);
+  });
+
+  test('a day row ends with its own day, and no empty day is added', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 9, 8) });
+    const at = (day: number, hour: number, second = 0) => new Date(2026, 11, day, hour, 0, second).toISOString();
+    const exam = (startedAt: string, endedAt: string | null, from: string, to: string) => ({
+      startedAt,
+      endedAt,
+      devices: [{ deviceId: PC7, hostname: 'PC-7', from, to }],
+    });
+    renderPage(
+      <ExamRecordingPage />,
+      orgAdmin,
+      placed(
+        [],
+        [
+          // To'xtatilmagan, kompyuter kecha o'chgan.
+          exam(at(8, 9), null, at(8, 9), at(8, 18)),
+          // Oxirgi bo'lak yarim tundan keyin tugagan, imtihon esa undan oldin to'xtatilgan.
+          exam(at(5, 9), at(6, 0, -2), at(5, 9), at(6, 0, 5)),
+          // Kompyuter soati sal orqada: butun yozuv yoqilishidan oldin.
+          exam(at(2, 9), at(2, 9, 8), at(2, 9, -20), at(2, 9, -10)),
+        ],
+      ),
+    );
+    const section = (await screen.findByRole('heading', { name: 'Imtihon videolari' })).closest('section');
+    const rows = [...(section?.querySelectorAll('details') ?? [])];
+    expect(rows).toHaveLength(3);
+    expect(rows[0]?.textContent).not.toContain('hozir');
+  });
+
   test('the headline follows the computers while the page stays open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const base = placed([recorded(PC7, 'PC-7')]);

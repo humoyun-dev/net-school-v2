@@ -60,7 +60,7 @@ const attachment = (file: { name: string; size: number; stream: NodeJS.ReadableS
     disposition: `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
   });
 
-// Bir so'rovda ko'pi bilan 31 kun: bir necha kun to'xtatilmagan imtihon ham bitta video bo'lib ochilsin.
+// Bir so'rovda ko'pi bilan 31 kun (panel uzoq imtihonni kunma-kun so'raydi).
 const RANGE_MAX_MS = 31 * 86_400_000;
 const rangeSchema = z
   .object({

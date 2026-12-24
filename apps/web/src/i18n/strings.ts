@@ -142,6 +142,7 @@ export const uz = {
   'login.help': "Loginingiz yo'qmi yoki parolni unutdingizmi? Administratorga ayting.",
   'recordings.mixed':
     "Bu vaqtdagi video ikki xil formatda yozilgan, shuning uchun uni bitta video qilib ochib bo'lmaydi. Yozuvning o'zi hubda saqlanib turibdi.",
+  'recordings.none': 'Bu vaqtda bu kompyuterdan yozuv topilmadi',
   'recordings.failed': "Video ochilmadi. Birozdan keyin qayta urinib ko'ring",
   'recordings.preparing': 'Video tayyorlanmoqda…',
   'recordings.pick': "Videoni ko'rish uchun kompyuterni tanlang",
@@ -1126,6 +1127,7 @@ const ru: Strings = {
   'login.help': 'Нет логина или забыли пароль? Обратитесь к администратору.',
   'recordings.mixed':
     'Видео за это время записано в двух разных форматах, поэтому открыть его одним видео нельзя. Сама запись хранится на хабе.',
+  'recordings.none': 'За это время запись с этого компьютера не найдена',
   'recordings.failed': 'Не удалось открыть видео. Попробуйте чуть позже',
   'recordings.preparing': 'Видео готовится…',
   'recordings.pick': 'Чтобы посмотреть видео, выберите компьютер',
@@ -2100,6 +2102,7 @@ const en: Strings = {
   'login.help': 'No username, or forgot your password? Ask your administrator.',
   'recordings.mixed':
     'The video for this time was recorded in two different formats, so it cannot be opened as one video. The recording itself is still kept on the hub.',
+  'recordings.none': 'No recording from this computer was found for this time',
   'recordings.failed': 'The video did not open. Try again in a moment',
   'recordings.preparing': 'Preparing the video…',
   'recordings.pick': 'Choose a computer to watch its video',

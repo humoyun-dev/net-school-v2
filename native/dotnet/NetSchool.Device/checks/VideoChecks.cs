@@ -83,8 +83,8 @@ internal static class VideoChecks
         Save(spool, null, Noon + 10_000, Noon + 10_000, 2);
         Save(spool, other, null, Noon + 3_600_000, 3);
         Save(spool, null, Noon + 7_200_000, Noon + 7_200_000, 4);
-        // Kompyuter o'chib yondi, kun ham almashdi: birinchi imtihon va birinchi dars o'z faylida davom etadi.
-        Save(Again(), null, Noon + 10_000, Noon + day, 5);
+        // Kompyuter o'chib yondi: birinchi imtihon va (kun almashsa ham) birinchi dars o'z faylida davom etadi.
+        Save(Again(), null, Noon + 10_000, Noon + 20_000, 5);
         Save(Again(), Checks.Lesson, null, Noon + day + 10_000, 6);
         // Ertasi kuni aynan shu soatda boshlangan imtihon: boshqa papka, boshqa fayl.
         Save(Again(), null, Noon + day + 10_000, Noon + day + 20_000, 7);
@@ -95,6 +95,12 @@ internal static class VideoChecks
         Check.True(Open(Path.Combine(spool.ArchiveDir, "imtihonlar/2026-12-23/12-00-10_imtihon.mp4")).Samples.SequenceEqual(Samples(Piece(2), Piece(5)))
             && Open(Path.Combine(spool.ArchiveDir, $"darslar/2026-12-23/12-00_dars_{Checks.Lesson}.mp4")).Samples.SequenceEqual(Samples(Piece(1), Piece(6))),
             "o'chib yongandan keyin ham o'sha fayl davom etadi");
+        // To'xtatilmagan imtihon yarim tundan keyin yangi faylda; yarim tundan sal keyin yoqilganining oldingi kunda boshlangan bo'lagi esa o'zida.
+        const long midnight = 43_200_000;
+        string Name(long exam, long at) => RecordingVideo.BaseName(spool.ArchiveDir, null, exam, at).Replace('\\', '/');
+        Check.True(Name(Noon, Noon + midnight - 1) == "imtihonlar/2026-12-23/12-00-00_imtihon" && Name(Noon, Noon + midnight) == "imtihonlar/2026-12-24/00-00-00_imtihon"
+            && Name(Noon, Noon + 5 * day) == "imtihonlar/2026-12-28/00-00-00_imtihon" && Name(Noon + midnight + 5_000, Noon + midnight - 5_000) == "imtihonlar/2026-12-24/00-00-05_imtihon",
+            "uzoq imtihon har kuni alohida fayl");
         Check.Eq(Again().Add(null, Noon, 2_500, Piece(8)).Seq, (Noon + day) / 1000 + 21, "papkalardagi videolarning raqamlari ham hisobda");
 
         // 0.9.14 dan qolgan papkasiz dars videosi: yangilanishdan keyin ham bitta fayl.

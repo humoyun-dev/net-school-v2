@@ -13,7 +13,7 @@ import (
 // transferWindow katta segment yuklash va yuklab olish uchun server o‘qish/yozish muddati (standart 10 s dan uzoq).
 const transferWindow = 30 * time.Minute
 
-// rangeMax bir so‘rovda ko‘pi bilan 31 kun: bir necha kun to‘xtatilmagan imtihon ham bitta video bo‘lib ochilsin.
+// rangeMax bir so‘rovda ko‘pi bilan 31 kun (panel uzoq imtihonni kunma-kun so‘raydi).
 const rangeMax = 31 * day
 
 const int32Max = 2_147_483_647

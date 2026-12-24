@@ -202,7 +202,7 @@ export function VideoList(props: { items: Recorded[]; show?: { id: string; devic
             </div>
             {open?.id === item.id && (
               <MergedVideo
-                key={open.device.deviceId}
+                key={`${open.device.deviceId}/${open.device.to}`}
                 {...open.device}
                 lessonId={item.lessonId}
                 name={open.device.hostname ?? t('recordings.unknownDevice')}
@@ -236,14 +236,18 @@ function MergedVideo(props: {
   time: string;
 }) {
   const t = useT();
-  const [state, setState] = useState<'loading' | 'ready' | 'failed' | 'mixed'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'failed' | 'mixed' | 'none'>('loading');
   const url = `/api/v1/devices/${props.deviceId}/recording.mp4?${new URLSearchParams({ from: localIso(props.from), to: props.to, ...(props.lessonId && { lessonId: props.lessonId }) })}`;
-  // <video> xato sababini aytmaydi. 409 — oraliqda ikki xil formatli bo'lak bor: qayta urinish yordam bermaydi.
+  // <video> xato sababini aytmaydi. 409 — oraliqda ikki xil formatli bo'lak bor, 404 — yozuv yo'q (uzoq imtihonda kompyuter
+  // o'chiq turgan kun): qayta urinish yordam bermaydi.
   useEffect(() => {
     if (state !== 'failed') return;
     const abort = new AbortController();
     fetch(url, { method: 'HEAD', signal: abort.signal }).then(
-      (res) => res.status === 409 && setState('mixed'),
+      ({ status }) => {
+        if (status === 409) setState('mixed');
+        if (status === 404) setState('none');
+      },
       () => {},
     );
     return () => abort.abort();
@@ -263,9 +267,9 @@ function MergedVideo(props: {
         </Button>
       </div>
       <div className="relative grid aspect-video max-h-[75vh] w-full place-items-center overflow-hidden rounded-[var(--radius-group)] bg-black text-white">
-        {state === 'mixed' ? (
+        {state === 'mixed' || state === 'none' ? (
           <p role="alert" className="px-5 text-center">
-            {t('recordings.mixed')}
+            {t(`recordings.${state}`)}
           </p>
         ) : state === 'failed' ? (
           <div className="flex flex-col items-center gap-3 px-5 text-center">

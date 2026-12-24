@@ -91,6 +91,13 @@ describe('recordings page', () => {
     fireEvent.error(video());
     expect(await screen.findByText(/ikki xil formatda yozilgan/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Qayta urinish' })).toBeNull();
+    cleanup();
+    status = 404;
+    renderPage(<RecordingsPage />, siteAdmin, fake);
+    await screen.findByText('Algebra darsi');
+    play('Algebra darsi', 'PC-101-01');
+    fireEvent.error(video());
+    expect(await screen.findByText('Bu vaqtda bu kompyuterdan yozuv topilmadi')).toBeTruthy();
   });
 
   test('the room is kept in the address, and one without lessons says so', async () => {

@@ -1,4 +1,5 @@
 import {
+  type Exam,
   type ExamRecordingList,
   examRecordingListSchema,
   type PowerPreview,
@@ -29,6 +30,42 @@ type Recorded = ExamRecordingList['devices'][number];
 // Yozuv yoqilgan kompyuterning ahvoli. Onlaynlik yetarli emas: video kelayotganini hub `state` da aytadi.
 type Status = Recorded['state'] | 'offline';
 const STATUS_TONE = { recording: 'success', starting: 'info', silent: 'warning', offline: 'warning' } as const;
+
+// Yarim tundan o'tgan imtihon har kuni alohida video (egasi qarori, 2026-12-25), yangisi birinchi: bir haftalik yozuvni bitta
+// videoga ulash juda sekin. Bir kunlik imtihon o'zgarmaydi.
+function byDay(exams: Exam[]) {
+  return exams
+    .flatMap((exam) => {
+      const days = [];
+      const started = Date.parse(exam.startedAt);
+      const ended = exam.endedAt ? Date.parse(exam.endedAt) : Date.now();
+      // To'xtatilgandan keyin bo'lak boshlanmaydi: oxirgisi yarim tundan oshib tugasa ham bo'sh kun qo'shilmasin.
+      const end = Math.min(ended, Math.max(...exam.devices.map((d) => Date.parse(d.to))));
+      let from = started;
+      do {
+        const midnight = new Date(from).setHours(24, 0, 0, 0);
+        const first = from === started;
+        const startedAt = new Date(from).toISOString();
+        days.push({
+          id: `${exam.startedAt}/${startedAt}`,
+          exam: exam.startedAt,
+          startedAt,
+          endedAt: ended >= midnight ? new Date(midnight).toISOString() : exam.endedAt,
+          devices: exam.devices
+            .filter((d) => Date.parse(d.from) < midnight && (first || Date.parse(d.to) > from))
+            .map((d) => ({
+              ...d,
+              // Birinchi bo'lak imtihon yoqilishidan sal oldin boshlangan bo'lishi mumkin.
+              from: first ? d.from : new Date(Math.max(from, Date.parse(d.from))).toISOString(),
+              to: new Date(Math.min(midnight, Date.parse(d.to))).toISOString(),
+            })),
+        });
+        from = midnight;
+      } while (from < end);
+      return days.filter((d) => d.devices.length > 0);
+    })
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
 
 export function ExamRecordingPage() {
   return (
@@ -73,7 +110,7 @@ function ExamRecordingPanel() {
   );
 
   const recorded = list.data?.devices ?? [];
-  const exams = list.data?.exams ?? [];
+  const exams = byDay(list.data?.exams ?? []);
   const [show, setShow] = useState<{ id: string; deviceId: string; click: number }>();
   const videos = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -97,14 +134,12 @@ function ExamRecordingPanel() {
       .map((p) => p.name ?? t('devices.noRoom'))
       .join(', ');
   const row = (r: Recorded) => {
-    const exam = exams.find((e) => e.startedAt === r.enabledAt && e.devices.some((d) => d.deviceId === r.deviceId));
+    const exam = exams.find((e) => e.exam === r.enabledAt && e.devices.some((d) => d.deviceId === r.deviceId));
     return (
       <RecordedRow
         key={r.deviceId}
         device={r}
-        onView={
-          exam && (() => setShow((s) => ({ id: exam.startedAt, deviceId: r.deviceId, click: (s?.click ?? 0) + 1 })))
-        }
+        onView={exam && (() => setShow((s) => ({ id: exam.id, deviceId: r.deviceId, click: (s?.click ?? 0) + 1 })))}
         status={statusOf(r)}
         onDone={list.reload}
       />
@@ -165,7 +200,6 @@ function ExamRecordingPanel() {
                   show={show}
                   items={exams.map((e) => ({
                     ...e,
-                    id: e.startedAt,
                     title: roomsOf(e.devices) || t('exam.untitled'),
                   }))}
                 />
