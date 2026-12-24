@@ -557,11 +557,8 @@ describe('companion agent', () => {
             args[4]?.signal?.addEventListener('abort', () => reject(new Error('stopped'))),
           );
         }
-        const hb = (await call(...args)) as { lesson: { recordingLease: { leaseMs: number; expiresAt: string } } };
-        hb.lesson.recordingLease.leaseMs = mode === 'disconnect' ? 20_000 : 1_000;
-        hb.lesson.recordingLease.expiresAt = new Date(
-          Date.now() + (mode === 'expired' ? -1 : hb.lesson.recordingLease.leaseMs),
-        ).toISOString();
+        const hb = (await call(...args)) as { lesson: { recordingLease: { leaseMs: number } } };
+        hb.lesson.recordingLease.leaseMs = mode === 'disconnect' ? 20_000 : mode === 'expired' ? 1 : 1_000;
         return hb;
       });
       await run.agent.start();
@@ -573,6 +570,29 @@ describe('companion agent', () => {
         await eventually(() => !active, 2500);
         expect(recorder.start).toHaveBeenCalledTimes(1);
       }
+    } finally {
+      await w.close();
+    }
+  });
+
+  test('a PC clock 25 s ahead of the hub still records for the whole lease', async () => {
+    const w = await world({ recordings: true });
+    try {
+      const { identity } = await lessonWithDevice(w, true);
+      const recorder = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), state: () => 'on' };
+      const run = makeAgent(w.app.origin, w.app.ca, identity, { recording: recorder as unknown as ScreenRecorder });
+      const call = run.hub.json.bind(run.hub);
+      vi.spyOn(run.hub, 'json').mockImplementation(async (...args) => {
+        const result = await call(...args);
+        // 25 s oldinda ketgan soat uchun hub bergan `expiresAt` 25 s ertaroq ko'rinadi (imzo oynasi 30 s: 401 yo'q).
+        const lease = (result as { lesson?: { recordingLease?: { expiresAt: string } } } | undefined)?.lesson
+          ?.recordingLease;
+        if (lease) lease.expiresAt = new Date(Date.parse(lease.expiresAt) - 25_000).toISOString();
+        return result;
+      });
+      await run.agent.start();
+      await eventually(() => recorder.start.mock.calls.length >= 3, 3_000);
+      expect(recorder.stop).not.toHaveBeenCalled();
     } finally {
       await w.close();
     }

@@ -192,9 +192,9 @@ export class CompanionAgent {
         if (!this.#running) return;
         const recorder = this.#deps.recording;
         if (recorder) {
-          const remaining = lease
-            ? Math.min(Date.parse(lease.expiresAt) - Date.now(), lease.leaseMs - (performance.now() - requested))
-            : 0;
+          // `leaseMs` — hub hisoblagan qoldiq (`expiresAt` minus hub soati). `expiresAt` kompyuter soati bilan solishtirilmaydi:
+          // soat 30 s gacha oldinda ketsa imzo o'tadi (401 yo'q, tuzatish ham yo'q), yozuv esa uzilardi yoki boshlanmasdi.
+          const remaining = lease ? lease.leaseMs - (performance.now() - requested) : 0;
           // IPC orqali treklarni yopish uchun ruxsat oxirida qisqa vaqt qoldiramiz.
           const stopIn = remaining - RECORDING_STOP_TIMEOUT_MS;
           if (lessonId && lease && stopIn > 0 && disconnects === this.#disconnects) {
