@@ -293,7 +293,8 @@ internal static class EnrollChecks
         Directory.CreateDirectory(Path.Combine(crash.Helper, "helper.key"));
         await Check.ThrowsAsync<EnrollException>(() => Enrollment.EnrollAsync(hub.Request(Nsk, machineId: Guid1), crash.Store), "profil yozilmadi");
         Directory.Delete(Path.Combine(crash.Helper, "helper.key"));
-        Check.Eq(await Enrollment.EnrollAsync(hub.Request(Nsk, machineId: Guid1), crash.Store), spent[Nsk].Device, "profil yozilmagan claim ham tiklanadi");
+        Check.Eq(await Enrollment.EnrollAsync(hub.Request(Nsk, machineId: Guid1 + ".karta"), crash.Store), spent[Nsk].Device, "profil yozilmagan claim ham tiklanadi");
+        Check.Eq(hub.Claims[^1]["machineId"]!.GetValue<string>(), Guid1, "orada tarmoq kartasi qo'shilsa ham o'sha raqam yuboriladi");
 
         // Boshqa hub o'sha tokenga ham bu kalitlarni olmaydi.
         await using var other = new Hub();

@@ -9,8 +9,8 @@ dars fayllari hech qaysi kompyuterda sinalmagan. Imzolangan installer yo'q.
 Oyna bilan: panelda **Kompyuterlar → Kompyuter qo'shish → Butun Windows xonasi** da kod oling. Har kompyuterda `NetSchool-Student-Setup.exe` ni oching, kodni va kompyuter nomini yozing, videolar diskini tanlang va **O'rnatish** ni bosing. Boshqa fayl kerak emas: shu maktab uchun yig'ilgan Setup ichida hub manzili va sertifikati bor (`stage --hub … --hub-ca …`), MeshAgent'ni esa o'rnatuvchining o'zi hubdan oladi.
 
 - Umumiy (hubsiz yig'ilgan) Setup'da manzilni qo'lda yozing va `hub-ca.pem` ni yoniga qo'ying. Kodni ham yozmaslik uchun paneldagi `netschool-sozlama.json` ni yoniga qo'ying: unda xona kodi bor, ish tugagach o'chiring.
-- **Kompyuter nomi.** Har kompyuterga boshqa nom bering (15 belgigacha lotin harfi, raqam, chiziqcha): MeshAgent nom bo'yicha bog'lanadi, bir xil nomlilar avtomatik bog'lanmaydi. Nom o'zgarsa oxirida **Hozir qayta yoqish** ni bosing; MeshAgent kompyuter qayta yongach 2–4 daqiqada o'zi o'rnatiladi. Domenga ulangan kompyuterning nomini Setup o'zgartirmaydi: hozirgi nomini yozing.
-- **Bitta diskdan ko'chirilgan Windows'lar.** 0.9.25 dan boshlab xona kodi ular uchun ham ishlaydi, `sysprep` shart emas.
+- **Kompyuter nomi.** Har kompyuterga boshqa nom bering (15 belgigacha lotin harfi, raqam, chiziqcha): MeshAgent nom bo'yicha bog'lanadi, bir xil nomlilar avtomatik bog'lanmaydi. Nom o'zgarsa oxirida **Hozir qayta yoqish** ni bosing (o'chirib yoqish yetmaydi: Windows'ning tez ishga tushirishi eski nomni saqlab qolishi mumkin); MeshAgent kompyuter qayta yongach 2–4 daqiqada o'zi o'rnatiladi. Domenga ulangan kompyuterning nomini Setup o'zgartirmaydi: hozirgi nomini yozing.
+- **Bitta diskdan ko'chirilgan Windows'lar.** 0.9.25 dan boshlab xona kodi ular uchun ham ishlaydi, `sysprep` shart emas. Nusxa NetSchool o'rnatilmagan kompyuterdan olingan bo'lsin: ulangan kompyuterning kaliti ko'chsa hub nusxalarni bitta kompyuter deb biladi.
 - **O'zini tuzatish.** Hub bir lahza javob bermasa Setup 3 marta urinadi; Windows boshqa dasturni o'rnatayotgan bo'lsa (1618) 10 daqiqagacha kutadi. MeshAgent o'rnatilmay yoki bog'lanmay qolsa NetSchool xizmati uni fonda o'zi tugatadi (15 daqiqadan 4 soatgacha oraliq bilan), keyin o'chirib tashlansa ham qaytaradi (qaytganda panelda **Ajratish**, keyin **Bog'lash** kerak). `--no-meshagent` bilan o'rnatilgan kompyuterda bunga tegilmaydi. **Istisno:** 0.9.23 va undan eski Setup bu tanlovni yozib qo'ymagan, shuning uchun bunday kompyuter 0.9.24 ga yangilangach MeshAgent o'rnatiladi. Kerak bo'lmasa yangilashdan oldin yangi Setup'ni `--no-meshagent` bilan qayta yurgizing.
 
 - Eski NetSchool'ni (Go helper yoki Electron) o'rnatuvchi o'zi almashtiradi: avval hub saqlangan kalitni tanishi yoki yangi kodni qabul qilishi kerak, aks holda o'rnatuvchi eskisini o'chirmaydi. Lekin yangi xizmat bu paytda o'rnatilgan bo'ladi: saqlangan ulanishi yaroqli Go helper'dan u keyinroq o'zi o'tib, eskisini olib tashlashi mumkin. Saqlangan kalitlar yaramasa (faqat Electron turgan kompyuterda doim shunday) yangi kod kerak: avval kompyuterni paneldan chiqaring, keyin oynada **Boshqa hubga yoki xonaga qayta ulash** ni belgilab kodni kiriting. Himoyalangan papkadagi profil buzuq bo'lsa o'rnatuvchi to'xtaydi va sababini aytadi.
@@ -25,7 +25,7 @@ start /wait "" NetSchool-Student-Setup.exe --hub https://<hub> --token nsk_... -
 ```
 
 - Dastur va xizmatni o'rnatadi, kompyuterni ro'yxatdan o'tkazadi, MeshAgent'ni qo'yib bog'laydi. Token `NETSCHOOL_ENROLL_TOKEN` dan ham olinadi. Bayroqlar `setup.cmd` dagidek: `--force`, `--no-meshagent`, `--quiet`. Oynadagi tanlovlar: `--recordings C|D`, `--replace-legacy`, `--name <nom>` (oynasiz yo'lda ixtiyoriy, faqat ro'yxatdan o'tishda ishlaydi).
-- Chiqish kodlari pastdagi [jadvaldagidek](#chiqish-kodlari). Qo'shimcha `3010`: hammasi tayyor, kompyuterni qayta yuklash kerak.
+- Chiqish kodlari pastdagi [jadvaldagidek](#chiqish-kodlari). Qo'shimcha `3010`: kompyuter hubga ulandi, Windows'ni qayta yoqish kerak (nom o'zgargan bo'lsa MeshAgent shundan keyin o'rnatiladi).
 - **Birinchi yangilanish.** Administrator qo'lda o'rnatgan kompyuterda oldingi versiya saqlanmaydi, shuning uchun birinchi `.nsu` yangilanishi `no_rollback_package` bilan yiqiladi. Oldini olish: birinchi o'rnatishning o'zini SYSTEM nomidan yurgizing (GPO startup skripti, [talaba paketi](../../packaging/windows/student/README.md)). Allaqachon qo'lda o'rnatilgan kompyuterda o'sha relizning `Setup.exe` si yordam bermaydi (MSI o'tkazib yuboriladi): yangi relizning MSI faylini **Dasturlar → O'rnatish** bilan qo'ying. Ikkalasi ham haqiqiy Windows'da hali tekshirilmagan ([18.14](../poc/migration-d-windows.md)).
 - Dastur taqiqi (`os.blockAppInstall`) amalda bo'lishi mumkin bo'lsa fayllarni `%ProgramFiles%` ostidagi papkadan ishga tushiring.
 - **Eski NetSchool turgan kompyuterda `--replace-legacy` kerak.** Usiz Go helper bo'lsa Setup hech narsani o'zgartirmaydi, faqat Companion bo'lsa dasturni qo'yadi-yu ro'yxatdan o'tkazmaydi: ikkalasida kod 6. Go helper'li kompyuter yangi mijozga paneldan (**Dasturlar**) o'tadi.
@@ -116,7 +116,7 @@ GPO uchun:
 | 3 | Hub, TLS yoki tarmoq xatosi (shu jumladan `--ca` qo'shib bo'lmadi va hub band: `429`, bir kompyuter soatiga 5 martadan ko'p MeshAgent yuklay olmaydi: keyinroq qayta urining) |
 | 4 | Token rad etildi yoki kompyuter hubda allaqachon ro'yxatdan o'tgan (`--force` va panelda chiqarish: "Xato bo'lsa") |
 | 5 | MeshAgent o'rnatilmadi (hub bermadi yoki o'rnatuvchi yiqildi) |
-| 6 | NetSchool xizmati (helper) o'rnatilmadi |
+| 6 | NetSchool xizmati (helper) o'rnatilmadi yoki kompyuter nomi o'zgarmadi (kod ishlatilmagan) |
 
 ### Qayta ishga tushirish
 

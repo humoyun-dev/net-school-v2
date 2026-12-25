@@ -94,8 +94,8 @@ internal sealed partial class SetupSystem(string serviceName, string dataRoot) :
         return names?.GetValue("ComputerName") as string;
     }
 
-    public bool RenamePending() => ComputerName("ComputerName") is { } next && ComputerName("ActiveComputerName") is { } now &&
-        !next.Equals(now, StringComparison.OrdinalIgnoreCase);
+    public string? PendingName() => ComputerName("ComputerName") is { } next && ComputerName("ActiveComputerName") is { } now &&
+        !next.Equals(now, StringComparison.OrdinalIgnoreCase) ? next : null;
 
     public void RenameComputer(string name)
     {

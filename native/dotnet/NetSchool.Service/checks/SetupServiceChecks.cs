@@ -185,13 +185,13 @@ internal static class SetupServiceChecks
         {
             var system = new SetupSystem(missing, dir);
             var name = Environment.MachineName;
-            Check.True(!system.RenamePending(), "nom o'zgarmagan: qayta yoqish kerak emas");
+            Check.True(system.PendingName() == null, "nom o'zgarmagan: qayta yoqish kerak emas");
             system.RenameComputer(name.ToLowerInvariant());
-            Check.True(!system.RenamePending(), "hozirgi nom yozildi: hech narsa o'zgarmaydi");
+            Check.True(system.PendingName() == null, "hozirgi nom yozildi: hech narsa o'zgarmaydi");
             system.RenameComputer("LAB404-02");
-            Check.True(system.RenamePending(), "yangi nom: Windows qayta yonishi kutiladi");
+            Check.True(system.PendingName() == "LAB404-02", "yangi nom: Windows qayta yonishi kutiladi");
             system.RenameComputer(name);
-            Check.True(!system.RenamePending(), "fikridan qaytdi: avvalgi nom qoladi");
+            Check.True(system.PendingName() == null, "fikridan qaytdi: avvalgi nom qoladi");
         }
         var host = new UninstallHost(missing, dir);
         host.StopService();

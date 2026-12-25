@@ -50,7 +50,8 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
     // Yuborilgan, lekin javobi yozilmagan claim kalitlari. Hub claim'ni qabul qilib, javob yo'qolishi mumkin: o'sha token va o'sha
     // kalitlar bilan takror so'rovga hub o'sha qurilmani qaytaradi, boshqa kalitni esa rad etadi. Fayl nomi hub va tokendan
     // (xesh): boshqa token yoki hub bu kalitlarni olmaydi. `Prepare` dan keyin chaqiriladi (katalog himoyalangan bo'lsin).
-    public (DeviceKey Device, DeviceKey Helper, bool Reused) ClaimKeys(Uri origin, string token)
+    // `machineId` ham saqlanadi: takrorlashgacha tarmoq kartasi qo'shilsa hub o'sha claim'ni tanimay, ikkinchi yozuv ochardi.
+    public (DeviceKey Device, DeviceKey Helper, string? MachineId, bool Reused) ClaimKeys(Uri origin, string token, string? machineId)
     {
         var name = ClaimFile(origin, token);
         if (HelperFiles.Read(Path.Combine(helper, name)) is { } raw)
@@ -59,14 +60,14 @@ public sealed class EnrollmentStore(string companion, string helper, Action<stri
             {
                 using var json = JsonDocument.Parse(raw);
                 DeviceKey Key(string field) => DeviceKey.FromPem(json.RootElement.GetProperty(field).GetString() ?? "");
-                return (Key("device"), Key("helper"), true);
+                return (Key("device"), Key("helper"), json.RootElement.TryGetProperty("machineId", out var id) ? id.GetString() : machineId, true);
             }
             catch (Exception e) when (e is JsonException or FormatException or KeyNotFoundException or InvalidOperationException) { } // buzilgan: yangisi yoziladi
         }
         var (device, _) = DeviceKey.Generate();
         var (helperKey, _) = DeviceKey.Generate();
-        Write(helper, name, Json(("device", device.ToPem()), ("helper", helperKey.ToPem())));
-        return (device, helperKey, false);
+        Write(helper, name, Json(("device", device.ToPem()), ("helper", helperKey.ToPem()), ("machineId", machineId ?? "")));
+        return (device, helperKey, machineId, false);
     }
 
     public void ForgetClaim(Uri origin, string token) => HelperFiles.Delete(Path.Combine(helper, ClaimFile(origin, token)));
@@ -217,11 +218,11 @@ public static partial class Enrollment
         if (!TokenShape().IsMatch(request.Token)) throw new EnrollException(2, "the enrollment token is not valid");
         var room = request.Token.StartsWith("nsk_", StringComparison.Ordinal);
         if (room && request.MachineId == null) throw new EnrollException(2, "a room token (nsk_) needs a readable Windows MachineGuid");
-        (DeviceKey Device, DeviceKey Helper, bool Reused) keys;
+        (DeviceKey Device, DeviceKey Helper, string? MachineId, bool Reused) keys;
         try
         {
             store.Prepare();
-            keys = store.ClaimKeys(origin, request.Token);
+            keys = store.ClaimKeys(origin, request.Token, request.MachineId);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
@@ -238,7 +239,7 @@ public static partial class Enrollment
             ["helperPublicKey"] = keys.Helper.PublicKey,
             ["helperProof"] = keys.Helper.ClaimProof(request.Token, keys.Helper.PublicKey),
         };
-        if (room) (body["platform"], body["machineId"]) = ("windows", request.MachineId);
+        if (room) (body["platform"], body["machineId"]) = ("windows", keys.MachineId);
 
         using var hub = new HubClient(origin, request.CaPem, null);
         byte[] reply;

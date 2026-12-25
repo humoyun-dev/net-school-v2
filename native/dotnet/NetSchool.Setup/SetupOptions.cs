@@ -47,7 +47,7 @@ internal sealed partial record SetupOptions(bool VerifyOnly, string? Hub, string
     internal static string Outcome(int code) => code switch
     {
         0 => "Tayyor. Kompyuter hubga ulandi.",
-        3010 => "Deyarli tayyor. Endi Windows’ni qayta yoqing: qolgani o‘zi tugaydi.",
+        3010 => "Deyarli tayyor. Endi «Hozir qayta yoqish» ni bosing, qolgani o‘zi tugaydi. Oddiy o‘chirib yoqish yetmaydi.",
         1 => "NetSchool o‘rnatildi va hubga ulandi. Masofadan boshqarish hali bog‘lanmadi: kompyuter buni o‘zi davom ettiradi. Bir soatda ham bog‘lanmasa, panelda qo‘lda bog‘lang.",
         2 => "Kod yoki administrator huquqi yetishmadi.",
         3 => "Hubga ulanib bo‘lmadi. Manzil va tarmoqni tekshirib, qayta urining.",

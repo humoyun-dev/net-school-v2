@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Microsoft.Win32;
 using NetSchool.Setup.Preflight;
 
 namespace NetSchool.Setup;
@@ -30,6 +31,9 @@ internal sealed class SetupWindow : Form
     private string _savedHub = "";
     private bool _busy;
     private int _result = 1602;
+
+    // Windows qayta yongandan keyingi nom: hali kuchga kirmagan yangi nom ko'rinmay, ustidan eskisi yozilib ketmasin.
+    private static readonly string Current = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName", "ComputerName", null) as string ?? Environment.MachineName;
 
     // Administrator huquqi bo'lmasa Windows so'rovi bilan qayta ochiladi.
     internal static int Run()
@@ -85,7 +89,7 @@ internal sealed class SetupWindow : Form
         Row("Xona kodi", _token);
         Row("Kompyuter nomi", _name);
         Row("", new Label { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText,
-            Text = $"Hozirgi nomi: {Environment.MachineName}. Har kompyuterga boshqa nom bering. Nomi o‘zgarsa, oxirida Windows qayta yoqiladi." });
+            Text = $"Hozirgi nomi: {Current}. Har kompyuterga boshqa nom bering. Nomi o‘zgarsa, oxirida Windows qayta yoqiladi." });
         Row("", _again);
         Row("Videolar diski", _d);
         Row("", _c);
@@ -149,7 +153,7 @@ internal sealed class SetupWindow : Form
         var connect = !_enrolled || _again.Checked;
         _hub.Enabled = _token.Enabled = _name.Enabled = connect;
         // Yangi kompyuterda bo'sh turadi: bitta diskdan ko'chirilganlarning hammasida nom bir xil, uni odam tanlashi kerak.
-        if (_enrolled && _name.Text.Length == 0) _name.Text = Environment.MachineName;
+        if (_name.Text.Length == 0 && (_enrolled || !Current.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))) _name.Text = Current;
         // Qayta ulash: sozlama faylidagi hub taklif qilinadi.
         if (!connect) _hub.Text = _savedHub;
         else if (_hub.Text.Length == 0 || _hub.Text == _savedHub) _hub.Text = _settings?.Hub ?? (Release.Hub.Length > 0 ? Release.Hub : _savedHub);
@@ -201,7 +205,7 @@ internal sealed class SetupWindow : Form
         if (!Uri.TryCreate(hub, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0) { Say("Hub manzilini yozing, masalan https://10.10.0.50", error: true); return; }
         if (connect && token.Length == 0) { Say("Xona kodini yozing: panelda Kompyuterlar → Kompyuter qo‘shish.", error: true); return; }
         var name = _name.Text.Trim();
-        if (connect && !SetupOptions.ValidName(name)) { Say("Kompyuter nomini yozing: 15 belgigacha lotin harfi, raqam va chiziqcha, masalan LAB404-02.", error: true); return; }
+        if (connect && !SetupOptions.ValidName(name) && !name.Equals(Current, StringComparison.OrdinalIgnoreCase)) { Say("Kompyuter nomini yozing: 15 belgigacha lotin harfi, raqam va chiziqcha, masalan LAB404-02.", error: true); return; }
 
         var options = new SetupOptions(false, uri.GetLeftPart(UriPartial.Authority), connect ? token : null, ca, Force: _enrolled && connect, NoMeshAgent: false, Quiet: false)
         {
@@ -232,7 +236,11 @@ internal sealed class SetupWindow : Form
         _install.Enabled = _install.Visible;
         _fields.Enabled = !done;
         // Tasodifiy Enter kompyuterni qayta yoqib yubormasin.
-        if (_result == 3010) AcceptButton = null;
+        if (_result == 3010)
+        {
+            AcceptButton = null;
+            _close.Focus();
+        }
         // Yarmida to'xtagan urinish kompyuterni ulab bo'lgan bo'lishi mumkin: keyingisi kodni qayta so'ramasin.
         if (!done) Inspect();
         // Hub kompyuterni tanimadi (qayta qurilgan yoki kompyuter panelda chiqarilgan): faqat yangi kod yordam beradi.

@@ -56,7 +56,7 @@ public interface ISetupSystem : IMeshAgentHost
     (bool Changed, string? Problem) UseRecordingDrive(string drive);
     // `%ProgramData%\NetSchool` himoyalanadi: oldindan yaratilgan ishonchsiz katalog chetga olinadi (undagiga ishonilmaydi).
     void SecureDataRoot();
-    // Yangi nom Windows qayta yongach ishlaydi (`RenamePending`).
+    // Yangi nom Windows qayta yongach ishlaydi (`PendingName`).
     void RenameComputer(string name);
     Task TrustCaAsync(string pem);
     // Xizmat SYSTEM, avtomatik start, DACL va recovery bilan ishlayotgan bo'ladi; `restart` — yangi identitet o'qilsin.
@@ -247,7 +247,7 @@ public static class Setup
                 error("MeshAgent'ni hozir NetSchool xizmati o'rnatmoqda: birozdan keyin panelda tekshiring");
                 return 5;
             }
-            var restart = system.RenamePending();
+            var restart = system.PendingName() != null;
             if (args.NoMeshAgent)
             {
                 state.Value = MeshState.Skip;
@@ -275,7 +275,7 @@ public static class Setup
     // Nom kod yuborilishidan OLDIN almashtiriladi: Windows rad etsa kod bekorga ketmaydi. Hub kompyuterni yangi nomi bilan yozadi.
     private static string Name(SetupArgs args, ISetupSystem system, Action<string> log)
     {
-        if (args.Name is not { } name) return Dns.GetHostName();
+        if (args.Name is not { } name) return system.PendingName() ?? Dns.GetHostName();
         try { system.RenameComputer(name); }
         catch (Exception e) { throw new EnrollException(6, $"kompyuter nomi o'zgarmadi: {e.Message}", e); }
         log($"[ok] kompyuter nomi: {name}");

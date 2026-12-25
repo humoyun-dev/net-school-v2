@@ -78,14 +78,14 @@ internal static class SetupChecks
         public string MeshStateFile => Path.Combine(StagingRoot, "..", "meshagent-state");
         public string State => File.Exists(MeshStateFile) ? File.ReadAllText(MeshStateFile) : "yo'q";
         public Action? OnDelay;
-        public bool Renamed;
+        public string? Renamed;
         public Exception? Rename;
-        public bool RenamePending() => Renamed;
+        public string? PendingName() => Renamed;
         public void RenameComputer(string name)
         {
             Calls.Add($"rename {name}");
             if (Rename is { } error) throw error;
-            Renamed = true;
+            Renamed = name;
         }
         public Task InstallMeshAgentAsync(string path)
         {
@@ -470,9 +470,16 @@ internal static class SetupChecks
             clock.Advance(200_000);
             await repair.CheckAsync();
             Check.Eq(rig.Calls.Count, 0, "qayta yonmaguncha xizmat ham o'rnatmaydi");
-            rig.System.Renamed = false;
+            rig.System.Renamed = null;
+            clock.Advance(900_000);
             await repair.CheckAsync();
             Check.True(rig.Count("install") == 1 && rig.System.State == MeshState.Done, "qayta yongach o'zi o'rnatadi va bog'laydi");
+        }
+        await using (var rig = new Rig())
+        {
+            // Administrator nomni Windows'ning o'zida almashtirgan, `--name` berilmagan.
+            rig.System.Renamed = "LAB404-05";
+            Check.True(await rig.Run() == 3010 && rig.Hub.Claims[^1]["hostname"]!.GetValue<string>() == "LAB404-05", "hub qayta yongandan keyingi nomni oladi");
         }
         await using (var rig = new Rig())
         {
