@@ -219,7 +219,7 @@ internal sealed class SetupWindow : Form
         // Yarmida to'xtagan urinish kompyuterni ulab bo'lgan bo'lishi mumkin: keyingisi kodni qayta so'ramasin.
         if (!done) Inspect();
         // Hub kompyuterni tanimadi (qayta qurilgan yoki kompyuter panelda chiqarilgan): faqat yangi kod yordam beradi.
-        if (_result == 4 && _enrolled)
+        if (_result == 4 && _enrolled && !connect)
         {
             _again.Checked = true;
             _found.Text = "Hub bu kompyuterni tanimaydi. Yangi kodni yozib, qayta urining. Videolar saqlanadi.";

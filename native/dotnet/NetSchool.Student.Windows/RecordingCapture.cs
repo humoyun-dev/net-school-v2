@@ -226,8 +226,7 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                     if (segment == null)
                     {
                         var now = (Wall: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Mono: monoOf());
-                        // Qora kadrlardan keyin kadr kech keladi: u vaqt yozilmagan, bo'lakka qo'shilmaydi.
-                        if (closed is { } last && now.Mono - last.Mono <= 1_000) now = last;
+                        if (closed is { } last) now = last;
                         segment = NewSegment(profile, now.Wall, now.Mono);
                     }
                     var at = segment.LastAt < 0 ? 0 : Math.Max(monoOf() - segment.StartedMono, segment.LastAt + 1);
@@ -237,6 +236,8 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                     current.Encoder.Encode(bgra, stride, unit => current.Writer.Add(unit, current.Pending.Dequeue()));
                     stage = "capture_error";
                 });
+                // Bo'laklar orasidagi qora vaqt yozilmagan: keyingi bo'lakka qo'shilmaydi.
+                if (result == GrabResult.Blank) closed = null;
                 if (result == GrabResult.SecureDesktop) { failure = "desktop_secure"; break; }
                 if (result == GrabResult.Failed) { failure = "capture_failed"; break; }
                 next += interval;

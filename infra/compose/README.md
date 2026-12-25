@@ -148,7 +148,7 @@ $s.Status; $s.SignerCertificate.Subject; $s.SignerCertificate.Thumbprint
 
 ### Kompyuterlar o'zi yangilanadi ([ADR 0034](../../docs/adr/0034-client-releases-with-hub.md))
 
-2-qadam o'rniga `.nsu` faylni `infra/compose/releases/` ga qo'ying (hub yangilanishi bilan birga). Hub bir daqiqada uni katalogga qo'shadi va eski versiyadagi kompyuterlarga o'zi beradi: avval ko'pi bilan 5 ta, ular o'rnatgach qolganlariga. Darsdagi va imtihondagi kompyuter tugashini kutadi, o'chig'i yoqilganda oladi.
+2-qadam o'rniga `.nsu` faylni `infra/compose/releases/` ga qo'ying (hub yangilanishi bilan birga). Hub bir daqiqada uni katalogga qo'shadi va eski versiyadagi kompyuterlarga o'zi beradi: avval ko'pi bilan 5 ta, ular o'rnatgan sari ko'proqqa. Darsdagi va imtihondagi kompyuter tugashini kutadi, o'chig'i yoqilganda oladi.
 
 - To'xtatish: panelda **Dasturlar** da shu tarqatishni bekor qiling yoki paketni katalogdan olib tashlang.
 - Butunlay o'chirish: papkani bo'shating.

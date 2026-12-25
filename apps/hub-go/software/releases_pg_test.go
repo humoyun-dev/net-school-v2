@@ -40,7 +40,7 @@ func TestReleasesUpdateComputersByThemselves(t *testing.T) {
 		t.Helper()
 		id := c.Device(t, c.Room, nil)
 		exec(`UPDATE devices SET hostname = $2, helper_public_key = $1, helper_status_at = $3, helper_status = jsonb_build_object('version', $4::text,
-			'features', '["software","update"]'::jsonb, 'policy', 'off', 'companion', 'running', 'hook', 'off', 'cad', 'unavailable', 'processGuard', 'off')
+			'features', '["software","update","legacy:none"]'::jsonb, 'policy', 'off', 'companion', 'running', 'hook', 'off', 'cad', 'unavailable', 'processGuard', 'off')
 			WHERE id = $1`, id, name, seen, version)
 		exec(`INSERT INTO device_capabilities (device_id, organization_id, report, reported_at) VALUES ($1, $3, '{"os":"windows","architecture":"x64"}', $2)`, id, seen, c.Org)
 		return id
@@ -72,6 +72,12 @@ func TestReleasesUpdateComputersByThemselves(t *testing.T) {
 	exam := device("d", "0.9.9", now)
 	exec(`INSERT INTO device_recordings (device_id, organization_id, site_id, enabled_at, enabled_by) VALUES ($1, $2, $3, now(), $4)`, exam, c.Org, c.Site, c.Admin)
 
+	golang := device("g", "4a4a8e3.1796720987", now) // eski Go mijoz: .NET paketini o‘rnata olmaydi
+	exec(`UPDATE devices SET helper_status = jsonb_set(helper_status, '{features}', '["software","update"]') WHERE id = $1`, golang)
+	if err := os.Symlink("yo‘q", filepath.Join(dir, "osilgan.nsu")); err != nil {
+		t.Fatal(err)
+	}
+
 	expect("bo‘sh papka", "")
 	_, stranger, _ := ed25519.GenerateKey(nil)
 	put("begona.nsu", "0.9.99", 99, stranger)
@@ -87,47 +93,62 @@ func TestReleasesUpdateComputersByThemselves(t *testing.T) {
 	}
 
 	exec(`UPDATE devices SET helper_status_at = $2 WHERE id = $1`, b, now)
-	expect("birinchi guruh natijasi kutiladi", "a=0.9.10:pending")
-	finish(a, "done")
-	expect("yoqilgan kompyuter ham oladi", "a=0.9.10:done b=0.9.10:pending")
+	expect("yoqilgach", "a=0.9.10:pending b=0.9.10:pending")
 	exec(`UPDATE device_recordings SET disabled_at = now()`)
-	expect("imtihon tugagach", "a=0.9.10:done b=0.9.10:pending d=0.9.10:pending")
+	expect("imtihon tugagach", "a=0.9.10:pending b=0.9.10:pending d=0.9.10:pending")
 	finish(b, "expired")
-	expect("muddati o‘tgani qayta beriladi", "a=0.9.10:done b=0.9.10:expired b=0.9.10:pending d=0.9.10:pending")
+	expect("muddati o‘tgani qayta beriladi", "a=0.9.10:pending b=0.9.10:expired b=0.9.10:pending d=0.9.10:pending")
+	for _, id := range []string{a, b, exam} {
+		finish(id, "done")
+		exec(`UPDATE devices SET helper_status = helper_status || '{"version":"0.9.10"}' WHERE id = $1`, id)
+	}
 
-	// Buzuq reliz: birinchi guruhda yiqildi, qolganlariga bormaydi; tuzatilgani boradi.
-	finish(b, "done")
-	finish(exam, "done")
-	exec(`UPDATE devices SET helper_status = helper_status || '{"version":"0.9.10"}' WHERE id <> ALL($1::uuid[])`, "{"+b+","+exam+"}")
-	exec(`UPDATE devices SET helper_status_at = $2 WHERE id <> $1`, a, now.Add(-time.Hour))
+	// Ko‘p kompyuter: isbotlanmagan reliz bir vaqtda pilotSize tadan ortiq emas, muvaffaqiyat bilan kengayadi, jim qolgani yiqilgan sanaladi.
+	exec(`UPDATE devices SET helper_status_at = $1`, now.Add(-time.Hour))
+	for i := range 30 {
+		device(fmt.Sprintf("e%02d", i), "0.9.9", now)
+	}
+	count := func(name, version, want string) {
+		t.Helper()
+		if err := r.Tick(t.Context(), now); err != nil {
+			t.Fatal(name, err)
+		}
+		var got string
+		if err := c.DB.QueryRow(`SELECT coalesce(string_agg(status || '=' || n, ' ' ORDER BY status), '') FROM (SELECT x.status, count(*) n FROM software_action_targets x
+			JOIN software_actions a ON a.id = x.action_id JOIN software_packages p ON p.id = a.package_id WHERE p.version = $1 GROUP BY 1) s`, version).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: %q %v, kutilgan %q", name, got, err, want)
+		}
+	}
+	settle := func(status string, n int) {
+		t.Helper()
+		exec(`UPDATE software_action_targets SET status = $1 WHERE (action_id, device_id) IN (SELECT action_id, device_id FROM software_action_targets
+			WHERE status = 'pending' LIMIT $2)`, status, n)
+	}
+	later := func(d time.Duration) {
+		now = now.Add(d)
+		exec(`UPDATE devices SET helper_status_at = $1 WHERE hostname LIKE 'e%'`, now)
+	}
 	put("buzuq.nsu", "0.9.12", 12, key)
-	expect("yangi reliz", "a=0.9.10:done a=0.9.12:pending b=0.9.10:done b=0.9.10:expired d=0.9.10:done")
-	finish(a, "failed")
-	exec(`UPDATE devices SET helper_status_at = $1`, now)
-	expect("yiqilgan reliz to‘xtaydi", "a=0.9.10:done a=0.9.12:failed b=0.9.10:done b=0.9.10:expired d=0.9.10:done")
-	exec(`UPDATE devices SET helper_status_at = $2 WHERE id <> $1`, a, now.Add(-time.Hour))
+	count("birinchi guruh", "0.9.12", "pending=5")
+	count("natija kutiladi", "0.9.12", "pending=5")
+	settle("failed", 1)
+	count("bitta xato hammasini to‘xtatmaydi, lekin toraytiradi", "0.9.12", "failed=1 pending=4")
+	exec(`UPDATE software_action_targets SET fetched_at = $1 WHERE status = 'pending'`, now)
+	later(resultWait)
+	count("paketni olib jim qolganlar yiqilgan sanaladi", "0.9.12", "failed=1 pending=4")
+	settle("done", 4)
+	count("kech kelgan natija to‘g‘rilaydi", "0.9.12", "done=4 failed=1 pending=8")
+
 	put("tuzatilgan.nsu", "0.9.13", 13, key)
-	expect("tuzatilgani boradi", "a=0.9.10:done a=0.9.12:failed a=0.9.13:pending b=0.9.10:done b=0.9.10:expired d=0.9.10:done")
-
-	// Administrator bekor qilgan reliz qayta berilmaydi.
-	exec(`UPDATE software_action_targets SET status = 'cancelled' WHERE status = 'pending'`)
+	count("yangi reliz oldingisini o‘rnatayotganlarga tegmaydi", "0.9.13", "pending=5")
+	settle("cancelled", 100)
 	exec(`UPDATE software_actions SET status = 'cancelled' WHERE status = 'running'`)
-	exec(`UPDATE devices SET helper_status_at = $1`, now)
-	expect("bekor qilingan", "a=0.9.10:done a=0.9.12:failed a=0.9.13:cancelled b=0.9.10:done b=0.9.10:expired d=0.9.10:done")
-
-	// Isbotlanmagan reliz avval pilotSize kompyuterga.
-	for i := range 4 {
-		device(fmt.Sprint("e", i), "0.9.9", now)
-	}
-	put("keyingi.nsu", "0.9.14", 14, key)
-	if err := r.Tick(t.Context(), now); err != nil {
-		t.Fatal(err)
-	}
-	var offered int
-	if err := c.DB.QueryRow(`SELECT count(*) FROM software_action_targets x JOIN software_actions a ON a.id = x.action_id
-		JOIN software_packages p ON p.id = a.package_id WHERE p.version = '0.9.14'`).Scan(&offered); err != nil || offered != pilotSize {
-		t.Fatal("birinchi guruh", offered, err)
-	}
+	count("bekor qilingan", "0.9.13", "cancelled=5")
+	// Bekor qilingach katalogdan olinib, panelda qayta yuklangan o‘sha fayl ham o‘zi tarqalmaydi.
+	exec(`WITH old AS (UPDATE software_packages SET retired_at = now() WHERE version = '0.9.13' RETURNING *)
+		INSERT INTO software_packages (organization_id, name, version, file_name, size, sha256, os, arch, format, created_by, created_at)
+		SELECT organization_id, name, version, file_name, size, sha256, os, arch, format, created_by, now() FROM old`)
+	count("qayta yuklangan", "0.9.13", "cancelled=5")
 }
 
 func TestNewer(t *testing.T) {

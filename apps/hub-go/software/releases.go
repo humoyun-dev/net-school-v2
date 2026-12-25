@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	// pilotSize reliz bittasida ham isbotlanmaguncha shuncha kompyuterdan ortig‘iga berilmaydi.
+	// pilotSize reliz isbotlanmaguncha bir vaqtda shuncha kompyuterdan ortig‘iga berilmaydi; har muvaffaqiyat navbatni kengaytiradi.
 	pilotSize = 5
 	waveSize  = 50
-	waveLimit = 500
 )
 
 // Releases hub bilan birga keladigan NetSchool relizlari (ADR 0034): papkadagi eng yangi imzoli .nsu katalogga o‘zi qo‘shiladi va
@@ -34,6 +33,7 @@ type Releases struct {
 	Service Service
 	Dir     string
 	seen    map[string]releaseFile
+	stopped map[string]bool // log bir marta yoziladi
 }
 
 type releaseFile struct {
@@ -74,7 +74,7 @@ func (r *Releases) Tick(ctx context.Context, now time.Time) error {
 	var failures []error
 	for _, a := range admins {
 		for path, rel := range latest {
-			failures = append(failures, s.offer(ctx, a, path, rel, now))
+			failures = append(failures, r.offer(ctx, &s, a, path, rel, now))
 		}
 	}
 	return errors.Join(failures...)
@@ -90,20 +90,21 @@ func (r *Releases) scan() (map[string]releaseFile, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, err
+			log.Printf("Release %s cannot be read: %v", filepath.Base(path), err)
+			continue
 		}
 		rel, known := r.seen[path]
 		if !known || rel.size != info.Size() || !rel.modified.Equal(info.ModTime()) {
 			rel = releaseFile{size: info.Size(), modified: info.ModTime()}
-			if rel.manifest, rel.ok, err = ReadBundle(path, r.Service.Config.UpdateKey); err != nil {
-				return nil, err
+			if rel.manifest, rel.ok, err = ReadBundle(path, r.Service.Config.UpdateKey); err == nil && rel.ok {
+				rel.sha256, err = fileSHA256(path)
 			}
-			if rel.ok {
-				if rel.sha256, err = fileSHA256(path); err != nil {
-					return nil, err
-				}
-			} else {
-				log.Printf("Release %s is not signed with the release key or is incomplete: ignored", filepath.Base(path))
+			if err != nil {
+				log.Printf("Release %s cannot be read: %v", filepath.Base(path), err)
+				continue // bitta buzuq fayl qolganlarini to‘smasin
+			}
+			if rel.ok = rel.ok && rel.size <= r.Service.Config.MaxBytes; !rel.ok {
+				log.Printf("Release %s is not signed with the release key, incomplete or too large: ignored", filepath.Base(path))
 			}
 		}
 		seen[path] = rel
@@ -133,32 +134,38 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (s *Service) offer(ctx context.Context, a *access.Actor, path string, rel releaseFile, now time.Time) error {
+func (r *Releases) offer(ctx context.Context, s *Service, a *access.Actor, path string, rel releaseFile, now time.Time) error {
 	corr := correlation()
 	id, err := s.listed(ctx, a, corr, path, rel)
 	if err != nil || id == "" {
 		return err
 	}
-	// Administrator to‘xtatgan yoki bekor qilgan, yiqilganlari ko‘p relizga avtomat boshqa tegmaydi. Isbotlanmagan reliz birinchi
-	// guruh natijasini kutadi; olib ketib jim qolgan kompyuter (resultWait) kutilmaydi.
-	var stopped, busy bool
+	// Tarix fayl (SHA-256) bo‘yicha: qayta yuklangan reliz yangidan boshlanmaydi. Paketni olib bir soat jim qolgan kompyuter yiqilgan
+	// hisoblanadi; kech kelgan natija hisobni o‘zi to‘g‘rilaydi. Dars va imtihondagi kompyuter kutilmaydi.
+	var cancelled bool
 	var done, failed, waiting int
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(bool_or(a.status IN ('paused', 'cancelled')), false),
-		coalesce(bool_or(a.status = 'running' AND t.status = 'queued'), false),
-		count(*) FILTER (WHERE t.status = 'done'), count(*) FILTER (WHERE t.status = 'failed' AND t.batch IS NOT NULL),
-		count(*) FILTER (WHERE t.status = 'pending' AND coalesce(t.fetched_at, t.released_at) > $2)
-		FROM software_actions a JOIN software_action_targets t ON t.action_id = a.id WHERE a.package_id = $1`, id, now.Add(-resultWait)).
-		Scan(&stopped, &busy, &done, &failed, &waiting); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(bool_or(a.status IN ('paused', 'cancelled')), false), count(*) FILTER (WHERE t.status = 'done'),
+		count(*) FILTER (WHERE t.status = 'failed' AND t.batch IS NOT NULL OR t.status = 'pending' AND t.fetched_at <= $3),
+		count(*) FILTER (WHERE t.status = 'pending' AND (t.fetched_at > $3 OR t.fetched_at IS NULL AND t.released_at > $4) AND NOT `+devices.UpdateHeld+`)
+		FROM software_actions a JOIN software_packages p ON p.id = a.package_id JOIN software_action_targets t ON t.action_id = a.id
+		WHERE p.organization_id = $1 AND p.sha256 = $2`, a.OrganizationID, rel.sha256, now.Add(-resultWait), now.Add(-fetchWait)).
+		Scan(&cancelled, &done, &failed, &waiting); err != nil {
 		return err
 	}
-	if stopped || busy || failed > done || done == 0 && waiting > 0 {
+	stopped := cancelled || failed >= done+pilotSize
+	key := a.OrganizationID + rel.sha256
+	if stopped && !r.stopped[key] {
+		log.Printf("NetSchool %s is no longer offered automatically: cancelled=%t done=%d failed=%d", rel.manifest.Version, cancelled, done, failed)
+	}
+	if r.stopped == nil {
+		r.stopped = map[string]bool{}
+	}
+	r.stopped[key] = stopped
+	limit := min(waveSize, pilotSize+done-failed) - waiting
+	if stopped || limit <= 0 {
 		return nil
 	}
-	limit := waveLimit
-	if done == 0 {
-		limit = pilotSize
-	}
-	ids, err := s.behind(ctx, a.OrganizationID, id, rel.manifest, limit, now)
+	ids, err := s.behind(ctx, a.OrganizationID, rel, limit, now)
 	if err != nil || len(ids) == 0 {
 		return err
 	}
@@ -175,7 +182,7 @@ func (s *Service) offer(ctx context.Context, a *access.Actor, path string, rel r
 func (s *Service) listed(ctx context.Context, a *access.Actor, corr, path string, rel releaseFile) (string, error) {
 	var id string
 	var known bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce((array_agg(id) FILTER (WHERE retired_at IS NULL))[1]::text, ''), count(*) > 0
+	if err := s.DB.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(retired_at IS NOT NULL) THEN '' ELSE coalesce(min(id::text), '') END, count(*) > 0
 		FROM software_packages WHERE organization_id = $1 AND sha256 = $2`, a.OrganizationID, rel.sha256).Scan(&id, &known); err != nil || known {
 		return id, err
 	}
@@ -192,16 +199,16 @@ func (s *Service) listed(ctx context.Context, a *access.Actor, corr, path string
 }
 
 // behind eski versiyadagi kompyuterlar: yoqiq, dars va imtihonda emas, boshqa yangilanishni o‘rnatmayapti, shu reliz berilmagan
-// (muddati o‘tgani qayta beriladi). O‘chig‘i yoqilgach keyingi o‘tishda tushadi.
-func (s *Service) behind(ctx context.Context, organizationID, packageID string, m Manifest, limit int, now time.Time) ([]string, error) {
+// (muddati o‘tgani qayta beriladi). `legacy:` belgisini faqat .NET mijoz yuboradi: eski Go mijoz bu paketni o‘rnata olmaydi. O‘chig‘i yoqilgach keyingi o‘tishda tushadi.
+func (s *Service) behind(ctx context.Context, organizationID string, rel releaseFile, limit int, now time.Time) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.id, t.helper_status->>'version' FROM (SELECT d.*, d.id AS device_id FROM devices d) t
 		LEFT JOIN device_capabilities c ON c.device_id = t.id
 		WHERE t.organization_id = $1 AND t.retired_at IS NULL AND coalesce(t.helper_public_key, '') <> '' AND t.helper_status_at >= $3
-		AND t.helper_status->'features' ? 'update' AND c.report->>'os' = ANY($4) AND c.report->>'architecture' = ANY($5)
+		AND t.helper_status->'features' ? 'update' AND t.helper_status->'features' ?| ARRAY['legacy:none', 'legacy:found'] AND c.report->>'os' = ANY($4) AND c.report->>'architecture' = ANY($5)
 		AND NOT `+devices.UpdateHeld+`
-		AND NOT EXISTS (SELECT 1 FROM software_action_targets x JOIN software_actions a ON a.id = x.action_id WHERE x.device_id = t.id
-			AND a.type = 'update' AND (x.status = 'pending' OR a.package_id = $2 AND x.status <> 'expired'))
-		ORDER BY t.hostname, t.id`, organizationID, packageID, now.Add(-freshStatus), pq.Array(keysOf(packageOS, m.OS)), pq.Array(keysOf(packageArch, m.Arch)))
+		AND NOT EXISTS (SELECT 1 FROM software_action_targets x JOIN software_actions a ON a.id = x.action_id JOIN software_packages p ON p.id = a.package_id
+			WHERE x.device_id = t.id AND a.type = 'update' AND (x.status = 'pending' OR p.sha256 = $2 AND x.status <> 'expired'))
+		ORDER BY t.hostname, t.id`, organizationID, rel.sha256, now.Add(-freshStatus), pq.Array(keysOf(packageOS, rel.manifest.OS)), pq.Array(keysOf(packageArch, rel.manifest.Arch)))
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +220,7 @@ func (s *Service) behind(ctx context.Context, organizationID, packageID string, 
 		if err := rows.Scan(&id, &version); err != nil {
 			return nil, err
 		}
-		if version != nil && len(ids) < limit && newer(m.Version, *version) {
+		if version != nil && len(ids) < limit && newer(rel.manifest.Version, *version) {
 			ids = append(ids, id)
 		}
 	}

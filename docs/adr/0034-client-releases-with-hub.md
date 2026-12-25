@@ -12,8 +12,9 @@ Go hub `RELEASES_DIR` papkasini (compose'da `infra/compose/releases`, faqat o'qi
 
 - Har platforma uchun reliz kaliti bilan imzolangan va tartib raqami eng katta `.nsu` katalogga qo'shiladi.
 - Yoqiq, dars va imtihonda bo'lmagan, versiyasi eski kompyuterlarga odatdagi `update` amali yaratiladi. O'chiq kompyuter yoqilganda tushadi, shuning uchun 24 soatlik muddat ahamiyatsiz.
-- Isbotlanmagan reliz avval ko'pi bilan 5 kompyuterga boradi. Birortasi o'rnatgach qolganlariga 50 tadan. Yiqilgani o'rnatganidan ko'p bo'lsa to'xtaydi.
-- Bir kompyuterga bitta reliz bir marta beriladi (muddati o'tgani bundan mustasno). To'xtatilgan yoki bekor qilingan tarqatish, katalogdan olingan paket qayta berilmaydi.
+- Isbotlanmagan reliz bir vaqtda ko'pi bilan 5 kompyuterga boradi. Har muvaffaqiyat navbatni bittaga kengaytiradi (chegara 50), har xato toraytiradi; xatolar o'rnatganlardan 5 taga ko'p bo'lsa to'xtaydi va log'ga yoziladi. Paketni olib bir soat jim qolgan kompyuter ham xato sanaladi.
+- Faqat .NET mijozlarga (`legacy:` belgisi): eski Go mijoz bu paketni o'rnata olmaydi.
+- Hisob fayl SHA-256 si bo'yicha: katalogdan olinib qayta yuklangan reliz yangidan boshlanmaydi. Bir kompyuterga bitta reliz bir marta beriladi (muddati o'tgani bundan mustasno). To'xtatilgan yoki bekor qilingan tarqatish, katalogdan olingan paket qayta berilmaydi.
 - Amal bazada tashkilotning birinchi faol bosh administratori nomida, auditda `automatic: true` bilan.
 
 Panelda qo'lda yuklangan paket o'zi tarqalmaydi: tanlangan xonada sinash avvalgidek.

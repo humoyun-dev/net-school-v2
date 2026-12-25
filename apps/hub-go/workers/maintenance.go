@@ -57,7 +57,7 @@ type Maintenance struct {
 	// Every tick oralig‘i (sinov uchun); 0 — MaintenanceInterval.
 	Every time.Duration
 
-	lastPurge time.Time // nol qiymat: hali tozalanmagan
+	lastPurge, lastReleases time.Time // nol qiymat: hali tozalanmagan
 }
 
 func (m *Maintenance) now() time.Time {
@@ -114,6 +114,11 @@ func (m *Maintenance) Tick(ctx context.Context, now time.Time) (Result, error) {
 	if res.ExpiredSessions, err = m.expireSessions(ctx, now); err != nil {
 		return res, err
 	}
+	// Vaqt oldin yoziladi: xatoda (disk to‘la) katta paket har soniyada qayta nusxalanmasin.
+	if last := m.lastReleases; m.Releases != nil && (last.IsZero() || now.Before(last) || now.Sub(last) >= purgeEvery) {
+		m.lastReleases = now
+		settle("releases", func() error { return m.Releases.Tick(ctx, now) })
+	}
 	// Tozalash og‘ir: daqiqada bir marta. Soat orqaga ketsa (now < oxirgi) ham to‘xtab qolmaydi.
 	last := m.lastPurge
 	if last.IsZero() || now.Before(last) || now.Sub(last) >= purgeEvery {
@@ -121,12 +126,6 @@ func (m *Maintenance) Tick(ctx context.Context, now time.Time) (Result, error) {
 		scanArchive := last.IsZero() || now.Before(last) || bucket(last) != bucket(now)
 		packages := 0
 		settle("packages", func() (err error) { packages, err = software.Purge(ctx, m.DB, m.PackagesDir, now); return })
-		settle("releases", func() error {
-			if m.Releases == nil {
-				return nil
-			}
-			return m.Releases.Tick(ctx, now)
-		})
 		if res.Purged, err = m.purge(ctx, now, scanArchive); err != nil {
 			return res, err
 		}
