@@ -530,7 +530,8 @@ function stage(values) {
   const publisher = leafSha256(signedMsi);
   // Ixtiyoriy: Setup bitta fayl bo'lsin (hub manzili va sertifikati ichida). Manzil sh satriga tushadi: qat'iy shakl.
   const { hub, 'hub-ca': hubCa } = values;
-  if (hub && !HUB_ORIGIN.test(hub)) throw new ConfigError('--hub https://<nom yoki IP>[:port] shaklida');
+  if (hub && (!HUB_ORIGIN.test(hub) || hub !== URL.parse(hub)?.origin))
+    throw new ConfigError('--hub https://<nom yoki IP>[:port] shaklida (443 yozilmaydi)');
   if (hubCa && !hub) throw new ConfigError('--hub-ca faqat --hub bilan');
   if (hubCa && !/^-----BEGIN CERTIFICATE-----/.test(readFileSync(hubCa, 'utf8')))
     throw new ConfigError('--hub-ca: PEM sertifikat kerak');

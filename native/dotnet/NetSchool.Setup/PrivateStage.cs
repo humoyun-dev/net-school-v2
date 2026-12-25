@@ -107,6 +107,11 @@ internal sealed class PrivateStage : IDisposable
             finally { stageHandle?.Dispose(); }
             if (created) Directory.Delete(DirectoryPath);
         }
+        // Xizmat MSI dan nusxa olayotgan bo'lishi mumkin: qolib ketgan vaqtinchalik papka tayyor o'rnatishni xatoga aylantirmasin.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Vaqtinchalik papka o‘chirilmadi: {DirectoryPath}: {e.Message}");
+        }
         finally
         {
             for (int i = parents.Count - 1; i >= 0; i--) parents[i].Dispose();

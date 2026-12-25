@@ -22,7 +22,9 @@ Yangi Windows kompyuterni tayyorlash 6 ta qo'lda qadam edi: har kompyuterga toke
    - MeshAgent paketga kirmaydi (pastdagi rad etish kuchda: u bino guruhini olib yuradi), lekin tugamagan ish endi yo'qolmaydi. Setup `%ProgramData%\NetSchool\service\meshagent-state` ga `pending` yozadi va xizmat (`MeshRepair`) o'rnatish yoki bog'lashni o'zi tugatadi; agent yo'q bo'lsa qaytaradi. Fayl qulfi Setup va xizmat bir vaqtda o'rnatishining oldini oladi. `--no-meshagent` `skip` yozadi. Bog'langan qurilmani administrator ataylab ajratsa xizmat qayta bog'lamaydi.
    - Kompyuter shu hubdagi boshqa binoga ko'chsa eski binoning agenti ham almashtiriladi: endi `ServerID` bilan birga `MeshID` ham solishtiriladi.
 
-   **Ma'lum chegara:** MeshAgent o'chirilib qayta o'rnatilsa u yangi tugun bo'ladi, hub esa qurilmani eskisiga bog'langan deb biladi (0031 dagi "bog'langan bo'lsa idempotent"): panelda **Ajratish**, keyin **Bog'lash** kerak.
+   - MeshAgent o'chirilib qayta o'rnatilsa u MeshCentral'da yangi tugun bo'ladi. `mesh-binding/auto` endi bog'langan tugun onlayn bo'lmasa shu qoidalar bilan (o'z guruhi, onlayn, bog'lanmagan, nomi mos yagona nomzod) yangisiga ko'chiradi: eski bog'lanish va uning masofaviy sessiyalari bitta tranzaksiyada yopiladi (`device.unbind` va `device.bind`, `via: auto`). Nomzod hali bo'lmasa `mesh_node_not_found`, bog'lanish o'chmaydi, mijoz qayta urinadi. MeshCentral javob bermasa avvalgidek mavjud bog'lanish qaytadi.
+
+   **Ma'lum chegaralar:** 0.9.23 va undan eski Setup `--no-meshagent` tanlovini yozmagan: bunday kompyuter yangilangach MeshAgent o'rnatiladi. Agent xizmat ko'rmay turib qo'lda qayta o'rnatilsa (yo'qligi sezilmasa) bog'lanish o'zi ko'chmaydi: Setup'ni qayta yurgizing yoki panelda **Ajratish**, **Bog'lash**.
 
 ## Rad etilgan muqobillar
 

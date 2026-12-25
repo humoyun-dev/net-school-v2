@@ -212,7 +212,7 @@ func (m *MeshBinding) Bind(ctx context.Context, a *access.Actor, corr, deviceID,
 	if err != nil {
 		return nil, err
 	}
-	agent, err := m.link(ctx, d, s, nodeID, &a.UserID, corr, nil)
+	agent, err := m.link(ctx, d, s, nodeID, &a.UserID, corr, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -243,8 +243,9 @@ func presentOne(ctx context.Context, q queryer, deviceID, agent string, now time
 }
 
 // link qo‘lda va avtomatik yo‘l uchun umumiy: node’ni adapter orqali tekshirib, `mesh_bindings` qatorini yozadi. Qurilma shu
-// node’ga allaqachon bog‘langan bo‘lsa qator qayta yozilmaydi. Natija: node’dagi agent holati.
-func (m *MeshBinding) link(ctx context.Context, d *deviceRow, s *siteRow, nodeID string, boundBy *string, corr string, extra map[string]any) (string, error) {
+// node’ga allaqachon bog‘langan bo‘lsa qator qayta yozilmaydi. `replaces` — o‘rniga bog‘lanadigan eski node (bo‘sh: almashtirilmaydi).
+// Natija: node’dagi agent holati.
+func (m *MeshBinding) link(ctx context.Context, d *deviceRow, s *siteRow, nodeID string, boundBy *string, corr string, extra map[string]any, replaces string) (string, error) {
 	port, scope, err := m.Mesh.Port(s.id, s.domain)
 	if err != nil {
 		return "", err
@@ -255,6 +256,7 @@ func (m *MeshBinding) link(ctx context.Context, d *deviceRow, s *siteRow, nodeID
 		return "", err
 	}
 	has := err == nil
+	has = has && existing != replaces
 	if has && existing != nodeID {
 		return "", conflict("Device is bound to another node", "device_bound_elsewhere")
 	}
@@ -294,6 +296,24 @@ func (m *MeshBinding) link(ctx context.Context, d *deviceRow, s *siteRow, nodeID
 		}
 		if err != nil {
 			return err
+		}
+		if replaces != "" {
+			// Unbind kabi: eski node’ga ochilgan sessiyalar ham yopiladi.
+			gone, err := tx.ExecContext(ctx, `DELETE FROM mesh_bindings WHERE device_id = $1 AND mesh_node_id = $2`, d.id, replaces)
+			if err != nil {
+				return err
+			}
+			if n, err := gone.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 {
+				if err := remotesessions.CloseByDevice(ctx, tx, d.id, "device_left", m.now(), boundBy, corr); err != nil {
+					return err
+				}
+				if err := audit.Write(ctx, tx, audit.Entry{OrganizationID: &d.organizationID, SiteID: &d.siteID, ActorUserID: boundBy, Action: "device.unbind",
+					TargetType: "device", TargetID: d.id, Result: "succeeded", Details: map[string]any{"meshNodeId": replaces, "via": "auto"}}, corr); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO mesh_bindings (device_id, organization_id, site_id, mesh_instance_id, mesh_domain_id,
 				mesh_node_id, bound_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -339,14 +359,22 @@ func (m *MeshBinding) AutoBind(ctx context.Context, device deviceauth.Device, co
 	if missing || err == sql.ErrNoRows {
 		return "", httpx.Unauthenticated
 	}
-	if _, _, err := m.Mesh.Port(s.id, s.domain); err != nil {
+	port, _, err := m.Mesh.Port(s.id, s.domain)
+	if err != nil {
 		return "", err
 	}
 	var existing string
-	if err := m.DB.QueryRowContext(ctx, `SELECT mesh_node_id FROM mesh_bindings WHERE device_id = $1`, d.id).Scan(&existing); err == nil {
-		return existing, nil
-	} else if err != sql.ErrNoRows {
+	err = m.DB.QueryRowContext(ctx, `SELECT mesh_node_id FROM mesh_bindings WHERE device_id = $1`, d.id).Scan(&existing)
+	if err != nil && err != sql.ErrNoRows {
 		return "", err
+	}
+	if err == nil {
+		// O‘chirilib qayta o‘rnatilgan MeshAgent yangi node bo‘ladi: bog‘langani onlayn bo‘lmasa pastda o‘rniga mosi qidiriladi.
+		// MeshCentral javob bermasa bog‘lanishga tegilmaydi.
+		nodes, err := port.ListDevices(ctx, s.id)
+		if err != nil || slices.ContainsFunc(nodes, func(n meshcentral.DeviceSnapshot) bool { return n.Upstream.NodeID == existing && n.AgentOnline }) {
+			return existing, nil
+		}
 	}
 	// MeshCentral `host` agent IP’si bo‘lishi mumkin: OS kompyuter nomi (`rname`, yo‘q bo‘lsa `name`) bilan solishtiriladi, ikki
 	// tomonda ham faqat birinchi DNS yorlig‘i (`PC-01.lan` == `pc-01`).
@@ -369,7 +397,7 @@ func (m *MeshBinding) AutoBind(ctx context.Context, device deviceauth.Device, co
 	// Inventar kelguncha boshqa so‘rov shu qurilmani bog‘lab bo‘lishi mumkin.
 	var candidates []string
 	for i, n := range snapshots {
-		if bound[i] != nil && *bound[i] == d.id {
+		if bound[i] != nil && *bound[i] == d.id && n.Upstream.NodeID != existing {
 			return n.Upstream.NodeID, nil
 		}
 	}
@@ -406,7 +434,7 @@ func (m *MeshBinding) AutoBind(ctx context.Context, device deviceauth.Device, co
 		return "", conflict("Several candidates match this device", "mesh_node_ambiguous")
 	}
 	node := candidates[0]
-	if _, err := m.link(ctx, &d, s, node, nil, corr, map[string]any{"via": "auto"}); err != nil {
+	if _, err := m.link(ctx, &d, s, node, nil, corr, map[string]any{"via": "auto"}, existing); err != nil {
 		// Bir qurilmaning parallel chaqiruvi: yutgan so‘rov shu node’ga bog‘lagan bo‘lsa bu ham muvaffaqiyat.
 		if api, ok := err.(*httpx.APIError); ok && api.Reason == "device_bound_elsewhere" {
 			var now string

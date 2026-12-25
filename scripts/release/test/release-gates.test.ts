@@ -598,6 +598,22 @@ describe('the recorded commit is what was built', () => {
     expect(readFileSync(log, 'utf8')).not.toContain('marker=v2');
   });
 
+  test('stage builds the school hub address into Setup and refuses one the PC would not match', () => {
+    expect(prepare().status).toBe(0);
+    mkdirSync(join(rel, 'signed'));
+    writeFileSync(join(rel, 'signed', MSI), msi(['a.dll'], '[sig=org]'));
+    const stage = (...extra: string[]) => run(['stage', '--role', 'student', '--dir', rel, ...extra]);
+    for (const hub of ['http://hub', 'https://hub:443', 'https://hub/', 'https://hub;id', 'https://Hub'])
+      expect(stage('--hub', hub).status).toBe(2);
+    expect(stage('--hub-ca', join(work, 'ca.pem')).status).toBe(2);
+    expect(stage('--hub', 'https://10.0.0.5:8443').status).toBe(0);
+    expect(readFileSync(log, 'utf8')).toContain('-p:LabSignature=false -p:SetupHub=https://10.0.0.5:8443 ');
+    expect(JSON.parse(readFileSync(join(rel, 'stage.json'), 'utf8'))).toMatchObject({
+      hub: 'https://10.0.0.5:8443',
+      labSignature: false,
+    });
+  });
+
   test('a clean tree is built from the commit, not from the working directory', () => {
     expect(prepare().status).toBe(0);
     expect(recorded()).toBe(head);

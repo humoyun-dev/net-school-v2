@@ -430,7 +430,12 @@ internal static class SetupChecks
         repair = new MeshRepair(new Running(), rig.System, () => rig.System.MeshStateFile, () => hub, clock, log.Add);
         rig.System.MeshIdentity = ["MeshID=0xA1", "ServerID=AAAA"];
         rig.Bind = () => EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found");
-        Check.Eq(await After(200), $"bind, {download}, install", "eski binoning agenti almashtiriladi");
+        var agent = rig.Agent;
+        rig.Agent = () => EnrollChecks.Envelope(503, "upstream_unavailable");
+        Check.Eq(await After(200), $"bind, {download}", "almashtirib bo'lmadi");
+        Check.Eq(await After(600), "", "yuklash oralig'i kutiladi");
+        rig.Agent = agent;
+        Check.Eq(await After(301), $"bind, {download}, install", "eski binoning agenti almashtiriladi");
         Check.Eq(await After(16), "bind", "bir marta");
 
         rig.System.MeshInstalled = false;

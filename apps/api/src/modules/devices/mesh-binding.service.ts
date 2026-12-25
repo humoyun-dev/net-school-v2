@@ -141,9 +141,15 @@ export class MeshBindingService {
       .where(and(eq(devices.id, device.id), isNull(devices.retiredAt)));
     const [site] = await this.db.select().from(sites).where(eq(sites.id, device.siteId));
     if (!row || !site) throw new ApiError('unauthenticated');
-    requirePort(this.factory, this.config.meshInstanceId, site);
+    const { port } = requirePort(this.factory, this.config.meshInstanceId, site);
     const [existing] = await this.db.select().from(meshBindings).where(eq(meshBindings.deviceId, row.id));
-    if (existing) return { meshNodeId: existing.meshNodeId };
+    if (existing) {
+      // O'chirilib qayta o'rnatilgan MeshAgent yangi node bo'ladi: bog'langani onlayn bo'lmasa pastda o'rniga mosi
+      // qidiriladi. MeshCentral javob bermasa bog'lanishga tegilmaydi.
+      const nodes = await port.listDevices(site.id).catch(() => null);
+      if (!nodes || nodes.some((n) => n.upstream.meshNodeId === existing.meshNodeId && n.agentOnline))
+        return { meshNodeId: existing.meshNodeId };
+    }
 
     // MeshCentral `host` agent IP'si bo'lishi mumkin: OS kompyuter nomi (`rname`, yo'q bo'lsa `name`) bilan
     // solishtiriladi, ikki tomonda ham faqat birinchi DNS yorlig'i (`PC-01.lan` == `pc-01`).
@@ -154,7 +160,9 @@ export class MeshBindingService {
     if (!groupId) throw new ApiError('conflict', 'No matching mesh node for this device', 'mesh_node_not_found');
     const snapshots = await this.#snapshots(site);
     // Inventar kelguncha boshqa so'rov shu qurilmani bog'lab bo'lishi mumkin.
-    const mine = snapshots.find((n) => n.boundDeviceId === row.id);
+    const mine = snapshots.find(
+      (n) => n.boundDeviceId === row.id && n.snapshot.upstream.meshNodeId !== existing?.meshNodeId,
+    );
     if (mine) return { meshNodeId: mine.snapshot.upstream.meshNodeId };
     const candidates = snapshots.filter(
       (n) =>
@@ -175,7 +183,8 @@ export class MeshBindingService {
       throw new ApiError('conflict', 'Several candidates match this device', 'mesh_node_ambiguous');
     const meshNodeId = only.snapshot.upstream.meshNodeId;
     try {
-      await this.#link(row, site, meshNodeId, null, correlationId, { via: 'auto' });
+      await this.#link(row, site, meshNodeId, null, correlationId, { via: 'auto' }, existing?.meshNodeId);
+      if (existing) this.outbox.kick();
     } catch (err) {
       // Bir qurilmaning parallel chaqiruvi: yutgan so'rov shu node'ga bog'lagan bo'lsa bu ham muvaffaqiyat.
       if (err instanceof ApiError && err.reason === 'device_bound_elsewhere') {
@@ -237,6 +246,7 @@ export class MeshBindingService {
 
   // Qo'lda (admin) va avtomatik yo'l uchun umumiy: node'ni adapter orqali tekshirib, `mesh_bindings` qatorini yozadi.
   // Qaytadi: node'dagi agent holati; qurilma shu node'ga allaqachon bog'langan bo'lsa qator qayta yozilmaydi.
+  // `replaces` — o'rniga bog'lanadigan eski node.
   async #link(
     device: DeviceRow,
     site: SiteRow,
@@ -244,9 +254,11 @@ export class MeshBindingService {
     boundBy: string | null,
     correlationId: string,
     extra: Record<string, unknown>,
+    replaces?: string,
   ): Promise<'online' | 'offline'> {
     const { port, scope } = requirePort(this.factory, this.config.meshInstanceId, site);
-    const [existing] = await this.db.select().from(meshBindings).where(eq(meshBindings.deviceId, device.id));
+    const [bound] = await this.db.select().from(meshBindings).where(eq(meshBindings.deviceId, device.id));
+    const existing = bound?.meshNodeId === replaces ? undefined : bound;
     if (existing && existing.meshNodeId !== meshNodeId)
       throw new ApiError('conflict', 'Device is bound to another node', 'device_bound_elsewhere');
 
@@ -271,6 +283,38 @@ export class MeshBindingService {
           .where(and(eq(devices.id, device.id), isNull(devices.retiredAt)))
           .for('share');
         if (!live) throw new ApiError('conflict', 'Device was retired');
+        const [removed] = replaces
+          ? await tx
+              .delete(meshBindings)
+              .where(and(eq(meshBindings.deviceId, device.id), eq(meshBindings.meshNodeId, replaces)))
+              .returning()
+          : [];
+        if (removed) {
+          // unbind kabi: eski node'ga ochilgan sessiyalar ham yopiladi.
+          await closeRemoteSessions(
+            tx,
+            { deviceId: device.id },
+            'device_left',
+            new Date(this.now()),
+            boundBy,
+            correlationId,
+            { events: this.events, outbox: this.outbox, audit: this.audit },
+          );
+          await this.audit.write(
+            tx,
+            {
+              organizationId: device.organizationId,
+              siteId: device.siteId,
+              actorUserId: boundBy,
+              action: 'device.unbind',
+              targetType: 'device',
+              targetId: device.id,
+              result: 'succeeded',
+              details: { meshNodeId: replaces, via: 'auto' },
+            },
+            correlationId,
+          );
+        }
         await tx.insert(meshBindings).values({
           deviceId: device.id,
           organizationId: device.organizationId,

@@ -61,7 +61,8 @@ public sealed class MeshRepair(IMeshService service, IMeshAgentHost host, Func<s
 {
     // Boshida kutiladi: Setup yoki yangilanish hozirgina tugagan bo'lishi mumkin. Hub qurilmaga soatiga 5 ta yuklash beradi.
     private const long StartMs = 120_000, BindMs = 15_000, InstallMs = 900_000, MaxMs = 4 * 3_600_000;
-    private long _next = clock.MonotonicMs + StartMs, _wait;
+    // Tasodifiy qo'shimcha: birga yongan yuzlab kompyuter hubga bir lahzada murojaat qilmaydi.
+    private long _next = clock.MonotonicMs + StartMs + Random.Shared.Next((int)StartMs / 2), _wait;
     private bool _compared;
 
     public Task RestartAsync() => service.RestartAsync();
@@ -105,8 +106,12 @@ public sealed class MeshRepair(IMeshService service, IMeshAgentHost host, Func<s
         // Turgan agent boshqa hub yoki binoniki bo'lishi mumkin (Setup solishtirishga ulgurmagan).
         if (result == MeshBind.NotFound && !_compared && host.MeshAgentIdentity() is { } old)
         {
-            _compared = true;
-            await MeshSetup.InstallAsync(host, () => client, old, log);
+            if (await MeshSetup.InstallAsync(host, () => client, old, log) != null)
+            {
+                Later(InstallMs);
+                return;
+            }
+            (_wait, _compared) = (0, true);
         }
         Later(BindMs);
     }

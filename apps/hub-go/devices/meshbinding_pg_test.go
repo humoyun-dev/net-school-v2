@@ -150,6 +150,21 @@ func TestMeshAutoBind(t *testing.T) {
 	if again, err := m.AutoBind(ctx, auth, "c"); err != nil || again != "n7" {
 		t.Fatal("takror", err)
 	}
+	// MeshAgent o‘chirilib qayta o‘rnatildi: eski node o‘chiq, yangisi hali ulanmagan, keyin ulandi.
+	fake.SetNode("n7", meshcentral.FakeNode{Domain: "", Name: "x", Online: false, RName: &rname})
+	if _, err := m.AutoBind(ctx, auth, "c"); apiCode(err) != "conflict/mesh_node_not_found" {
+		t.Fatalf("yangi node hali yo‘q: %v", err)
+	}
+	fake.SetNode("n7b", meshcentral.FakeNode{Domain: "", Name: "x", Online: true, RName: &rname})
+	if moved, err := m.AutoBind(ctx, auth, "c"); err != nil || moved != "n7b" {
+		t.Fatalf("qayta bog‘lash: %s %v", moved, err)
+	}
+	var rows, released int
+	c.DB.QueryRow(`SELECT count(*) FROM mesh_bindings WHERE device_id = $1 AND mesh_node_id = 'n7b'`, device).Scan(&rows)
+	c.DB.QueryRow(`SELECT count(*) FROM audit_events WHERE action = 'device.unbind' AND target_id = $1 AND details->>'meshNodeId' = 'n7'`, device).Scan(&released)
+	if rows != 1 || released != 1 {
+		t.Fatal("bitta bog‘lanish va audit", rows, released)
+	}
 	twin := c.Device(t, c.Room, nil)
 	fake.SetNode("n9", meshcentral.FakeNode{Domain: "", Name: "pc-09", Online: true})
 	fake.SetNode("n10", meshcentral.FakeNode{Domain: "", Name: "PC-09", Online: true})
