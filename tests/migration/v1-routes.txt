@@ -44,6 +44,7 @@ GET /api/v1/lessons/:lessonId/policy
 GET /api/v1/me
 GET /api/v1/media
 GET /api/v1/policies/app-block-suspensions
+GET /api/v1/policies/apps
 GET /api/v1/policies/baseline
 GET /api/v1/policies/baseline/impact
 GET /api/v1/policies/baseline/versions
@@ -129,6 +130,7 @@ POST /api/v1/users/:userId/roles
 PUT /api/v1/device/capabilities
 PUT /api/v1/device/files/:fileId/content
 PUT /api/v1/device/helper/account-action/:id/result
+PUT /api/v1/device/helper/apps
 PUT /api/v1/device/helper/policy/receipt
 PUT /api/v1/device/helper/software-action/:id/result
 PUT /api/v1/device/helper/status

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Put, Query, Req, UseGuards } from '@nestjs/common';
-import { policyReceiptSchema } from '@netschool/contracts';
+import { deviceAppsSchema, policyReceiptSchema } from '@netschool/contracts';
 import type { Request } from 'express';
 import { correlationIdOf } from '../../common/correlation.ts';
 import { requestContext } from '../../common/request-context.ts';
@@ -46,6 +46,20 @@ export class HelperPolicyController {
   async receipt(@Body() body: unknown, @Req() req: Request): Promise<void> {
     const receipt = parseBody(policyReceiptSchema, body);
     await this.delivery.recordReceipt(authenticatedDevice(req), 'helper', receipt, correlationIdOf(req));
+  }
+}
+
+// Helper: kompyuterdagi dasturlar ro'yxati (o'zgarganda yuboriladi).
+@Controller('api/v1/device/helper/apps')
+@DeviceRoute()
+@UseGuards(HelperAuthGuard)
+export class HelperAppsController {
+  constructor(@Inject(PolicyDeliveryService) private readonly delivery: PolicyDeliveryService) {}
+
+  @Put()
+  @HttpCode(204)
+  async report(@Body() body: unknown, @Req() req: Request): Promise<void> {
+    await this.delivery.recordApps(authenticatedDevice(req), parseBody(deviceAppsSchema, body));
   }
 }
 

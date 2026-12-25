@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import type { PolicyVersion } from '@netschool/contracts';
+import type { PolicyApp, PolicyVersion } from '@netschool/contracts';
 import { type BaselineDocument, type EffectiveBaseline, type LessonDocument, mergeBaseline } from '@netschool/domain';
-import { and, count, desc, eq, isNull, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, type SQL, sql } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { canonical } from '../../common/canonical-json.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
@@ -70,6 +70,7 @@ const scopeWhere = (table: typeof policyVersions | typeof policyAssignments, s: 
   );
 
 const MAX_LISTED_VERSIONS = 100;
+const MAX_LISTED_APPS = 500;
 
 @Injectable()
 export class PolicyService {
@@ -134,6 +135,21 @@ export class PolicyService {
   async impact(ctx: RequestContext, siteId: string | null) {
     const scope = await this.baselineScope(ctx, siteId, 'policy.manage');
     return { deviceCount: await this.#deviceCount(scope) };
+  }
+
+  // Kompyuterlardagi dasturlar: ruxsat ro'yxati shundan tanlanadi. Go `Service.Apps` bilan bir xil so'rov.
+  async apps(ctx: RequestContext, siteId: string | null): Promise<{ apps: PolicyApp[] }> {
+    const scope = await this.baselineScope(ctx, siteId, 'policy.manage');
+    const result = await this.db.execute(sql`
+      SELECT min(a->>'name' COLLATE "C") AS name, (a->>'works')::boolean AS works, a->>'publisher' AS publisher, a->>'product' AS product,
+        count(DISTINCT d.id)::int AS devices
+      FROM device_apps da JOIN devices d ON d.id = da.device_id, jsonb_array_elements(da.apps) a
+      WHERE d.organization_id = ${scope.organizationId} AND d.retired_at IS NULL AND (${scope.siteId}::uuid IS NULL OR d.site_id = ${scope.siteId})
+      GROUP BY 2, 3, 4, CASE WHEN a->>'publisher' IS NULL THEN lower(a->>'name') END
+      ORDER BY devices DESC, name LIMIT ${MAX_LISTED_APPS}`);
+    // `Db` ikki drayver uchun umumiy: natija turi unda yo'q.
+    const { rows } = result as { rows: (Omit<PolicyApp, 'deviceCount'> & { devices: number })[] };
+    return { apps: rows.map(({ devices: deviceCount, ...app }) => ({ ...app, deviceCount })) };
   }
 
   async putBaseline(

@@ -127,6 +127,10 @@ export function DeviceTile(props: {
             title={policy.reasons.map(reasonText).join('; ')}
           >
             {t(`policy.status.${policy.status}`, { time: policy.until ? hhmm(policy.until) : '' })}
+            {/* Sensorli ekranda izoh (title) ochilmaydi: sababi plitkaning o'zida. */}
+            {!props.compact && policy.status !== 'pending' && policy.reasons.length > 0 && (
+              <span className="block text-muted-foreground">{policy.reasons.map(reasonText).join('; ')}</span>
+            )}
           </li>
         )}
         {result && !lockWaits && (

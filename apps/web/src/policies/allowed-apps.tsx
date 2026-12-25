@@ -1,5 +1,7 @@
-import { allowedAppSchema, MAX_ALLOWED_APPS } from '@netschool/contracts';
+import { allowedAppSchema, MAX_ALLOWED_APPS, type PolicyApp, policyAppsSchema } from '@netschool/contracts';
 import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useApi } from '../api/api-context.tsx';
 import { useT } from '../i18n/i18n.tsx';
 import { Button } from '../ui/button.tsx';
 import { cn } from '../ui/cn.ts';
@@ -20,20 +22,138 @@ export function parseAllowedApps(rows: AllowedAppRow[]): { apps: AllowedAppRow[]
   return { apps: filled, invalid: !ok };
 }
 
-// P2h: dastur taqiqidan istisno (imzo bo'yicha). Satrlarni olish: Get-AppLockerFileInformation.
+// AppLocker nashriyot va mahsulotni harf kattaligiga qaramay solishtiradi.
+const sameApp = (a: AllowedAppRow, b: PolicyApp) =>
+  a.publisher.trim().toUpperCase() === b.publisher?.toUpperCase() &&
+  a.product.trim().toUpperCase() === b.product?.toUpperCase();
+
+// "O=TELEGRAM FZ-LLC, L=DUBAI, C=AE" dan odam o'qiydigan qismi.
+const companyOf = (publisher: string) => publisher.slice(2).split(/, (?=[A-Z]+=)/)[0];
+
+// Shu ko'lamdagi kompyuterlar yuborgan dasturlar. null: olinmadi (eski hub) yoki kampus formasi, faqat qo'lda kiritiladi.
+function usePcApps(hub?: { siteId: string | null }): PolicyApp[] | null {
+  const api = useApi();
+  const [apps, setApps] = useState<PolicyApp[] | null>(null);
+  const query = hub && (hub.siteId ? `?siteId=${hub.siteId}` : '');
+  useEffect(() => {
+    if (query === undefined) return;
+    const abort = new AbortController();
+    api
+      .get(`/api/v1/policies/apps${query}`, policyAppsSchema, abort.signal)
+      .then((r) => !abort.signal.aborted && setApps(r.apps))
+      .catch(() => undefined);
+    return () => abort.abort();
+  }, [api, query]);
+  return apps;
+}
+
+function PcApps({
+  apps,
+  rows,
+  onChange,
+}: {
+  apps: PolicyApp[];
+  rows: AllowedAppRow[];
+  onChange: (rows: AllowedAppRow[]) => void;
+}) {
+  const t = useT();
+  const [search, setSearch] = useState('');
+  if (apps.length === 0) return <p className="text-sm text-muted-foreground">{t('policy.apps.empty')}</p>;
+  const wanted = search.trim().toLowerCase();
+  const found = apps
+    .filter((a) => `${a.name} ${a.publisher ?? ''}`.toLowerCase().includes(wanted))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const groups = [
+    ['canAllow', found.filter((a) => a.publisher !== null)],
+    ['unsigned', found.filter((a) => a.publisher === null && !a.works)],
+    ['works', found.filter((a) => a.publisher === null && a.works)],
+  ] as const;
+  return (
+    <div className="flex flex-col gap-2">
+      <Input
+        type="search"
+        aria-label={t('policy.apps.search')}
+        placeholder={t('policy.apps.search')}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        // Enter qidiruvda butun siyosatni saqlab yubormasin.
+        onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+      />
+      <div className="max-h-80 overflow-y-auto rounded-[var(--radius-control)] border border-separator">
+        {found.length === 0 && <p className="p-3 text-sm text-muted-foreground">{t('policy.apps.notFound')}</p>}
+        {groups.map(([group, list]) =>
+          list.length === 0 ? null : (
+            <section key={group} aria-label={t(`policy.apps.${group}`)}>
+              <h4 className="border-b border-separator bg-hover px-3 py-1.5 text-sm font-medium">
+                {t(`policy.apps.${group}`)}
+              </h4>
+              <ul>
+                {list.map((a) => {
+                  const checked = group === 'canAllow' && rows.some((r) => sameApp(r, a));
+                  const Row = group === 'canAllow' ? 'label' : 'div';
+                  return (
+                    <li key={`${a.name}\n${a.publisher}\n${a.product}`} className="border-b border-separator">
+                      <Row className="flex min-h-11 items-center gap-3 px-3 py-1.5">
+                        {group === 'canAllow' && (
+                          <input
+                            type="checkbox"
+                            aria-label={a.name}
+                            checked={checked}
+                            disabled={!checked && rows.length >= MAX_ALLOWED_APPS}
+                            onChange={() =>
+                              onChange(
+                                checked
+                                  ? rows.filter((r) => !sameApp(r, a))
+                                  : [...rows, { name: a.name, publisher: a.publisher ?? '', product: a.product ?? '' }],
+                              )
+                            }
+                          />
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="wrap-anywhere">{a.name}</span>
+                          {a.publisher && (
+                            <span className="text-sm wrap-anywhere text-muted-foreground">
+                              {companyOf(a.publisher)}, {a.product}
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-sm text-muted-foreground">
+                          {t('policy.apps.count', { n: a.deviceCount })}
+                        </span>
+                      </Row>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+// P2h: dastur taqiqidan istisno (imzo bo'yicha). Kompyuterlar yuborgan ro'yxatdan belgilanadi; ro'yxatda yo'g'i qo'lda
+// (Get-AppLockerFileInformation).
 export function AllowedAppsEditor({
   rows,
   onChange,
   invalid,
   active,
+  hub,
 }: {
   rows: AllowedAppRow[];
   onChange: (rows: AllowedAppRow[]) => void;
   invalid: boolean;
   // Taqiq amaldami: o'chiq bo'lsa ro'yxat saqlanadi, lekin hech narsa qilmaydi.
   active: boolean;
+  // Yo'q bo'lsa (kampus) kompyuterlar ro'yxati so'ralmaydi.
+  hub?: { siteId: string | null };
 }) {
   const t = useT();
+  const apps = usePcApps(hub);
+  // Ro'yxatda aynan shu nom bilan belgilangan dastur qo'lda kiritilganlar orasida takrorlanmaydi.
+  const manual = rows.flatMap((r, i) => (apps?.some((a) => a.name === r.name.trim() && sameApp(r, a)) ? [] : [i]));
   const set = (i: number, key: keyof AllowedAppRow, value: string) => {
     const patch: Partial<AllowedAppRow> = { [key]: value };
     // AppLocker satri "NASHRIYOT\MAHSULOT\FAYL,versiya": to'liq qo'yilsa ikki maydonga o'zi bo'linadi.
@@ -43,7 +163,7 @@ export function AllowedAppsEditor({
   };
   const cell = (i: number, key: keyof AllowedAppRow, maxLength: number, placeholder: string) => (
     <label className={cn('flex min-w-0 flex-col gap-1', key !== 'name' && '@max-lg:col-span-2')}>
-      <span className={cn('text-sm text-muted-foreground', i > 0 && '@lg:sr-only')}>
+      <span className={cn('text-sm text-muted-foreground', i !== manual[0] && '@lg:sr-only')}>
         {t(`policy.allowedApps.${key}`)}
       </span>
       <Input
@@ -55,16 +175,9 @@ export function AllowedAppsEditor({
       />
     </label>
   );
-  return (
-    // Ustunlar ekran emas, quti kengligiga qarab: kampus dialogi keng ekranda ham tor.
-    <div className="@container flex flex-col gap-3">
-      <div>
-        <h3 className="font-medium">{t('policy.allowedApps')}</h3>
-        <p className="text-sm text-muted-foreground">
-          {t(active ? 'policy.allowedAppsHint' : 'policy.allowedApps.off')}
-        </p>
-      </div>
-      {rows.map((_, i) => (
+  const byHand = (
+    <>
+      {manual.map((i) => (
         <div
           key={i}
           className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 @max-lg:border-b @max-lg:border-separator @max-lg:pb-4 @lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.2fr)_auto]"
@@ -113,6 +226,26 @@ export function AllowedAppsEditor({
           <li>{t('policy.allowedApps.how3')}</li>
         </ol>
       </details>
+    </>
+  );
+  return (
+    // Ustunlar ekran emas, quti kengligiga qarab: kampus dialogi keng ekranda ham tor.
+    <div className="@container flex flex-col gap-3">
+      <div>
+        <h3 className="font-medium">{t('policy.allowedApps')}</h3>
+        <p className="text-sm text-muted-foreground">
+          {t(active ? 'policy.allowedAppsHint' : 'policy.allowedApps.off')}
+        </p>
+      </div>
+      {apps && <PcApps apps={apps} rows={rows} onChange={onChange} />}
+      {apps ? (
+        <details open={manual.length > 0} className="text-sm">
+          <summary className="w-fit font-medium text-primary">{t('policy.apps.manual')}</summary>
+          <div className="mt-3 flex flex-col gap-3 text-base">{byHand}</div>
+        </details>
+      ) : (
+        byHand
+      )}
     </div>
   );
 }

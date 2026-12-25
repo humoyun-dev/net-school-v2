@@ -55,6 +55,18 @@ func Routes(d Deps) []httpx.Route {
 				DeviceCount int `json:"deviceCount"`
 			}{n}, err)
 		}},
+		{Method: "GET", Pattern: "/api/v1/policies/apps", Handle: func(c *httpx.Ctx) {
+			site, ok := siteQuery(c)
+			if !ok {
+				return
+			}
+			ctx, cancel := httpx.Work(c)
+			defer cancel()
+			apps, err := s.Apps(ctx, c.Actor, c.CorrelationID, site)
+			reply(c, http.StatusOK, struct {
+				Apps []AppSummary `json:"apps"`
+			}{apps}, err)
+		}},
 		{Method: "PUT", Pattern: "/api/v1/policies/baseline", Handle: func(c *httpx.Ctx) {
 			// Nest tartibi: siteId, If-Match, tana, confirmDeviceCount, so‘ng xizmat (ruxsat).
 			site, ok := siteQuery(c)
@@ -215,6 +227,28 @@ func Routes(d Deps) []httpx.Route {
 			reply(c, http.StatusOK, out, err)
 		}},
 		{Method: "PUT", Pattern: "/api/v1/device/helper/policy/receipt", Device: true, Handle: receipt(s, "helper", true)},
+		{Method: "PUT", Pattern: "/api/v1/device/helper/apps", Device: true, Handle: func(c *httpx.Ctx) {
+			device, ok := c.AuthenticateHelper()
+			if !ok {
+				return
+			}
+			var b httpx.Body
+			var apps []DeviceApp
+			if ok = httpx.DecodeBody(c.R, httpx.BodyLimit, &b) == nil; ok {
+				apps, ok = ParseDeviceApps(b)
+			}
+			if !ok {
+				httpx.Respond(c, httpx.Validation)
+				return
+			}
+			ctx, cancel := httpx.Work(c)
+			defer cancel()
+			if err := s.RecordApps(ctx, device, apps); err != nil {
+				httpx.Respond(c, err)
+				return
+			}
+			c.W.WriteHeader(http.StatusNoContent)
+		}},
 		{Method: "GET", Pattern: "/api/v1/device/wallpaper/{sha256}", Device: true, Handle: func(c *httpx.Ctx) {
 			device, ok := c.AuthenticateDevice()
 			if !ok {

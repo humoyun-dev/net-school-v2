@@ -122,6 +122,7 @@ Taqiq yoqilgan, standart o'quvchi va admin hisobida. Telegram Desktop `%APPDATA%
 | H4 | Ro'yxatda yo'q dastur (masalan boshqa `%APPDATA%` ga o'rnatiladigan dastur yoki `Downloads`dagi installer) | bloklanadi; jurnalda 8004 | **o'tdi** — boshqa installerlar bloklandi (egasi xabari) (Win10 Pro 22H2 19045.6466, DESKTOP-3CF7KCA, helper 826efd7.1796890483, 2026-12-10) | pending |
 | H5 | Telegram'ni ro'yxatdan olib tashlab saqlash | `Telegram.exe` yana bloklanadi (receipt yana `applied`, `repaired` yo'q) | pending | pending |
 | H6 | `Get-AppLockerPolicy -Effective -Xml` da Exe va Msi kolleksiyalarida `NetSchool allow: ...` qoidalari bor, Script va StoreApps'da yo'q | ha | pending | pending |
+| H7 | «Cheklovlar» sahifasida kompyuterlar yuborgan ro'yxat: Telegram o'rnatilgan kompyuter yoqilgach ≤ 15 daqiqa | Telegram `O=TELEGRAM FZ-LLC, L=DUBAI, S=DUBAI, C=AE` va `TELEGRAM DESKTOP` bilan chiqadi; belgilab saqlangach H1–H3 kabi ishlaydi; ish stolidagi boshqa dasturlar ham uch guruhdan birida bor | pending | pending |
 
 ## I. Saytlarni bloklash brauzer siyosati bilan (2026-12-11, [ADR 0015](../../adr/0015-policy.md))
 

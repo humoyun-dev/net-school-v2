@@ -4,7 +4,7 @@ namespace NetSchool.Device.Helper;
 
 // Go `LoadHub` + `lazyHub`: helper katalogidan device.json (faqat hubOrigin, deviceId), ixtiyoriy hub-ca.pem va helper.key.
 // Imzo `x-ns-signer: helper`. Yuklanmasa 30 s da qayta uriniladi; ishonchsiz katalogdan hech narsa o'qilmaydi.
-public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IPolicyHub, ISoftwareHub, IAccountHub, IDisposable
+public sealed class HelperHub(string directory, Func<bool> dirReady, IClock clock) : IHelperHub, IPolicyHub, ISoftwareHub, IAccountHub, IAppsHub, IDisposable
 {
     private HubClient? _client;
     private long _nextLoad;
@@ -56,6 +56,8 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
     public Task<byte[]> AccountActionAsync() => GetAsync("/api/v1/device/helper/account-action");
 
     public Task AccountResultAsync(string id, byte[] body) => ResultAsync("account-action", id, body);
+
+    public Task AppsAsync(byte[] body) => Client().SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/apps", body, HubCall.Default, default);
 
     private async Task<byte[]> GetAsync(string path) => (await Client().SendRawAsync(HttpMethod.Get, path, null, HubCall.Default, default)).Body;
 

@@ -35,6 +35,12 @@ if (args is ["--duties"])
     await DutyChecks.RunAsync();
     return 0;
 }
+// `--apps`: kompyuterdagi dasturlar ro'yxati.
+if (args is ["--apps"])
+{
+    await AppsChecks.RunAsync();
+    return 0;
+}
 // `--setup`: ro'yxatdan o'tish, bir qadamli o'rnatish va o'chirishda qaytarish (Task 17).
 if (args is ["--setup"])
 {
@@ -100,6 +106,7 @@ await CadChecks.RunAsync();
 await HelperChecks.RunAsync();
 await OsChecks.RunAsync();
 await DutyChecks.RunAsync();
+await AppsChecks.RunAsync();
 await WebChecks.RunAsync();
 BrowserChecks.Run();
 await EnrollChecks.RunAsync();

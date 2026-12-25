@@ -278,7 +278,7 @@ internal static class StudentHost
             return packages;
         }
         var accountSystem = new LocalAccounts();
-        var (softwareLog, accountsLog, osLog) = (Limited(log), Limited(log), Limited(log));
+        var (softwareLog, accountsLog, osLog, appsLog) = (Limited(log), Limited(log), Limited(log), Limited(log));
         // OS cheklovlari (Go `osrules` o'rnida): har yoqilishda yangi holat, jurnallar Go formatida shu katalogda.
         OsPolicyAgent Os()
         {
@@ -294,7 +294,8 @@ internal static class StudentHost
                 new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, dirReady, warn, Os(),
                 new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog, update),
                 new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
-                mesh, () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi"), legacy),
+                mesh, () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi"), legacy,
+                new AppsAgent(hub, new InstalledApps(directory), InstalledApps.ProgramFiles, InstalledApps.Skip, appsLog)),
             dirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
     }

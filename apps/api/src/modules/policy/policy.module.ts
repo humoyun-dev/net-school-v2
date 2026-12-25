@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { Access } from '../../common/access.ts';
-import { DevicePolicyController, HelperPolicyController, PolicyStatusController } from './device-policy.controller.ts';
+import {
+  DevicePolicyController,
+  HelperAppsController,
+  HelperPolicyController,
+  PolicyStatusController,
+} from './device-policy.controller.ts';
 import { PolicyController } from './policy.controller.ts';
 import { PolicyService } from './policy.service.ts';
 import { PolicyDeliveryService } from './policy-delivery.service.ts';
@@ -15,6 +20,7 @@ import { WallpaperService } from './wallpaper.service.ts';
     SuspensionController,
     DevicePolicyController,
     HelperPolicyController,
+    HelperAppsController,
     PolicyStatusController,
     WallpaperController,
     DeviceWallpaperController,

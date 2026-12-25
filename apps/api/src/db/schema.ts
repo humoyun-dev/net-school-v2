@@ -362,6 +362,24 @@ export const deviceCapabilities = pgTable(
   ],
 );
 
+// Kompyuterdagi dasturlar (`deviceAppsSchema`), faqat oxirgi hisobot: ruxsat ro'yxati shundan tanlanadi (ADR 0022).
+export const deviceApps = pgTable(
+  'device_apps',
+  {
+    deviceId: uuid('device_id').primaryKey(),
+    organizationId: uuid('organization_id').notNull(),
+    apps: jsonb('apps').notNull(),
+    reportedAt: timestamp('reported_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'device_apps_device_fk',
+      columns: [t.organizationId, t.deviceId],
+      foreignColumns: [devices.organizationId, devices.id],
+    }).onDelete('cascade'),
+  ],
+);
+
 // Go hubidagi qurilma buyruqlari WSS kanali (`/device/messages/ws`): qurilmaga ulangan yagona shlyuz sessiyasi.
 // Egasi tirikligini `gateway_id` advisory lock'i ko'rsatadi (0046_message_notify.sql dagi ketma-ketlik va triggerlar).
 export const nsMessageSessions = pgTable(

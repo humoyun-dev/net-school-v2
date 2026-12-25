@@ -206,6 +206,7 @@ export function BaselineFields(props: {
               rows={form.allowedApps}
               invalid={parseAllowedApps(form.allowedApps).invalid}
               active={blocking || !hub}
+              hub={hub}
               onChange={(allowedApps) => onChange({ ...form, allowedApps })}
             />
           </div>

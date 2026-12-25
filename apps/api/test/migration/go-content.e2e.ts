@@ -206,6 +206,20 @@ const deviceSteps = async (r: Rec, w: World) => {
     body: { ...receipt, repaired: ['web.blocked'] },
     helper: true,
   });
+  const apps = [
+    { name: ' Telegram ', works: false, publisher: 'O=TELEGRAM FZ-LLC, C=AE', product: 'TELEGRAM DESKTOP' },
+    { name: 'Word', works: true, publisher: null, product: null },
+    { name: 'word', works: true, publisher: null, product: null },
+  ];
+  await r.dev('apps', b, 'PUT', '/api/v1/device/helper/apps', { body: { apps }, helper: true });
+  await r.dev('apps companion key', b, 'PUT', '/api/v1/device/helper/apps', { body: { apps } });
+  await r.dev('apps invalid', b, 'PUT', '/api/v1/device/helper/apps', {
+    body: { apps: [{ ...apps[0], product: null }] },
+    helper: true,
+  });
+  await r.as('apps list', 'admin', 'GET', '/api/v1/policies/apps');
+  await r.as('apps list bad site', 'admin', 'GET', '/api/v1/policies/apps?siteId=nope');
+  await r.as('apps list teacher', 'teacher', 'GET', '/api/v1/policies/apps');
   await r.dev('receipt invalid', a, 'PUT', '/api/v1/device/policy/receipt', {
     body: { ...receipt, rules: { nope: { state: 'applied' } } },
   });

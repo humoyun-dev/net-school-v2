@@ -1,7 +1,7 @@
 {
   "sources": {
     "packages/domain/src/policy/merge.ts": "033e452bf991c5dbe8c45aaeb88c48dd3364596a6c42e84a69b309da17dcba1d",
-    "packages/contracts/src/api/v1/policy.ts": "9b182cc1dd6f8a8ea3ca01854761ca08ce2b0b4c684a666f02a51ba6ea002bda"
+    "packages/contracts/src/api/v1/policy.ts": "e7b650f6d16c3737291fbf5c500bd233cfc705fdf3ad3a0a550159d543d299ce"
   },
   "baselines": [
     {

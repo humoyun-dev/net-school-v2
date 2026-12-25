@@ -42,7 +42,7 @@ public interface IShell
 public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, IKeyboardGuard guard, IProcessGuard processes, IShell shell,
     CadGuard cad, IClock clock, string version, Func<bool> dirReady, Action<string>? log = null, OsPolicyAgent? os = null,
     SoftwareAgent? software = null, AccountAgent? accounts = null, IMeshService? mesh = null, Func<IDisposable>? keepAwake = null,
-    Func<string?>? legacy = null)
+    Func<string?>? legacy = null, AppsAgent? apps = null)
 {
     private const long PollMs = 5_000, DriftMs = 10_000, CleanupMs = 30_000, StatusMs = 30_000;
     // Yangi sessiyada process guard baseline'i explorer paydo bo'lguncha, lekin ko'pi bilan shuncha kechiktiriladi.
@@ -157,6 +157,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         // msiexec va hisob amali darhol bekor qilinadi; kutish qulf qaytarilgandan keyin.
         software?.Cancel();
         accounts?.Cancel();
+        apps?.Stop();
         _awake?.Dispose();
         _awake = null;
         // Davom etayotgan PowerShell o'ldiriladi (jurnal qoladi); bundan keyin bizning hech narsamiz ishlamaydi.
@@ -199,6 +200,7 @@ public sealed class HelperLoop(IHelperHub hub, LockLease lease, IPolicy policy, 
         if (mesh != null) Try("MeshAgent", () => StepMesh(now));
         if (_ready && software != null) Try("dastur amallari", () => software.Step(now));
         if (accounts != null) Try("hisob amallari", () => accounts.Step(now, _session, _ready));
+        if (_ready && apps != null) Try("dasturlar ro'yxati", () => apps.Step(now));
     }
 
     private void StepMesh(long now)

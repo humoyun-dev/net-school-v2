@@ -712,6 +712,7 @@ internal static class DutyChecks
         Check.True(!File.Exists(file + "2"), "yarim fayl qolmaydi");
         await Sent(() => hub.AccountActionAsync(), "GET", "/api/v1/device/helper/account-action");
         await Sent(() => hub.AccountResultAsync(Id, Utf8("""{"results":[]}""")), "PUT", $"/api/v1/device/helper/account-action/{Id}/result", """{"results":[]}""");
+        await Sent(() => hub.AppsAsync(Utf8("""{"apps":[]}""")), "PUT", "/api/v1/device/helper/apps", """{"apps":[]}""");
         var count = server.Requests.Count;
         await Check.ThrowsAsync<ArgumentException>(() => hub.DownloadAsync("../lock-state", file + "3", 1, default), "yaroqsiz sha yo'lga qo'shilmaydi");
         await Check.ThrowsAsync<ArgumentException>(() => hub.SoftwareResultAsync("../status", []), "yaroqsiz ID yo'lga qo'shilmaydi");

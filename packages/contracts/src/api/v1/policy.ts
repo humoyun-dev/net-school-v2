@@ -32,6 +32,34 @@ export const allowedAppSchema = z.strictObject({
   product: z.string().trim().min(1).max(200).refine(noWildcard, 'wildcard or control characters'),
 });
 
+// PUT /device/helper/apps: kompyuterdagi dasturlar (ruxsat ro'yxatini terib emas, tanlab to'ldirish uchun; ADR 0022).
+// `works`: Program Files'da, taqiq paytida ham ishlaydi. `publisher` null: imzosi yo'q, ruxsat berib bo'lmaydi.
+export const MAX_DEVICE_APPS = 200;
+export const deviceAppSchema = z
+  .strictObject({
+    name: allowedAppSchema.shape.name,
+    works: z.boolean(),
+    publisher: allowedAppSchema.shape.publisher.nullable(),
+    product: allowedAppSchema.shape.product.nullable(),
+  })
+  .refine((a) => (a.publisher === null) === (a.product === null), 'publisher and product go together');
+export const deviceAppsSchema = z.strictObject({ apps: z.array(deviceAppSchema).max(MAX_DEVICE_APPS) });
+export type DeviceApps = z.infer<typeof deviceAppsSchema>;
+
+// GET /policies/apps: ko'lamdagi kompyuterlarda topilgan dasturlar; deviceCount — nechta kompyuterda.
+export const policyAppsSchema = z.object({
+  apps: z.array(
+    z.object({
+      name: z.string(),
+      works: z.boolean(),
+      publisher: z.string().nullable(),
+      product: z.string().nullable(),
+      deviceCount: z.int().positive(),
+    }),
+  ),
+});
+export type PolicyApp = z.infer<typeof policyAppsSchema>['apps'][number];
+
 const allowedDisabled = z.enum(['allowed', 'disabled']);
 
 // Hamma kompyuterga qo'yiladigan oboi rasmi (spec §3): baytlar hub'da `FILES_DIR/wallpapers/<sha256>.<jpg|png>`da,

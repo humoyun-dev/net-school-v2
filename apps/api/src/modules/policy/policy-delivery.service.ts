@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   BaselineRevision,
+  DeviceApps,
   DevicePolicy,
   HelperPolicy,
   PolicyHint,
@@ -25,6 +26,7 @@ import type { RequestContext } from '../../common/request-context.ts';
 import { API_CONFIG, type ApiConfig } from '../../config/config.ts';
 import { DB, type Db } from '../../db/client.ts';
 import {
+  deviceApps,
   deviceCapabilities,
   devices,
   lessonDevices,
@@ -148,6 +150,15 @@ export class PolicyDeliveryService {
   }
 
   // Receipt saqlanadi (xabar beruvchi bo'yicha alohida); eski versiya natijasi yangisini bosmaydi.
+  // Faqat oxirgi ro'yxat saqlanadi, audit yozilmaydi (helper status kabi).
+  async recordApps(device: PolicyDevice, { apps }: DeviceApps): Promise<void> {
+    const values = { apps, reportedAt: new Date(this.now()) };
+    await this.db
+      .insert(deviceApps)
+      .values({ deviceId: device.id, organizationId: device.organizationId, ...values })
+      .onConflictDoUpdate({ target: deviceApps.deviceId, set: values });
+  }
+
   async recordReceipt(
     device: PolicyDevice,
     reporter: PolicyReporter,

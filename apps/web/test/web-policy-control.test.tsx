@@ -80,6 +80,8 @@ test('device tile shows partial policy reason', () => {
   );
   const badge = screen.getByText('Cheklovlar qisman ishlayapti');
   expect(badge.closest('[title]')?.getAttribute('title')).toBe('NetSchool boshqarmaydigan brauzer bor');
+  // Sensorli ekranda izoh ochilmaydi: sabab plitkaning o'zida ham yozilgan.
+  expect(screen.getByText('NetSchool boshqarmaydigan brauzer bor')).toBeTruthy();
 });
 
 test('a Chromebook tile says ChromeOS and soft lock instead of the MeshAgent state', () => {

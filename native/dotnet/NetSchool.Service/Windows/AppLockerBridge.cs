@@ -136,7 +136,7 @@ internal sealed partial class AppLockerBridge(string directory, CancellationToke
             throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{AppId} start turi o'zgartirilmadi");
     }
 
-    private static string Text(JsonElement item, string name) =>
+    internal static string Text(JsonElement item, string name) =>
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
 
     private List<T> RunJson<T>(string script, Func<JsonElement, T> item)
@@ -145,10 +145,14 @@ internal sealed partial class AppLockerBridge(string directory, CancellationToke
         return json.RootElement.EnumerateArray().Select(item).ToList();
     }
 
-    // System32 dagi powershell.exe (mutlaq yo'l). Natija NETSCHOOL_OUT faylidan (stdout kodlash sahifasiga bog'liq).
-    private byte[] Run(string script, string input, Dictionary<string, string>? environment = null)
+    private byte[] Run(string script, string input, Dictionary<string, string>? environment = null) =>
+        RunScript(directory, "applocker", Prelude + script, input, stop, environment);
+
+    // System32 dagi powershell.exe (mutlaq yo'l). Natija NETSCHOOL_OUT faylidan (stdout kodlash sahifasiga bog'liq). `name` — fayllar
+    // nomi: bir vaqtda yuradigan boshqa skript bizning kirish/chiqish faylimizni bosmasin.
+    internal static byte[] RunScript(string directory, string name, string script, string input, CancellationToken stop, Dictionary<string, string>? environment = null)
     {
-        var (source, target) = (Path.Combine(directory, "applocker-in.txt"), Path.Combine(directory, "applocker-out.json"));
+        var (source, target) = (Path.Combine(directory, name + "-in.txt"), Path.Combine(directory, name + "-out.json"));
         var program = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
         environment ??= [];
         (environment["NETSCHOOL_IN"], environment["NETSCHOOL_OUT"]) = (source, target);
@@ -156,7 +160,7 @@ internal sealed partial class AppLockerBridge(string directory, CancellationToke
         {
             File.Delete(target);
             File.WriteAllBytes(source, Encoding.UTF8.GetBytes(input));
-            FixedProcess.RunAsync(program, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(Prelude + script))],
+            FixedProcess.RunAsync(program, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))],
                 ScriptTimeout, stop, environment).GetAwaiter().GetResult();
             byte[] raw;
             try { raw = File.ReadAllBytes(target); }

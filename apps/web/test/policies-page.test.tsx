@@ -51,6 +51,7 @@ function setup(
     versions?: unknown[];
     site?: { current: unknown; effective: unknown };
     fail?: () => boolean;
+    apps?: unknown[];
   } = {},
 ) {
   const sent: { method: string; path: string; body: unknown; headers?: Record<string, string> }[] = [];
@@ -64,6 +65,7 @@ function setup(
       if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
       if (path === `/api/v1/policies/baseline?siteId=${SITE}`) return h.site;
       if (path === `/api/v1/policies/baseline/versions?siteId=${SITE}`) return { versions: [] };
+      if (h.apps && path === '/api/v1/policies/apps') return { apps: h.apps };
       if (h.fail?.()) throw new ApiFailure(503, 'unavailable', 'x', null);
       if (path === '/api/v1/policies/baseline') return { current: h.current ?? v1, effective };
       if (path === '/api/v1/policies/baseline/impact') return { deviceCount: h.impact ?? 0 };
@@ -175,6 +177,43 @@ describe('policies page', () => {
     expect(body.os).toMatchObject({
       allowedApps: [{ name: 'Telegram', publisher: 'O=TELEGRAM FZ-LLC, C=AE', product: 'TELEGRAM DESKTOP' }],
     });
+  });
+
+  test('apps found on the PCs are ticked instead of typed', async () => {
+    const telegram = { name: 'Telegram', publisher: 'O=TELEGRAM FZ-LLC, C=AE', product: 'TELEGRAM DESKTOP' };
+    const zoom = { name: 'Zoom', publisher: 'O=ZOOM, INC., C=US', product: 'ZOOM' };
+    const own = { name: 'Slack', publisher: 'O=SLACK, C=US', product: 'SLACK' };
+    const none = { publisher: null, product: null };
+    const { sent } = setup({
+      current: version(1, { schemaVersion: 1, os: { blockAppInstall: true, allowedApps: [telegram, own] } }),
+      apps: [
+        { ...telegram, works: false, deviceCount: 5 },
+        { ...zoom, works: false, deviceCount: 2 },
+        { name: 'Word', works: true, ...none, deviceCount: 5 },
+        { name: "O'yin", works: false, ...none, deviceCount: 1 },
+      ],
+    });
+    const tick = async (name: string) => (await screen.findByRole('checkbox', { name })) as HTMLInputElement;
+    expect((await tick('Telegram')).checked).toBe(true);
+    expect((await tick('Zoom')).checked).toBe(false);
+    expect(screen.getByText('ZOOM, INC., ZOOM')).toBeTruthy();
+    expect(screen.getAllByText('5 ta kompyuterda')).toHaveLength(2);
+    // Ishlaydigan va imzosiz dasturlar ko'rinadi, lekin belgilanmaydi.
+    expect(within(screen.getByRole('region', { name: /Taqiq paytida ham/ })).getByText('Word')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: /imzosi yo'q/ })).getByText("O'yin")).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Word' })).toBeNull();
+    // Kompyuterlarda topilmagan Slack qo'lda kiritilganlar orasida qoladi, Telegram takrorlanmaydi.
+    expect(screen.getAllByDisplayValue(/Telegram|Slack/).map((e) => (e as HTMLInputElement).value)).toEqual(['Slack']);
+
+    fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: 'zoo' } });
+    expect(screen.queryByRole('checkbox', { name: 'Telegram' })).toBeNull();
+    fireEvent.click(await tick('Zoom'));
+    fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: '' } });
+    fireEvent.click(await tick('Telegram'));
+    fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
+    await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
+    const body = sent.find((s) => s.method === 'PUT')?.body as { os: unknown };
+    expect(body.os).toMatchObject({ allowedApps: [own, zoom] });
   });
 
   test('uploading an image puts its sha256 into the baseline document', async () => {

@@ -57,6 +57,7 @@ POST /api/v1/device/heartbeat
 PUT /api/v1/device/capabilities
 PUT /api/v1/device/helper/status
 GET /api/v1/device/helper/lock-state
+GET /api/v1/policies/apps
 GET /api/v1/policies/baseline
 GET /api/v1/policies/baseline/impact
 PUT /api/v1/policies/baseline
@@ -72,6 +73,7 @@ GET /api/v1/device/policy
 PUT /api/v1/device/policy/receipt
 GET /api/v1/device/helper/policy
 PUT /api/v1/device/helper/policy/receipt
+PUT /api/v1/device/helper/apps
 GET /api/v1/device/wallpaper/:sha256
 POST /api/v1/lessons/:lessonId/files
 GET /api/v1/rooms/:roomId/lesson-files

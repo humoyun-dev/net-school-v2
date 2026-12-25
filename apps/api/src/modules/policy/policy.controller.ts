@@ -20,6 +20,11 @@ export class PolicyController {
     return this.policies.impact(requestContext(req), parseSiteId(siteId));
   }
 
+  @Get('policies/apps')
+  apps(@Query('siteId') siteId: unknown, @Req() req: Request) {
+    return this.policies.apps(requestContext(req), parseSiteId(siteId));
+  }
+
   @Put('policies/baseline')
   async putBaseline(
     @Query('siteId') siteId: unknown,

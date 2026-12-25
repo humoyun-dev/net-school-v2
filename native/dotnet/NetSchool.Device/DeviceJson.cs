@@ -152,6 +152,7 @@ public sealed record OverlayFile
 [JsonSerializable(typeof(List<SoftwareEntry>))]
 [JsonSerializable(typeof(AccountsFile))]
 [JsonSerializable(typeof(AccountResultsBody))]
+[JsonSerializable(typeof(DeviceAppsBody))]
 [JsonSerializable(typeof(JsonObject))] // capability hisoboti: kalit tartibi saqlanadi
 internal sealed partial class DeviceJson : JsonSerializerContext;
 

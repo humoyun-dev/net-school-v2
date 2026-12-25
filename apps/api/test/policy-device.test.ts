@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { auditEvents, deviceCapabilities, policyReceipts } from '../src/db/schema.ts';
+import { auditEvents, deviceCapabilities, devices, policyReceipts } from '../src/db/schema.ts';
 import { PolicyDeliveryService } from '../src/modules/policy/policy-delivery.service.ts';
 import { startTestApp, type TestApp } from './support/app.ts';
 import { type DeviceKey, deviceRequest, helperRequest, makeDeviceKey, seedDevice } from './support/device.ts';
@@ -188,6 +188,51 @@ describe('device policy', () => {
     expect((await status()).baseline.status).toBe('applied');
     await putBaseline({ web: { blocked: ['b.com'] }, browser: { managed: true } }, '1');
     expect((await status()).baseline.status).toBe('pending');
+  });
+
+  test('reported apps are listed for the allow list, grouped, with the PC count', async () => {
+    const APPS = '/api/v1/device/helper/apps';
+    const list = (cookie: string, site = `?siteId=${siteId}`) =>
+      app.request('GET', `/api/v1/policies/apps${site}`, { cookie });
+    expect((await list(admin)).json).toEqual({ apps: [] });
+    const telegram = { publisher: 'O=TELEGRAM FZ-LLC, L=DUBAI, C=AE', product: 'TELEGRAM DESKTOP' };
+    const report = (name: string) => ({
+      apps: [
+        { name, works: false, ...telegram },
+        { name: 'Mening dasturim', works: false, publisher: null, product: null },
+        { name: 'Word', works: true, publisher: null, product: null },
+      ],
+    });
+    expect((await asHelper('PUT', APPS, { apps: [] })).status).toBe(204);
+    expect((await asHelper('PUT', APPS, report('Telegram Desktop'))).status).toBe(204);
+    const [own] = await app.db.db.select().from(devices).where(eq(devices.id, deviceId));
+    const otherKey = makeDeviceKey();
+    const org = own?.organizationId as string;
+    const other = await seedDevice(app.db.db, org, siteId, makeDeviceKey().publicKey, {
+      roomId,
+      helperKey: otherKey,
+    });
+    now += 1;
+    expect((await helperRequest(app, otherKey, other, 'PUT', APPS, report('Telegram'), now)).status).toBe(204);
+    const expected = {
+      apps: [
+        { name: 'Mening dasturim', works: false, publisher: null, product: null, deviceCount: 2 },
+        { name: 'Telegram', works: false, ...telegram, deviceCount: 2 },
+        { name: 'Word', works: true, publisher: null, product: null, deviceCount: 2 },
+      ],
+    };
+    expect((await list(admin)).json).toEqual(expected);
+    expect((await list(admin, '')).json).toEqual(expected);
+    expect((await list(teacher)).status).toBe(403);
+
+    for (const bad of [
+      { name: 'X', works: false, publisher: 'O=X*', product: 'Y' },
+      { name: 'X', works: false, publisher: 'O=X', product: null },
+      { name: 'X', works: false, publisher: null, product: null, path: 'C:\\x.exe' },
+      { name: '', works: true, publisher: null, product: null },
+    ])
+      expect((await asHelper('PUT', APPS, { apps: [bad] })).status, JSON.stringify(bad)).toBe(400);
+    expect((await asCompanion('PUT', APPS, { apps: [] })).status).toBe(401);
   });
 
   test('lesson layer status follows the helper receipt', async () => {

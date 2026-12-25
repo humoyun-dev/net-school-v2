@@ -158,8 +158,7 @@ func parseAllowedApps(raw json.RawMessage) ([]any, bool) {
 		name, ok1 := jsText(b, "name", 1, 80)
 		publisher, ok2 := jsText(b, "publisher", 3, 400)
 		product, ok3 := jsText(b, "product", 1, 200)
-		if !ok1 || !ok2 || !ok3 || controlChars.MatchString(name) || controlChars.MatchString(publisher) || controlChars.MatchString(product) ||
-			!strings.HasPrefix(publisher, "O=") || strings.Contains(publisher, "*") || strings.Contains(product, "*") {
+		if !ok1 || !ok2 || !ok3 || controlChars.MatchString(name) || !validSigner(publisher, product) {
 			return nil, false
 		}
 		app := jsonord.NewObj()
@@ -169,6 +168,12 @@ func parseAllowedApps(raw json.RawMessage) ([]any, bool) {
 		apps = append(apps, app)
 	}
 	return apps, true
+}
+
+// validSigner nashriyot va mahsulot matnining `allowedAppSchema` dagi qoidalari (uzunlikdan tashqari).
+func validSigner(publisher, product string) bool {
+	return !controlChars.MatchString(publisher) && !controlChars.MatchString(product) && strings.HasPrefix(publisher, "O=") &&
+		!strings.Contains(publisher, "*") && !strings.Contains(product, "*")
 }
 
 // parseWallpaperImage `wallpaperImageSchema` (qat’iy): sha256, contentType (jpeg/png) va size (1…10 MiB).

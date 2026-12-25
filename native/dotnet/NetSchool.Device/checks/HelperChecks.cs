@@ -523,6 +523,8 @@ internal static class HelperChecks
         rig.Software = () => new SoftwareAgent(hub, installer, () => journals, softwareJournal);
         rig.Accounts = () => new AccountAgent(accountHub, sam, accountsJournal);
         rig.Mesh = mesh;
+        var apps = new FakeApps { Files = [new("Word", @"C:\Program Files\Office\winword.exe", "1")] };
+        rig.Apps = new AppsAgent(apps, apps, [@"C:\Program Files"], []);
         rig.KeepAwake = () =>
         {
             held++;
@@ -551,10 +553,12 @@ internal static class HelperChecks
         Check.True(hub.Fetches == 0 && accountHub.Fetches == 0 && mesh.Checks == 0 && mesh.Restarts == 0 && held == 0 && sam.Calls.Count == 0 && !File.Exists(accountsJournal),
             "Go helper holati noma'lum: dasturlar, hisoblar, MeshAgent va uyqu taqiqi yurmaydi");
         Check.True(rig.Hub.Sent[^1] is { Inventory: null }, "inventar ham yig'ilmaydi");
+        Check.Eq(apps.Finds, 0, "dasturlar ro'yxati ham yig'ilmaydi");
 
         await Steps(20);
         Check.True(installer.Runs.Count == 1 && hub.Reports.Count == 1 && accountHub.Reports.Count == 1 && !sam.AdminSids.Contains(SidA), "lock-state ishoralari: dastur va hisob amali");
         Check.True(mesh.Checks == 1 && held == 1 && released == 0, "MeshAgent tekshirildi, uyqu taqiqi ushlab turiladi");
+        Check.True(apps.Sent.Count == 1, "dasturlar ro'yxati bir marta yuborildi");
         var report = rig.Hub.Sent[^1];
         Check.True(report.Features is ["software"] && report.Inventory is { Demoted: ["student"] } && report.MeshAgent == "running", "status: features, inventar, MeshAgent");
 
@@ -870,6 +874,7 @@ internal static class HelperChecks
         public IMeshService? Mesh { get; set; }
         public Func<IDisposable>? KeepAwake { get; set; }
         public Func<string?>? Legacy { get; set; }
+        public AppsAgent? Apps { get; set; }
         public List<string> Log { get; } = [];
 
         // Yangi jarayon (avvalgisi Stop'siz o'lgan): guard yangidan, saqlangan fayllar va reyestr qoladi.
@@ -879,7 +884,7 @@ internal static class HelperChecks
             Processes = new FakeProcesses(this);
             Loop = new HelperLoop(Hub, new LockLease(Clock, () => Boot, new LockFile(LockPath)), Policy, Guard, Processes, new FakeShell(this),
                 new CadGuard(Filter, CadPath), Clock, "test", () => DirReady, log: Log.Add, os: Os, software: Software?.Invoke(), accounts: Accounts?.Invoke(),
-                mesh: Mesh, keepAwake: KeepAwake, legacy: Legacy);
+                mesh: Mesh, keepAwake: KeepAwake, legacy: Legacy, apps: Apps);
             Loop.Start();
         }
     }
