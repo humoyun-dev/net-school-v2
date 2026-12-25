@@ -65,7 +65,7 @@ function setup(
       if (path === '/api/v1/sites') return { sites: [{ id: SITE, name: 'Bosh bino' }] };
       if (path === `/api/v1/policies/baseline?siteId=${SITE}`) return h.site;
       if (path === `/api/v1/policies/baseline/versions?siteId=${SITE}`) return { versions: [] };
-      if (h.apps && path === '/api/v1/policies/apps') return { apps: h.apps };
+      if (h.apps && path.startsWith('/api/v1/policies/apps')) return { apps: h.apps };
       if (h.fail?.()) throw new ApiFailure(503, 'unavailable', 'x', null);
       if (path === '/api/v1/policies/baseline') return { current: h.current ?? v1, effective };
       if (path === '/api/v1/policies/baseline/impact') return { deviceCount: h.impact ?? 0 };
@@ -214,6 +214,20 @@ describe('policies page', () => {
     await waitFor(() => expect(sent.some((s) => s.method === 'PUT')).toBe(true));
     const body = sent.find((s) => s.method === 'PUT')?.body as { os: unknown };
     expect(body.os).toMatchObject({ allowedApps: [own, zoom] });
+  });
+
+  test('an app allowed for the whole organization is ticked and fixed in a building', async () => {
+    const telegram = { name: 'Telegram', publisher: 'O=TELEGRAM FZ-LLC, C=AE', product: 'TELEGRAM DESKTOP' };
+    const os = { ...effective.os, blockAppInstall: true, allowedApps: [telegram] };
+    setup({
+      site: { current: null, effective: { ...effective, os } },
+      apps: [{ ...telegram, works: false, deviceCount: 1 }],
+    });
+    await screen.findByLabelText('Bloklangan saytlar');
+    fireEvent.change(await screen.findByLabelText('Qayerda ishlaydi'), { target: { value: SITE } });
+    const box = (await screen.findByRole('checkbox', { name: 'Telegram' })) as HTMLInputElement;
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    expect(box.closest('label')?.textContent).toContain('butun universitetda yoqilgan');
   });
 
   test('uploading an image puts its sha256 into the baseline document', async () => {

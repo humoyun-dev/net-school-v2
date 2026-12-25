@@ -77,12 +77,12 @@ func (s *Service) Apps(ctx context.Context, a *access.Actor, corr string, siteID
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT min(a->>'name' COLLATE "C") AS name, (a->>'works')::boolean AS works, a->>'publisher' AS publisher, a->>'product' AS product,
+	rows, err := s.DB.QueryContext(ctx, `SELECT mode() WITHIN GROUP (ORDER BY a->>'name' COLLATE "C") AS name, (a->>'works')::boolean AS works, a->>'publisher' AS publisher, a->>'product' AS product,
 			count(DISTINCT d.id)::int AS devices
 		FROM device_apps da JOIN devices d ON d.id = da.device_id, jsonb_array_elements(da.apps) a
 		WHERE d.organization_id = $1 AND d.retired_at IS NULL AND ($2::uuid IS NULL OR d.site_id = $2)
 		GROUP BY 2, 3, 4, CASE WHEN a->>'publisher' IS NULL THEN lower(a->>'name') END
-		ORDER BY devices DESC, name LIMIT $3`, sc.organizationID, sc.siteID, maxListedApps)
+		ORDER BY (a->>'publisher') IS NULL, works, devices DESC, name LIMIT $3`, sc.organizationID, sc.siteID, maxListedApps)
 	if err != nil {
 		return nil, err
 	}

@@ -11,12 +11,13 @@ namespace NetSchool.Service;
 internal sealed class InstalledApps(string directory) : IInstalledApps
 {
     private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    private const int MaxShortcuts = 1_000, MaxProfiles = 30, MaxShortcutBytes = 1 << 20;
+    private const int MaxShortcuts = 1_000, MaxUninstall = 1_000, MaxProfiles = 30, MaxShortcutBytes = 1 << 20;
     // Kattaroq faylning imzosi o'qilmaydi: butun fayl hash qilinadi.
-    private const long MaxFileBytes = 1L << 30;
+    private const long MaxFileBytes = 1L << 29;
 
     // Nashriyot satri faqat Windows'ning o'zidan: sertifikatdan yasalgan satr mos kelmasa qoida jim ishlamasdi. Home'da cmdlet
-    // yo'q: natija bo'sh. Fayllar ro'yxati NETSCHOOL_IN faylida, skriptga hech narsa qo'shilmaydi.
+    // yo'q: natija bo'sh. Fayllar ro'yxati NETSCHOOL_IN faylida, skriptga hech narsa qo'shilmaydi. "$path" qo'shtirnoqda: Get-Content
+    // satriga xossalar ilashgan, PowerShell 5.1 uni JSON'da satr emas, obyekt qilib yozadi.
     internal const string Script = "$ErrorActionPreference = 'Stop'\n" +
         "$ProgressPreference = 'SilentlyContinue'\n" +
         "trap { Write-Error -ErrorRecord $_ -ErrorAction Continue; exit 1 }\n" +
@@ -24,7 +25,7 @@ internal sealed class InstalledApps(string directory) : IInstalledApps
         "if (Get-Command Get-AppLockerFileInformation -ErrorAction SilentlyContinue) {\n" +
         "  $all = @(foreach ($path in (Get-Content -LiteralPath $env:NETSCHOOL_IN -Encoding UTF8)) {\n" +
         "    try { $info = Get-AppLockerFileInformation -Path $path } catch { continue }\n" +
-        "    $info | Select-Object @{ n = 'Path'; e = { $path } }, @{ n = 'Publisher'; e = { $_.Publisher.PublisherName } },\n" +
+        "    $info | Select-Object @{ n = 'Path'; e = { \"$path\" } }, @{ n = 'Publisher'; e = { $_.Publisher.PublisherName } },\n" +
         "      @{ n = 'Product'; e = { $_.Publisher.ProductName } }\n" +
         "  })\n" +
         "}\n" +
@@ -55,7 +56,7 @@ internal sealed class InstalledApps(string directory) : IInstalledApps
             Uninstall(found, machine, UninstallKey);
         }
         using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
-        foreach (var sid in users.GetSubKeyNames().Where(PolicyJournal.IsValidSid)) Uninstall(found, users, $@"{sid}\{UninstallKey}");
+        foreach (var sid in users.GetSubKeyNames().Where(PolicyJournal.IsValidSid)) Quietly(() => Uninstall(found, users, $@"{sid}\{UninstallKey}"));
         return found;
     }
 
@@ -79,7 +80,8 @@ internal sealed class InstalledApps(string directory) : IInstalledApps
             folders.Add((Path.Combine(profile, @"AppData\Roaming", programs), true));
             folders.Add((Path.Combine(profile, "Desktop"), false));
         }
-        return folders.Where(f => Directory.Exists(f.Path)).SelectMany(f => Directory.EnumerateFiles(f.Path, "*.lnk", new EnumerationOptions
+        // Ildizning o'zi havola bo'lsa ochilmaydi: u tarmoqqa ko'rsatishi mumkin (AttributesToSkip ildizga tegishli emas).
+        return folders.Where(f => new DirectoryInfo(f.Path) is { Exists: true } d && !d.Attributes.HasFlag(FileAttributes.ReparsePoint)).SelectMany(f => Directory.EnumerateFiles(f.Path, "*.lnk", new EnumerationOptions
         {
             RecurseSubdirectories = f.Deep, MaxRecursionDepth = 4, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint,
         }));
@@ -99,13 +101,13 @@ internal sealed class InstalledApps(string directory) : IInstalledApps
     private static void Uninstall(List<AppFile> found, RegistryKey root, string path)
     {
         using var list = root.OpenSubKey(path);
-        foreach (var name in list?.GetSubKeyNames() ?? [])
+        foreach (var name in (list?.GetSubKeyNames() ?? []).Take(MaxUninstall))
             Quietly(() =>
             {
                 using var entry = list!.OpenSubKey(name);
                 // Yashirin qismlar va yangilanishlar "Dasturlar va komponentlar" oynasida ham ko'rinmaydi.
                 if (entry == null || entry.GetValue("SystemComponent") is 1 || entry.GetValue("ParentKeyName") != null) return;
-                if (entry.GetValue("DisplayName") is string title &&
+                if (entry.GetValue("DisplayName") is string { Length: <= 1_000 } title &&
                     AppList.UninstallPath(entry.GetValue("DisplayIcon") as string, entry.GetValue("InstallLocation") as string, Windows) is { } target)
                     Add(found, title, target);
             });

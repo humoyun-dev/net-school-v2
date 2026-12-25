@@ -44,17 +44,19 @@ func TestDeviceAppsAreGroupedForTheAllowList(t *testing.T) {
 	if got := list(&f.Site); got != "[]" {
 		t.Fatalf("bo‘sh ko‘lam: %s", got)
 	}
-	a, b, gone := f.Device(t, f.Room, &clock), f.Device(t, f.Room, &clock), f.Device(t, f.Room, &clock)
+	a, b, c, gone := f.Device(t, f.Room, &clock), f.Device(t, f.Room, &clock), f.Device(t, f.Room, &clock), f.Device(t, f.Room, &clock)
 	report(a, `{"apps":[{"name":"Eski","works":true,"publisher":null,"product":null}]}`)
-	report(a, `{"apps":[{"name":"Telegram Desktop","works":false,"publisher":"O=TELEGRAM","product":"TG"},{"name":"word","works":true,"publisher":null,"product":null}]}`)
+	report(a, `{"apps":[{"name":"Telegram","works":false,"publisher":"O=TELEGRAM","product":"TG"},{"name":"word","works":true,"publisher":null,"product":null}]}`)
 	report(b, `{"apps":[{"name":" Telegram ","works":false,"publisher":"O=TELEGRAM","product":"TG"},{"name":"Word","works":true,"publisher":null,"product":null},{"name":"O‘yin","works":false,"publisher":null,"product":null}]}`)
+	// Bitta kompyuterda qayta nomlangan yorliq hammaning ro‘yxatidagi nomni almashtirmaydi.
+	report(c, `{"apps":[{"name":"!!!","works":false,"publisher":"O=TELEGRAM","product":"TG"}]}`)
 	report(gone, `{"apps":[{"name":"Ketgan","works":true,"publisher":null,"product":null}]}`)
 	if _, err := f.DB.Exec(`UPDATE devices SET retired_at = now() WHERE id = $1`, gone); err != nil {
 		t.Fatal(err)
 	}
-	want := `[{"name":"Telegram","works":false,"publisher":"O=TELEGRAM","product":"TG","deviceCount":2},` +
-		`{"name":"Word","works":true,"publisher":null,"product":null,"deviceCount":2},` +
-		`{"name":"O‘yin","works":false,"publisher":null,"product":null,"deviceCount":1}]`
+	want := `[{"name":"Telegram","works":false,"publisher":"O=TELEGRAM","product":"TG","deviceCount":3},` +
+		`{"name":"O‘yin","works":false,"publisher":null,"product":null,"deviceCount":1},` +
+		`{"name":"Word","works":true,"publisher":null,"product":null,"deviceCount":2}]`
 	var norm any
 	_ = json.Unmarshal([]byte(want), &norm)
 	plain, _ := json.Marshal(norm)

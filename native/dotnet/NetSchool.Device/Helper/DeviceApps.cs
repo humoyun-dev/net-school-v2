@@ -34,6 +34,8 @@ public static class AppList
     private const int MaxApps = 200, MaxBody = 60_000, MaxName = 80;
     // shortcut: bitta kompyuterdan ko'pi bilan shuncha faylning imzosi o'qiladi; ko'prog'i chiqsa chegarani oshiring.
     private const int MaxProbe = 80;
+    // .NET Trim uni qoldiradi, hub (JS trim) olib tashlaydi: faqat shundan iborat nom butun ro'yxatni rad ettirardi.
+    private const char Bom = '\uFEFF';
 
     // `works` — ro'yxatsiz ham ishlaydiganlar, `probe` — imzosi o'qiladiganlar. Avval kelgan nom qoladi (yorliq Uninstall'dan oldin).
     public static (List<string> Works, List<AppFile> Probe) Split(IEnumerable<AppFile> files, IReadOnlyList<string> programFiles, IReadOnlyList<string> skip)
@@ -42,8 +44,10 @@ public static class AppList
         foreach (var file in files)
         {
             if (Name(file.Name) is not { } name || !seen.Add(file.Path) || skip.Any(root => Under(file.Path, root))) continue;
-            // unins000.exe, uninstall.exe: dastur emas, uning o'chirgichi.
-            if (file.Path[(file.Path.LastIndexOf('\\') + 1)..].StartsWith("unins", StringComparison.OrdinalIgnoreCase)) continue;
+            // unins000.exe, uninstall.exe: dastur emas, uning o'chirgichi. shortcut: Squirrel dasturlari (Discord, Slack) yorlig'i yangilagichga
+            // ko'rsatadi, uning imzosi dasturning o'zini ochmaydi: ular ro'yxatda yo'q, qo'lda qo'shiladi. Kerak bo'lsa app-* papkasi o'qiladi.
+            var exe = file.Path[(file.Path.LastIndexOf('\\') + 1)..];
+            if (exe.StartsWith("unins", StringComparison.OrdinalIgnoreCase) || exe.Equals("Update.exe", StringComparison.OrdinalIgnoreCase)) continue;
             if (programFiles.Any(root => Under(file.Path, root))) works.Add(name);
             else if (probe.Count < MaxProbe && file.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) probe.Add(file with { Name = name });
         }
@@ -58,7 +62,7 @@ public static class AppList
         {
             if (!signatures.TryGetValue(file.Path, out var s)) continue;
             // Mahsulot nomi bo'sh yoki satri qoidaga sig'maydigan imzo ham ruxsat uchun yaramaydi.
-            if (AppLockerRules.Valid(new(file.Name, s.Publisher, s.Product))) signed.Add(new(file.Name, false, s.Publisher, s.Product));
+            if (AppLockerRules.Valid(new(file.Name, s.Publisher, s.Product)) && !(s.Publisher + s.Product).Contains(Bom)) signed.Add(new(file.Name, false, s.Publisher, s.Product));
             else unsigned.Add(new(file.Name, false));
         }
         var apps = signed.DistinctBy(a => (a.Publisher!.ToUpperInvariant(), a.Product!.ToUpperInvariant()))
@@ -121,7 +125,7 @@ public static class AppList
 
     private static string? Name(string raw)
     {
-        var name = new string(raw.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        var name = new string(raw.Where(c => !char.IsControl(c) && c != Bom).ToArray()).Trim();
         if (name.Length > MaxName) name = name[..(char.IsHighSurrogate(name[MaxName - 1]) ? MaxName - 1 : MaxName)].Trim();
         return name.Length == 0 ? null : name;
     }
@@ -131,12 +135,15 @@ public static class AppList
 public sealed class AppsAgent(IAppsHub hub, IInstalledApps system, IReadOnlyList<string> programFiles, IReadOnlyList<string> skip, Action<string>? log = null)
 {
     private const long ScanMs = 15 * 60_000, RetryMs = 60_000;
+    // Sekin diskda bitta og'ir bo'lak butun ro'yxatni to'xtatib qo'ymasin.
+    private const int Batch = 8;
 
     private readonly CancellationTokenSource _stop = new();
     // Faqat fondagi ish o'qiydi va yozadi (u bir vaqtda bitta).
     private Dictionary<(string Path, string Stamp), AppSignature?> _known = [];
     private byte[] _sent = [];
     private bool _sending;
+    private string? _unread;
     private Task? _job;
     private long _next;
 
@@ -148,9 +155,10 @@ public sealed class AppsAgent(IAppsHub hub, IInstalledApps system, IReadOnlyList
         {
             if (!job.IsCompleted) return;
             _job = null;
+            if (_unread is { } unread) log?.Invoke($"dasturlar imzosi o'qilmadi: {unread}");
             if (!job.IsCompletedSuccessfully)
             {
-                // Hub javob bermadi: tez qayta uriniladi. Yig'ish yiqilgan bo'lsa (sekin skript) keyingi navbat kutiladi.
+                // Hub javob bermadi: tez qayta uriniladi. Yig'ish yiqilgan bo'lsa keyingi navbat kutiladi.
                 if (_sending) _next = now + RetryMs;
                 log?.Invoke($"dasturlar ro'yxati yuborilmadi: {job.Exception?.InnerException?.Message}");
             }
@@ -164,11 +172,15 @@ public sealed class AppsAgent(IAppsHub hub, IInstalledApps system, IReadOnlyList
 
     private async Task RunAsync()
     {
-        _sending = false;
+        (_sending, _unread) = (false, null);
         var (works, probe) = AppList.Split(system.Find(), programFiles, skip);
-        var fresh = probe.Where(f => !_known.ContainsKey((f.Path, f.Stamp))).Select(f => f.Path).ToList();
-        var read = fresh.Count == 0 ? [] : system.Signatures(fresh, _stop.Token);
-        // O'qilmagani ham eslab qolinadi (null): fayl o'zgarmaguncha har safar qayta urinilmaydi.
+        var read = new List<AppSignature>();
+        foreach (var paths in probe.Where(f => !_known.ContainsKey((f.Path, f.Stamp))).Select(f => f.Path).Chunk(Batch))
+        {
+            try { read.AddRange(system.Signatures(paths, _stop.Token)); }
+            catch (Exception e) when (!_stop.IsCancellationRequested) { _unread = e.Message; }
+        }
+        // O'qilmagani ham eslab qolinadi (null): fayl o'zgarmaguncha yoki xizmat qayta ishga tushmaguncha qayta urinilmaydi.
         _known = probe.ToDictionary(f => (f.Path, f.Stamp), f => _known.TryGetValue((f.Path, f.Stamp), out var old)
             ? old : read.FirstOrDefault(s => string.Equals(s.Path, f.Path, StringComparison.OrdinalIgnoreCase)));
         var body = AppList.Body(works, probe, _known.Values.OfType<AppSignature>().ToDictionary(s => s.Path, StringComparer.OrdinalIgnoreCase));

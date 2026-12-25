@@ -141,12 +141,12 @@ export class PolicyService {
   async apps(ctx: RequestContext, siteId: string | null): Promise<{ apps: PolicyApp[] }> {
     const scope = await this.baselineScope(ctx, siteId, 'policy.manage');
     const result = await this.db.execute(sql`
-      SELECT min(a->>'name' COLLATE "C") AS name, (a->>'works')::boolean AS works, a->>'publisher' AS publisher, a->>'product' AS product,
+      SELECT mode() WITHIN GROUP (ORDER BY a->>'name' COLLATE "C") AS name, (a->>'works')::boolean AS works, a->>'publisher' AS publisher, a->>'product' AS product,
         count(DISTINCT d.id)::int AS devices
       FROM device_apps da JOIN devices d ON d.id = da.device_id, jsonb_array_elements(da.apps) a
       WHERE d.organization_id = ${scope.organizationId} AND d.retired_at IS NULL AND (${scope.siteId}::uuid IS NULL OR d.site_id = ${scope.siteId})
       GROUP BY 2, 3, 4, CASE WHEN a->>'publisher' IS NULL THEN lower(a->>'name') END
-      ORDER BY devices DESC, name LIMIT ${MAX_LISTED_APPS}`);
+      ORDER BY (a->>'publisher') IS NULL, works, devices DESC, name LIMIT ${MAX_LISTED_APPS}`);
     // `Db` ikki drayver uchun umumiy: natija turi unda yo'q.
     const { rows } = result as { rows: (Omit<PolicyApp, 'deviceCount'> & { devices: number })[] };
     return { apps: rows.map(({ devices: deviceCount, ...app }) => ({ ...app, deviceCount })) };

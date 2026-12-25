@@ -23,7 +23,7 @@ export function parseAllowedApps(rows: AllowedAppRow[]): { apps: AllowedAppRow[]
 }
 
 // AppLocker nashriyot va mahsulotni harf kattaligiga qaramay solishtiradi.
-const sameApp = (a: AllowedAppRow, b: PolicyApp) =>
+export const sameApp = (a: AllowedAppRow, b: Pick<PolicyApp, 'publisher' | 'product'>) =>
   a.publisher.trim().toUpperCase() === b.publisher?.toUpperCase() &&
   a.product.trim().toUpperCase() === b.product?.toUpperCase();
 
@@ -50,10 +50,12 @@ function usePcApps(hub?: { siteId: string | null }): PolicyApp[] | null {
 function PcApps({
   apps,
   rows,
+  inherited,
   onChange,
 }: {
   apps: PolicyApp[];
   rows: AllowedAppRow[];
+  inherited: AllowedAppRow[];
   onChange: (rows: AllowedAppRow[]) => void;
 }) {
   const t = useT();
@@ -89,6 +91,7 @@ function PcApps({
               </h4>
               <ul>
                 {list.map((a) => {
+                  const fromOrg = inherited.some((r) => sameApp(r, a));
                   const checked = group === 'canAllow' && rows.some((r) => sameApp(r, a));
                   const Row = group === 'canAllow' ? 'label' : 'div';
                   return (
@@ -98,8 +101,8 @@ function PcApps({
                           <input
                             type="checkbox"
                             aria-label={a.name}
-                            checked={checked}
-                            disabled={!checked && rows.length >= MAX_ALLOWED_APPS}
+                            checked={checked || fromOrg}
+                            disabled={!checked && (fromOrg || rows.length >= MAX_ALLOWED_APPS)}
                             onChange={() =>
                               onChange(
                                 checked
@@ -116,6 +119,7 @@ function PcApps({
                               {companyOf(a.publisher)}, {a.product}
                             </span>
                           )}
+                          {fromOrg && <span className="text-sm text-muted-foreground">{t('policy.inherited')}</span>}
                         </span>
                         <span className="shrink-0 text-sm text-muted-foreground">
                           {t('policy.apps.count', { n: a.deviceCount })}
@@ -148,7 +152,7 @@ export function AllowedAppsEditor({
   // Taqiq amaldami: o'chiq bo'lsa ro'yxat saqlanadi, lekin hech narsa qilmaydi.
   active: boolean;
   // Yo'q bo'lsa (kampus) kompyuterlar ro'yxati so'ralmaydi.
-  hub?: { siteId: string | null };
+  hub?: { siteId: string | null; inherited: { allowedApps: AllowedAppRow[] } };
 }) {
   const t = useT();
   const apps = usePcApps(hub);
@@ -237,7 +241,7 @@ export function AllowedAppsEditor({
           {t(active ? 'policy.allowedAppsHint' : 'policy.allowedApps.off')}
         </p>
       </div>
-      {apps && <PcApps apps={apps} rows={rows} onChange={onChange} />}
+      {apps && <PcApps apps={apps} rows={rows} inherited={hub?.inherited.allowedApps ?? []} onChange={onChange} />}
       {apps ? (
         <details open={manual.length > 0} className="text-sm">
           <summary className="w-fit font-medium text-primary">{t('policy.apps.manual')}</summary>

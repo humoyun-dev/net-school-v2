@@ -74,11 +74,12 @@ internal static class AppsChecks
             new("Word", @"C:\Program Files\Office\winword.exe", "1"), new("word", @"C:\program files (x86)\W\w.exe", "1"),
             new("Soxta", @"C:\Program Files Evil\x.exe", "1"), new("cmd", @"C:\Windows\System32\cmd.exe", "1"),
             new("VC++", @"C:\ProgramData\Package Cache\{1}\vc.exe", "1"), new("Hujjat", @"C:\Users\Ali\a.pdf", "1"), new(" \u0007 ", @"D:\a.exe", "1"),
+            new("\uFEFF", @"D:\b.exe", "1"), new("Discord", @"C:\Users\Ali\AppData\Local\Discord\Update.exe", "1"),
             new("O'yin", @"D:\Games\g.exe", "1"), new("Yangilagich", @"C:\Users\Ali\u.exe", "1"), new("Noma'lum", @"D:\n.exe", "1"),
         ];
         var (works, probe) = AppList.Split(files, ProgramFiles, Skip);
         Check.Eq(string.Join(",", works), "Word,word", "Program Files'dagilar ro'yxatsiz ishlaydi");
-        Check.Eq(string.Join(",", probe.Select(p => p.Name)), "Telegram,Soxta,O'yin,Yangilagich,Noma'lum", "imzosi o'qiladiganlar: takrorsiz, Windows va o'chirgichlarsiz");
+        Check.Eq(string.Join(",", probe.Select(p => p.Name)), "Telegram,Soxta,O'yin,Yangilagich,Noma'lum", "imzosi o'qiladiganlar: takrorsiz, Windows, o'chirgich va yangilagichlarsiz");
         var signatures = new[]
         {
             new AppSignature(Tg, Publisher, "TELEGRAM DESKTOP"), new(@"C:\Users\Ali\u.exe", Publisher.ToLowerInvariant().Replace("o=", "O="), "Telegram Desktop"),
@@ -126,9 +127,15 @@ internal static class AppsChecks
         await Step(15 * 60_000);
         await Step(60_000);
         Check.True(apps.Finds == 6 && apps.Log.Count == 2, "yiqilgan skript har daqiqada qayta yurgizilmaydi");
+        // Birinchi sakkiztasi o'qilmasa ham qolgan dasturlar yuboriladi.
+        (apps.Error, apps.ReadError, apps.FailReads) = (null, null, 1);
+        apps.Files = [.. Enumerable.Range(0, 8).Select(i => new AppFile($"Og'ir {i}", $@"D:\{i}.exe", "1")), new("Telegram", Tg, "3"), new("Word", @"C:\Program Files\w.exe", "1")];
+        await Step(15 * 60_000);
+        Check.True(apps.Sent[^1].Contains("TELEGRAM DESKTOP") && apps.Sent[^1].Contains("Word") && !apps.Sent[^1].Contains("ir 0") && apps.Log.Count == 3,
+            "o'qilmagan bo'lak qolgan ro'yxatni to'xtatmaydi");
         agent.Stop();
         await Step(60 * 60_000);
-        Check.True(apps.Finds == 6 && apps.Token.IsCancellationRequested, "to'xtagach yig'ilmaydi, ishlayotgan skript bekor qilinadi");
+        Check.True(apps.Finds == 7 && apps.Token.IsCancellationRequested, "to'xtagach yig'ilmaydi, ishlayotgan skript bekor qilinadi");
     }
 }
 
@@ -137,7 +144,7 @@ internal sealed class FakeApps : IAppsHub, IInstalledApps
     public IReadOnlyList<AppFile> Files = [];
     public IReadOnlyList<AppSignature> Signed = [];
     public Exception? Error, ReadError;
-    public int Finds, Reads;
+    public int Finds, Reads, FailReads;
     public CancellationToken Token;
     public List<string> Sent { get; } = [];
     public List<string> Log { get; } = [];
@@ -151,7 +158,7 @@ internal sealed class FakeApps : IAppsHub, IInstalledApps
     public IReadOnlyList<AppSignature> Signatures(IReadOnlyList<string> paths, CancellationToken stop)
     {
         (Reads, Token) = (Reads + 1, stop);
-        return ReadError != null ? throw ReadError : Signed;
+        return ReadError != null || FailReads-- > 0 ? throw ReadError ?? new TimeoutException("skript") : Signed;
     }
 
     public Task AppsAsync(byte[] body)

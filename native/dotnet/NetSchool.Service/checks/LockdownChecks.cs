@@ -198,6 +198,8 @@ internal static partial class LockdownChecks
             "$parent = './Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/NetSchool'\n" +
             "$classes = 'MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03', 'MDM_AppLocker_MSI03', 'MDM_AppLocker_Script03', " +
             "'MDM_AppLocker_ApplicationLaunchRestrictions01_StoreApps03'\n", "skript boshi Go psPrelude bilan bir xil");
+        // PowerShell 5.1: Get-Content satri JSON'da obyekt bo'lib chiqadi (7.x da emas), shuning uchun u avval oddiy satrga aylantiriladi.
+        Check.True(InstalledApps.Script.Contains("n = 'Path'; e = { \"$path\" }"), "dasturlar skripti yo'lni oddiy satr qilib yozadi");
     }
 #pragma warning restore CA1416
 

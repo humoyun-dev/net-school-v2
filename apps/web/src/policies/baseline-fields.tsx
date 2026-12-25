@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { useT } from '../i18n/i18n.tsx';
 import { Field, inputClass } from '../ui/input.tsx';
 import { Section } from '../ui/section.tsx';
-import { type AllowedAppRow, AllowedAppsEditor, parseAllowedApps } from './allowed-apps.tsx';
+import { type AllowedAppRow, AllowedAppsEditor, parseAllowedApps, sameApp } from './allowed-apps.tsx';
 import { parsePatterns } from './patterns.ts';
 import { WallpaperImageField } from './wallpaper-image.tsx';
 
@@ -92,7 +92,7 @@ export function inheritedOf(effective: unknown, own: unknown): BaselineForm {
     standardUser: all.standardUser && !mine.standardUser,
     blockAppInstall: all.blockAppInstall && !mine.blockAppInstall,
     lockWallpaper: all.lockWallpaper && !mine.lockWallpaper,
-    allowedApps: [],
+    allowedApps: all.allowedApps.filter((a) => !mine.allowedApps.some((m) => sameApp(m, a))),
     wallpaperImage: mine.wallpaperImage ? null : all.wallpaperImage,
   };
 }

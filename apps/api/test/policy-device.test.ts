@@ -216,8 +216,9 @@ describe('device policy', () => {
     expect((await helperRequest(app, otherKey, other, 'PUT', APPS, report('Telegram'), now)).status).toBe(204);
     const expected = {
       apps: [
-        { name: 'Mening dasturim', works: false, publisher: null, product: null, deviceCount: 2 },
+        // Ruxsat berish mumkin bo'lganlar oldinda: chegara oxiridan kesadi.
         { name: 'Telegram', works: false, ...telegram, deviceCount: 2 },
+        { name: 'Mening dasturim', works: false, publisher: null, product: null, deviceCount: 2 },
         { name: 'Word', works: true, publisher: null, product: null, deviceCount: 2 },
       ],
     };
