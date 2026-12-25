@@ -433,9 +433,9 @@ internal static class SetupChecks
         var agent = rig.Agent;
         rig.Agent = () => EnrollChecks.Envelope(503, "upstream_unavailable");
         Check.Eq(await After(200), $"bind, {download}", "almashtirib bo'lmadi");
-        Check.Eq(await After(600), "", "yuklash oralig'i kutiladi");
+        Check.Eq(await After(16), "bind", "bog'lash yuklashni kutmaydi");
         rig.Agent = agent;
-        Check.Eq(await After(301), $"bind, {download}, install", "eski binoning agenti almashtiriladi");
+        Check.Eq(await After(901), $"bind, {download}, install", "eski binoning agenti almashtiriladi");
         Check.Eq(await After(16), "bind", "bir marta");
 
         rig.System.MeshInstalled = false;

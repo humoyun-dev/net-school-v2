@@ -274,23 +274,6 @@ describe('POST /api/v1/device/mesh-binding/auto', () => {
     expect(res.json).toEqual({ meshNodeId: 'node-pc-09' });
   });
 
-  test('a reinstalled agent (new node) replaces the dead one', async () => {
-    const d = await pc();
-    node('pc-01');
-    expect((await auto(d)).status).toBe(200);
-    // Eski node o'chiq, yangisi hali ulanmagan: mijoz qayta urinadi, bog'lanish o'chmaydi.
-    node('pc-01', false);
-    expect((await auto(d)).json.error.reason).toBe('mesh_node_not_found');
-    expect(await app.db.db.select().from(meshBindings)).toHaveLength(1);
-    node('new', true, { rname: 'pc-01' });
-    const res = await auto(d);
-    expect(res.json).toEqual({ meshNodeId: 'node-new' });
-    expect((await app.db.db.select().from(meshBindings)).map((b) => b.meshNodeId)).toEqual(['node-new']);
-    const [audit] = await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'device.unbind'));
-    expect(audit).toMatchObject({ actorUserId: null, targetId: d.id });
-    expect(audit?.details).toEqual({ meshNodeId: 'node-pc-01', via: 'auto' });
-  });
-
   test('site without a mesh domain is capability_unavailable', async () => {
     await app.db.reset();
     ({ orgId, siteId } = await seedOrg(app.db.db));

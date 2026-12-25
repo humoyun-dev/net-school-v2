@@ -63,6 +63,7 @@ public sealed class MeshRepair(IMeshService service, IMeshAgentHost host, Func<s
     private const long StartMs = 120_000, BindMs = 15_000, InstallMs = 900_000, MaxMs = 4 * 3_600_000;
     // Tasodifiy qo'shimcha: birga yongan yuzlab kompyuter hubga bir lahzada murojaat qilmaydi.
     private long _next = clock.MonotonicMs + StartMs + Random.Shared.Next((int)StartMs / 2), _wait;
+    private long _swapAt;
     private bool _compared;
 
     public Task RestartAsync() => service.RestartAsync();
@@ -104,14 +105,12 @@ public sealed class MeshRepair(IMeshService service, IMeshAgentHost host, Func<s
             return;
         }
         // Turgan agent boshqa hub yoki binoniki bo'lishi mumkin (Setup solishtirishga ulgurmagan).
-        if (result == MeshBind.NotFound && !_compared && host.MeshAgentIdentity() is { } old)
+        // Yuklab bo'lmasa bog'lash baribir tez-tez urinadi: agent to'g'ri bo'lib, shunchaki hali ulanmagan bo'lishi mumkin.
+        if (result == MeshBind.NotFound && !_compared && clock.MonotonicMs >= _swapAt && host.MeshAgentIdentity() is { } old)
         {
-            if (await MeshSetup.InstallAsync(host, () => client, old, log) != null)
-            {
-                Later(InstallMs);
-                return;
-            }
-            (_wait, _compared) = (0, true);
+            _compared = await MeshSetup.InstallAsync(host, () => client, old, log) == null;
+            _swapAt = clock.MonotonicMs + InstallMs;
+            if (_compared) _wait = 0;
         }
         Later(BindMs);
     }
