@@ -20,9 +20,17 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
     public async Task ReportAsync(HelperStatus status)
     {
         var client = Client();
-        var body = JsonSerializer.SerializeToUtf8Bytes(status with { Ip = client.LocalAddress }, JsonSerializerOptions.Web);
-        var (code, _) = await client.SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/status", body, HubCall.Default, default);
-        if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"status javobi {code}, 204 kutilgan");
+        var ip = client.LocalAddress;
+        await SendAsync(ip);
+        // Manzil faqat ulangach ma'lum bo'ladi: birinchi hisobotda yoki tarmoq almashganda darhol to'g'risi yuboriladi.
+        if (client.LocalAddress != ip) await SendAsync(client.LocalAddress);
+
+        async Task SendAsync(string? address)
+        {
+            var body = JsonSerializer.SerializeToUtf8Bytes(status with { Ip = address }, JsonSerializerOptions.Web);
+            var (code, _) = await client.SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/status", body, HubCall.Default, default);
+            if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"status javobi {code}, 204 kutilgan");
+        }
     }
 
     public async Task<byte[]> PolicyAsync() =>

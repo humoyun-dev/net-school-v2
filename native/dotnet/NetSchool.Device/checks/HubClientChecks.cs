@@ -258,8 +258,11 @@ internal static class HubClientChecks
         using var service = Client(hub, ca.Pem);
         await Get(service, "/heartbeat");
         last = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 20;
+        await Task.Delay(50);
         await Get(service, "/heartbeat");
         Check.Eq(hub.Requests.Count, 7, "soat oldinda: bir marta qayta imzolash yetadi");
+        await Get(service, "/heartbeat");
+        Check.Eq(hub.Requests.Count, 8, "keyingi so'rov birinchi urinishda o'tadi");
     }
 
     private static async Task Lanes(TestCa ca)

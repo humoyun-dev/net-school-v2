@@ -196,9 +196,11 @@ test.each(['https', 'dotnet', 'go'] as const)('%s reads the v1 room device roste
         )
       : await probe(app, reader, correlationId, requests);
   for (const [i, { name, expected: sent }] of cases.entries()) {
-    // .NET ilovasi `locked`ni o'qimaydi: u qayta yozgan ro'yxatda maydon yo'q.
+    // .NET ilovasi `locked` va `ip`ni o'qimaydi: u qayta yozgan ro'yxatda bu maydonlar yo'q.
     const expected =
-      reader === 'dotnet' && sent.http === 200 ? list(...sent.body.devices.map(({ locked: _, ...d }) => d)) : sent;
+      reader === 'dotnet' && sent.http === 200
+        ? list(...sent.body.devices.map(({ locked: _, ip: _ip, ...d }) => d))
+        : sent;
     expect(rows[i], name).toStrictEqual(
       expected.http === 200
         ? expected

@@ -683,6 +683,14 @@ internal static class HelperChecks
         Check.Eq(Encoding.UTF8.GetString(server.Requests.Last().Body),
             """{"version":"1","hook":"off","policy":"off","processGuard":"failed","cad":"failed","companion":"no_session","meshAgent":"running","ip":"127.0.0.1"}""",
             "status tanasi contracts shakliga mos, IP bilan");
+        using (var restarted = new HelperHub(dir, () => true, new FakeClock()))
+        {
+            await restarted.ReportAsync(new HelperStatus
+            {
+                Version = "1", Hook = "off", Policy = "off", ProcessGuard = "off", Cad = "off", Companion = "no_session", MeshAgent = "running",
+            });
+            Check.True(Encoding.UTF8.GetString(server.Requests.Last().Body).Contains("\"ip\":\"127.0.0.1\""), "xizmat endi ochilgan: birinchi hisobotdan keyin ham IP bor");
+        }
         foreach (var lease in new[] { "0", "-1" })
         {
             reply = $$"""{"locked":true,"sequence":"9","leaseSeconds":{{lease}}}""";

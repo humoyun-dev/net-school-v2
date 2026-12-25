@@ -44,6 +44,7 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     // `retry`: hub 401 berdi. Shu kalit bilan boshqa jarayon ham imzolagan bo'lishi mumkin (Setup va xizmat), `Date` esa soniyaga
     // kesilgani uchun bizning hub vaqtimiz unikidan 1 s gacha orqada: hub vaqtining yuqori chegarasi olinadi. Soat oldinda bo'lsa u
     // jarayon hali moslanmagan xom soat bilan imzolagan bo'lishi mumkin (hub 30 s gacha qabul qiladi): bunda xom soat olinadi.
+    // 1 s zaxira: `Date` kesilishi farqni 1 s ga tebratadi, chegarada esa SyncClock `_last` ni orqaga tortib yuborardi.
     public IReadOnlyList<KeyValuePair<string, string>> Sign(string method, string pathWithQuery, ReadOnlySpan<byte> body, bool retry = false)
     {
         long ts;
