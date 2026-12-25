@@ -111,7 +111,7 @@ internal static class RecordingChecks
     private static async Task Pipeline(FakeService service, Events events, Func<FakeGrabber> grabber, Func<RecordingIndicator> indicator, Action<Func<int, GrabResult>> script)
     {
         // 1) Belgi chiziladi va tasdiqlanadi, shundan keyin `recordingStarted` va birinchi kadr.
-        await service.SendAsync(Start(1));
+        await service.SendAsync(Start(1, fps: 2));
         await service.NextAsync<RecordingStartedMessage>("UI belgi chizilganini tasdiqladi (recordingStarted)");
         var (segment, bytes) = await service.NextFrameAsync<RecordingSegmentMessage>("1 s lik MP4 bo'lagi quvurga keldi", 15);
         var all = events.All;
@@ -121,6 +121,9 @@ internal static class RecordingChecks
         CheckKit.Require(paint >= 0 && started > paint && firstGrab > started, $"belgi chizildi (Paint), keyin recordingStarted, keyin birinchi kadr ({paint} < {started} < {firstGrab})");
         CheckKit.Require(segment.Gen == 1 && bytes.Length > 100 && RecordingSpool.IsVideo(bytes) && segment.Bytes == bytes.Length, $"bo'lak shu gen bilan, MP4 baytlari ({bytes.Length} bayt)");
         CheckKit.Require(Math.Abs(segment.StartedAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) < 20_000 && segment.DurationMs is >= 500 and <= 2_500, $"bo'lak vaqti: startedAt hozirga yaqin, davomiylik ~1 s ({segment.DurationMs} ms)");
+        var (following, _) = await service.NextFrameAsync<RecordingSegmentMessage>("keyingi bo'lak", 15);
+        var gap = following.StartedAt - segment.StartedAt - segment.DurationMs;
+        CheckKit.Require(gap is > -100 and < 250, $"bo'laklar orasida vaqt yo'qolmaydi: 2 fps da 0,5 s lik kadr oralig'i tushib qolmaydi ({gap} ms)");
         CheckKit.Require(indicator().Visible && indicator().Bounds.Right <= Screen.PrimaryScreen!.WorkingArea.Right && indicator().Top == Screen.PrimaryScreen.WorkingArea.Top, "belgi yuqori burchakda ko'rinadi");
         var style = (CreateParams)typeof(Control).GetProperty("CreateParams", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(indicator())!;
         CheckKit.Require((style.ExStyle & 0x0800_0000) != 0 && (style.ExStyle & 0x80) != 0, "belgi fokus olmaydi va vazifalar panelida yo'q (WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW)");

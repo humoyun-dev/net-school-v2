@@ -207,6 +207,16 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                     log?.Invoke($"recording: indicator not shown ({run.Indicator.LastReason})");
                     break;
                 }
+                // Keyingi kadr olinishidan oldin yopiladi, oxirgi kadrdan keyin darhol emas: aks holda har bo'lakda bir kadr oralig'i (2 fps da
+                // 0,5 s) hech qaysi bo'lakka kirmay, yaxlit video haqiqiy vaqtdan ~5% qisqa chiqardi.
+                if (segment != null && (monoOf() - segment.StartedMono >= message.SegmentSeconds * 1000L || segment.Writer.Bytes >= RecordingLimits.RotateBytes))
+                {
+                    var finished = segment;
+                    segment = null;
+                    stage = "encoder_failed";
+                    if (!Flush(run, finished, monoOf())) { failure = "pipe_closed"; break; }
+                    stage = "capture_error";
+                }
                 var result = grabber.Grab((bgra, stride) =>
                 {
                     stage = "encoder_failed";
@@ -222,14 +232,6 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                 if (result == GrabResult.Failed) { failure = "capture_failed"; break; }
                 next += interval;
                 if (next < monoOf() - interval) next = monoOf();
-                if (segment != null && (monoOf() - segment.StartedMono >= message.SegmentSeconds * 1000L || segment.Writer.Bytes >= RecordingLimits.RotateBytes))
-                {
-                    var finished = segment;
-                    segment = null;
-                    stage = "encoder_failed";
-                    if (!Flush(run, finished, monoOf())) { failure = "pipe_closed"; break; }
-                    stage = "capture_error";
-                }
             }
         }
         catch (Exception e)
