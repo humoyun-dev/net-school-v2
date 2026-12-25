@@ -16,6 +16,9 @@ Sana: 2026-12-10 · Holat: egasi talabi ("telegram va shu kabi dasturlar ishlash
 - **Mashina bo'yicha o'rnatiladigan dasturlar** (Program Files'ga) ro'yxatsiz ham ishlaydi: ularni P2g markaziy o'rnatish bilan qo'yish mumkin.
 
 ## 3. Keyingi qadam (bu ishda emas)
+
+**2026-12-25: boshqacha hal qilindi.** Bloklangan urinishlar o'rniga kompyuterlar o'zidagi dasturlar ro'yxatini yuboradi, IT admin undan belgilaydi (ADR 0022, "Ro'yxatdan tanlash"). Quyidagisi qurilmagan.
+
 Kompyuterlar bloklangan urinishlarni (AppLocker 8004 hodisasi, `Fqbn`) hub'ga yuboradi, panelda "Bloklangan dasturlar" ro'yxati va bir bosishda "Ruxsat berish". Shungacha nashriyot satri `Get-AppLockerFileInformation` yoki AppLocker jurnalidan olinadi (runbook).
 
 ## 4. Tekshirish

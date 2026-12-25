@@ -73,7 +73,7 @@ internal static class AppsChecks
             new("Telegram", Tg, "1"), new("Telegram Desktop", Tg.ToUpperInvariant(), "1"), new("Uninstall Telegram", @"C:\Users\Ali\unins000.exe", "1"),
             new("Word", @"C:\Program Files\Office\winword.exe", "1"), new("word", @"C:\program files (x86)\W\w.exe", "1"),
             new("Soxta", @"C:\Program Files Evil\x.exe", "1"), new("cmd", @"C:\Windows\System32\cmd.exe", "1"),
-            new("VC++", @"C:\ProgramData\Package Cache\{1}\vc.exe", "1"), new("Hujjat", @"C:\Users\Ali\a.pdf", "1"), new(" \u0007 ", @"D:\a.exe", "1"),
+            new("VC++", @"C:\ProgramData\Package Cache\{1}\vc.exe", "1"), new("Python 3.13 (64-bit)", @"C:\Users\Ali\AppData\Local\Package Cache\{2}\python.exe", "1"), new("Hujjat", @"C:\Users\Ali\a.pdf", "1"), new(" \u0007 ", @"D:\a.exe", "1"),
             new("\uFEFF", @"D:\b.exe", "1"), new("Discord", @"C:\Users\Ali\AppData\Local\Discord\Update.exe", "1"),
             new("O'yin", @"D:\Games\g.exe", "1"), new("Yangilagich", @"C:\Users\Ali\u.exe", "1"), new("Noma'lum", @"D:\n.exe", "1"),
         ];

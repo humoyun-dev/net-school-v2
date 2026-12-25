@@ -47,6 +47,8 @@ public static class AppList
             // unins000.exe, uninstall.exe: dastur emas, uning o'chirgichi. shortcut: Squirrel dasturlari (Discord, Slack) yorlig'i yangilagichga
             // ko'rsatadi, uning imzosi dasturning o'zini ochmaydi: ular ro'yxatda yo'q, qo'lda qo'shiladi. Kerak bo'lsa app-* papkasi o'qiladi.
             var exe = file.Path[(file.Path.LastIndexOf('\\') + 1)..];
+            // O'rnatgich nusxasi (Python kabi foydalanuvchi o'rnatgani AppData'da turadi).
+            if (file.Path.Contains(@"\Package Cache\", StringComparison.OrdinalIgnoreCase)) continue;
             if (exe.StartsWith("unins", StringComparison.OrdinalIgnoreCase) || exe.Equals("Update.exe", StringComparison.OrdinalIgnoreCase)) continue;
             if (programFiles.Any(root => Under(file.Path, root))) works.Add(name);
             else if (probe.Count < MaxProbe && file.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) probe.Add(file with { Name = name });
