@@ -114,10 +114,41 @@ internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupS
         service.WaitForStatus(ServiceControllerStatus.Running, StartWait);
     }
 
-    // TODO(real PC): xizmat nomi ("Mesh Agent") va `-fullinstall` haqiqiy Windows'da tasdiqlanadi (runbook).
     public bool MeshAgentInstalled() => Scm.Exists("Mesh Agent");
 
-    public Task InstallMeshAgentAsync(string path) => RunAsync(path, ["-fullinstall"]);
+    private static string MeshAgentRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Mesh Agent");
+
+    public string? MeshAgentServer()
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(MeshAgentRoot, "*.msh"))
+            {
+                var lines = File.ReadAllLines(file);
+                // Hub har bino uchun `NetSchool — <bino>` guruhini ochadi; boshqa guruh — begona agent.
+                if (lines.Any(line => line.StartsWith("MeshName=NetSchool ", StringComparison.Ordinal)) &&
+                    lines.FirstOrDefault(line => line.StartsWith("ServerID=", StringComparison.Ordinal)) is { Length: > 9 } server)
+                    return server[9..].Trim();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    public async Task InstallMeshAgentAsync(string path)
+    {
+        if (MeshAgentInstalled())
+        {
+            using var limit = new CancellationTokenSource(ToolTimeout);
+            await MsiInstaller.ExitCodeAsync(Path.Combine(MeshAgentRoot, "MeshAgent.exe"), ["-fulluninstall"], limit.Token);
+            for (var waited = 0; MeshAgentInstalled(); waited++)
+            {
+                if (waited == 30) throw new IOException("eski Mesh Agent olib tashlanmadi");
+                await Task.Delay(1_000);
+            }
+        }
+        await RunAsync(path, ["-fullinstall"]);
+    }
 
     public Task DelayAsync(TimeSpan delay) => Task.Delay(delay);
 

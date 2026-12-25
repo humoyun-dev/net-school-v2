@@ -12,6 +12,7 @@ internal static class SetupChecks
         await Flow();
         await Failures();
         await Binding();
+        await OldMeshAgent();
         await Downloads();
         ServiceArguments();
         await Replace();
@@ -69,6 +70,8 @@ internal static class SetupChecks
             return Service is { } error ? Task.FromException(error) : Task.CompletedTask;
         }
         public bool MeshAgentInstalled() => MeshInstalled;
+        public string? MeshServer;
+        public string? MeshAgentServer() => MeshServer;
         public Task InstallMeshAgentAsync(string path)
         {
             Calls.Add("install");
@@ -293,6 +296,25 @@ internal static class SetupChecks
             (code, rig) = await Run(() => EnrollChecks.Envelope(409, "conflict", reason));
             Check.True(code == 1 && rig.Count("bind") == 1 && rig.System.Sleeps.Count == 0, $"{reason}: darhol 1");
             await rig.DisposeAsync();
+        }
+    }
+
+    // Kompyuterda oldingi hubning agenti turibdi.
+    private static async Task OldMeshAgent()
+    {
+        foreach (var (server, agent, installs, text) in new (string?, string, int, string)[]
+        {
+            ("AAAA", "MZ\r\nServerID=BBBB\r\n", 1, "boshqa hubniki: almashtiriladi"),
+            ("AAAA", "MZ\r\nServerID=AAAA\r\n", 0, "shu hubniki: tegilmaydi"),
+            (null, "MZ\r\nServerID=BBBB\r\n", 0, "begona agent: tegilmaydi"),
+        })
+        {
+            var binds = 0;
+            await using var rig = new Rig { Agent = () => new TestReply(200, Encoding.ASCII.GetBytes(agent)) };
+            rig.Bind = () => ++binds < 3 ? EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found") : TestReply.Json(200, "{\"meshNodeId\":\"node\"}");
+            (rig.System.MeshInstalled, rig.System.MeshServer) = (true, server);
+            Check.Eq(await rig.Run(), 0, text);
+            Check.True(rig.Count("install") == installs && rig.Calls.Count(c => c.StartsWith("download", StringComparison.Ordinal)) == (server == null ? 0 : 1) && rig.Leftovers.Length == 0, text);
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 
 namespace NetSchool.Device;
 
@@ -56,8 +57,11 @@ public interface ISetupSystem
     // Xizmat SYSTEM, avtomatik start, DACL va recovery bilan ishlayotgan bo'ladi; `restart` — yangi identitet o'qilsin.
     Task EnsureServiceAsync(bool restart);
     bool MeshAgentInstalled();
+    // O'rnatilgan MeshAgent NetSchool'niki bo'lsa u ulanadigan server (`ServerID`); begona agent yoki aniqlab bo'lmasa null.
+    string? MeshAgentServer();
     // Vaqtinchalik MeshAgent joyi: faqat administrator yozadi va AppLocker bloklamaydi (`%ProgramFiles%` ostida).
     string StagingRoot { get; }
+    // Eskisi turgan bo'lsa avval u olib tashlanadi.
     Task InstallMeshAgentAsync(string path);
     Task DelayAsync(TimeSpan delay);
 }
@@ -180,7 +184,7 @@ public static class Setup
                 try { await Hub().SendRawAsync(HttpMethod.Post, "/api/v1/device/heartbeat", "{}"u8.ToArray(), HubCall.Default, default); }
                 catch (HubException e) when (e is { Kind: HubErrorKind.Http, Status: (int)HttpStatusCode.Unauthorized })
                 {
-                    error("hub bu kompyuterni tanimaydi (panelda chiqarilgan yoki kaliti mos emas): panelda eski qurilmani chiqaring va setup'ni --token ... --force bilan qayta ishga tushiring");
+                    error("hub bu kompyuterni tanimaydi (panelda chiqarilgan yoki kaliti mos emas): panelda yangi kod olib, qayta ulang (buyruq satrida: --token ... --force)");
                     return 4;
                 }
                 catch (Exception e) when (e is HubException or ProfileException)
@@ -231,10 +235,12 @@ public static class Setup
                 log("[o'tkazildi] MeshAgent va bog'lash (--no-meshagent)");
                 return 0;
             }
+            // Avvaldan turgan agent boshqa (yoki qayta qurilgan) hubniki bo'lishi mumkin: hub uni ko'rmasa bir marta solishtiriladi.
+            var oldServer = system.MeshAgentInstalled() ? system.MeshAgentServer() : null;
             if (system.MeshAgentInstalled()) log("[o'tkazildi] MeshAgent allaqachon o'rnatilgan");
             else
             {
-                if (await InstallAgent(system, Hub, error) is { } failed) return failed;
+                if (await InstallAgent(system, Hub, null, error) is { } failed) return failed;
                 log("[ok] MeshAgent o'rnatildi");
             }
 
@@ -253,6 +259,13 @@ public static class Setup
                         ? "MeshAgent tugunini aniq topib bo'lmadi (bir nechta mos tugun): panelda qo'lda bog'lang"
                         : "Avtomatik bog'lash xato berdi: panelda qo'lda bog'lang");
                     return 1;
+                }
+                if (result == Bind.NotFound && oldServer != null)
+                {
+                    var swap = await InstallAgent(system, Hub, oldServer, error);
+                    oldServer = null;
+                    // Eskisi olib tashlanib, yangisi o'rnatilmagan: bog'laydigan narsa yo'q.
+                    if (swap is { } code && !system.MeshAgentInstalled()) return code;
                 }
                 if (attempt < BindAttempts) await system.DelayAsync(BindInterval);
             }
@@ -357,8 +370,9 @@ public static class Setup
         ["capability_unavailable"] = "hub MeshAgent bera olmaydi (MeshCentral sozlanmagan): hub administratoriga murojaat qiling",
     };
 
-    // null — o'rnatildi; aks holda chiqish kodi. Yuklangan fayl har holda o'chiriladi.
-    private static async Task<int?> InstallAgent(ISetupSystem system, Func<HubClient> hub, Action<string> error)
+    // null — o'rnatildi; aks holda chiqish kodi. Yuklangan fayl har holda o'chiriladi. `oldServer` — turgan agentning serveri:
+    // hub bergan agent ham shu serverga ulansa almashtirilmaydi.
+    private static async Task<int?> InstallAgent(ISetupSystem system, Func<HubClient> hub, string? oldServer, Action<string> error)
     {
         string? folder = null;
         try
@@ -368,6 +382,8 @@ public static class Setup
             folder = Directory.CreateDirectory(Path.Combine(system.StagingRoot, $"meshagent-{Guid.NewGuid():N}")).FullName;
             var file = Path.Combine(folder, "meshagent.exe");
             await hub().DownloadAsync($"/api/v1/device/mesh-agent?arch={Enrollment.Arch}", file, MaxAgentBytes, default);
+            // MeshCentral sozlamani (.msh) exe ichiga ochiq matn qilib joylaydi.
+            if (oldServer != null && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes($"ServerID={oldServer}")) >= 0) return null;
             await system.InstallMeshAgentAsync(file);
             return null;
         }

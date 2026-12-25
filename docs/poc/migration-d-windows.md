@@ -229,6 +229,7 @@ Bulardan biri o'tmasa, unga bog'liq qolgan qatorlar bajarilmaydi.
 | 17.14 | `D:\NetSchool` ni eski Companion yaratgan (egasi o'quvchi), oynada D: tanlanadi | Papka qayta egallanadi yoki oynada aniq sabab chiqadi va yozuv C: da davom etadi | — | ochiq |
 | 17.15 | Imtihon yozuvi yoqilganda Setup'da videolar diski almashtiriladi | Disk almashmaydi yoki imtihon baribir bitta yaxlit video bo'ladi (PC'da ham, hubda ham) | — | ochiq |
 | 17.16 | Eski NetSchool'ni almashtirish kod ishlatilgach uziladi, so'ng boshqa xona kodi bilan qaytariladi | Qaysi xonaga ulangani yoziladi (hozir birinchi kodning xonasi qoladi) | — | ochiq |
+| 17.17 | Hub qayta qurilgan, kompyuterda oldingi hubning kaliti va Mesh Agent'i qolgan; Setup oddiy ochiladi | Oyna hub tanimasligini aytadi va qayta ulashni o'zi belgilaydi; yangi koddan keyin Mesh Agent o'zi almashadi va bog'lanadi | — | ochiq |
 
 ## Yangilash va Go helper'dan o'tish (Task 18)
 

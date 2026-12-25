@@ -12,7 +12,7 @@ namespace NetSchool.Setup;
 internal sealed class SetupWindow : Form
 {
     private readonly TextBox _hub = new() { Dock = DockStyle.Fill, PlaceholderText = "https://10.10.0.50" };
-    private readonly TextBox _token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "nsk_…" };
+    private readonly TextBox _token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "nse_… yoki nsk_…" };
     private readonly CheckBox _again = new() { AutoSize = true, Text = "Boshqa hubga yoki xonaga qayta ulash (yangi kod kerak)" };
     private readonly RadioButton _c = new() { AutoSize = true }, _d = new() { AutoSize = true };
     private readonly Button _install = new() { AutoSize = true, Text = "O‘rnatish", Padding = new Padding(16, 6, 16, 6) };
@@ -123,7 +123,7 @@ internal sealed class SetupWindow : Form
             _device = machine.Profile.DeviceId;
             _savedHub = machine.Profile.Hub ?? "";
             _found.Text = StudentMachine.LegacyPresent(machine) ? "Eski NetSchool topildi: yangisi tayyor bo‘lgach o‘zi olib tashlanadi. Videolar saqlanadi."
-                : _enrolled ? "Bu kompyuter hubga ulangan. Yangi versiya eskisining o‘rniga o‘rnatiladi, ulanish va videolar saqlanadi."
+                : _enrolled ? "Bu kompyuter avval hubga ulangan. Yangi versiya eskisining o‘rniga o‘rnatiladi, ulanish va videolar saqlanadi."
                 : "Kompyuterga NetSchool o‘rnatiladi va hubga ulanadi.";
             _install.Enabled = true;
         }
@@ -218,6 +218,12 @@ internal sealed class SetupWindow : Form
         _install.Visible = _fields.Enabled = !done;
         // Yarmida to'xtagan urinish kompyuterni ulab bo'lgan bo'lishi mumkin: keyingisi kodni qayta so'ramasin.
         if (!done) Inspect();
+        // Hub kompyuterni tanimadi (qayta qurilgan yoki kompyuter panelda chiqarilgan): faqat yangi kod yordam beradi.
+        if (_result == 4 && _enrolled)
+        {
+            _again.Checked = true;
+            _found.Text = "Hub bu kompyuterni tanimaydi. Yangi kodni yozib, qayta urining. Videolar saqlanadi.";
+        }
         Say(SetupOptions.Outcome(_result), error: !done);
     }
 
