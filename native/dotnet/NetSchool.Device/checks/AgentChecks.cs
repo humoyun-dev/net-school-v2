@@ -148,7 +148,7 @@ internal sealed class AgentRig : IAsyncDisposable
         Outcomes = new OutcomeStore(Path.Combine(Dir, "outcomes.json"));
         var processor = new CommandProcessor(Client, Outcomes, Overlay, Ui, null,
             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TimeSpan.FromMilliseconds(5));
-        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        Agent = new Agent(new AgentDeps(Client, processor, Overlay, Ui, _ => Task.FromResult(Facts)) { Clock = Clock, ExamFile = Path.Combine(Dir, "exam.json"), Thumbnails = thumbnails, Source = source, Recorder = recorder, RecordingUpload = upload, Submissions = submissions, Network = network, HubTime = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Show = show == null ? null : new ShowController(new HubShowApi(Client), show, Hub.Origin, () => Overlay.View.Locked, () => Clock.MonotonicMs) }, options);
     }
 

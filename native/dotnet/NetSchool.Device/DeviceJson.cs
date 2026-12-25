@@ -117,6 +117,20 @@ public sealed record OutcomeRecord
     public required long Seq { get; init; }
 }
 
+// Hub yoqqan imtihon yozuvi (`%state%/exam.json`): kompyuter hubsiz qayta yonsa ham davom etadi. `HubOffsetMs`: hub vaqti minus kompyuter soati,
+// `SeenAt`: hub oxirgi marta tasdiqlagan payt (hub vaqti, ms).
+public sealed record ExamHold
+{
+    public long? ExamAt { get; init; }
+    public required int SegmentSeconds { get; init; }
+    public required int Fps { get; init; }
+    public required int MaxWidth { get; init; }
+    public required int BitrateKbps { get; init; }
+    public required int LeaseMs { get; init; }
+    public required long HubOffsetMs { get; init; }
+    public required long SeenAt { get; init; }
+}
+
 public sealed record OutcomesFile
 {
     public required long Seq { get; init; }
@@ -147,6 +161,7 @@ public sealed record OverlayFile
 [JsonSerializable(typeof(HelpRequestInfo))]
 [JsonSerializable(typeof(ReceiptRequest))]
 [JsonSerializable(typeof(OutcomesFile))]
+[JsonSerializable(typeof(ExamHold))]
 [JsonSerializable(typeof(OverlayFile))]
 [JsonSerializable(typeof(SoftwareResult))]
 [JsonSerializable(typeof(List<SoftwareEntry>))]

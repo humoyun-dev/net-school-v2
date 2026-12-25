@@ -29,7 +29,7 @@ public sealed record SpoolUploaderOptions
 // Diskdagi spool'ni darsdan mustaqil hubga bo'shatadi (agent umri davomida ishlaydi; Companion `SpoolUploader`): eng eskidan birma-bir,
 // ack'da arxivga ko'chiradi, doimiy rad etilganini tashlaydi, vaqtinchalik xatoda backoff bilan o'sha bo'lakni qayta uradi.
 // Hubda yozuv o'chiq (409 capability_unavailable) bo'lsa bo'lak saqlanadi.
-public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader, long maxSpoolBytes, SpoolUploaderOptions? options = null)
+public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader, Func<long> maxSpoolBytes, SpoolUploaderOptions? options = null)
 {
     private readonly SpoolUploaderOptions _opts = options ?? new SpoolUploaderOptions();
     private readonly Lock _gate = new();
@@ -263,10 +263,10 @@ public sealed class SpoolUploader(ISpoolStore store, IRecordingUploader uploader
     // Disk to'lsa eng eski bo'laklar tashlanadi; eng yangisi har doim qoladi.
     private void Evict()
     {
-        var total = store.TotalBytes();
-        if (total <= maxSpoolBytes) return;
+        var (total, max) = (store.TotalBytes(), maxSpoolBytes());
+        if (total <= max) return;
         var entries = store.List();
-        for (var i = 0; i < entries.Count - 1 && total > maxSpoolBytes; i++)
+        for (var i = 0; i < entries.Count - 1 && total > max; i++)
         {
             store.Remove(entries[i].Key);
             total -= entries[i].Size;

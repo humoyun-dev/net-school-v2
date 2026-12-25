@@ -147,7 +147,7 @@ internal static class RecordingPipeChecks
         var entry = spool.Add(Guid.Parse("1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"), Now - 5_000, 1_000, Mp4);
         broken = true;
         var uploads = new CountingUploader();
-        var uploader = new SpoolUploader(spool, uploads, RecordingLimits.SpoolMaxBytes,
+        var uploader = new SpoolUploader(spool, uploads, () => RecordingLimits.SpoolMinBytes,
             new SpoolUploaderOptions { BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(60), Poll = TimeSpan.FromMilliseconds(30) });
         uploader.Start();
         await Wait(() => uploads.Count == 1 && uploader.State == SpoolUploaderState.Buffering, "arxivlash yiqildi: yuklovchi buffering, bo'lak bir marta yuklandi");

@@ -9,7 +9,8 @@ public static class RecordingLimits
     public const int MaxSegmentBytes = 32 * 1024 * 1024;
     // UI shu hajmga yetmasdan bo'lakni yopadi (`segmentSeconds` hali tugamagan bo'lsa ham): hub rad etadigan bo'lak chiqmasin.
     public const int RotateBytes = 24 * 1024 * 1024;
-    public const long SpoolMaxBytes = 1L << 30;
+    // Hubga yuborilmagan bo'laklar: arxiv qoidasi bilan diskdagi joyga qarab 15 GiB gacha (~60 soat yozuv), joy bo'lmasa ham 1 GiB (~4 soat).
+    public const long SpoolMinBytes = 1L << 30;
     public static readonly TimeSpan ArchiveMaxAge = TimeSpan.FromDays(7);
     // Kompyuterdagi nusxa hajmi: diskda joy bo'lsa 15 GiB (7 kun × 8 soat, o'lchangan ~230 MB/soat), diskda `DiskReserveBytes` bo'sh qolishi uchun
     // kamayadi, lekin 2 GiB dan kam emas. Eski Companion papkasi (`LegacyRecordingCleanup`) har doim 2 GiB.
@@ -26,7 +27,8 @@ public static class RecordingLimits
     public static readonly TimeSpan StopWait = TimeSpan.FromSeconds(2);
 }
 
-// `lesson.recordingLease`: faqat ruxsatli faol darsda, har heartbeat'da yangilanadi (ko'pi bilan 20 s).
+// `lesson.recordingLease` (faqat ruxsatli faol darsda) va `recordingLease` (imtihon): har heartbeat'da yangilanadi (ko'pi bilan 20 s). Imtihonni hub
+// uzilganda agentning o'zi davom ettiradi (`Agent.HoldExamAsync`).
 public sealed record RecordingLease
 {
     public required int SegmentSeconds { get; init; }

@@ -292,7 +292,7 @@ internal static class VideoChecks
     {
         const long gib = 1L << 30;
         Check.True(RecordingRetention.Limit(500 * gib, 0) == 15 * gib && RecordingRetention.Limit(12 * gib, 6 * gib) == 8 * gib && RecordingRetention.Limit(0, 14 * gib) == 4 * gib
-            && RecordingRetention.Limit(3 * gib, gib) == 2 * gib, "chegara 15 GiB, disk to'lib borsa kamayadi, 2 GiB dan kam emas");
+            && RecordingRetention.Limit(3 * gib, gib) == 2 * gib && RecordingRetention.Limit(3 * gib, gib, RecordingLimits.SpoolMinBytes) == gib, "chegara 15 GiB, disk to'lib borsa kamayadi, 2 GiB dan kam emas");
 
         // Eski versiyadan qolgan bo'laklar birinchi tozalashda birlashadi; muddat videoning oxirgi lahzasidan.
         var spool = SpoolChecks.NewSpool(out var root);

@@ -110,9 +110,16 @@ public static partial class RecordingRetention
         return m.Success && long.TryParse(m.Groups[1].Value, out at);
     }
 
-    // Arxivga ruxsat etilgan hajm: `free` (diskdagi bo'sh joy) va arxivning o'zi egallagan joydan zaxira ayriladi.
-    public static long Limit(long free, long archived) =>
-        Math.Clamp(free + archived - RecordingLimits.DiskReserveBytes, RecordingLimits.ArchiveMaxBytes, RecordingLimits.VideoMaxBytes);
+    // Papkaga (arxiv yoki spool) ruxsat etilgan hajm: `free` (diskdagi bo'sh joy) va papkaning o'zi egallagan joydan zaxira ayriladi.
+    public static long Limit(long free, long used, long min = RecordingLimits.ArchiveMaxBytes) =>
+        Math.Clamp(free + used - RecordingLimits.DiskReserveBytes, min, RecordingLimits.VideoMaxBytes);
+
+    // Bo'sh joy noma'lum bo'lsa 0: eng kichik chegara.
+    public static long Free(string dir)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))!).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return 0; }
+    }
 }
 
 // Ishga tushganda va keyin har soatda: yozuv papkasi hamon ishonchli ekani qayta tekshiriladi (`spool.Verify`), qolib ketgan `.part` fayllar
@@ -180,7 +187,7 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             {
                 var folders = RecordingVideo.Folders(spool.ArchiveDir);
                 var archived = folders.Sum(d => new DirectoryInfo(d).EnumerateFiles().Sum(f => f.Length));
-                RecordingRetention.Prune(folders, at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit((free ?? Free)(), archived));
+                RecordingRetention.Prune(folders, at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit(free?.Invoke() ?? RecordingRetention.Free(spool.ArchiveDir), archived));
                 RemoveEmpty(folders);
             }
             catch (Exception e)
@@ -214,13 +221,6 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
     {
         foreach (var day in folders.Where(d => Path.GetFileName(Path.GetDirectoryName(d)) is "darslar" or "imtihonlar"))
             if (!Directory.EnumerateFileSystemEntries(day).Any()) Directory.Delete(day);
-    }
-
-    // Bo'sh joy noma'lum bo'lsa 0: eng kichik chegara (2 GiB).
-    private long Free()
-    {
-        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(spool.ArchiveDir))!).AvailableFreeSpace; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return 0; }
     }
 
     public void Start() => _loop = Task.Run(async () =>

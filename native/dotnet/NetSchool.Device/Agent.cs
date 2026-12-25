@@ -83,6 +83,8 @@ public sealed record AgentDeps(
     public ShowController? Show { get; init; }
     // Tarmoq hodisalari; berilmasa faqat backoff.
     public INetworkSignal? Network { get; init; }
+    // Yoqilgan imtihon shu faylda eslab qolinadi (hubsiz qayta yonsa ham yozuv davom etsin). Berilmasa faqat xotirada.
+    public string? ExamFile { get; init; }
     // Veb siyosati va brauzer kengaytmasi tasdig'i; berilmasa siyosat olinmaydi va `web.filter` faktlardagidek qoladi.
     public PolicySync? Policy { get; init; }
 }
@@ -109,11 +111,16 @@ public sealed class Agent
     private string _thumbnailCapability = "available";
     // Dars almashsa avval `Stop` (hub soketni eski doiraga bog'lagan).
     private Guid? _directiveLesson;
-    // Ekran yozuvi (Companion `agent.ts`): ruxsat tugashidan oldin to'xtatish taymeri va uzilishlar hisobi (poll/capability xatosi).
+    // Ekran yozuvi: ruxsat tugashidan oldin to'xtatish (imtihonda yangilash) taymeri va uzilishlar hisobi (poll/capability xatosi).
     private CancellationTokenSource? _recordingTimer;
     // Taymer bilan birga: amaldagi ruxsatning yo'riqnomasi va oxiri (monoton ms), `ResumeRecording` uchun.
     private (RecordingStart Start, long Until) _recording;
     private int _disconnects;
+    // Yoqilgan imtihon (egasi qarori, 2026-12-25): hub uzilsa ham yozuv davom etadi. Uni faqat hub javobi o'zgartiradi (`KeepExam`). `_examSeen`: hub
+    // oxirgi marta tasdiqlagan payt (monoton ms). `_examSaved`: fayldagi holat, uni faqat heartbeat sikli (va `Start`) o'qiydi va yozadi.
+    private RecordingStart? _exam;
+    private long _examSeen;
+    private ExamHold? _examSaved;
     // Qayta ulanish (D05). `_heartbeats`: muvaffaqiyatli heartbeatlar soni (poll yiqilgach undan keyingisini kutadi). `_epoch`: tarmoq
     // hodisalari soni. `_resume`: heartbeat o'tdi (poll/capability uyg'onadi). `_kick`: heartbeat'ni kutmasdan uyg'otadi (tarmoq, poll yiqildi).
     // `_netAbort`: offline'da osilib qolgan so'rovlarni uzadi.
@@ -164,6 +171,8 @@ public sealed class Agent
         deps.RecordingUpload?.Start();
         deps.Submissions?.Start();
         Emit(s => s);
+        // Hub hali javob bermagan: imtihon oxirgi ma'lum holat bo'yicha davom etadi, birinchi heartbeat uni tasdiqlaydi yoki to'xtatadi.
+        if (deps.Recorder != null && LoadExam()) _ = HoldExamAsync();
         _loops = [Run(HeartbeatLoopAsync, stop.Token), Run(PollLoopAsync, stop.Token), Run(CapabilityLoopAsync, stop.Token), Run(OverlayLoopAsync, stop.Token), Run(ShowLoopAsync, stop.Token)];
     }
 
@@ -308,7 +317,7 @@ public sealed class Agent
                 // Overlay hub javobi bilan bir vaqtda yangilanadi: "online" paytida eskirgan lock ko'rinmaydi.
                 deps.Overlay.ApplyHeartbeat(hb.Lesson);
                 if (ct.IsCancellationRequested) return;
-                if (deps.Recorder is { } recorder) await ApplyRecordingAsync(recorder, hb, requested, disconnects);
+                if (deps.Recorder != null) await ApplyRecordingAsync(hb, requested, disconnects);
                 var help = hb.Lesson?.HelpRequest;
                 var wasOnline = HubState == HubState.Online;
                 Emit(s =>
@@ -344,10 +353,12 @@ public sealed class Agent
             catch (Exception e)
             {
                 if (ct.IsCancellationRequested) return;
-                await StopRecordingAsync();
+                var hub = Classify(e, ref unauthorized);
+                // Hub javob berdi va bu qurilmani tanimadi (ro'yxatdan chiqarilgan): bu uzilish emas, imtihon ham tugaydi.
+                if (hub == HubState.Rejected) KeepExam(null);
+                await HoldExamAsync();
                 // Hub bilan aloqa yo'q: o'qituvchi ekrani oynasi o'quvchini to'sib turmasin.
                 await ApplyShowAsync(null, ct);
-                var hub = Classify(e, ref unauthorized);
                 Emit(s => s with { Hub = hub });
                 delay = retry.Next(hub);
             }
@@ -440,7 +451,7 @@ public sealed class Agent
             {
                 if (ct.IsCancellationRequested) return;
                 Interlocked.Increment(ref _disconnects);
-                await StopRecordingAsync();
+                await HoldExamAsync();
                 after = Volatile.Read(ref _heartbeats);
                 _kick.Set();
                 await Pause(backoff.Next());
@@ -495,7 +506,7 @@ public sealed class Agent
             {
                 if (ct.IsCancellationRequested) return;
                 Interlocked.Increment(ref _disconnects);
-                await StopRecordingAsync();
+                await HoldExamAsync();
                 var after = Volatile.Read(ref _heartbeats);
                 await Sleep(TimeSpan.FromTicks(Math.Min(backoff.Next().Ticks, _opts.CapabilityCheck.Ticks)), ct);
                 // Hub o'chiq bo'lsa capability ham heartbeat tiklanguncha urinmaydi.
@@ -526,49 +537,110 @@ public sealed class Agent
     // Hub vaqti (ms): ruxsat muddati shu soat bilan o'lchanadi (qurilma soati noto'g'ri bo'lsa ham RequestSigner tuzatgan vaqt).
     private long HubNow => deps.HubTime?.Invoke() ?? _clock.WallMs;
 
-    // Yozuv ijara bilan boshlanadi: darsli ijara (`lesson.recordingLease`, lessonId bor) imtihon ijarasidan (`recordingLease`, darssiz, lessonId yo'q)
-    // ustun. To'xtash vaqti `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms`: treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa
-    // vaqt qoladi. Heartbeat'lar uzilsa yozuv shu taymer bilan o'zi to'xtaydi.
-    private async Task ApplyRecordingAsync(Recorder recorder, HeartbeatResponse hb, long requested, int disconnects)
+    // Darsli ijara (`lesson.recordingLease`) imtihon ijarasidan (`recordingLease`, darssiz) ustun. Dars yozuvi faqat ruxsat bilan: to'xtash vaqti
+    // `min(expiresAt - hozir, leaseMs - o'tgan) - 500 ms` (treklarni yopish va oxirgi bo'lakni berish uchun ruxsat oxirida qisqa vaqt qoladi),
+    // heartbeat'lar uzilsa shu taymer bilan o'zi to'xtaydi. Imtihon ijarasi esa "yoqiq" degani: `HoldExamAsync` uni hubsiz ham davom ettiradi.
+    private async Task ApplyRecordingAsync(HeartbeatResponse hb, long requested, int disconnects)
     {
-        var lessonLease = hb.Lesson?.RecordingLease;
-        var lease = lessonLease ?? hb.RecordingLease;
-        // Darsli ijara: lessonId dars; imtihon ijarasi: lessonId yo'q (null).
-        Guid? lessonId = lessonLease != null ? hb.Lesson!.Id : null;
-        if (lease == null)
+        KeepExam(hb.RecordingLease is { } on ? Directive(on, null, on.LeaseMs) : null);
+        if (hb.Lesson is { RecordingLease: { } lease } lesson)
         {
-            await StopRecordingAsync();
-            return;
-        }
-        var remaining = 0L;
-        if (DateTimeOffset.TryParse(lease.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires))
-            remaining = Math.Min(expires.ToUnixTimeMilliseconds() - HubNow, lease.LeaseMs - (long)Stopwatch.GetElapsedTime(requested).TotalMilliseconds);
-        var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
-        if (stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
-        {
-            // `expiresAt - leaseMs` — javob tuzilgandagi hub vaqti. `HubTime` bu yerga yaramaydi: undagi 5 s o'lik zona sakrab turishi mumkin.
-            var start = new RecordingStart(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, (int)remaining)
+            var remaining = 0L;
+            if (Expiry(lease) is { } expires)
+                remaining = Math.Min(expires - HubNow, lease.LeaseMs - (long)Stopwatch.GetElapsedTime(requested).TotalMilliseconds);
+            var stopIn = remaining - (long)RecordingLimits.StopMargin.TotalMilliseconds;
+            // Aks holda ruxsat muddati tugagan yoki shu orada uzilish bo'ldi.
+            if (stopIn > 0 && disconnects == Volatile.Read(ref _disconnects))
             {
-                HubClock = expires.ToUnixTimeMilliseconds() - lease.LeaseMs - _clock.MonotonicMs,
-                ExamAt = lessonId == null && DateTimeOffset.TryParse(lease.StartedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var exam)
-                    && exam.ToUnixTimeMilliseconds() is > 0 and var at ? at : null,
-            };
-            ArmRecordingStop(TimeSpan.FromMilliseconds(stopIn), start);
-            _ = Task.Run(async () =>
-            {
-                try { await recorder.StartAsync(start); }
-                catch (Exception) { }
-            });
+                var start = Directive(lease, lesson.Id, (int)remaining);
+                ArmRecording(TimeSpan.FromMilliseconds(stopIn), start);
+                LaunchRecording(start);
+                return;
+            }
         }
-        // Ijara bor, lekin muddati tugagan yoki uzilish bo'ldi.
-        else await StopRecordingAsync();
+        await HoldExamAsync();
     }
 
-    // O'quvchi oynasi (qayta) ulandi: undan oldingi heartbeat'larda start `ui_unavailable` bilan yiqilgan bo'lishi mumkin. Ruxsat hali amalda
+    private static long? Expiry(RecordingLease lease) =>
+        DateTimeOffset.TryParse(lease.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at.ToUnixTimeMilliseconds() : null;
+
+    private RecordingStart Directive(RecordingLease lease, Guid? lessonId, int leaseMs) =>
+        new(lessonId, lease.SegmentSeconds, lease.Fps, lease.MaxWidth, lease.BitrateKbps, leaseMs)
+        {
+            // `expiresAt - leaseMs` — javob tuzilgandagi hub vaqti. `HubTime` bu yerga yaramaydi: undagi 5 s o'lik zona sakrab turishi mumkin.
+            HubClock = Expiry(lease) - lease.LeaseMs - _clock.MonotonicMs,
+            ExamAt = lessonId == null && DateTimeOffset.TryParse(lease.StartedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var exam)
+                && exam.ToUnixTimeMilliseconds() is > 0 and var at ? at : null,
+        };
+
+    // Imtihon yoqiq bo'lsa yozuv davom etadi (hub bor-yo'qligidan qat'i nazar), aks holda to'xtaydi. UI ruxsat muddatini o'zi sanaydi (20 s), shuning
+    // uchun muddat yarmida shu yerdan yangilanadi; ekran olish uzilgan bo'lsa (Win+L, UAC) `Recorder` qayta urinishi ham shu chaqiruvga tayanadi.
+    private Task HoldExamAsync()
+    {
+        RecordingStart? exam;
+        lock (_gate)
+        {
+            // Hub shuncha kun ko'rinmasa eskirgan bo'laklarni baribir olmaydi: maktabdan olib ketilgan kompyuter cheksiz yozavermasin.
+            exam = _stopping.IsCancellationRequested || _clock.MonotonicMs - _examSeen > (long)RecordingLimits.ArchiveMaxAge.TotalMilliseconds ? null : _exam;
+            if (exam != null) ArmRecording(TimeSpan.FromMilliseconds(exam.LeaseMs / 2), exam);
+        }
+        if (exam == null) return StopRecordingAsync();
+        LaunchRecording(exam);
+        return Task.CompletedTask;
+    }
+
+    // Hubning so'nggi javobi: imtihon yoqiq (`exam`) yoki o'chiq (null). Faylga faqat o'zgarganda va soatiga bir marta yoziladi (`SeenAt`).
+    private void KeepExam(RecordingStart? exam)
+    {
+        var mono = _clock.MonotonicMs;
+        lock (_gate) (_exam, _examSeen) = (exam, mono);
+        if (deps.ExamFile is not { } path) return;
+        try
+        {
+            if (exam == null)
+            {
+                if (_examSaved != null) File.Delete(path);
+                _examSaved = null;
+                return;
+            }
+            var hub = (exam.HubClock ?? _clock.WallMs - mono) + mono;
+            var hold = new ExamHold
+            {
+                ExamAt = exam.ExamAt, SegmentSeconds = exam.SegmentSeconds, Fps = exam.Fps, MaxWidth = exam.MaxWidth, BitrateKbps = exam.BitrateKbps,
+                LeaseMs = exam.LeaseMs, HubOffsetMs = hub - _clock.WallMs, SeenAt = hub,
+            };
+            if (_examSaved is { } old && old with { HubOffsetMs = hold.HubOffsetMs, SeenAt = hold.SeenAt } == hold
+                && Math.Abs(old.HubOffsetMs - hold.HubOffsetMs) < 1_000 && hold.SeenAt - old.SeenAt < 3_600_000) return;
+            JsonFile.Write(path, hold, DeviceJson.Default.ExamHold);
+            _examSaved = hold;
+        }
+        // Yozilmasa keyingi heartbeat qayta urinadi; xato hub uzilishi deb hisoblanmasin.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // Qayta yonish: monoton soat yangidan boshlangan, hub vaqti kompyuter soati va saqlangan farqdan tiklanadi (bo'laklar noto'g'ri vaqt bilan ketsa hub
+    // ularni rad etib, o'chirtirardi). shortcut: o'chiq turganda kompyuter soati o'zgargan bo'lsa farq xato, hub ulanguncha.
+    private bool LoadExam()
+    {
+        if (deps.ExamFile is not { } path) return false;
+        ExamHold? hold;
+        try { hold = JsonFile.Read(path, DeviceJson.Default.ExamHold); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        if (hold is not { SegmentSeconds: > 0 and <= 600, Fps: > 0 and <= 30, MaxWidth: > 0, BitrateKbps: > 0, LeaseMs: > 0 and <= 60_000 }) return false;
+        var clock = _clock.WallMs + hold.HubOffsetMs - _clock.MonotonicMs;
+        lock (_gate)
+        {
+            _exam = new RecordingStart(null, hold.SegmentSeconds, hold.Fps, hold.MaxWidth, hold.BitrateKbps, hold.LeaseMs) { HubClock = clock, ExamAt = hold.ExamAt };
+            _examSeen = hold.SeenAt - clock;
+        }
+        _examSaved = hold;
+        return true;
+    }
+
+    // O'quvchi oynasi (qayta) ulandi: undan oldingi urinishlarda start `ui_unavailable` bilan yiqilgan bo'lishi mumkin. Ruxsat hali amalda
     // bo'lsa yozuv `Recorder` ning 30 s lik qayta urinishini kutmaydi (kirishdan keyin imtihon yozuvi kechikmasin).
     public void ResumeRecording()
     {
-        if (deps.Recorder is not { } recorder) return;
         RecordingStart start;
         lock (_gate)
         {
@@ -576,12 +648,16 @@ public sealed class Agent
             if (_recordingTimer == null || left <= 0) return;
             start = _recording.Start with { LeaseMs = (int)left };
         }
-        _ = Task.Run(async () =>
-        {
-            try { await recorder.StartAsync(start, now: true); }
-            catch (Exception) { }
-        });
+        LaunchRecording(start, now: true);
     }
+
+    private void LaunchRecording(RecordingStart start, bool now = false) => _ = Task.Run(async () =>
+    {
+        // Shu orada to'xtatilgan bo'lsa (hub o'chirdi, agent to'xtayapti) kechikkan start yozuvni qayta boshlamasin.
+        lock (_gate) if (_recordingTimer == null) return;
+        try { if (deps.Recorder is { } recorder) await recorder.StartAsync(start, now); }
+        catch (Exception) { }
+    });
 
     // Ko'rsatuv xatosi heartbeat holatini (hub online/offline) buzmaydi: controller o'z xatolarini o'zi ushlaydi.
     private async Task ApplyShowAsync(Guid? showId, CancellationToken ct)
@@ -602,7 +678,8 @@ public sealed class Agent
         }
     }
 
-    private void ArmRecordingStop(TimeSpan after, RecordingStart start)
+    // `after` dan keyin: imtihon yoqiq bo'lsa u davom etadi (ruxsati yangilanadi), aks holda yozuv to'xtaydi.
+    private void ArmRecording(TimeSpan after, RecordingStart start)
     {
         var next = new CancellationTokenSource();
         CancellationTokenSource? previous;
@@ -615,7 +692,7 @@ public sealed class Agent
         previous?.Cancel();
         _ = Task.Delay(after, next.Token).ContinueWith(t =>
         {
-            if (!t.IsCanceled) _ = StopRecordingAsync();
+            if (!t.IsCanceled) _ = HoldExamAsync();
         }, TaskScheduler.Default);
     }
 

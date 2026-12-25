@@ -33,6 +33,8 @@ internal static class RecordingAgentChecks
         await Interruptions();
         await Reporting();
         await Exam();
+        await ExamWithoutHub();
+        await ExamAfterRestart();
         await UiConnects();
     }
 
@@ -81,6 +83,128 @@ internal static class RecordingAgentChecks
         Check.Eq(neither.Starts, 0, "dars/imtihon ijarasi yo'q: yozuv boshlanmaydi");
     }
 
+    // Hub uzildi (egasi qarori, 2026-12-25): imtihon yozuvi to'xtamaydi, ruxsatni agent o'zi yangilaydi. To'xtatishni faqat hub aytadi.
+    private static async Task ExamWithoutHub()
+    {
+        var down = false;
+        var root = () => WithExamLease(HubSim.NoLesson, 600, 600);
+        var sink = new FakeSink();
+        var recorder = new Recorder(sink, retry: TimeSpan.FromMilliseconds(200));
+        var poll = new OnceBrokenSource();
+        await using var rig = AgentRig.Create(recorder: recorder, source: poll);
+        var file = Path.Combine(rig.Dir, "exam.json");
+        rig.Sim.Heartbeat = () => down ? AgentRig.HubDown : TestReply.Json(200, root());
+        rig.Agent.Start();
+        await Checks.Eventually(() => sink.Starts == 1 && File.Exists(file), "imtihon: yozuv boshlandi va eslab qolindi");
+        poll.Break = true;
+        await Task.Delay(100);
+        down = true;
+        await Checks.Eventually(() => rig.Last == HubState.Offline, "imtihon: hub uzildi");
+        var renews = sink.Renews.Count;
+        await Task.Delay(1_500);
+        Check.True(sink.Starts == 1 && sink.Stops == 0 && recorder.State == RecorderState.On, "poll va hub uzildi, ruxsat muddati (600 ms) ikki marta o'tdi: yozuv to'xtamadi");
+        Check.True(sink.Renews.Count >= renews + 3 && sink.Renews.All(ms => ms == 600), "UI muddati hubsiz ham yangilanadi");
+        sink.Fail("desktop_secure");
+        await Checks.Eventually(() => sink.Starts == 2 && recorder.State == RecorderState.On, "hubsiz Win+L: ekran olish o'zi qayta boshlandi");
+
+        down = false;
+        await Checks.Eventually(() => rig.Last == HubState.Online, "imtihon: hub qaytdi");
+        await Task.Delay(200);
+        Check.Eq(sink.Starts, 2, "hub qaytdi, imtihon hali yoqiq: yozuv uzilmadi");
+        root = () => HubSim.NoLesson;
+        await Checks.Eventually(() => sink.Events.Last() == "stop" && !File.Exists(file), "imtihon paneldan o'chirildi: yozuv to'xtadi, eslatma o'chdi");
+        down = true;
+        await Task.Delay(800);
+        Check.Eq(sink.Starts, 2, "o'chirilgan imtihon keyingi uzilishda qayta boshlanmaydi");
+
+        // Hub qurilmani tanimadi (ketma-ket 401): uzilish emas, yozuv to'xtaydi.
+        var denied = new FakeSink();
+        await using var gone = AgentRig.Create(recorder: new Recorder(denied));
+        var retired = false;
+        gone.Sim.Heartbeat = () => retired ? TestReply.Json(401, """{"error":{"code":"unauthenticated","message":"x"}}""") : TestReply.Json(200, WithExamLease(HubSim.NoLesson, 600, 600));
+        gone.Agent.Start();
+        await Checks.Eventually(() => denied.Starts == 1, "rad etish sinovi: yozuv boshlandi");
+        retired = true;
+        await Checks.Eventually(() => denied.Events.Last() == "stop" && gone.Last == HubState.Rejected, "ro'yxatdan chiqarilgan qurilma: imtihon yozuvi to'xtadi");
+        await Task.Delay(700);
+        Check.True(denied.Starts == 1 && !File.Exists(Path.Combine(gone.Dir, "exam.json")), "rad etilgan qurilma qayta yozmaydi");
+
+        // Dars va imtihon birga: hub uzilsa dars ruxsatsiz qoladi, imtihon davom etadi.
+        var both = new FakeSink();
+        await using var pair = AgentRig.Create(recorder: new Recorder(both));
+        var cut = false;
+        pair.Sim.Heartbeat = () => cut ? AgentRig.HubDown : TestReply.Json(200, WithExamLease(Lesson(Checks.Lesson, (19_000, 19_000)), 600, 600));
+        pair.Agent.Start();
+        await Checks.Eventually(() => both.Starts == 1 && both.Last?.LessonId == Checks.Lesson, "dars + imtihon: dars yozilmoqda");
+        cut = true;
+        await Checks.Eventually(() => both.Events.SequenceEqual(["start 7d1f", "stop", "start exam"]), "hub uzildi: dars yopildi, imtihon davom etdi");
+
+        // Hub 7 kundan beri yo'q (kompyuter olib ketilgan): yozuv to'xtaydi.
+        var far = new FakeSink();
+        await using var away = AgentRig.Create(recorder: new Recorder(far));
+        var lost = false;
+        away.Sim.Heartbeat = () => lost ? AgentRig.HubDown : TestReply.Json(200, WithExamLease(HubSim.NoLesson, 600, 600));
+        away.Agent.Start();
+        await Checks.Eventually(() => far.Starts == 1, "muddat sinovi: yozuv boshlandi");
+        lost = true;
+        await Checks.Eventually(() => away.Last == HubState.Offline, "muddat sinovi: hub uzildi");
+        away.Clock.MonotonicMs += (long)TimeSpan.FromDays(7).TotalMilliseconds - 60_000;
+        await Task.Delay(500);
+        Check.Eq(far.Stops, 0, "7 kun to'lmagan: yozuv davom etadi");
+        away.Clock.MonotonicMs += 120_000;
+        await Checks.Eventually(() => far.Events.Last() == "stop", "hub 7 kundan beri yo'q: yozuv to'xtadi");
+        await Task.Delay(400);
+        Check.Eq(far.Starts, 1, "muddat tugagach qayta boshlanmaydi");
+    }
+
+    // Kompyuter imtihon paytida o'chib yondi, hub esa yo'q: o'sha imtihon (bitta fayl) hub soatida davom etadi.
+    private static async Task ExamAfterRestart()
+    {
+        var dir = Directory.CreateTempSubdirectory("ns-exam-").FullName;
+        var file = Path.Combine(dir, "exam.json");
+        try
+        {
+            // Kompyuter soati 90 s orqada: bo'laklar baribir hub vaqtida belgilanadi.
+            var first = new FakeSink();
+            await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 50_000, WallMs = Now - 90_000 }, keepDir: true, recorder: new Recorder(first)))
+            {
+                rig.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
+                rig.Agent.Start();
+                await Checks.Eventually(() => first.Starts == 1 && File.Exists(file), "qayta yonish: imtihon eslab qolindi");
+            }
+            Check.True(first.Events.Last() == "stop" && File.Exists(file), "agent to'xtadi: yozuv to'xtadi, eslatma qoldi");
+            var again = new FakeSink();
+            await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 1_000, WallMs = Now - 90_000 }, keepDir: true, recorder: new Recorder(again)))
+            {
+                rig.Sim.Heartbeat = () => AgentRig.HubDown;
+                rig.Agent.Start();
+                await Checks.Eventually(() => again.Starts == 1, "hubsiz qayta yondi: imtihon yozuvi davom etdi");
+                Check.True(again.Last is { LessonId: null, ExamAt: 1_790_000_000_000, SegmentSeconds: 60, Fps: 2, MaxWidth: 1920, BitrateKbps: 600, LeaseMs: 19_000 }, "o'sha imtihon va o'sha sozlama");
+                Check.True(Math.Abs(again.Last!.HubClock!.Value + 1_000 - Now) < 10_000, "hub vaqti saqlangan farqdan tiklandi");
+                rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
+                await Checks.Eventually(() => again.Events.Last() == "stop" && !File.Exists(file), "uzilish paytida o'chirilgan imtihon: hub qaytgach to'xtadi");
+            }
+
+            string Saved(int lease, long seen) => $$"""{"segmentSeconds":10,"fps":2,"maxWidth":1920,"bitrateKbps":600,"leaseMs":{{lease}},"hubOffsetMs":0,"seenAt":{{seen}}}""";
+            foreach (var (text, why, starts) in new[]
+            {
+                (Saved(20_000, Now - 6L * 86_400_000), "6 kunlik eslatma", 1), (Saved(20_000, Now - 8L * 86_400_000), "8 kunlik eslatma", 0),
+                (Saved(0, Now), "yaroqsiz eslatma", 0), ("{", "buzilgan eslatma", 0),
+            })
+            {
+                File.WriteAllText(file, text);
+                var old = new FakeSink();
+                await using var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 1_000, WallMs = Now }, keepDir: true, recorder: new Recorder(old));
+                rig.Sim.Heartbeat = () => AgentRig.HubDown;
+                rig.Agent.Start();
+                await Checks.Eventually(() => rig.Last == HubState.Offline, $"{why}: offline");
+                await Task.Delay(150);
+                Check.Eq(old.Starts, starts, $"{why}: yozuv {(starts == 1 ? "davom etadi" : "boshlanmaydi")}");
+            }
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     // Kompyuter yondi, hub ruxsat beryapti, lekin o'quvchi hali kirmagan (UI yo'q): UI ulangan zahoti yozuv boshlanadi, 30 s lik qayta
     // urinishni kutmaydi. Ruxsat bo'lmasa yoki tugagan bo'lsa ulanish yozuvni boshlamaydi.
     private static async Task UiConnects()
@@ -105,10 +229,10 @@ internal static class RecordingAgentChecks
         await Task.Delay(100);
         Check.Eq(sink.Starts, 2, "ishlab turgan yozuvni takroriy ulanish xabari qayta boshlamaydi");
 
-        // Ruxsat 1500 ms, hub boshqa yangilamaydi: tugagach UI ulansa ham yozuv boshlanmaydi.
+        // Dars ruxsati 1500 ms, hub boshqa yangilamaydi: tugagach UI ulansa ham yozuv boshlanmaydi.
         var late = new FakeSink { StartResult = _ => new InvalidOperationException("ui_unavailable") };
         await using var expired = AgentRig.Create(new AgentOptions { Heartbeat = TimeSpan.FromSeconds(30), PollWaitSeconds = 1, CapabilityCheck = TimeSpan.FromSeconds(30) }, recorder: new Recorder(late));
-        expired.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 1_500, 1_500));
+        expired.Sim.Heartbeat = () => TestReply.Json(200, Lesson(Checks.Lesson, (1_500, 1_500)));
         expired.Agent.Start();
         await Checks.Eventually(() => late.Starts == 1, "qisqa ruxsat: start urinildi");
         await Task.Delay(1_600);
@@ -306,7 +430,7 @@ internal static class RecordingAgentChecks
         var store = new FakeStore();
         store.Put(1_000);
         var net = new FakeUploader { Fault = _ => new HubException(HubErrorKind.Network, null, null, null) };
-        var upload = new SpoolUploader(store, net, 1_000, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(40), Poll = TimeSpan.FromMilliseconds(30) });
+        var upload = new SpoolUploader(store, net, () => 1_000, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(40), Poll = TimeSpan.FromMilliseconds(30) });
         await using var buffered = AgentRig.Create(recorder: new Recorder(new FakeSink()), upload: upload);
         buffered.Agent.Start();
         await Checks.Eventually(() => buffered.Ui.Statuses.LastOrDefault()?.Recording == "buffering", "yuklovchi buffering: holat buffering");

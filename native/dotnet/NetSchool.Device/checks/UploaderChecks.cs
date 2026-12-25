@@ -112,7 +112,7 @@ internal static class UploaderChecks
         store.Put(1_000);
         store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
         var up = new FakeUploader();
-        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast);
         uploader.Start();
         await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "arxivlash yiqildi: qabul qilingan bo'lak eslab qolindi");
         await Task.Delay(150);
@@ -133,7 +133,7 @@ internal static class UploaderChecks
         var store = new FakeStore { Archives = true };
         store.Put(1_000);
         var up = new FakeUploader { Fault = _ => new IOException("tarmoq") };
-        var uploader = new SpoolUploader(store, up, Cap, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromSeconds(30), BackoffMax = TimeSpan.FromSeconds(30), Poll = TimeSpan.FromMilliseconds(30), Rng = new FixedRandom(0.99) });
+        var uploader = new SpoolUploader(store, up, () => Cap, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromSeconds(30), BackoffMax = TimeSpan.FromSeconds(30), Poll = TimeSpan.FromMilliseconds(30), Rng = new FixedRandom(0.99) });
         uploader.Start();
         await Checks.Eventually(() => up.Attempts >= 1 && uploader.State == SpoolUploaderState.Buffering, "yuklash yiqildi: 30 s backoff");
         up.Fault = _ => null;
@@ -149,7 +149,7 @@ internal static class UploaderChecks
         store.Put(1_000);
         store.ReleaseFault = () => new IOException("zanjir ishonchsiz");
         var up = new FakeUploader();
-        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast);
         uploader.Start();
         await Checks.Eventually(() => up.Sent.Count == 1 && uploader.AcceptedCount == 1, "ajratishdan oldin: qabul qilingan bo'lak eslab qolindi");
         store.Detached = true;
@@ -180,7 +180,7 @@ internal static class UploaderChecks
         store.ReleaseFault = () => faults.TryDequeue(out var fault) ? fault : null;
         var up = new FakeUploader();
         var logs = new List<string>();
-        var uploader = new SpoolUploader(store, up, Cap, Fast with { Log = logs.Add });
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast with { Log = logs.Add });
         uploader.Start();
         await Checks.Eventually(() => store.Count == 0, "arxivlash bir necha marta yiqilgach ham spool bo'shadi (sikl o'lmadi)");
         Check.Eq(up.Sent.Count, 2, "qabul qilingan bo'laklar arxivlash xatosidan keyin qayta yuklanmadi (har biri bir marta)");
@@ -204,7 +204,7 @@ internal static class UploaderChecks
         var store = new FakeStore();
         var up = new FakeUploader();
         store.Put(3_000); store.Put(1_000); store.Put(2_000);
-        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast);
         Check.Eq(uploader.State, SpoolUploaderState.Idle, "yuklovchi dastlab idle");
         uploader.Start();
         await Checks.Eventually(() => store.Count == 0, "spool bo'shatildi");
@@ -221,7 +221,7 @@ internal static class UploaderChecks
         var archive = new FakeStore { Archives = true };
         var mixed = new FakeUploader { Fault = e => e.StartedAt == 2_000 ? new HubException(HubErrorKind.Http, 403, "scope_denied", null) : null };
         archive.Put(1_000); archive.Put(2_000);
-        var second = new SpoolUploader(archive, mixed, Cap, Fast);
+        var second = new SpoolUploader(archive, mixed, () => Cap, Fast);
         second.Start();
         await Checks.Eventually(() => archive.Count == 0, "arxiv: spool bo'shadi");
         Check.True(archive.Archived.Count == 1 && archive.Removed.Count == 1, "qabul qilingani arxivga, doimiy rad etilgani o'chirildi");
@@ -235,7 +235,7 @@ internal static class UploaderChecks
         var calls = new List<long>();
         var up = new FakeUploader { Fault = _ => { lock (calls) calls.Add(Environment.TickCount64); return calls.Count < 4 ? new HubException(HubErrorKind.Network, null, null, null) : null; } };
         store.Put(1_000);
-        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast);
         uploader.Start();
         await Checks.Eventually(() => uploader.State == SpoolUploaderState.Buffering, "vaqtinchalik xato: buffering");
         Check.Eq(store.Count, 1, "xatoda bo'lak spool'da qoladi");
@@ -247,7 +247,7 @@ internal static class UploaderChecks
         var held = new FakeStore();
         held.Put(1_000);
         var disabled = new FakeUploader { Fault = _ => new HubException(HubErrorKind.Http, 409, "capability_unavailable", null) };
-        var wait = new SpoolUploader(held, disabled, Cap, Fast);
+        var wait = new SpoolUploader(held, disabled, () => Cap, Fast);
         wait.Start();
         await Checks.Eventually(() => disabled.Attempts >= 3, "409: qayta uriniladi");
         Check.True(held.Count == 1 && held.Removed.Count == 0, "409: bo'lak o'chirilmaydi");
@@ -259,7 +259,7 @@ internal static class UploaderChecks
         var busyFirst = true;
         busy.ReadFault = _ => busyFirst ? new IOException("sharing violation") : null;
         var ok = new FakeUploader();
-        var reader = new SpoolUploader(busy, ok, Cap, Fast);
+        var reader = new SpoolUploader(busy, ok, () => Cap, Fast);
         reader.Start();
         await Checks.Eventually(() => reader.State == SpoolUploaderState.Buffering, "o'qib bo'lmadi: buffering");
         Check.True(busy.Count == 1 && ok.Attempts == 0, "o'qish xatosi: bo'lak o'chirilmaydi, yuborilmaydi");
@@ -272,7 +272,7 @@ internal static class UploaderChecks
         var gone = true;
         vanished.ReadFault = key => gone && key.StartsWith("000000000001000", StringComparison.Ordinal) ? new FileNotFoundException(key) : null;
         var next = new FakeUploader();
-        var drop = new SpoolUploader(vanished, next, Cap, Fast);
+        var drop = new SpoolUploader(vanished, next, () => Cap, Fast);
         drop.Start();
         await Checks.Eventually(() => next.Sent.Count == 1, "yo'qolgan bo'lak tashlandi, navbat davom etdi");
         Check.True(next.Sent[0].StartsWith("000000000002000", StringComparison.Ordinal), "keyingi bo'lak yuborildi");
@@ -282,7 +282,7 @@ internal static class UploaderChecks
         var bad = new FakeStore();
         bad.Put(1_000); bad.Put(2_000);
         var fourHundred = new FakeUploader { Fault = e => e.StartedAt == 1_000 ? new HubException(HubErrorKind.Http, 400, "validation_failed", null) : null };
-        var plain = new SpoolUploader(bad, fourHundred, Cap, Fast);
+        var plain = new SpoolUploader(bad, fourHundred, () => Cap, Fast);
         plain.Start();
         await Checks.Eventually(() => bad.Count == 0, "400: bo'lak tashlandi va keyingisi yuborildi");
         Check.Eq(fourHundred.Sent.Count, 1, "faqat ikkinchi bo'lak yuborildi");
@@ -292,7 +292,7 @@ internal static class UploaderChecks
         var full = new FakeStore();
         full.Put(1_000, 600); full.Put(2_000, 600); full.Put(3_000, 600);
         var stuck = new FakeUploader { Fault = _ => new HubException(HubErrorKind.Network, null, null, null) };
-        var evictor = new SpoolUploader(full, stuck, Cap, Fast);
+        var evictor = new SpoolUploader(full, stuck, () => Cap, Fast);
         evictor.Start();
         await Checks.Eventually(() => full.Count == 1, "chegaradan oshgan spool: eng eskilari tashlandi");
         Check.True(full.List()[0].StartedAt == 3_000, "eng yangi bo'lak qoldi");
@@ -307,7 +307,7 @@ internal static class UploaderChecks
         var store = new FakeStore();
         store.Put(1_000);
         var up = new FakeUploader { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        var uploader = new SpoolUploader(store, up, Cap, Fast);
+        var uploader = new SpoolUploader(store, up, () => Cap, Fast);
         uploader.Start();
         await Checks.Eventually(() => uploader.State == SpoolUploaderState.Uploading, "yuklash ketmoqda");
         var started = Environment.TickCount64;
@@ -330,7 +330,7 @@ internal static class UploaderChecks
         var failing = new FakeStore();
         failing.Put(1_000);
         var net = new FakeUploader { Fault = _ => new HubException(HubErrorKind.Network, null, null, null) };
-        var buffering = new SpoolUploader(failing, net, Cap, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromSeconds(30), BackoffMax = TimeSpan.FromSeconds(30), Poll = TimeSpan.FromMilliseconds(30) });
+        var buffering = new SpoolUploader(failing, net, () => Cap, new SpoolUploaderOptions { BackoffMin = TimeSpan.FromSeconds(30), BackoffMax = TimeSpan.FromSeconds(30), Poll = TimeSpan.FromMilliseconds(30) });
         buffering.Start();
         await Checks.Eventually(() => buffering.State == SpoolUploaderState.Buffering, "backoff: buffering");
         var t = Environment.TickCount64;
