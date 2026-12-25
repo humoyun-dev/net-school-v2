@@ -194,6 +194,8 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
             grabber = ports.Grabber(profile);
             var interval = 1000 / Math.Clamp(message.Fps, 1, 10);
             long next = 0;
+            // Oldingi bo'lak yopilgan on: yangisi shundan boshlanadi (yopish va kodlovchini ochish 0,1-0,2 s oladi).
+            (long Wall, long Mono)? closed = null;
             while (true)
             {
                 var wait = next - monoOf();
@@ -214,14 +216,21 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
                     var finished = segment;
                     segment = null;
                     stage = "encoder_failed";
-                    if (!Flush(run, finished, monoOf())) { failure = "pipe_closed"; break; }
+                    closed = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), monoOf());
+                    if (!Flush(run, finished, closed.Value.Mono)) { failure = "pipe_closed"; break; }
                     stage = "capture_error";
                 }
                 var result = grabber.Grab((bgra, stride) =>
                 {
                     stage = "encoder_failed";
-                    segment ??= NewSegment(profile, monoOf());
-                    var at = Math.Max(monoOf() - segment.StartedMono, segment.LastAt + 1);
+                    if (segment == null)
+                    {
+                        var now = (Wall: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Mono: monoOf());
+                        // Qora kadrlardan keyin kadr kech keladi: u vaqt yozilmagan, bo'lakka qo'shilmaydi.
+                        if (closed is { } last && now.Mono - last.Mono <= 1_000) now = last;
+                        segment = NewSegment(profile, now.Wall, now.Mono);
+                    }
+                    var at = segment.LastAt < 0 ? 0 : Math.Max(monoOf() - segment.StartedMono, segment.LastAt + 1);
                     segment.LastAt = at;
                     segment.Pending.Enqueue(at);
                     var current = segment;
@@ -259,8 +268,8 @@ internal sealed class RecordingCapture(RecordingPorts ports, Action<string>? log
         run.Signal.Dispose();
     }
 
-    private Segment NewSegment(RecordingProfile profile, long mono) =>
-        new(ports.Encoder(profile), new Mp4SegmentWriter(profile.Width, profile.Height), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), mono);
+    private Segment NewSegment(RecordingProfile profile, long wall, long mono) =>
+        new(ports.Encoder(profile), new Mp4SegmentWriter(profile.Width, profile.Height), wall, mono);
 
     // Bo'lakni yopadi (kodlovchida qolgan kadrlar chiqariladi, MP4 yig'iladi) va quvurga beradi. false: yuborib bo'lmadi.
     private bool Flush(Run run, Segment segment, long mono)
