@@ -40,6 +40,9 @@ internal sealed class PrivateStage : IDisposable
 #if STUDENT_SETUP
             // Windows Installer boshqa administrator roziligi bilan ham ayni MSI ni o‘qiy oladi.
             rules += "(A;OICI;GRGX;;;BA)";
+            // Xizmat shu MSI ni keyingi yangilanishning qaytish nuqtasi qilib saqlaydi va faqat administrator yoza oladigan faylni oladi
+            // (`DataDir.ReadOnlyForUsers`): hisobning o'z SID'i bo'lsa, birinchi masofaviy yangilanish `no_rollback_package` berardi.
+            if (Program.IsAdministrator()) rules = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 #endif
             acl.SetSecurityDescriptorSddlForm(rules);
             fixed (byte* descriptor = acl.GetSecurityDescriptorBinaryForm())
@@ -51,6 +54,14 @@ internal sealed class PrivateStage : IDisposable
             stageHandle = LockDirectory(DirectoryPath, FileShare.Read);
         }
         catch { Dispose(); throw; }
+    }
+
+    // Yangi fayl egasi token sozlamasiga bog'liq: aniq qo'yiladi.
+    internal static void OwnByAdministrators(string path)
+    {
+        var security = new FileSecurity();
+        security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        new FileInfo(path).SetAccessControl(security);
     }
 
     private static SafeFileHandle OpenOrdinary(string path, bool directory, uint access, FileShare share)

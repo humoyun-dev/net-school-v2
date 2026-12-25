@@ -146,12 +146,13 @@ internal static class UpdateServiceChecks
         public override void Write(Utf8JsonWriter writer, Probe value, JsonSerializerOptions options) => throw new NotSupportedException();
     }
 
-    // Setup.exe staging'ining haqiqiy deskriptori: SYSTEM (GPO) yaratsa qabul qilinadi, oddiy hisob yaratsa (yoki
-    // administratorning o'z SID'i bilan) rad etiladi.
+    // Setup.exe staging'ining haqiqiy deskriptori (PrivateStage.cs): administrator yoki SYSTEM (GPO) yaratsa qabul qilinadi, oddiy
+    // hisob yaratsa (yoki hisobning o'z SID'i bilan) rad etiladi.
     [SupportedOSPlatform("windows")]
     private static void Rules()
     {
         static string Stage(string caller, string owner) => $"O:{owner}D:P(A;OICI;FA;;;{caller})(A;OICI;FA;;;SY)(A;OICI;GRGX;;;BA)";
+        Check.True(DataDir.ReadOnlyForUsers(new RawSecurityDescriptor("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")), "Setup staging'i (administrator): qabul qilinadi");
         Check.True(DataDir.ReadOnlyForUsers(new RawSecurityDescriptor(Stage("SY", "SY"))), "Setup staging'i (SYSTEM): qabul qilinadi");
         Check.True(!DataDir.ReadOnlyForUsers(new RawSecurityDescriptor(Stage("S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1001"))), "oddiy hisob staging'i: rad etiladi");
         Check.True(!DataDir.ReadOnlyForUsers(new RawSecurityDescriptor(Stage("S-1-5-21-1-2-3-500", "BA"))), "hisob SID'iga yozish huquqi: rad etiladi");

@@ -38,6 +38,9 @@ internal sealed record Release(string Version, string ProductCode, Dictionary<st
         using (var source = Resource(PackageRole.Resource))
         using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             source.CopyTo(output);
+#if STUDENT_SETUP
+        if (Program.IsAdministrator()) PrivateStage.OwnByAdministrators(path);
+#endif
 
         var file = PrivateStage.LockMsi(path);
         try
