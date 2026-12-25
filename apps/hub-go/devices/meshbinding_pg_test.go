@@ -161,3 +161,59 @@ func TestMeshAutoBind(t *testing.T) {
 		t.Fatalf("yo‘q qurilma: %v", err)
 	}
 }
+
+// Default domain’ni ikki bino bo‘lishadi: har biri faqat o‘z guruhidagi node’larni ko‘radi va bog‘laydi.
+func TestMeshSharedDomain(t *testing.T) {
+	c := testdb.NewClassroom(t)
+	ctx := t.Context()
+	fake := meshcentral.NewFake()
+	m := &MeshBinding{DB: c.DB, Mesh: &remotesessions.Mesh{Factory: fake.Factory, InstanceID: "local"}, admin: &Admin{DB: c.DB}}
+	actor := &access.Actor{UserID: c.Admin, OrganizationID: c.Org, Assignments: []access.Assignment{{Role: "school_admin", OrganizationID: c.Org}}}
+	device := c.Device(t, c.Room, nil)
+	fake.SetNode("a1", meshcentral.FakeNode{Name: "a1", Online: true, Group: "mesh//a"})
+	fake.SetNode("b1", meshcentral.FakeNode{Name: "b1", Online: true, Group: "mesh//b"})
+	fake.SetNode("x1", meshcentral.FakeNode{Name: "x1", Online: true, Group: "mesh//x"})
+	names := func(site string) string {
+		t.Helper()
+		nodes, err := m.Nodes(ctx, actor, "c", site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, n := range nodes {
+			out += n.Name + " "
+		}
+		return out
+	}
+	if _, err := m.ConfigureDomain(ctx, actor, "c", c.Site, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(c.Site); got != "a1 b1 x1 " {
+		t.Fatalf("yolg‘iz bino butun domain’ni ko‘radi: %q", got)
+	}
+	if _, err := m.ConfigureDomain(ctx, actor, "c", c.OtherSite, ""); err != nil {
+		t.Fatalf("ikkinchi bino default domain’ga qo‘shilmadi: %v", err)
+	}
+	// Guruhi hali yo‘q bino hech narsa ko‘rmaydi; guruh o‘rnatuvchi auditi yoki nomi bo‘yicha topiladi.
+	if got := names(c.OtherSite); got != "" {
+		t.Fatalf("guruhsiz bino: %q", got)
+	}
+	if _, err := c.DB.Exec(`INSERT INTO audit_events (organization_id, site_id, action, target_type, target_id, result, correlation_id, details)
+		VALUES ($1, $2, 'mesh.agent_installer', 'site', $3, 'succeeded', gen_random_uuid(), '{"meshid":"mesh//a"}')`, c.Org, c.Site, c.Site); err != nil {
+		t.Fatal(err)
+	}
+	var other string
+	c.DB.QueryRow(`SELECT name FROM sites WHERE id = $1`, c.OtherSite).Scan(&other)
+	fake.SetGroup(SiteGroupName(other), "mesh//b")
+	if a, b := names(c.Site), names(c.OtherSite); a != "a1 " || b != "b1 " {
+		t.Fatalf("binolar ajralmadi: %q %q", a, b)
+	}
+	for _, node := range []string{"b1", "x1"} {
+		if _, err := m.Bind(ctx, actor, "c", device, node); apiCode(err) != "conflict/mesh_node_not_found" {
+			t.Fatalf("begona guruh node’i %s: %v", node, err)
+		}
+	}
+	if _, err := m.Bind(ctx, actor, "c", device, "a1"); err != nil {
+		t.Fatal(err)
+	}
+}

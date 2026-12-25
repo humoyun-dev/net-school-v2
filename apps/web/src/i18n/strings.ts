@@ -273,7 +273,7 @@ export const uz = {
   'sites.domain.set': 'Domenni belgilash',
   'sites.domain.ask': 'Uni universitet administratori belgilaydi.',
   'sites.domain.missing':
-    "Bu binodagi kompyuterlarni hali masofadan ko'rib ham, boshqarib ham bo'lmaydi: MeshCentral domeni belgilanmagan.",
+    "Bu binoga hali kompyuter ulanmagan. Masofadan ko'rish va boshqarish birinchi kompyuter ulanganda o'zi yoqiladi.",
   'sites.domain.why': "Shu binodagi kompyuterlarni masofadan ko'rish va boshqarish uchun kerak.",
   'sites.act.teachers': "O'qituvchilar",
   'sites.act.assign': 'Biriktirish',
@@ -1265,7 +1265,7 @@ const ru: Strings = {
   'sites.domain.set': 'Задать домен',
   'sites.domain.ask': 'Его задаёт администратор университета.',
   'sites.domain.missing':
-    'Компьютеры этого здания пока нельзя видеть и управлять ими удалённо: не задан домен MeshCentral.',
+    'К этому зданию ещё не подключён ни один компьютер. Удалённый просмотр и управление включатся сами, когда подключится первый.',
   'sites.domain.why': 'Нужен, чтобы видеть компьютеры здания и управлять ими удалённо.',
   'sites.act.teachers': 'Преподаватели',
   'sites.act.assign': 'Назначить',
@@ -2246,7 +2246,7 @@ const en: Strings = {
   'sites.domain.set': 'Set domain',
   'sites.domain.ask': 'The university administrator sets it.',
   'sites.domain.missing':
-    'Computers in this building cannot be viewed or controlled remotely yet: the MeshCentral domain is not set.',
+    'No computer has joined this building yet. Remote viewing and control turn on by themselves when the first one joins.',
   'sites.domain.why': 'Needed to view and control the computers in this building remotely.',
   'sites.act.teachers': 'Teachers',
   'sites.act.assign': 'Assign',

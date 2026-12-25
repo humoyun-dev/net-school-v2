@@ -136,11 +136,14 @@ func TestMeshAgentDownloadCacheThrottleAndDomains(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "mesh_domain_unsupported") || source.calls.Load() != before {
 		t.Fatalf("boshqa domain: %d %s", rec.Code, rec.Body)
 	}
-	// Default domain boshqa binoda band: bog‘lanmagan bino 409 mesh_domain_required.
+	// Default domain’da boshqa bino bor: bog‘lanmagan bino ham unga qo‘shiladi va o‘z guruhining o‘rnatuvchisini oladi.
 	third := scanID(t, c, `INSERT INTO sites (organization_id, name) VALUES ($1, 'C bino') RETURNING id`, c.Org)
 	rec = download(device(third), "x64")
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "mesh_domain_required") || source.calls.Load() != before {
-		t.Fatalf("band domain: %d %s", rec.Code, rec.Body)
+	if rec.Code != 200 || source.calls.Load() != before+1 {
+		t.Fatalf("ikkinchi bino: %d %s", rec.Code, rec.Body)
+	}
+	if domain := scanID(t, c, `SELECT mesh_domain_id FROM sites WHERE id = $1`, third); domain != "" {
+		t.Fatalf("ikkinchi bino domain’i: %q", domain)
 	}
 }
 

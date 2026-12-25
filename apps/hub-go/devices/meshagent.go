@@ -3,7 +3,6 @@ package devices
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"strconv"
 	"sync"
@@ -13,8 +12,6 @@ import (
 	"github.com/humoyun-dev/net-school/apps/hub-go/deviceauth"
 	"github.com/humoyun-dev/net-school/apps/hub-go/httpx"
 	"github.com/humoyun-dev/net-school/apps/hub-go/identity"
-	"github.com/humoyun-dev/net-school/apps/hub-go/internal/pgerr"
-	"github.com/lib/pq"
 )
 
 // MeshAgentSource mesh-agent-source.ts: bino guruhini ta’minlab, MeshAgent o‘rnatuvchisini MeshCentral’dan oladi
@@ -159,7 +156,6 @@ func (m *MeshAgent) Download(c *httpx.Ctx, device deviceauth.Device, arch string
 }
 
 // linkDefaultDomain bog‘lanmagan sayt default domain’ga bog‘lanadi (yuklashdan oldin); faqat yutgan so‘rov audit yozadi.
-// Default domain boshqa binoga berilgan bo‘lsa 409, yuklash ham, audit ham yo‘q.
 func (m *MeshAgent) linkDefaultDomain(ctx context.Context, siteID, org, deviceID, corr string) error {
 	tx, err := m.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -174,12 +170,8 @@ func (m *MeshAgent) linkDefaultDomain(ctx context.Context, siteID, org, deviceID
 	} else if err == sql.ErrNoRows {
 		err = nil
 	}
-	if err == nil {
-		err = tx.Commit()
+	if err != nil {
+		return err
 	}
-	var pqErr *pq.Error
-	if pgerr.IsUnique(err) && errors.As(err, &pqErr) && pqErr.Constraint == "sites_mesh_domain" {
-		return &httpx.APIError{Code: "conflict", Message: "Building has no MeshCentral domain", Reason: "mesh_domain_required"}
-	}
-	return err
+	return tx.Commit()
 }

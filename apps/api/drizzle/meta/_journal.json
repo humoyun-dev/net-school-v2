@@ -351,6 +351,13 @@
       "when": 1798102249808,
       "tag": "0049_old_slayback",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798180722067,
+      "tag": "0050_kind_cannonball",
+      "breakpoints": true
     }
   ]
 }

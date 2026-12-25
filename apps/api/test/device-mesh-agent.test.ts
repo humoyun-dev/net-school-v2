@@ -195,7 +195,7 @@ describe('GET /api/v1/device/mesh-agent', () => {
     expect(site?.meshDomainId).toBe('bino-a');
   });
 
-  test('second unbound site while the default domain is taken answers 409 mesh_domain_required', async () => {
+  test('a second building joins the default domain and gets its own group installer', async () => {
     await app.db.db.update(sites).set({ meshDomainId: '' }).where(eq(sites.id, siteId));
     const key = makeDeviceKey();
     const second = { id: await seedDevice(app.db.db, orgId, otherSiteId, key.publicKey), key };
@@ -208,11 +208,9 @@ describe('GET /api/v1/device/mesh-agent', () => {
       undefined,
       ++now,
     );
-    expect(res.status).toBe(409);
-    expect(res.json.error).toMatchObject({ code: 'conflict', reason: 'mesh_domain_required' });
-    expect(calls).toHaveLength(0);
-    expect(
-      await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'mesh.agent_installer')),
-    ).toHaveLength(0);
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    const [site] = await app.db.db.select().from(sites).where(eq(sites.id, otherSiteId));
+    expect(site?.meshDomainId).toBe('');
   });
 });

@@ -44,7 +44,8 @@ export const sites = pgTable(
   (t) => [
     unique('sites_org_id').on(t.organizationId, t.id),
     unique('sites_org_name').on(t.organizationId, t.name),
-    uniqueIndex('sites_mesh_domain').on(t.meshDomainId).where(sql`${t.meshDomainId} is not null`),
+    // Default domain ('') ni bir nechta bino bo'lishadi: ularni MeshCentral guruhi ajratadi (ADR 0005). O'z domain'i esa bitta binoniki.
+    uniqueIndex('sites_mesh_domain').on(t.meshDomainId).where(sql`${t.meshDomainId} <> ''`),
     // mesh_bindings shu juftlikka bog'lanadi: bog'langan site domain'ini o'zgartirib bo'lmaydi.
     unique('sites_id_mesh_domain').on(t.id, t.meshDomainId),
   ],

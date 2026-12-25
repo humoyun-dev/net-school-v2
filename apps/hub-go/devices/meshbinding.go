@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,13 @@ func (m *MeshBinding) snapshots(ctx context.Context, s *siteRow) ([]meshcentral.
 	if err != nil {
 		return nil, nil, remotesessions.Upstream(err)
 	}
+	groups, err := m.groups(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	if groups != nil {
+		snapshots = slices.DeleteFunc(snapshots, func(n meshcentral.DeviceSnapshot) bool { return !groups[n.MeshGroupID] })
+	}
 	rows, err := m.DB.QueryContext(ctx, `SELECT device_id, mesh_node_id FROM mesh_bindings WHERE mesh_instance_id = $1 AND mesh_domain_id = $2`,
 		scope.InstanceID, scope.DomainID)
 	if err != nil {
@@ -157,6 +165,41 @@ func (m *MeshBinding) snapshots(ctx context.Context, s *siteRow) ([]meshcentral.
 		}
 	}
 	return snapshots, bound, rows.Err()
+}
+
+// groups bino ko‘ra oladigan MeshCentral guruhlari. nil — cheklov yo‘q: domain’da shu binodan boshqasi yo‘q. Default domain’ni
+// bir nechta bino bo‘lishsa har biri faqat o‘rnatuvchisi berilgan guruhlardagi node’larni ko‘radi va bog‘laydi (ADR 0005).
+func (m *MeshBinding) groups(ctx context.Context, s *siteRow) (map[string]bool, error) {
+	var shared bool
+	err := m.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sites WHERE mesh_domain_id = $1 AND id <> $2)`, s.domain, s.id).Scan(&shared)
+	if err != nil || !shared {
+		return nil, err
+	}
+	rows, err := m.DB.QueryContext(ctx, `SELECT DISTINCT details->>'meshid' FROM audit_events
+		WHERE organization_id = $1 AND site_id = $2 AND action = 'mesh.agent_installer' AND jsonb_typeof(details->'meshid') = 'string'`, s.org, s.id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		groups[id] = true
+	}
+	if err := rows.Err(); err != nil || len(groups) > 0 {
+		return groups, err
+	}
+	id, err := m.siteGroupID(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if id != "" {
+		groups[id] = true
+	}
+	return groups, nil
 }
 
 // Bind PUT /devices/:deviceId/mesh-binding.
@@ -229,6 +272,13 @@ func (m *MeshBinding) link(ctx context.Context, d *deviceRow, s *siteRow, nodeID
 	}
 	if has {
 		return agent, nil
+	}
+	groups, err := m.groups(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	if groups != nil && !groups[result.Snapshot.MeshGroupID] {
+		return "", conflict("Mesh node not found in this site", "mesh_node_not_found")
 	}
 	details := map[string]any{"meshNodeId": nodeID}
 	for k, v := range extra {

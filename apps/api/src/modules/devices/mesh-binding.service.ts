@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { CapabilityReport, Device, MeshNode } from '@netschool/contracts';
 import type { DeviceSnapshot } from '@netschool/domain';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import { Access } from '../../common/access.ts';
 import { CLOCK, type Clock } from '../../common/clock.ts';
 import { isForeignKeyViolation, isUniqueViolation, isUuid } from '../../common/db-errors.ts';
@@ -104,7 +104,10 @@ export class MeshBindingService {
 
   async #snapshots(site: SiteRow): Promise<{ snapshot: DeviceSnapshot; boundDeviceId: string | null }[]> {
     const { port, scope } = requirePort(this.factory, this.config.meshInstanceId, site);
-    const snapshots = await upstream(() => port.listDevices(site.id));
+    const groups = await this.#groups(site);
+    const snapshots = (await upstream(() => port.listDevices(site.id))).filter(
+      (s) => !groups || groups.has(s.meshGroupId ?? ''),
+    );
     const bound = await this.db
       .select({ deviceId: meshBindings.deviceId, meshNodeId: meshBindings.meshNodeId })
       .from(meshBindings)
@@ -184,6 +187,33 @@ export class MeshBindingService {
     return { meshNodeId };
   }
 
+  // Bino ko'ra oladigan MeshCentral guruhlari. null — cheklov yo'q: domain'da shu binodan boshqasi yo'q. Default domain'ni
+  // bir nechta bino bo'lishsa har biri faqat o'rnatuvchisi berilgan guruhlardagi node'larni ko'radi va bog'laydi (ADR 0005).
+  async #groups(site: SiteRow): Promise<Set<string> | null> {
+    const [other] = await this.db
+      .select({ id: sites.id })
+      .from(sites)
+      .where(and(eq(sites.meshDomainId, site.meshDomainId ?? ''), ne(sites.id, site.id)))
+      .limit(1);
+    if (!other) return null;
+    const rows = await this.db
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.organizationId, site.organizationId),
+          eq(auditEvents.siteId, site.id),
+          eq(auditEvents.action, 'mesh.agent_installer'),
+        ),
+      );
+    const issued = rows
+      .map((r) => (r.details as { meshid?: unknown } | null)?.meshid)
+      .filter((id): id is string => typeof id === 'string');
+    if (issued.length > 0) return new Set(issued);
+    const byName = await this.#siteGroupId(site);
+    return new Set(byName ? [byName] : []);
+  }
+
   // Bino guruhining mesh id'si: o'rnatuvchi (hub endpoint yoki CLI) oxirgi marta shu guruhdan berilgan (audit);
   // audit yo'q bo'lsa `NetSchool — <bino>` guruhi nomi bo'yicha (faqat o'qish, guruh yaratilmaydi).
   async #siteGroupId(site: SiteRow): Promise<string | null> {
@@ -227,6 +257,9 @@ export class MeshBindingService {
       throw new ApiError('conflict', 'Mesh node not found in this site', 'mesh_node_not_found');
     const agent = result.snapshot.agentOnline ? 'online' : 'offline';
     if (existing) return agent;
+    const groups = await this.#groups(site);
+    if (groups && !groups.has(result.snapshot.meshGroupId ?? ''))
+      throw new ApiError('conflict', 'Mesh node not found in this site', 'mesh_node_not_found');
 
     try {
       await this.db.transaction(async (tx) => {

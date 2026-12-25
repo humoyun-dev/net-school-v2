@@ -267,14 +267,13 @@ describe('device invariants', () => {
     );
   });
 
-  test('configured mesh domains are unique but many sites may be unconfigured', async () => {
+  test('an own mesh domain is unique; the default domain and no domain may be shared', async () => {
     const s = await twoSites();
     await t.db.insert(sites).values({ organizationId: s.orgId, name: 'a-site-3' });
     await t.db.update(sites).set({ meshDomainId: '' }).where(sql`${sites.id} = ${s.siteId}`);
-    await rejects(t.db.update(sites).set({ meshDomainId: '' }).where(sql`${sites.id} = ${s.site2Id}`));
-    await expect(
-      t.db.update(sites).set({ meshDomainId: 'b' }).where(sql`${sites.id} = ${s.site2Id}`),
-    ).resolves.toBeDefined();
+    await t.db.update(sites).set({ meshDomainId: '' }).where(sql`${sites.id} = ${s.site2Id}`);
+    await t.db.update(sites).set({ meshDomainId: 'b' }).where(sql`${sites.id} = ${s.site2Id}`);
+    await rejects(t.db.update(sites).set({ meshDomainId: 'b' }).where(sql`${sites.id} = ${s.siteId}`));
   });
 
   test('failed device claim may be audited without an organization', async () => {

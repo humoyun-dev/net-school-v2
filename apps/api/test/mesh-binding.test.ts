@@ -76,7 +76,12 @@ describe('mesh binding', () => {
     const ok = await setDomain(siteId, '');
     expect(ok.status).toBe(200);
     expect(ok.json).toEqual({ id: siteId, meshDomainId: '' });
-    expect((await setDomain(otherSiteId, '')).status).toBe(409);
+    // O'z domain'i bitta binoniki; default domain'ni bir nechta bino bo'lishadi.
+    expect((await setDomain(siteId, 'own')).status).toBe(200);
+    expect((await setDomain(otherSiteId, 'own')).status).toBe(409);
+    expect((await setDomain(otherSiteId, '')).status).toBe(200);
+    expect((await setDomain(siteId, '')).status).toBe(200);
+    await setDomain(otherSiteId, 'elsewhere');
     const d = await device();
     mesh.nodes.set('node-A', { domain: '', name: 'pc-a', online: true });
     expect((await bind(d, 'node-A')).status).toBe(200);
@@ -116,6 +121,37 @@ describe('mesh binding', () => {
     expect(await app.db.db.select().from(meshBindings)).toHaveLength(0);
     const unbound = await app.db.db.select().from(auditEvents).where(eq(auditEvents.action, 'device.unbind'));
     expect(unbound).toHaveLength(1);
+  });
+
+  test('buildings sharing the default domain see and bind only their own groups', async () => {
+    await setDomain(siteId, '');
+    await setDomain(otherSiteId, '');
+    const d = await device();
+    mesh.nodes.set('node-A', { domain: '', name: 'pc-a', online: true, group: 'mesh//a' });
+    mesh.nodes.set('node-B', { domain: '', name: 'pc-b', online: true, group: 'mesh//b' });
+    await app.db.db.insert(auditEvents).values(
+      [
+        [siteId, 'mesh//a'],
+        [otherSiteId, 'mesh//b'],
+      ].map(([site, meshid]) => ({
+        organizationId: orgId,
+        siteId: site,
+        action: 'mesh.agent_installer',
+        targetType: 'site',
+        targetId: site,
+        result: 'succeeded' as const,
+        correlationId: 'test',
+        details: { meshid },
+      })),
+    );
+    const names = async (site: string) =>
+      (await app.request('GET', `/api/v1/sites/${site}/mesh-nodes`, { cookie: admin })).json.nodes.map(
+        (n: { name: string }) => n.name,
+      );
+    expect(await names(siteId)).toEqual(['pc-a']);
+    expect(await names(otherSiteId)).toEqual(['pc-b']);
+    expect((await bind(d, 'node-B')).status).toBe(409);
+    expect((await bind(d, 'node-A')).status).toBe(200);
   });
 
   test('a mesh node binds to at most one device', async () => {
