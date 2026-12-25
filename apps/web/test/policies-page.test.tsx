@@ -207,6 +207,10 @@ describe('policies page', () => {
 
     fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: 'zoo' } });
     expect(screen.queryByRole('checkbox', { name: 'Telegram' })).toBeNull();
+    // Yorliq nomi boshqacha bo'lishi mumkin (3ds Max o'rnida "MaxFind"): mahsulot nomi bo'yicha ham topiladi.
+    fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: 'telegram desktop' } });
+    expect(await tick('Telegram')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: 'zoo' } });
     fireEvent.click(await tick('Zoom'));
     fireEvent.change(screen.getByLabelText('Dastur qidirish'), { target: { value: '' } });
     fireEvent.click(await tick('Telegram'));

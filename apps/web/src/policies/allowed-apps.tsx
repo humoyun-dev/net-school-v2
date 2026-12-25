@@ -63,7 +63,7 @@ function PcApps({
   if (apps.length === 0) return <p className="text-sm text-muted-foreground">{t('policy.apps.empty')}</p>;
   const wanted = search.trim().toLowerCase();
   const found = apps
-    .filter((a) => `${a.name} ${a.publisher ?? ''}`.toLowerCase().includes(wanted))
+    .filter((a) => `${a.name} ${a.publisher ?? ''} ${a.product ?? ''}`.toLowerCase().includes(wanted))
     .sort((a, b) => a.name.localeCompare(b.name));
   const groups = [
     ['canAllow', found.filter((a) => a.publisher !== null)],
