@@ -23,6 +23,7 @@ const maxHeader = 4096
 // Manifest yangilanish manifestining hubga kerakli maydonlari.
 type Manifest struct {
 	Version, OS, Arch string
+	Sequence          int64
 }
 
 // ReadBundle ok=false — format, imzo yoki butunlik mos emas. publicKey xom 32 bayt, base64. Xato faqat o‘qish xatosi.
@@ -89,6 +90,7 @@ func parseManifest(raw []byte) (m Manifest, size int64, sum string, ok bool) {
 	if !valid || sequence <= 0 {
 		return m, 0, "", false
 	}
+	m.Sequence = sequence
 	if m.Arch, ok = b.Str("arch"); !ok || m.Arch != "amd64" && m.Arch != "arm64" {
 		return m, 0, "", false
 	}

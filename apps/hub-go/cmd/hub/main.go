@@ -231,6 +231,9 @@ func newMaintenance(db *sql.DB, cfg settings, rooms media.RoomService) *workers.
 		Recordings:  cfg.recordingsStore(),
 		Files:       cfg.filesStore(),
 	}
+	if c := cfg.Software; c != nil && c.ReleasesDir != "" && c.UpdateKey != "" {
+		m.Releases = &software.Releases{Service: software.Service{DB: db, Config: c}, Dir: c.ReleasesDir}
+	}
 	return m
 }
 

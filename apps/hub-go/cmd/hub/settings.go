@@ -267,10 +267,14 @@ func loadSoftware(getenv func(string) string) (*software.Config, error) {
 	if key != "" && !updateKey.MatchString(key) {
 		return nil, errors.New("UPDATE_PUBLIC_KEY must be a base64 Ed25519 public key")
 	}
+	releases, err := env.Read(getenv, "RELEASES_DIR")
+	if err != nil {
+		return nil, err
+	}
 	if dir == "" {
 		return nil, nil
 	}
-	return &software.Config{Dir: dir, MaxBytes: min(maxBytes, 1<<31-1), Publishers: publishers, UpdateKey: key}, nil
+	return &software.Config{ReleasesDir: releases, Dir: dir, MaxBytes: min(maxBytes, 1<<31-1), Publishers: publishers, UpdateKey: key}, nil
 }
 
 // positiveInt config.ts `number`: `Number(env || fallback)` butun, 0 dan katta va max dan oshmaydigan son.

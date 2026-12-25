@@ -108,6 +108,8 @@ services:
       SOFTWARE_PUBLISHERS: ${SOFTWARE_PUBLISHERS:-}
       # NetSchool'ning o'zini yangilash: reliz ochiq kaliti (pnpm release:keygen); bo'sh — o'chiq.
       UPDATE_PUBLIC_KEY: ${UPDATE_PUBLIC_KEY:-}
+      # Shu papkadagi eng yangi imzoli .nsu kompyuterlarga o'zi tarqaladi (ADR 0034).
+      RELEASES_DIR: /var/lib/netschool/releases
     secrets: [api_tls_cert, api_tls_key, netschool_database_url, meshcentral_service_password]
     networks:
       hub:
@@ -116,6 +118,7 @@ services:
     volumes:
       - meshcentral-ca:/run/meshcentral-ca:ro
       - packages:/var/lib/netschool/packages
+      - ./releases:/var/lib/netschool/releases:ro
       - lesson-files:/var/lib/netschool/files
       - recordings:/var/lib/netschool/recordings
     ports:

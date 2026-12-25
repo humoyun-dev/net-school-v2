@@ -111,6 +111,7 @@ describe('api to meshcentral wiring', () => {
     expect(services.api?.volumes).toEqual([
       'meshcentral-ca:/run/meshcentral-ca:ro',
       'packages:/var/lib/netschool/packages',
+      './releases:/var/lib/netschool/releases:ro',
       'lesson-files:/var/lib/netschool/files',
       'recordings:/var/lib/netschool/recordings',
     ]);

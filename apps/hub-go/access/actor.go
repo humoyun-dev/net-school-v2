@@ -9,6 +9,8 @@ type Actor struct {
 	RoomIDs        []string
 	// Central P3c: markaz amali. Faqat kampus executor’i qo‘yadi; sessiyadan yig‘ilgan aktorda doim nil.
 	Central *CentralActor
+	// Automatic hubning o‘zi boshlagan amal (ADR 0034): bazada administrator nomida, auditda alohida belgi bilan.
+	Automatic bool
 }
 
 // CentralActor amalni so‘ragan markaz foydalanuvchisi (audit details `centralActor`).
@@ -21,6 +23,9 @@ type CentralActor struct {
 func (a Actor) Stamp(details map[string]any) map[string]any {
 	if a.Central != nil {
 		details["centralActor"] = a.Central
+	}
+	if a.Automatic {
+		details["automatic"] = true
 	}
 	return details
 }

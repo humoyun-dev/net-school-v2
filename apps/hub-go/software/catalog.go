@@ -31,6 +31,8 @@ type Config struct {
 	Publishers []string
 	// UpdateKey reliz ochiq kaliti (base64 Ed25519); bo‘sh — .nsu qabul qilinmaydi.
 	UpdateKey string
+	// ReleasesDir hub bilan birga keladigan .nsu relizlari (Releases); bo‘sh — avtomatik yangilanish yo‘q.
+	ReleasesDir string
 }
 
 // Service Now nil bo‘lsa soat vaqti.

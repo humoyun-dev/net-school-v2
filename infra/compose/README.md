@@ -146,6 +146,15 @@ $s.Status; $s.SignerCertificate.Subject; $s.SignerCertificate.Thumbprint
 2. Har yangilanishda: `pnpm release`, keyin panelda **Dasturlar** → `.nsu` faylni yuklab, "NetSchool'ni yangilash" amalini bering.
 3. Kompyuterda shu kalit bilan yig'ilgan Helper bo'lishi kerak: birinchi marta qo'lda `install.cmd` (shu relizning zip'idan).
 
+### Kompyuterlar o'zi yangilanadi ([ADR 0034](../../docs/adr/0034-client-releases-with-hub.md))
+
+2-qadam o'rniga `.nsu` faylni `infra/compose/releases/` ga qo'ying (hub yangilanishi bilan birga). Hub bir daqiqada uni katalogga qo'shadi va eski versiyadagi kompyuterlarga o'zi beradi: avval ko'pi bilan 5 ta, ular o'rnatgach qolganlariga. Darsdagi va imtihondagi kompyuter tugashini kutadi, o'chig'i yoqilganda oladi.
+
+- To'xtatish: panelda **Dasturlar** da shu tarqatishni bekor qiling yoki paketni katalogdan olib tashlang.
+- Butunlay o'chirish: papkani bo'shating.
+- Eski versiyaga qaytarish: eski kodni yangi raqam bilan qayta imzolab qo'ying.
+- `UPDATE_PUBLIC_KEY` bo'sh bo'lsa ishlamaydi. Begona imzoli yoki chala nusxalangan fayl e'tiborga olinmaydi (sababi `api` log'ida).
+
 ### Avtomatik yangilash ([ADR 0032](../../docs/adr/0032-auto-update.md))
 
 Hub kompyuterida har 5 daqiqada `scripts/auto-update/auto-update.mjs` ishlaydi. `origin/main`da yangi commit bo'lsa va quyidagi shartlarning hammasi bajarilsa: repo nusxasi `main`da va toza (kuzatiladigan fayllarda o'zgarish yo'q), lokal commit yo'q, `ci.yml`dagi hamma CI ishlari yashil, faol dars yo'q. Shunda:

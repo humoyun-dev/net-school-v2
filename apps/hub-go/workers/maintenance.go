@@ -52,6 +52,8 @@ type Maintenance struct {
 	Recordings *recordings.Store
 	// PackagesDir bo‘sh bo‘lsa eski relizlar tozalanmaydi.
 	PackagesDir string
+	// Releases nil bo‘lsa kompyuterlar o‘zi yangilanmaydi.
+	Releases *software.Releases
 	// Every tick oralig‘i (sinov uchun); 0 — MaintenanceInterval.
 	Every time.Duration
 
@@ -119,6 +121,12 @@ func (m *Maintenance) Tick(ctx context.Context, now time.Time) (Result, error) {
 		scanArchive := last.IsZero() || now.Before(last) || bucket(last) != bucket(now)
 		packages := 0
 		settle("packages", func() (err error) { packages, err = software.Purge(ctx, m.DB, m.PackagesDir, now); return })
+		settle("releases", func() error {
+			if m.Releases == nil {
+				return nil
+			}
+			return m.Releases.Tick(ctx, now)
+		})
 		if res.Purged, err = m.purge(ctx, now, scanArchive); err != nil {
 			return res, err
 		}
