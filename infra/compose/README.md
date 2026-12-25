@@ -1,6 +1,6 @@
 # School hub (Docker Compose, pilot)
 
-Servislar: `postgres` (NetSchool va MeshCentral uchun **alohida** database va user), `meshcentral` (pin qilingan submodule'dan build), `api-migrate` (bir martalik migratsiya), `api` (NetSchool API, HTTPS).
+Servislar: `postgres` (NetSchool va MeshCentral uchun **alohida** database va user), `meshcentral` (pin qilingan submodule'dan build), `api-migrate` (bir martalik migratsiya), `api` (NetSchool API, HTTPS). `init.sh` sozlagan hubda `api` va `api-migrate` — Go hub ([pastda](#go-hub-hub_implgo)).
 
 Tashqariga faqat `api` chiqadi: `443 → 8443` (API) va `8444 → 8444` (remote session gateway, ADR 0003). MeshCentral web/admin paneli va PostgreSQL hech qanday port publish qilmaydi (spec §13). MeshCentral agent porti faqat PoC/pilot overlay'ida ochiladi (quyida).
 
@@ -20,7 +20,7 @@ Yangi hub'da bir marta, hub'ning LAN IP'si (yoki DNS nomi) bilan:
 infra/compose/init.sh 10.10.0.50
 ```
 
-Skript `infra/compose/secrets/` (gitignored, papka 700) ichida DB va MeshCentral parollarini, lokal CA bilan imzolangan TLS sertifikatini (`api_tls_cert`, `api_tls_key`; 825 kun) va kompyuterlar ishonadigan `hub-ca.pem`ni, hamda `.env`ni (origin'lar, agent manzili, LiveKit kalitlari, yozuv kvotasi 50 GiB, `COMPOSE_FILE` bilan pilot overlay'lari `compose.poc.yaml` va, IP berilsa, `compose.media.yaml`; muhitda `UPDATE_PUBLIC_KEY` bo'lsa u ham) yaratadi. `.env` yoki sertifikat allaqachon bo'lsa hech narsaga tegmaydi. **CA maxfiy kaliti** `~/.netschool/hub-ca.key` da (`NETSCHOOL_CA_DIR`): uni oflayn zaxiralang. Sertifikat muddati tugashidan oldin `infra/compose/init.sh --renew-cert` yangisini shu CA, shu kalit va shu manzil bilan chiqaradi ([tiklash, 6-bo'lim](../../docs/handover/tiklash.md)); hub IP'si o'zgarsa `infra/compose/init.sh --move <yangi IP>` ([ADR 0033](../../docs/adr/0033-hub-address-change.md)); kalit yo'qolsa har kompyuterga yangi CA o'rnatishga to'g'ri keladi. Maktabning o'z CA'si bo'lsa `secrets/api_tls_cert`/`api_tls_key`ni u bergan sertifikat bilan almashtiring (spec §13); uni maktab CA'si yangilaydi, `--renew-cert` rad etadi.
+Skript `infra/compose/secrets/` (gitignored, papka 700) ichida DB va MeshCentral parollarini, lokal CA bilan imzolangan TLS sertifikatini (`api_tls_cert`, `api_tls_key`; 825 kun) va kompyuterlar ishonadigan `hub-ca.pem`ni, hamda `.env`ni (origin'lar, agent manzili, LiveKit kalitlari, yozuv kvotasi 50 GiB, `COMPOSE_FILE` bilan overlay'lar: `compose.poc.yaml`, IP berilsa `compose.media.yaml`, va Go hub `compose.go.yaml`; muhitda `UPDATE_PUBLIC_KEY` bo'lsa u ham) yaratadi. `.env` yoki sertifikat allaqachon bo'lsa hech narsaga tegmaydi. **CA maxfiy kaliti** `~/.netschool/hub-ca.key` da (`NETSCHOOL_CA_DIR`): uni oflayn zaxiralang. Sertifikat muddati tugashidan oldin `infra/compose/init.sh --renew-cert` yangisini shu CA, shu kalit va shu manzil bilan chiqaradi ([tiklash, 6-bo'lim](../../docs/handover/tiklash.md)); hub IP'si o'zgarsa `infra/compose/init.sh --move <yangi IP>` ([ADR 0033](../../docs/adr/0033-hub-address-change.md)); kalit yo'qolsa har kompyuterga yangi CA o'rnatishga to'g'ri keladi. Maktabning o'z CA'si bo'lsa `secrets/api_tls_cert`/`api_tls_key`ni u bergan sertifikat bilan almashtiring (spec §13); uni maktab CA'si yangilaydi, `--renew-cert` rad etadi.
 
 ### Windows 11'da hub
 
@@ -41,11 +41,11 @@ Ubuntu oynasida (`<IP>` — hub kompyuterining doimiy LAN IP'si):
 
 ```bash
 sudo apt update && sudo apt install -y git nodejs
-git clone --recurse-submodules https://github.com/humoyun-dev/net-school ~/net-school && cd ~/net-school
+git clone --recurse-submodules https://github.com/humoyun-dev/net-school-v2 ~/net-school && cd ~/net-school   # yopiq ombor: GitHub kirishni so'raydi
 node infra/meshcentral/upstream/agents/check-releases.js --output infra/meshcentral/agent-cache
 docker version   # "Server" bo'limi chiqishi kerak: Docker Desktop ochiq va Ubuntu integratsiyasi yoqiq
 infra/compose/init.sh <IP> && cd infra/compose && docker compose up -d --build
-docker compose run --rm api-migrate node dist/cli.mjs bootstrap --org "Maktab" --site "Asosiy bino" --admin admin
+docker compose run --rm api-migrate netschool-admin bootstrap --org "Maktab" --site "Asosiy bino" --admin admin
 ```
 
 Tekshirish boshqa LAN kompyuteridan: `curl --cacert hub-ca.pem https://<IP>/api/v1/healthz` → `"db":"ok","mesh":"ok"`.
@@ -59,11 +59,11 @@ MeshCentral image'i pin qilingan agent keshini talab qiladi, shuning uchun build
 
 ```bash
 docker compose up -d --build
-docker compose run --rm api-migrate node dist/cli.mjs bootstrap --org "Maktab" --site "Asosiy bino" --admin admin
+docker compose run --rm api-migrate netschool-admin bootstrap --org "Maktab" --site "Asosiy bino" --admin admin
 # chiqqan bir martalik parol bilan https://<PUBLIC_ORIGIN> ga kiring va parolni almashtiring
 ```
 
-Parolni tiklash (oflayn): `docker compose run --rm api-migrate node dist/cli.mjs reset-password <username>`.
+Parolni tiklash (oflayn): `docker compose run --rm api-migrate netschool-admin reset-password <username>`.
 
 ## PoC / pilot: test kompyuterlari (agent porti)
 
@@ -81,7 +81,7 @@ docker compose -f compose.yaml -f compose.poc.yaml up -d --build
 - Sertifikat nomi `meshcentral.hub.internal`, nuqtali bo'lishi shart. Nuqtasiz nomda MeshCentral LAN-only rejimga o'tadi va agentga `MeshServer=local` yozadi (`meshcentral.js:1906`). API ham shu nom bilan ulanadi.
 - `MESH_AGENT_HOST` agent `.msh` fayliga yoziladi (`agentAliasDNS`). DHCP'da o'zgaradigan IP ishlatmang.
 - Agent serverni sertifikat hash'i (`ServerID`) bo'yicha taniydi, shuning uchun `MESH_AGENT_HOST` sertifikat nomiga mos kelishi shart emas.
-- Windows o'rnatuvchisi: `docker compose exec api node dist/cli.mjs mesh-agent-installer --site "<bino>" --arch x64|arm64 --out /tmp/agent.exe`, keyin `docker compose cp api:/tmp/agent.exe .`.
+- Windows o'rnatuvchisi: `docker compose exec api netschool-admin mesh-agent-installer --site "<bino>" --arch x64|arm64 --out /tmp/agent.exe`, keyin `docker compose cp api:/tmp/agent.exe .`.
 - Faqat shu Mac'dan sinash uchun `MESH_AGENT_BIND=127.0.0.1`.
 
 ## O'qituvchi ekranini uzatish (P2a, ixtiyoriy)
@@ -191,7 +191,7 @@ echo 'CENTRAL_URL=https://markaz.universitet.uz' >> .env   # faqat origin
 # .env dagi COMPOSE_FILE oxiriga `:compose.campus.yaml` qo‘shing (avtomatik yangilash yoqilgan bo‘lsa uning launchd/systemd muhitiga ham).
 # `-f` bilan yurgizmang: keyingi oddiy `docker compose up` markaz sozlamasini jimgina tushirib qoldiradi.
 docker compose up -d --build
-docker compose exec api node dist/cli.mjs campus-join --token <token>
+docker compose exec api netschool-admin campus-join --token <token>
 ```
 
 Ikki haqiqiy compose hub orasida bu tartib (va Linux'dagi `chown`) hali sinab ko'rilmagan.
@@ -217,7 +217,7 @@ Ikki haqiqiy compose hub orasida bu tartib (va Linux'dagi `chown`) hali sinab ko
 3. Yangi token bilan qayta bog'lang (yangi kalit yaratiladi):
 
    ```bash
-   docker compose exec api node dist/cli.mjs campus-join --token <yangi token>
+   docker compose exec api netschool-admin campus-join --token <yangi token>
    ```
 
    Bino ID'lari yangi hub'ga o'tadi; kampus audit tarixi yangi hub ostida boshidan keladi, eski yozuvlar bekor qilingan hub'da qoladi.
@@ -254,7 +254,7 @@ docker compose exec postgres psql -U netschool -d netschool -c 'SELECT id, timez
 - Vaqt bazasi: Go image'i Alpine'ning `tzdata` paketini, NestJS esa Node ichidagi nusxani ishlatadi; ikkalasi ham image yig'ilgan paytdagi versiya. 2026-12-22 da o'lchangan (2026f va 2026e, 637 nom, 2026–2030 yillar har soatda): faqat `America/Havana` va `Cuba` farq qiladi, 2026-11-01 dan boshlab 1 soat (Go jadvali UTC bo'yicha 1 soat oldinroq ishlaydi). Shunday jadval bo'lsa NestJS'ga qaytishda u bir kechada ikki marta (1 soat oraliq bilan) ishlashi mumkin.
 - `tzdata` qo'shilishidan oldin yig'ilgan Go image'ini ishlatmang (pastdagi `--build` uni qayta yig'adi): undagi 2025c bazasida 13 nom farq qiladi va NestJS'dan o'tish kechasida `America/Vancouver`, `America/Edmonton`, `America/Winnipeg` jadvali ikki marta ishlaydi.
 
-1. `.env` dagi `COMPOSE_FILE` oxiriga `:compose.go.yaml` qo'shing. Avtomatik yangilash yoqilgan bo'lsa uning launchd/systemd muhitidagi `COMPOSE_FILE` ga ham qo'shing — u `.env` dan ustun, aks holda keyingi yangilanish NestJS'ga qaytaradi.
+1. `.env` dagi `COMPOSE_FILE` oxiriga `:compose.go.yaml` qo'shing (yangi hubda `init.sh` buni o'zi yozadi). Avtomatik yangilash yoqilgan bo'lsa uning launchd/systemd muhitidagi `COMPOSE_FILE` ga ham qo'shing — u `.env` dan ustun, aks holda keyingi yangilanish NestJS'ga qaytaradi.
 2. `docker compose up -d --build`.
 3. Orqaga qaytish: `compose.go.yaml`ni `COMPOSE_FILE` dan olib tashlab, yana `docker compose up -d --build`.
 

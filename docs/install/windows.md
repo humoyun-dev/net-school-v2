@@ -167,7 +167,7 @@ Quyidagi §1–§2 `setup.cmd` ishlamaganda yoki bosqichma-bosqich nazorat kerak
 - Panelda bino va xona yaratilgan (**Binolar va xonalar**), bino uchun MeshCentral domeni belgilangan.
 - Hub CA sertifikati (`hub-ca.pem`), agar hub sertifikati ommaviy CA'dan bo'lmasa.
 - Companion paketi: relizning tayyor zip'i `netschool-companion-win32-x64.zip`. GitHub Release `netschool-<versiya>` dan oling yoki reliz yig'iladigan kompyuterda `pnpm release` yasaydi (`apps/companion/out/`, [compose README](../../infra/compose/README.md#netschoolni-markazdan-yangilash)). `pack:win` bilan o'zingiz yig'gan paketni o'rnatmang: unda yangilanish kaliti yo'q, kompyuter paneldan yangilanmaydi va panelda «NetSchool eskirgan» bo'lib qoladi. Bunday kompyuterga reliz zip'ini yoyib `install.cmd` ni qo'lda ishga tushiring (§3).
-- MeshAgent o'rnatuvchisi: `docker compose exec api node dist/cli.mjs mesh-agent-installer --site "<bino>" --arch x64 --out /tmp/agent.exe`, keyin `docker compose cp api:/tmp/agent.exe .`.
+- MeshAgent o'rnatuvchisi: `docker compose exec api netschool-admin mesh-agent-installer --site "<bino>" --arch x64 --out /tmp/agent.exe`, keyin `docker compose cp api:/tmp/agent.exe .`.
 
 ## 2. Har kompyuterda
 

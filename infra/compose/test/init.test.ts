@@ -43,6 +43,16 @@ test('a renewed certificate keeps the key, the addresses, the CA and every other
   expect(statSync(join(dir, 'secrets/api_tls_cert')).mode & 0o777).toBe(0o644);
 });
 
+test('a new hub runs the Go server, with screen sharing only when it has an IP address', () => {
+  expect(init('10.0.0.5').status).toBe(0);
+  expect(read('.env').toString()).toContain(
+    '\nCOMPOSE_FILE=compose.yaml:compose.poc.yaml:compose.media.yaml:compose.go.yaml\n',
+  );
+  for (const d of ['.env', 'secrets', 'ca']) rmSync(join(dir, d), { recursive: true });
+  expect(init('hub.local').status).toBe(0);
+  expect(read('.env').toString()).toContain('\nCOMPOSE_FILE=compose.yaml:compose.poc.yaml:compose.go.yaml\n');
+});
+
 test('a hub that moves to a new IP keeps its old addresses in the certificate', () => {
   expect(init('10.0.0.5').status).toBe(0);
   const env = read('.env').toString();

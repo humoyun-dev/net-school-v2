@@ -29,7 +29,7 @@ Arxitektura: [docs/architecture/NETSCHOOL_ARCHITECTURE_v1.md](docs/architecture/
 ## Klon qilish
 
 ```bash
-git clone --recurse-submodules git@github.com:humoyun-dev/net-school.git
+git clone --recurse-submodules git@github.com:humoyun-dev/net-school-v2.git
 # yoki klondan keyin:
 git submodule update --init
 ```

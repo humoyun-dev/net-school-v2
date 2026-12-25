@@ -116,8 +116,8 @@ LIVEKIT_NODE_IP=$node_ip
 RECORDINGS_QUOTA_BYTES=53687091200
 # NetSchool'ni markazdan yangilash: reliz ochiq kaliti (pnpm release:keygen); bo'sh — o'chiq.
 UPDATE_PUBLIC_KEY=${UPDATE_PUBLIC_KEY:-}
-# Pilot: LAN'dagi kompyuterlar uchun agent porti va ekran uzatish; docker compose buyruqlari shu fayllarni o'zi oladi.
-COMPOSE_FILE=compose.yaml:compose.poc.yaml$media
+# Agent porti, ekran uzatish va Go hub; docker compose buyruqlari shu fayllarni o'zi oladi.
+COMPOSE_FILE=compose.yaml:compose.poc.yaml$media:compose.go.yaml
 EOF
 
 echo "Tayyor: secrets/ va .env. Hub CA: secrets/hub-ca.pem (kompyuterlarga), maxfiy kaliti: $ca/hub-ca.key (zaxiralang)."
