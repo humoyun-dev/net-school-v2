@@ -279,7 +279,7 @@ describe('exam recording admin toggle + list', () => {
 
   test('state tells whether video of this window really reaches the hub', async () => {
     const state = async () => examRecordingListSchema.parse((await examList(admin)).json).devices[0]?.state;
-    const piece = (seq: number, endedAt: number, status = 'ready') =>
+    const piece = (seq: number, endedAt: number, status = 'ready', createdAt = endedAt) =>
       app.db.db.insert(lessonRecordings).values({
         id: randomUUID(),
         organizationId: orgId,
@@ -292,7 +292,7 @@ describe('exam recording admin toggle + list', () => {
         size: 1,
         sha256: 'a'.repeat(64),
         status,
-        createdAt: new Date(now),
+        createdAt: new Date(createdAt),
       });
     const enabledAt = now;
     await enablePc();
@@ -307,6 +307,8 @@ describe('exam recording admin toggle + list', () => {
     expect(await state()).toBe('recording');
     now += 1;
     expect(await state()).toBe('silent');
+    await piece(9, now - EXAM_CONFIRM_MS - 1, 'ready', now); // uzilishdan keyin kelayotgan zaxira
+    expect(await state()).toBe('recording');
     await piece(3, now);
     expect(await state()).toBe('recording');
   });

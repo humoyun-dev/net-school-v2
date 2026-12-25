@@ -694,9 +694,10 @@ func (s *Service) ExamRecordings(ctx context.Context, a *access.Actor) (*ExamLis
 	if !all && len(visible) == 0 {
 		return out, nil
 	}
-	// Oxirgi bo‘lak har kompyuter uchun (device_id, started_at) indeksidan bitta qator.
+	// Oxirgi bo‘lak har kompyuter uchun (device_id, started_at) indeksidan bitta qator. Uzilishdan keyin zaxira eskisidan boshlab keladi: bo‘lak
+	// eski bo‘lsa ham hozir qabul qilingan (created_at) bo‘lsa video kelmoqda.
 	query, args := `SELECT dr.device_id, d.hostname, dr.site_id, dr.enabled_at, (
-			SELECT r.started_at + r.duration_ms * interval '1 millisecond' FROM lesson_recordings r
+			SELECT GREATEST(r.started_at + r.duration_ms * interval '1 millisecond', r.created_at) FROM lesson_recordings r
 			WHERE r.device_id = dr.device_id AND r.status = 'ready' AND r.started_at >= dr.enabled_at ORDER BY r.started_at DESC LIMIT 1)
 		FROM device_recordings dr JOIN devices d ON d.id = dr.device_id
 		WHERE dr.organization_id = $1 AND dr.disabled_at IS NULL AND d.retired_at IS NULL`, []any{a.OrganizationID}

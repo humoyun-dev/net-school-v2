@@ -551,7 +551,11 @@ export class RecordingsService {
     if (visible !== null && visible.length === 0) return { devices: [], exams: [] };
     // Oyna ochilgandan beri kelgan eng yangi bo'lak (lesson_recordings_device_time indeksi bo'yicha oxiridan bitta qator).
     const newest = this.db
-      .select({ startedAt: lessonRecordings.startedAt, durationMs: lessonRecordings.durationMs })
+      .select({
+        startedAt: lessonRecordings.startedAt,
+        durationMs: lessonRecordings.durationMs,
+        createdAt: lessonRecordings.createdAt,
+      })
       .from(lessonRecordings)
       .where(
         and(
@@ -571,6 +575,7 @@ export class RecordingsService {
         enabledAt: deviceRecordings.enabledAt,
         lastStartedAt: newest.startedAt,
         lastDurationMs: newest.durationMs,
+        lastCreatedAt: newest.createdAt,
       })
       .from(deviceRecordings)
       .innerJoin(devices, eq(devices.id, deviceRecordings.deviceId))
@@ -597,7 +602,9 @@ export class RecordingsService {
           siteId: r.siteId,
           enabledAt: r.enabledAt.toISOString(),
           state:
-            r.lastStartedAt && r.lastStartedAt.getTime() + (r.lastDurationMs ?? 0) >= since
+            // Uzilishdan keyin zaxira eskisidan boshlab keladi: hozir qabul qilingan eski bo'lak ham "video kelmoqda".
+            r.lastStartedAt &&
+            Math.max(r.lastStartedAt.getTime() + (r.lastDurationMs ?? 0), r.lastCreatedAt?.getTime() ?? 0) >= since
               ? 'recording'
               : r.enabledAt.getTime() >= since
                 ? 'starting'

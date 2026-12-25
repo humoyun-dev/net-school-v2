@@ -117,7 +117,7 @@ public sealed record OutcomeRecord
     public required long Seq { get; init; }
 }
 
-// Hub yoqqan imtihon yozuvi (`%state%/exam.json`): kompyuter hubsiz qayta yonsa ham davom etadi. `HubOffsetMs`: hub vaqti minus kompyuter soati,
+// Hub yoqqan imtihon yozuvi (`%state%/exam-<qurilma>.json`): kompyuter hubsiz qayta yonsa ham davom etadi. `HubOffsetMs`: hub vaqti minus kompyuter soati,
 // `SeenAt`: hub oxirgi marta tasdiqlagan payt (hub vaqti, ms).
 public sealed record ExamHold
 {

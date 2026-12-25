@@ -174,7 +174,7 @@ static async Task<int> RunAsync(string[] rest)
     {
         var spool = new RecordingSpool(Path.Combine(recordingDir, "spool"), Path.Combine(recordingDir, "archive"), Path.Combine(recordingDir, "upload-tmp"));
         if (options.ContainsKey("--recording")) recorder = new Recorder(new SyntheticRecordingSink(spool, ui.Write, Number("--recording-segment-ms", 1500)));
-        uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), RecordingLimits.SpoolMaxBytes, new SpoolUploaderOptions
+        uploads = new SpoolUploader(spool, new HubRecordingUploader(hub), () => RecordingLimits.SpoolMinBytes, new SpoolUploaderOptions
         {
             BackoffMin = TimeSpan.FromMilliseconds(200),
             BackoffMax = TimeSpan.FromSeconds(1),

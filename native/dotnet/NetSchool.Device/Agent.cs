@@ -595,6 +595,11 @@ public sealed class Agent
     {
         lock (_gate) (_exam, _examSeen) = (exam, _clock.MonotonicMs);
         SaveExam();
+        if (exam != null || deps.ExamFile is not { } path) return;
+        // Ishga tushganda o'qib bo'lmagan eslatma ham qolmasin.
+        try { File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        _examSaved = null;
     }
 
     // Faylga faqat o'zgarganda va soatiga bir marta yoziladi (`SeenAt`). Hubsiz ham chaqiriladi: uzilish paytida kompyuter soati o'zgarsa farq yangilanadi,
@@ -605,15 +610,10 @@ public sealed class Agent
         RecordingStart? exam;
         long seen;
         lock (_gate) (exam, seen) = (_exam, _examSeen);
+        // Eslatmani faqat hub javobi o'chiradi (`KeepExam`): hubsiz "imtihon yo'q" fayl o'qilmagani bo'lishi ham mumkin.
+        if (exam == null) return;
         try
         {
-            if (exam == null)
-            {
-                // Ishga tushganda o'qib bo'lmagan eslatma ham qolmasin.
-                File.Delete(path);
-                _examSaved = null;
-                return;
-            }
             var (mono, wall) = (_clock.MonotonicMs, _clock.WallMs);
             var clock = exam.HubClock ?? wall - mono;
             var hold = new ExamHold
@@ -643,7 +643,8 @@ public sealed class Agent
         lock (_gate)
         {
             _exam = new RecordingStart(null, hold.SegmentSeconds, hold.Fps, hold.MaxWidth, hold.BitrateKbps, hold.LeaseMs) { HubClock = clock, ExamAt = hold.ExamAt };
-            _examSeen = hold.SeenAt - clock;
+            // Kompyuter sanasi orqada bo'lsa ham 7 kunlik chegara hozirdan sanaladi, abadiy cho'zilmaydi.
+            _examSeen = Math.Min(hold.SeenAt - clock, _clock.MonotonicMs);
         }
         _examSaved = hold;
         return true;

@@ -385,7 +385,7 @@ internal static class StudentHost
         (pipe.ShowFailed, pipe.ViewerLost, pipe.ShowLog) = (show.ViewerFailed, show.ViewerGone, message => log.LogWarning("{Message}", message));
         pipe.ShowResume = id => _ = show.ResumeAsync(id, CancellationToken.None);
         // Ekran yozuvi: UI belgini chizib ekranni oladi va MP4 bo'laklarini quvurga beradi, xizmat spool'ga yozadi va hubga yuklaydi
-        // (faqat hubning `recordingLease` ruxsati bilan; yoqilgan imtihon hub uzilganda ham davom etadi: `exam.json`). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
+        // (faqat hubning `recordingLease` ruxsati bilan; yoqilgan imtihon hub uzilganda ham davom etadi: `exam-<qurilma>.json`, boshqa hubga o'tgan kompyuterda eskisi yaroqsiz). Bo'laklar spool fayllaridan boshqa hech qayerga (jurnal, JSON holat) yozilmaydi.
         pipe.SpoolSource = () => spools.Current;
         pipe.RecordingLog = message => log.LogWarning("{Message}", message);
         var recorder = new Recorder(new UiRecordingSink(pipe), clock);
@@ -396,7 +396,7 @@ internal static class StudentHost
         var network = new SystemNetworkSignal();
         // Veb siyosati (qurilma kaliti): kengaytma quvuri shu nusxadan oladi va unga hisobot beradi.
         var sync = web.Policy = PolicySync.ForHub(hub, Path.Combine(state, "policy-baseline.json"), clock, message => log.LogWarning("{Message}", message));
-        var agent = device.Agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show, ExamFile = Path.Combine(state, "exam.json") });
+        var agent = device.Agent = new Agent(new AgentDeps(hub, processor, overlay, ui, _ => Task.FromResult(facts with { HardLock = helper.HardLock })) { Clock = clock, Enforcement = () => helper.Enforcement, Thumbnails = thumbnails, Recorder = recorder, RecordingUpload = uploads, Submissions = submissions, Network = network, HubTime = signer.HubTimeMs, Policy = sync, Show = show, ExamFile = Path.Combine(state, $"exam-{profile.DeviceId}.json") });
         pipe.UiConnected = agent.ResumeRecording;
         return (agent, new Owned(device, web, hub, thumbnails, network, pipe));
     }

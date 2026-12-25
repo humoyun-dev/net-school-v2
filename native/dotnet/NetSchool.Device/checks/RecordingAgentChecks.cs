@@ -191,6 +191,18 @@ internal static class RecordingAgentChecks
                 await Checks.Eventually(() => again.Events.Last() == "stop" && !File.Exists(file), "uzilish paytida o'chirilgan imtihon: hub qaytgach to'xtadi");
             }
 
+            // Kompyuter sanasi oylab orqada: 7 kunlik chegara baribir ishlaydi.
+            File.WriteAllText(file, Saved(600, Now + 90L * 86_400_000));
+            var late = new FakeSink();
+            await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 1_000, WallMs = Now }, keepDir: true, recorder: new Recorder(late)))
+            {
+                rig.Sim.Heartbeat = () => AgentRig.HubDown;
+                rig.Agent.Start();
+                await Checks.Eventually(() => late.Starts == 1, "sana orqada: imtihon davom etadi");
+                rig.Clock.MonotonicMs += (long)TimeSpan.FromDays(7).TotalMilliseconds + 60_000;
+                await Checks.Eventually(() => late.Events.Last() == "stop", "sana orqada: hub 7 kun yo'q, yozuv to'xtadi");
+            }
+
             string Saved(int lease, long seen) => $$"""{"segmentSeconds":10,"fps":2,"maxWidth":1920,"bitrateKbps":600,"leaseMs":{{lease}},"hubOffsetMs":0,"seenAt":{{seen}}}""";
             foreach (var (text, why, starts) in new[]
             {
@@ -205,6 +217,7 @@ internal static class RecordingAgentChecks
                 rig.Agent.Start();
                 await Checks.Eventually(() => rig.Last == HubState.Offline, $"{why}: offline");
                 await Task.Delay(150);
+                Check.True(File.Exists(file), $"{why}: hub javob bermaguncha fayl o'chirilmaydi");
                 Check.Eq(old.Starts, starts, $"{why}: yozuv {(starts == 1 ? "davom etadi" : "boshlanmaydi")}");
                 rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
                 await Checks.Eventually(() => !File.Exists(file), $"{why}: hub imtihon yo'q dedi, fayl o'chdi");

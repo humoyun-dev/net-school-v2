@@ -200,6 +200,9 @@ func TestExamListState(t *testing.T) {
 	f.piece(t, open(hour, "recording"), 0, clock.Add(-examConfirm-time.Minute), webm) // tugashi aynan chegarada
 	f.piece(t, open(hour, "silent"), 0, clock.Add(-examConfirm-time.Minute-time.Millisecond), webm)
 	f.piece(t, open(clock.Add(-examConfirm-time.Millisecond), "silent"), 0, clock.Add(-examConfirm-2*time.Millisecond), webm) // yoqilishdan oldingi bo‘lak isbot emas
+	backlog := open(hour, "recording") // uzilishdan keyin kelayotgan zaxira
+	f.piece(t, backlog, 0, hour.Add(time.Minute), webm)
+	f.exec(t, `UPDATE lesson_recordings SET created_at = $2 WHERE device_id = $1`, backlog, clock.Add(-examConfirm))
 	lesson := open(hour, "recording")
 	f.exec(t, `INSERT INTO lesson_recordings (organization_id, site_id, lesson_id, device_id, seq, started_at, duration_ms, size, sha256, status, created_at)
 		VALUES ($1, $2, $3, $4, 0, $5, 10000, 5, $6, 'ready', $5)`, f.Org, f.Site, f.lesson, lesson, clock.Add(-time.Minute), sum(nil))
