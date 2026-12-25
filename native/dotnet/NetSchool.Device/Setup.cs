@@ -37,7 +37,7 @@ public sealed record SetupArgs(string Hub, string? CaPath, bool NoMeshAgent, boo
 }
 
 // O'rnatishning Windows qismi (`SetupSystem`; sinovda soxta).
-public interface ISetupSystem
+public interface ISetupSystem : IMeshAgentHost
 {
     bool IsAdmin();
     // Go helper yoki Electron turibdi (yoki aniqlab bo'lmadi): mashina kataloglari ularniki, o'tish alohida yo'l (Task 18).
@@ -56,13 +56,8 @@ public interface ISetupSystem
     Task TrustCaAsync(string pem);
     // Xizmat SYSTEM, avtomatik start, DACL va recovery bilan ishlayotgan bo'ladi; `restart` — yangi identitet o'qilsin.
     Task EnsureServiceAsync(bool restart);
-    bool MeshAgentInstalled();
-    // O'rnatilgan MeshAgent NetSchool'niki bo'lsa u ulanadigan server (`ServerID`); begona agent yoki aniqlab bo'lmasa null.
-    string? MeshAgentServer();
-    // Vaqtinchalik MeshAgent joyi: faqat administrator yozadi va AppLocker bloklamaydi (`%ProgramFiles%` ostida).
-    string StagingRoot { get; }
-    // Eskisi turgan bo'lsa avval u olib tashlanadi.
-    Task InstallMeshAgentAsync(string path);
+    // `MeshState` fayli (xizmatning himoyalangan katalogida).
+    string MeshStateFile { get; }
     Task DelayAsync(TimeSpan delay);
 }
 
@@ -73,9 +68,8 @@ public static class Setup
 {
     public const int BindAttempts = 12;
     public static readonly TimeSpan BindInterval = TimeSpan.FromSeconds(10);
-    private const long MaxAgentBytes = 64 * 1024 * 1024;
-
-    private enum Bind { Bound, NotFound, Ambiguous, Error, Unreachable }
+    // Tarmoq bir lahza uzilsa kod bekorga ketmasin: xuddi shu kalit va kod bilan takrorlash xavfsiz (ADR 0005).
+    public const int EnrollAttempts = 3;
 
     public static async Task<int> RunAsync(SetupArgs args, string? token, ISetupSystem system, EnrollmentStore store, string? machineGuid,
         Action<string> output, Action<string> error)
@@ -195,18 +189,26 @@ public static class Setup
             }
             else
             {
-                try
-                {
-                    await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token!, ca, Dns.GetHostName(), Enrollment.Arch,
-                        Enrollment.MachineId(machineGuid), args.Force), store);
-                }
-                catch (EnrollException e)
-                {
-                    error(e.Message);
-                    if (e.ExitCode == 4)
-                        error("ro'yxatdan o'tish rad etildi. Kompyuter avval ro'yxatdan o'tgan bo'lsa: panelda eski qurilmani chiqarib tashlang va setup'ni --force bilan qayta ishga tushiring");
-                    return e.ExitCode;
-                }
+                for (var attempt = 1; ; attempt++)
+                    try
+                    {
+                        await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token!, ca, Dns.GetHostName(), Enrollment.Arch,
+                            Enrollment.MachineId(machineGuid), args.Force), store);
+                        break;
+                    }
+                    // Sertifikat xatosi o'z-o'zidan o'tmaydi: u darhol aytiladi.
+                    catch (EnrollException e) when (attempt < EnrollAttempts && e is { ExitCode: 3, InnerException: HubException { Kind: not HubErrorKind.Tls } })
+                    {
+                        log($"hub javob bermadi, qayta urinilmoqda ({attempt + 1}/{EnrollAttempts})");
+                        await system.DelayAsync(BindInterval);
+                    }
+                    catch (EnrollException e)
+                    {
+                        error(e.Message);
+                        if (e.ExitCode == 4)
+                            error("ro'yxatdan o'tish rad etildi. Kompyuter avval ro'yxatdan o'tgan bo'lsa: panelda eski qurilmani chiqarib tashlang va setup'ni --force bilan qayta ishga tushiring");
+                        return e.ExitCode;
+                    }
                 log("[ok] kompyuter ro'yxatdan o'tdi");
             }
 
@@ -230,57 +232,87 @@ public static class Setup
             }
             log("[ok] NetSchool xizmati o'rnatildi va ishlayapti");
 
+            using var state = await OpenStateAsync(system, log);
+            if (state == null)
+            {
+                error("MeshAgent'ni hozir NetSchool xizmati o'rnatmoqda: birozdan keyin panelda tekshiring");
+                return 5;
+            }
             if (args.NoMeshAgent)
             {
+                state.Value = MeshState.Skip;
                 log("[o'tkazildi] MeshAgent va bog'lash (--no-meshagent)");
                 return 0;
             }
-            // Avvaldan turgan agent boshqa (yoki qayta qurilgan) hubniki bo'lishi mumkin: hub uni ko'rmasa bir marta solishtiriladi.
-            var oldServer = system.MeshAgentInstalled() ? system.MeshAgentServer() : null;
-            if (system.MeshAgentInstalled()) log("[o'tkazildi] MeshAgent allaqachon o'rnatilgan");
-            else
-            {
-                if (await InstallAgent(system, Hub, null, error) is { } failed) return failed;
-                log("[ok] MeshAgent o'rnatildi");
-            }
-
-            var result = Bind.NotFound;
-            for (var attempt = 1; attempt <= BindAttempts; attempt++)
-            {
-                result = await AutoBind(Hub, error);
-                if (result == Bind.Bound)
-                {
-                    log("[ok] MeshAgent qurilmaga bog'landi");
-                    return 0;
-                }
-                if (result is not (Bind.NotFound or Bind.Unreachable))
-                {
-                    error(result == Bind.Ambiguous
-                        ? "MeshAgent tugunini aniq topib bo'lmadi (bir nechta mos tugun): panelda qo'lda bog'lang"
-                        : "Avtomatik bog'lash xato berdi: panelda qo'lda bog'lang");
-                    return 1;
-                }
-                if (result == Bind.NotFound && oldServer != null)
-                {
-                    var swap = await InstallAgent(system, Hub, oldServer, error);
-                    oldServer = null;
-                    // Eskisi olib tashlanib, yangisi o'rnatilmagan: bog'laydigan narsa yo'q.
-                    if (swap is { } code && !system.MeshAgentInstalled()) return code;
-                }
-                if (attempt < BindAttempts) await system.DelayAsync(BindInterval);
-            }
-            if (result == Bind.Unreachable)
-            {
-                error("hubga ulanib bo'lmadi: avtomatik bog'lash bajarilmadi (tarmoq/TLS), qayta urinib ko'ring yoki panelda qo'lda bog'lang");
-                return 3;
-            }
-            error("MeshAgent hubda ko'rinmadi (taxminan 2 daqiqa): panelda qo'lda bog'lang");
-            return 1;
+            // Shu yerda tugamasa (yoki Setup yopilib qolsa) xizmat davom ettiradi (`MeshRepair`).
+            state.Value = MeshState.Pending;
+            var code = await InstallMeshAsync(system, Hub, log, error);
+            if (code == 0) state.Value = MeshState.Done;
+            else error("masofadan boshqarish hali tayyor emas: kompyuter o'zi qayta urinib ko'radi");
+            return code;
         }
         finally
         {
             client?.Dispose();
         }
+    }
+
+    // Xizmat ayni damda MeshAgent bilan band bo'lsa kutiladi: ikkalasi bir vaqtda o'rnatmasin.
+    private static async Task<MeshState?> OpenStateAsync(ISetupSystem system, Action<string> log)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            if (MeshState.TryOpen(system.MeshStateFile) is { } state) return state;
+            if (attempt == 0) log("MeshAgent'ni NetSchool xizmati o'rnatmoqda, kutilmoqda");
+            if (attempt == 2 * BindAttempts) return null;
+            await system.DelayAsync(BindInterval);
+        }
+    }
+
+    private static async Task<int> InstallMeshAsync(ISetupSystem system, Func<HubClient> hub, Action<string> log, Action<string> error)
+    {
+        // Avvaldan turgan agent boshqa (yoki qayta qurilgan) hubniki yoki boshqa binoniki bo'lishi mumkin: hub uni ko'rmasa bir
+        // marta solishtiriladi.
+        var old = system.MeshAgentInstalled() ? system.MeshAgentIdentity() : null;
+        if (system.MeshAgentInstalled()) log("[o'tkazildi] MeshAgent allaqachon o'rnatilgan");
+        else
+        {
+            if (await MeshSetup.InstallAsync(system, hub, null, error) is { } failed) return failed;
+            log("[ok] MeshAgent o'rnatildi");
+        }
+
+        var result = MeshBind.NotFound;
+        for (var attempt = 1; attempt <= BindAttempts; attempt++)
+        {
+            result = await MeshSetup.BindAsync(hub, error);
+            if (result == MeshBind.Bound)
+            {
+                log("[ok] MeshAgent qurilmaga bog'landi");
+                return 0;
+            }
+            if (result is not (MeshBind.NotFound or MeshBind.Unreachable))
+            {
+                error(result == MeshBind.Ambiguous
+                    ? "MeshAgent tugunini aniq topib bo'lmadi (bir nechta mos tugun): panelda qo'lda bog'lang"
+                    : "Avtomatik bog'lash xato berdi: panelda qo'lda bog'lang");
+                return 1;
+            }
+            if (result == MeshBind.NotFound && old != null)
+            {
+                var swap = await MeshSetup.InstallAsync(system, hub, old, error);
+                old = null;
+                // Eskisi olib tashlanib, yangisi o'rnatilmagan: bog'laydigan narsa yo'q.
+                if (swap is { } code && !system.MeshAgentInstalled()) return code;
+            }
+            if (attempt < BindAttempts) await system.DelayAsync(BindInterval);
+        }
+        if (result == MeshBind.Unreachable)
+        {
+            error("hubga ulanib bo'lmadi: avtomatik bog'lash bajarilmadi (tarmoq/TLS)");
+            return 3;
+        }
+        error("MeshAgent hubda ko'rinmadi (taxminan 2 daqiqa)");
+        return 1;
     }
 
     // Eski NetSchool faqat yangisi hubga kira olishi isbotlangach olib tashlanadi: hub saqlangan kalitni taniydi yoki yangi kodni qabul
@@ -360,83 +392,5 @@ public static class Setup
     {
         try { return store.Load()?.HubOrigin.GetLeftPart(UriPartial.Authority); }
         catch (ProfileException) { return null; }
-    }
-
-    // Yuklashdagi 409 sabablari (`reason`, yo'q bo'lsa `code`).
-    private static readonly Dictionary<string, string> Refusals = new()
-    {
-        ["mesh_domain_required"] = "hub MeshAgent bera olmaydi: bu bino uchun MeshCentral domeni sozlanmagan (hub administratoriga murojaat qiling)",
-        ["mesh_domain_unsupported"] = "hub bu binoning MeshCentral domeni uchun MeshAgent bermaydi: MeshAgent'ni shu domenning MeshCentral'idan qo'lda o'rnating va panelda bog'lang (hub administratoriga murojaat qiling); setup'ni --no-meshagent bilan ishga tushiring",
-        ["capability_unavailable"] = "hub MeshAgent bera olmaydi (MeshCentral sozlanmagan): hub administratoriga murojaat qiling",
-    };
-
-    // null — o'rnatildi; aks holda chiqish kodi. Yuklangan fayl har holda o'chiriladi. `oldServer` — turgan agentning serveri:
-    // hub bergan agent ham shu serverga ulansa almashtirilmaydi.
-    private static async Task<int?> InstallAgent(ISetupSystem system, Func<HubClient> hub, string? oldServer, Action<string> error)
-    {
-        string? folder = null;
-        try
-        {
-            // Oldingi uzilgan urinishdan qolganlar.
-            foreach (var stale in Directory.GetDirectories(system.StagingRoot, "meshagent-*")) Delete(stale);
-            folder = Directory.CreateDirectory(Path.Combine(system.StagingRoot, $"meshagent-{Guid.NewGuid():N}")).FullName;
-            var file = Path.Combine(folder, "meshagent.exe");
-            await hub().DownloadAsync($"/api/v1/device/mesh-agent?arch={Enrollment.Arch}", file, MaxAgentBytes, default);
-            // MeshCentral sozlamani (.msh) exe ichiga ochiq matn qilib joylaydi.
-            if (oldServer != null && File.ReadAllBytes(file).AsSpan().IndexOf(Encoding.ASCII.GetBytes($"ServerID={oldServer}")) >= 0) return null;
-            await system.InstallMeshAgentAsync(file);
-            return null;
-        }
-        // 5xx, 429, tarmoq, TLS va timeout — hub xatosi (3); 409 va boshqa 4xx — hub MeshAgent bermaydi (5).
-        catch (HubException e) when (e is { Kind: HubErrorKind.Http, Status: < 500 and not 429 })
-        {
-            error(e.Status == 409
-                ? Refusals.GetValueOrDefault(e.Reason ?? e.Code ?? "", "hub MeshAgent bera olmaydi (imkoniyat yo'q yoki sozlanmagan): hub administratoriga murojaat qiling")
-                : $"hub MeshAgent'ni bermadi ({e.Status})");
-            return 5;
-        }
-        catch (HubException e)
-        {
-            error(e.Status == 429 ? "hub band (juda ko'p yuklash), keyinroq qayta urinib ko'ring" : $"hubga ulanib bo'lmadi ({e.Kind.ToString().ToLowerInvariant()})");
-            return 3;
-        }
-        catch (Exception e)
-        {
-            error($"MeshAgent o'rnatilmadi: {e.Message}");
-            return 5;
-        }
-        finally
-        {
-            if (folder != null) Delete(folder);
-        }
-    }
-
-    private static void Delete(string folder)
-    {
-        try { Directory.Delete(folder, true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    private static async Task<Bind> AutoBind(Func<HubClient> hub, Action<string> error)
-    {
-        try
-        {
-            await hub().SendRawAsync(HttpMethod.Post, "/api/v1/device/mesh-binding/auto", null, HubCall.Default, default);
-            return Bind.Bound;
-        }
-        catch (HubException e) when (e is { Status: 409, Reason: "mesh_node_not_found" }) { return Bind.NotFound; }
-        catch (HubException e) when (e is { Status: 409, Reason: "mesh_node_ambiguous" }) { return Bind.Ambiguous; }
-        catch (HubException e) when (e is { Status: 409, Reason: "device_bound_elsewhere" })
-        {
-            error("bu MeshAgent tuguni boshqa qurilmaga bog'langan");
-            return Bind.Error;
-        }
-        // Tarmoq, TLS, timeout, 5xx va 429 (hub band) — vaqtinchalik.
-        catch (HubException e) when (e.Kind != HubErrorKind.Http || e.Status is >= 500 or 429) { return Bind.Unreachable; }
-        catch (Exception e) when (e is HubException or ProfileException)
-        {
-            error($"avtomatik bog'lash so'rovi xato berdi ({(e is HubException h ? $"{h.Code} {h.Reason}".Trim() : e.Message)})");
-            return Bind.Error;
-        }
     }
 }

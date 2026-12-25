@@ -186,6 +186,7 @@ const run = (args: string[], env: Record<string, string> = {}, script = join(rep
   });
 
 type Artifacts = {
+  labSignature?: boolean;
   commit?: string;
   msiSig?: string;
   setupSig?: string;
@@ -208,6 +209,7 @@ function staged({
   audit = true,
   sequence = 1_800_000_000,
   pubkey = updatePubkey,
+  labSignature = false,
 }: Artifacts = {}) {
   for (const part of ['staged', 'setup']) mkdirSync(join(rel, part), { recursive: true });
   const msiBytes = msi(files, `[sig=${msiSig}]${msiExtra}`);
@@ -222,7 +224,7 @@ function staged({
       ...(sequence ? { sequence } : {}),
     }),
   );
-  writeFileSync(join(rel, 'stage.json'), JSON.stringify({ publisherSha256: pin[msiSig] }));
+  writeFileSync(join(rel, 'stage.json'), JSON.stringify({ publisherSha256: pin[msiSig], labSignature }));
   writeFileSync(join(rel, 'staged', MSI), msiBytes);
   writeFileSync(join(rel, 'staged', 'manifest.json'), JSON.stringify({ version: '0.2.0' }));
   writeFileSync(
@@ -305,6 +307,12 @@ describe('verify', () => {
     const result = verify();
     expect(result.stderr).toBe('');
     expect(manifest()).toMatchObject({ release: true, signer: 'org', commit: head, publisherSha256: pin.org });
+  });
+
+  test('--release refuses a Setup built to accept the lab signature', () => {
+    staged({ labSignature: true });
+    refused(verify(), 1, 'sinov imzosini qabul qiladigan');
+    expect(hasManifest()).toBe(false);
   });
 
   test('--release without --publisher-sha256: exit 2', () => {

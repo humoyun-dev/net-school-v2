@@ -113,7 +113,13 @@ internal static class PackageMsi
     internal static int Install(string path, Release release, bool quiet)
     {
         MsiSetInternalUI(quiet ? 2u : 3u, 0);
-        uint result = MsiInstallProductW(path, PackageRole.InstallProperties);
+        uint result;
+        // 1618: Windows ayni damda boshqa dasturni o'rnatmoqda (ko'pincha Windows Update). Tugashi ko'pi bilan 10 daqiqa kutiladi.
+        for (var waited = 0; (result = MsiInstallProductW(path, PackageRole.InstallProperties)) == 1618 && waited < 60; waited++)
+        {
+            if (waited == 0) Console.WriteLine("Windows boshqa dasturni o‘rnatmoqda, tugashi kutilmoqda…");
+            Thread.Sleep(10_000);
+        }
 #if STUDENT_SETUP
         if (result == 1602) return (int)result;
 #endif

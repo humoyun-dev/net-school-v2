@@ -26,6 +26,12 @@ internal static unsafe class Authenticode
             try
             {
                 int result = WinVerifyTrust(-1, in GenericVerifyV2, ref data);
+#if LAB_SIGNATURE
+                // Sinov imzosining ildizi kompyuterlarda yo'q va u yerga qo'shilmaydi ham. Fayl o'zgarmagani tekshirilgan (aks holda
+                // boshqa kod chiqadi), noshir esa `PublisherSha256` bilan solishtiriladi. Relizda bu yo'l yo'q (verify --release rad etadi).
+                const int untrustedRoot = unchecked((int)0x800B0109);
+                if (result == untrustedRoot) result = 0;
+#endif
                 if (result != 0) throw new InvalidDataException($"WinVerifyTrust 0x{result:X8}");
                 nint provider = WTHelperProvDataFromStateData(data.State);
                 nint signer = provider == 0 ? 0 : WTHelperGetProvSignerFromChain(provider, 0, false, 0);

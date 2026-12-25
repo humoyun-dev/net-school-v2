@@ -217,10 +217,14 @@ export const uz = {
   'tokens.until': '{when} gacha ishlaydi',
   'tokens.settingsSafe': "Sozlama faylida ham shu kod bor: ish tugagach uni o'chiring.",
   'tokens.byCommand': "Buyruq bilan o'rnatish (oynasiz)",
+  'tokens.byFile': "Kodni yozmasdan o'rnatish (sozlama fayli bilan)",
+  'tokens.step.open':
+    "Kompyuterda NetSchool-Student-Setup.exe faylini oching. Hamma kompyuterga shu bitta fayl yetadi, kerakli dasturlarni u o'zi o'rnatadi.",
+  'tokens.step.code': '«Xona kodi» maydoniga shu kodni yozing. U {when} gacha ishlaydi:',
   'tokens.step.window':
-    "Har kompyuterda NetSchool-Student-Setup.exe faylini oching, videolar diskini tanlang va «O'rnatish» tugmasini bosing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi.",
+    "Videolar diskini tanlang va «O'rnatish» tugmasini bosing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi. Hub manzili bo'sh turgan bo'lsa, {hub} deb yozing.",
   'tokens.step.together':
-    "Bitta papkaga (fleshka ham bo'ladi) qo'ying: NetSchool-Student-Setup.exe, {file} va hub o'rnatilganda olingan hub-ca.pem.",
+    "Uni NetSchool-Student-Setup.exe bilan bitta papkaga (fleshka ham bo'ladi) qo'ying: {file}. O'rnatuvchi hubga ulana olmasa, hub-ca.pem faylini ham shu yerga qo'ying.",
   'tokens.step.settings': "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda hech narsa yozilmaydi:",
   'tokens.only': "Faqat kod kerak bo'lsa",
   'tokens.renew':
@@ -1209,10 +1213,14 @@ const ru: Strings = {
   'tokens.until': 'Действует до: {when}',
   'tokens.settingsSafe': 'В файле настроек тот же код: удалите его, когда закончите.',
   'tokens.byCommand': 'Установка командой (без окна)',
+  'tokens.byFile': 'Установка без ввода кода (файл настроек)',
+  'tokens.step.open':
+    'Откройте на компьютере NetSchool-Student-Setup.exe. Этого одного файла хватает на все компьютеры, нужные программы он установит сам.',
+  'tokens.step.code': 'Введите этот код в поле «Xona kodi» (код кабинета). Он действует до {when}:',
   'tokens.step.window':
-    'На каждом компьютере откройте NetSchool-Student-Setup.exe, выберите диск для видео и нажмите «O‘rnatish» (установить). Старый NetSchool установщик заменит сам.',
+    'Выберите диск для видео и нажмите «O‘rnatish» (установить). Старый NetSchool установщик заменит сам. Если адрес хаба пуст, введите {hub}.',
   'tokens.step.together':
-    'Положите в одну папку (можно на флешку): NetSchool-Student-Setup.exe, {file} и hub-ca.pem, полученный при установке хаба.',
+    'Положите его в одну папку с NetSchool-Student-Setup.exe (можно на флешку): {file}. Если установщик не может подключиться к хабу, добавьте туда и hub-ca.pem.',
   'tokens.step.settings': 'Скачайте файл настроек. В нём адрес хаба и код, вручную ничего вводить не нужно:',
   'tokens.only': 'Если нужен только код',
   'tokens.renew':
@@ -2191,10 +2199,14 @@ const en: Strings = {
   'tokens.until': 'Works until: {when}',
   'tokens.settingsSafe': 'The settings file holds the same code: delete it when you are done.',
   'tokens.byCommand': 'Install with a command (no window)',
+  'tokens.byFile': 'Install without typing the code (settings file)',
+  'tokens.step.open':
+    'Open NetSchool-Student-Setup.exe on the computer. This one file is enough for every computer: it installs everything needed by itself.',
+  'tokens.step.code': 'Type this code in the "Xona kodi" (room code) field. It works until {when}:',
   'tokens.step.window':
-    'On each computer open NetSchool-Student-Setup.exe, choose the disk for videos and press "O‘rnatish" (Install). An old NetSchool is replaced automatically.',
+    'Choose the disk for videos and press "O‘rnatish" (Install). An old NetSchool is replaced automatically. If the hub address is empty, type {hub}.',
   'tokens.step.together':
-    'Put these in one folder (a USB stick works): NetSchool-Student-Setup.exe, {file} and the hub-ca.pem from the hub install.',
+    'Put it in one folder with NetSchool-Student-Setup.exe (a USB stick works): {file}. If the installer cannot connect to the hub, add hub-ca.pem there too.',
   'tokens.step.settings':
     'Download the settings file. It holds the hub address and the code, so nothing is typed by hand:',
   'tokens.only': 'If you need only the code',

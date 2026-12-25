@@ -69,7 +69,7 @@ internal sealed class SetupWindow : Form
         _again.CheckedChanged += (_, _) => Connection();
         Inspect();
         // Bu sertifikat Windows'ning ishonchli ildizlariga qo'shiladi: administrator uni ko'rib tursin.
-        if (_ca != null) _log.Text = Certificate(_ca);
+        if (_ca != null || Release.HubCa(Release.Hub) != null) _log.Text = Certificate(_ca);
         Disk(_c, "C", " (Windows diski)");
         Disk(_d, "D", " (tavsiya qilinadi)");
         // Yangilashda avvalgi tanlov turadi; tasodifan boshqa diskka o'tib ketmasin.
@@ -142,18 +142,19 @@ internal sealed class SetupWindow : Form
         _hub.Enabled = _token.Enabled = connect;
         // Qayta ulash: sozlama faylidagi hub taklif qilinadi.
         if (!connect) _hub.Text = _savedHub;
-        else if (_hub.Text.Length == 0 || _hub.Text == _savedHub) _hub.Text = _settings?.Hub ?? _savedHub;
+        else if (_hub.Text.Length == 0 || _hub.Text == _savedHub) _hub.Text = _settings?.Hub ?? (Release.Hub.Length > 0 ? Release.Hub : _savedHub);
     }
 
-    private static string Certificate(string path)
+    // `path` — Setup yonidagi fayl; null — Setup ichidagisi.
+    private static string Certificate(string? path)
     {
         try
         {
-            using var ca = X509CertificateLoader.LoadCertificateFromFile(path);
-            return $"Hub sertifikati (hub-ca.pem): {ca.Subject}{Environment.NewLine}SHA-256: {ca.GetCertHashString(HashAlgorithmName.SHA256)}{Environment.NewLine}" +
+            using var ca = path != null ? X509CertificateLoader.LoadCertificateFromFile(path) : X509CertificateLoader.LoadCertificate(Release.HubCa(Release.Hub)!);
+            return $"Hub sertifikati: {ca.Subject}{Environment.NewLine}SHA-256: {ca.GetCertHashString(HashAlgorithmName.SHA256)}{Environment.NewLine}" +
                 "Ulanishda u Windows’ning ishonchli sertifikatlariga qo‘shiladi.";
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return $"hub-ca.pem o‘qilmadi: {e.Message}"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return $"Hub sertifikati o‘qilmadi: {e.Message}"; }
     }
 
     private void Row(string label, Control control)

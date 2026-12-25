@@ -32,11 +32,13 @@ const SDK_IMAGE = 'netschool-student-b04-sdk';
 const PACK_IMAGE = 'netschool-teacher-pack:b04';
 const LAB_CN = 'NetSchool LAB — not for release';
 const HEX64 = /^[0-9a-f]{64}$/;
+const HUB_ORIGIN = /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/;
 const USAGE = `foydalanish: node scripts/release-dotnet.mjs <qadam> --role student|teacher [--dir <katalog>]
   prepare --version X.Y.Z [--source-rev <rev>] [--update-pubkey <b64>] [--no-audit]
           (--no-audit: faqat lab/oflayn mashq; bunday prepare verify --release dan o'tmaydi)
   sign <fayl> --signer pkcs11|signtool|lab [--release]
-  stage [--signed-msi <fayl>] [--publisher-sha256 <hex>]
+  stage [--signed-msi <fayl>] [--publisher-sha256 <hex>] [--hub <https-origin> [--hub-ca <pem>]]
+          (--hub: Setup shu maktab uchun bitta fayl bo'ladi, kompyuterda faqat xona kodi yoziladi)
   verify [--ca <pem> --tsa-ca <pem>] [--crl <pem>] [--tsa-crl <pem>] [--scan-allow <nom>]
   verify --release --publisher-sha256 <hex> --ca <pem> --tsa-ca <pem> [--crl <pem>] [--tsa-crl <pem>]
   bundle [--release + verify --release argumentlari]   (faqat student)
@@ -526,6 +528,13 @@ function stage(values) {
     throw new ConfigError('prepare.json: commit 40 ta hex emas, prepare ni qaytaring');
   const signedMsi = resolve(values['signed-msi'] ?? join(c.dir, 'signed', c.msi));
   const publisher = leafSha256(signedMsi);
+  // Ixtiyoriy: Setup bitta fayl bo'lsin (hub manzili va sertifikati ichida). Manzil sh satriga tushadi: qat'iy shakl.
+  const { hub, 'hub-ca': hubCa } = values;
+  if (hub && !HUB_ORIGIN.test(hub)) throw new ConfigError('--hub https://<nom yoki IP>[:port] shaklida');
+  if (hubCa && !hub) throw new ConfigError('--hub-ca faqat --hub bilan');
+  if (hubCa && !/^-----BEGIN CERTIFICATE-----/.test(readFileSync(hubCa, 'utf8')))
+    throw new ConfigError('--hub-ca: PEM sertifikat kerak');
+  const labSignature = signerLeaf(signedMsi).subject.includes('NetSchool LAB');
   const given = values['publisher-sha256']?.toLowerCase();
   if (given && given !== publisher)
     throw new Error(`noshir izi mos kelmadi: berilgan ${given}, MSI imzosida ${publisher}`);
@@ -554,13 +563,14 @@ function stage(values) {
           '/out/staged',
         ],
       );
-      const publish = `mkdir /tmp/src && tar -C /repo/native/dotnet --exclude=bin --exclude=obj -cf - NetSchool.Setup NetSchool.Setup.Preflight | tar -C /tmp/src -xf - && dotnet publish /tmp/src/NetSchool.Setup -c Release -r win-x64 --self-contained true -p:${c.name}PackageDir=/staged -p:PublisherSha256=${publisher} -p:NuGetAudit=false -o /out/setup -warnaserror`;
+      const publish = `mkdir /tmp/src && tar -C /repo/native/dotnet --exclude=bin --exclude=obj -cf - NetSchool.Setup NetSchool.Setup.Preflight | tar -C /tmp/src -xf - && dotnet publish /tmp/src/NetSchool.Setup -c Release -r win-x64 --self-contained true -p:${c.name}PackageDir=/staged -p:PublisherSha256=${publisher} -p:LabSignature=${labSignature} -p:SetupHub=${hub ?? ''}${hubCa ? ' -p:SetupHubCa=/hub-ca.pem' : ''} -p:NuGetAudit=false -o /out/setup -warnaserror`;
       docker(
         SDK_IMAGE,
         {
           mounts: [
             [source, '/repo', 'ro'],
             [join(c.dir, 'staged'), '/staged', 'ro'],
+            ...(hubCa ? [[resolve(hubCa), '/hub-ca.pem', 'ro']] : []),
             [c.dir, '/out'],
           ],
           cache: true,
@@ -583,7 +593,10 @@ function stage(values) {
     for (const part of ['staged', 'setup']) rmSync(join(c.dir, part), { recursive: true, force: true });
     throw error;
   }
-  writeFileSync(join(c.dir, 'stage.json'), `${JSON.stringify({ publisherSha256: publisher }, null, 2)}\n`);
+  writeFileSync(
+    join(c.dir, 'stage.json'),
+    `${JSON.stringify({ publisherSha256: publisher, labSignature, hub: hub ?? null }, null, 2)}\n`,
+  );
   console.log(
     `Setup yig'ildi: ${join(c.dir, 'setup', c.setup)}\nnoshir izi (barg DER SHA-256): ${publisher}\nBu izni reliz egasi MSI dan mustaqil tasdiqlasin. Keyingi qadam: Setup.exe ni ayni sertifikat bilan imzolang.`,
   );
@@ -619,6 +632,10 @@ function stageInputs(c, t) {
   if (publisher !== staged.publisherSha256)
     throw new Error(`noshir izi mos kelmadi: berilgan ${publisher}, Setup ${staged.publisherSha256} bilan yig'ilgan`);
   if (t.release) {
+    if (staged.labSignature !== false)
+      throw new Error(
+        "--release: Setup sinov imzosini qabul qiladigan qilib yig'ilgan (yoki eski vosita bilan): stage ni qayta qiling",
+      );
     if (!isCommit(prep.commit))
       throw new Error(`--release: toza commitdan qilingan prepare kerak (yozilgani ${prep.commit})`);
     if (prep.audit !== true)
@@ -818,6 +835,8 @@ export function main(argv) {
         signer: { type: 'string' },
         release: { type: 'boolean' },
         'signed-msi': { type: 'string' },
+        hub: { type: 'string' },
+        'hub-ca': { type: 'string' },
         'publisher-sha256': { type: 'string' },
         ca: { type: 'string' },
         crl: { type: 'string' },

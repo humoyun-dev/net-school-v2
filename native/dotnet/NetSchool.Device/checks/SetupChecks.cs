@@ -14,6 +14,8 @@ internal static class SetupChecks
         await Binding();
         await OldMeshAgent();
         await Downloads();
+        await Retries();
+        await Repair();
         ServiceArguments();
         await Replace();
         Options();
@@ -70,8 +72,11 @@ internal static class SetupChecks
             return Service is { } error ? Task.FromException(error) : Task.CompletedTask;
         }
         public bool MeshAgentInstalled() => MeshInstalled;
-        public string? MeshServer;
-        public string? MeshAgentServer() => MeshServer;
+        public string[]? MeshIdentity;
+        public string[]? MeshAgentIdentity() => MeshIdentity;
+        public string MeshStateFile => Path.Combine(StagingRoot, "..", "meshagent-state");
+        public string State => File.Exists(MeshStateFile) ? File.ReadAllText(MeshStateFile) : "yo'q";
+        public Action? OnDelay;
         public Task InstallMeshAgentAsync(string path)
         {
             Calls.Add("install");
@@ -83,6 +88,7 @@ internal static class SetupChecks
         public Task DelayAsync(TimeSpan delay)
         {
             Sleeps.Add(delay);
+            OnDelay?.Invoke();
             return Task.CompletedTask;
         }
     }
@@ -286,7 +292,7 @@ internal static class SetupChecks
         await rig.DisposeAsync();
         (code, rig) = await Run(() => EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found"));
         Check.True(code == 1 && rig.Count("bind") == 12 && rig.System.Sleeps.Count == 11 && rig.System.Sleeps.All(s => s == TimeSpan.FromSeconds(10)) &&
-            rig.Errors.Contains("panelda qo'lda bog'lang"), "12 x not_found: 1, 11 marta 10 s");
+            rig.Errors.Contains("hubda ko'rinmadi") && rig.System.State == MeshState.Pending, "12 x not_found: 1, 11 marta 10 s, keyin xizmat davom ettiradi");
         await rig.DisposeAsync();
         (code, rig) = await Run(Sequence(EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found"), bound));
         Check.True(code == 0 && rig.System.Sleeps.Count == 1, "not_found, keyin bog'landi");
@@ -302,17 +308,19 @@ internal static class SetupChecks
     // Kompyuterda oldingi hubning agenti turibdi.
     private static async Task OldMeshAgent()
     {
-        foreach (var (server, agent, installs, text) in new (string?, string, int, string)[]
+        string[] old = ["MeshID=0xA1", "ServerID=AAAA"];
+        foreach (var (server, agent, installs, text) in new (string[]?, string, int, string)[]
         {
-            ("AAAA", "MZ\r\nServerID=BBBB\r\n", 1, "boshqa hubniki: almashtiriladi"),
-            ("AAAA", "MZ\r\nServerID=AAAA\r\n", 0, "shu hubniki: tegilmaydi"),
-            (null, "MZ\r\nServerID=BBBB\r\n", 0, "begona agent: tegilmaydi"),
+            (old, "MZ\r\nMeshID=0xA1\r\nServerID=BBBB\r\n", 1, "boshqa hubniki: almashtiriladi"),
+            (old, "MZ\r\nMeshID=0xB2\r\nServerID=AAAA\r\n", 1, "shu hubdagi boshqa binoniki: almashtiriladi"),
+            (old, "MZ\r\nMeshID=0xA1\r\nServerID=AAAA\r\n", 0, "shu hub va binoniki: tegilmaydi"),
+            (null, "MZ\r\nMeshID=0xB2\r\nServerID=BBBB\r\n", 0, "begona agent: tegilmaydi"),
         })
         {
             var binds = 0;
             await using var rig = new Rig { Agent = () => new TestReply(200, Encoding.ASCII.GetBytes(agent)) };
             rig.Bind = () => ++binds < 3 ? EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found") : TestReply.Json(200, "{\"meshNodeId\":\"node\"}");
-            (rig.System.MeshInstalled, rig.System.MeshServer) = (true, server);
+            (rig.System.MeshInstalled, rig.System.MeshIdentity) = (true, server);
             Check.Eq(await rig.Run(), 0, text);
             Check.True(rig.Count("install") == installs && rig.Calls.Count(c => c.StartsWith("download", StringComparison.Ordinal)) == (server == null ? 0 : 1) && rig.Leftovers.Length == 0, text);
         }
@@ -342,6 +350,98 @@ internal static class SetupChecks
             Check.Eq(await rig.Run(), 5, "o'rnatilmadi: 5");
             Check.True(rig.Count("bind") == 0 && rig.Leftovers.Length == 0, "vaqtinchalik fayl baribir o'chiriladi");
         }
+    }
+
+    // Setup vaqtinchalik xatolarni o'zi yengadi, qolganini xizmatga qoldiradi.
+    private static async Task Retries()
+    {
+        await using (var rig = new Rig())
+        {
+            var (reply, claims) = (rig.Hub.Reply, 0);
+            rig.Hub.Reply = request => request.Path == "/api/v1/enrollments/claim" && ++claims < 3 ? EnrollChecks.Envelope(503, "upstream_unavailable") : reply!(request);
+            Check.Eq(await rig.Run(), 0, "hub ikki marta javob bermadi: uchinchisida ulanadi");
+            Check.True(claims == 3 && rig.System.State == MeshState.Done, "uch urinish, MeshAgent tugadi");
+            (claims, rig.Hub.Device) = (-100, Guid.NewGuid());
+            Check.True(await rig.Run(force: true) == 3 && claims == -97, "hub umuman javob bermasa: 3 urinishdan keyin 3");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.True(await rig.Run(ca: false) == 3 && rig.System.Sleeps.Count == 0, "sertifikat xatosi takrorlanmaydi");
+        }
+        await using (var rig = new Rig { Agent = () => EnrollChecks.Envelope(409, "conflict", "mesh_domain_required") })
+        {
+            Check.Eq(await rig.Run(), 5, "hub MeshAgent bermadi: 5");
+            Check.True(rig.System.State == MeshState.Pending && rig.Errors.Contains("o'zi qayta urinib ko'radi"), "xizmat davom ettiradi");
+            Check.Eq(await rig.Run(token: null, noMesh: true), 0, "--no-meshagent");
+            Check.Eq(rig.System.State, MeshState.Skip, "administrator tanlovi: xizmat ham o'rnatmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            // Xizmat ayni damda MeshAgent o'rnatyapti.
+            var busy = MeshState.TryOpen(rig.System.MeshStateFile);
+            rig.System.OnDelay = () => { if (rig.System.Sleeps.Count == 3) busy!.Dispose(); };
+            Check.True(await rig.Run() == 0 && rig.Count("install") == 1, "Setup xizmatni kutadi");
+            busy = MeshState.TryOpen(rig.System.MeshStateFile);
+            Check.True(await rig.Run(token: null) == 5 && rig.Count("install") == 1, "band bo'lib qolsa: 5, ikkinchi o'rnatish yo'q");
+            busy!.Dispose();
+        }
+    }
+
+    // Xizmat MeshAgent'ni o'zi tiklaydi: kompyuterga qayta borish kerak emas.
+    private static async Task Repair()
+    {
+        await using var rig = new Rig();
+        Check.Eq(await rig.Run(noMesh: true), 0, "ro'yxatdan o'tdi");
+        File.Delete(rig.System.MeshStateFile);
+        var clock = new FakeClock();
+        var profile = rig.Root.Store.Load()!;
+        using var client = new HubClient(profile.HubOrigin, profile.CaPem, new RequestSigner(profile.Key, profile.DeviceId, null, () => new DeviceClock().WallMs));
+        HubClient? hub = null;
+        var log = new List<string>();
+        var repair = new MeshRepair(new Running(), rig.System, () => rig.System.MeshStateFile, () => hub, clock, log.Add);
+        async Task<string> After(long seconds)
+        {
+            rig.Calls.Clear();
+            clock.Advance(seconds * 1000);
+            Check.Eq(await repair.CheckAsync(), "running", "holat asl xizmatdan");
+            return string.Join(", ", rig.Calls);
+        }
+        var download = $"download arch={Enrollment.Arch}";
+        Check.Eq(await After(200), "", "hubga ulanmagan: tegilmaydi");
+        hub = client;
+        rig.Agent = () => EnrollChecks.Envelope(409, "conflict", "mesh_domain_required");
+        Check.Eq(await After(0), download, "agent yo'q: hubdan so'raladi");
+        Check.Eq(await After(600), "", "hub bermadi: 15 daqiqa kutiladi (soatiga 5 yuklash chegarasi)");
+        rig.Agent = () => new TestReply(200, Encoding.ASCII.GetBytes("MZ-agent"));
+        rig.Bind = () => EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found");
+        Check.Eq(await After(301), $"{download}, install, bind", "hub tuzaldi: o'rnatiladi");
+        Check.Eq(rig.System.State, MeshState.Pending, "hali bog'lanmagan");
+        rig.Bind = () => TestReply.Json(200, "{\"meshNodeId\":\"node\"}");
+        Check.Eq(await After(16), "bind", "bog'lash takrorlanadi, qayta yuklanmaydi");
+        Check.True(rig.System.State == MeshState.Done && rig.Leftovers.Length == 0, "tugadi");
+        Check.Eq(await After(3600), "", "bog'langan yoki administrator ajratgan: tegilmaydi");
+
+        rig.System.MeshInstalled = false;
+        using (MeshState.TryOpen(rig.System.MeshStateFile)) Check.Eq(await After(3600), "", "Setup ishlayapti: tegilmaydi");
+        Check.Eq(await After(3600), $"{download}, install, bind", "keyin o'chirib tashlangan agent: qaytariladi");
+
+        // Kompyuter boshqa binoga ko'chdi, Setup solishtirishga ulgurmadi.
+        File.WriteAllText(rig.System.MeshStateFile, MeshState.Pending);
+        repair = new MeshRepair(new Running(), rig.System, () => rig.System.MeshStateFile, () => hub, clock, log.Add);
+        rig.System.MeshIdentity = ["MeshID=0xA1", "ServerID=AAAA"];
+        rig.Bind = () => EnrollChecks.Envelope(409, "conflict", "mesh_node_not_found");
+        Check.Eq(await After(200), $"bind, {download}, install", "eski binoning agenti almashtiriladi");
+        Check.Eq(await After(16), "bind", "bir marta");
+
+        rig.System.MeshInstalled = false;
+        File.WriteAllText(rig.System.MeshStateFile, MeshState.Skip);
+        Check.Eq(await After(5 * 3600), "", "--no-meshagent: o'rnatilmaydi");
+    }
+
+    private sealed class Running : NetSchool.Device.Helper.IMeshService
+    {
+        public Task<string> CheckAsync() => Task.FromResult("running");
+        public Task RestartAsync() => Task.CompletedTask;
     }
 
     private static void ServiceArguments()
@@ -471,6 +571,8 @@ internal static class SetupChecks
         Check.True(string.Join(' ', arguments) == "setup --hub https://hub" && stdin == null, "token'siz");
 
         var exe = Path.Combine("pkg", "hub-ca.pem");
+        Check.True(SetupOptions.SameHub("https://10.0.0.5:8443/", "https://10.0.0.5:8443") && !SetupOptions.SameHub("https://10.0.0.6:8443", "https://10.0.0.5:8443") &&
+            !SetupOptions.SameHub("", "") && !SetupOptions.SameHub(null, ""), "ichki sertifikat faqat o'z hubiga");
         Check.Eq(SetupOptions.ResolveCa("hub-ca.pem", "pkg", _ => true), Path.GetFullPath(exe), "nisbiy --ca: avval Setup papkasi");
         Check.Eq(SetupOptions.ResolveCa("hub-ca.pem", "pkg", p => p == Path.GetFullPath("hub-ca.pem")), Path.GetFullPath("hub-ca.pem"), "keyin joriy papka");
         var absolute = Path.GetFullPath("/etc/hub-ca.pem");

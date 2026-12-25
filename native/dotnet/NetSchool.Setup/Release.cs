@@ -11,6 +11,20 @@ internal sealed record Release(string Version, string ProductCode, Dictionary<st
     internal static string Metadata(string key) => Bundle.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == key).Value ?? "";
 
+    // Shu hub uchun yig'ilgan Setup ichidagi manzil va sertifikat (yo'q bo'lsa bo'sh va null).
+    internal static string Hub => Metadata("Hub");
+
+    // Sertifikat faqat o'zining hubiga ishlatiladi: qo'lda boshqa manzil yozilsa u ishonchli deb qo'shilmaydi.
+    internal static byte[]? HubCa(string? hub)
+    {
+        if (!SetupOptions.SameHub(hub, Hub)) return null;
+        using var source = Bundle.GetManifestResourceStream("hub-ca.pem");
+        if (source == null) return null;
+        using var copy = new MemoryStream();
+        source.CopyTo(copy);
+        return copy.ToArray();
+    }
+
     private static Stream Resource(string name) =>
         Bundle.GetManifestResourceStream(name) ?? throw new InvalidDataException($"Ichki fayl topilmadi: {name}");
 

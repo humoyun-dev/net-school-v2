@@ -448,7 +448,17 @@ function IssuedRoomCode(props: { code: CreateChromeosTokenResponse; onClose: () 
       {platform === 'windows' ? (
         <>
           <ol className="flex flex-col gap-5">
-            <Step n={1} text={t('tokens.step.settings')}>
+            <Step n={1} text={t('tokens.step.open')} />
+            <Step n={2} text={t('tokens.step.code', { when: when(expiresAt) })}>
+              <Copyable text={token} />
+            </Step>
+            <Step n={3} text={t('tokens.step.window', { hub: window.location.origin })} />
+          </ol>
+          <p>{t('tokens.keepSafe')}</p>
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">{t('tokens.byFile')}</summary>
+            <div className="mt-4 flex flex-col gap-4">
+              <p>{t('tokens.step.settings')}</p>
               <Button
                 variant="secondary"
                 className="self-start"
@@ -459,13 +469,11 @@ function IssuedRoomCode(props: { code: CreateChromeosTokenResponse; onClose: () 
                 <Download aria-hidden />
                 {SETTINGS}
               </Button>
-            </Step>
-            <Step n={2} text={t('tokens.step.together', { file: SETTINGS })} />
-            <Step n={3} text={t('tokens.step.window')} />
-          </ol>
-          <p>
-            {t('tokens.keepSafe')} {t('tokens.settingsSafe')}
-          </p>
+              <p>
+                {t('tokens.step.together', { file: SETTINGS })} {t('tokens.settingsSafe')}
+              </p>
+            </div>
+          </details>
           <details>
             <summary className="cursor-pointer text-sm font-medium">{t('tokens.byCommand')}</summary>
             <div className="mt-4 flex flex-col gap-4">
@@ -506,10 +514,14 @@ function IssuedRoomCode(props: { code: CreateChromeosTokenResponse; onClose: () 
           <p>{t('tokens.renew')}</p>
         </>
       )}
-      <p className="mt-2 text-sm text-muted-foreground">
-        {t('tokens.only')} ({t('tokens.until', { when: when(expiresAt) })}):
-      </p>
-      <Copyable text={token} />
+      {platform !== 'windows' && (
+        <>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t('tokens.only')} ({t('tokens.until', { when: when(expiresAt) })}):
+          </p>
+          <Copyable text={token} />
+        </>
+      )}
     </SecretOnce>
   );
 }

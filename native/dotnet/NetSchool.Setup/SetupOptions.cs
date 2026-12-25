@@ -20,6 +20,8 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
     internal string? Recordings { get; init; }
     internal bool ReplaceLegacy { get; init; }
 
+    internal static bool SameHub(string? a, string b) => b.Length > 0 && string.Equals(a?.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
     // Panel bergan sozlama fayli (Setup.exe yonida): oyna maydonlarini to'ldiradi. Yo'q yoki buzuq bo'lsa null — qo'lda yoziladi.
     internal static (string? Hub, string? Token)? ReadSettings(string path)
     {
@@ -37,11 +39,11 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
     {
         0 => "Tayyor. Kompyuter hubga ulandi.",
         3010 => "Tayyor. Windows’ni qayta yoqing.",
-        1 => "NetSchool o‘rnatildi va hubga ulandi. Masofadan boshqarish hali bog‘lanmadi: panelda qo‘lda bog‘lang.",
+        1 => "NetSchool o‘rnatildi va hubga ulandi. Masofadan boshqarish hali bog‘lanmadi: kompyuter buni o‘zi davom ettiradi. Bir soatda ham bog‘lanmasa, panelda qo‘lda bog‘lang.",
         2 => "Kod yoki administrator huquqi yetishmadi.",
-        3 => "Hubga ulanib bo‘lmadi. Manzilni, tarmoqni va Setup yonidagi hub-ca.pem faylini tekshiring.",
+        3 => "Hubga ulanib bo‘lmadi. Manzil va tarmoqni tekshirib, qayta urining.",
         4 => "Hub bu kodni yoki kompyuterni qabul qilmadi. Panelda yangi kod oling.",
-        5 => "NetSchool ishlayapti, lekin masofadan boshqarish dasturi (MeshAgent) o‘rnatilmadi.",
+        5 => "NetSchool ishlayapti. Masofadan boshqarish dasturi (MeshAgent) hali o‘rnatilmadi: kompyuter uni o‘zi qayta o‘rnatib ko‘radi.",
         _ => "O‘rnatish yakunlanmadi. Sababi yuqoridagi qatorlarda.",
     };
 

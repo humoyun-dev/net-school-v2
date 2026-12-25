@@ -159,7 +159,9 @@ internal static class StudentHost
             var legacy = new CutoverHost("NetSchoolHelper", Path.Combine(programData, "NetSchool"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSchool"), new DeviceClock(),
                 message => log.LogWarning("{Message}", message));
-            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, () => Cutover.LegacyMarker(legacy), log);
+            var host = new SetupSystem(ServiceName, Path.Combine(programData, "NetSchool"));
+            var mesh = new MeshRepair(new MeshWatch(), host, () => host.MeshStateFile, () => device.Client, new DeviceClock(), Limited(log));
+            var helper = CreateHelper(Path.Combine(programData, "NetSchool", "helper"), installDir, launcher, update, mesh, () => Cutover.LegacyMarker(legacy), log);
             var cutover = new Cutover(legacy, new DeviceClock(), message => log.LogWarning("{Message}", message));
             var web = new WebPipeServer(WebPipeServer.Identify, message => log.LogWarning("{Message}", message));
             var images = new WallpaperImages(device.DownloadAsync, wallpaper, new DeviceClock(), message => log.LogWarning("{Message}", message));
@@ -242,7 +244,7 @@ internal static class StudentHost
     }
 
     // Kuchli bloklash (Go helper o'rnida): holat `%ProgramData%\NetSchool\helper` da, guard shu exe'ning `--guard` rejimi.
-    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, SelfUpdate update, Func<string?> legacy, ILogger log)
+    private static HelperHost CreateHelper(string directory, string installDir, SessionLauncher launcher, SelfUpdate update, IMeshService mesh, Func<string?> legacy, ILogger log)
     {
         var clock = new DeviceClock();
         Action<string> warn = message => log.LogWarning("{Message}", message);
@@ -292,7 +294,7 @@ internal static class StudentHost
                 new ProcScanner(processes, allow, self, TimeSpan.FromMilliseconds(250)), shell, Cad(), clock, version, dirReady, warn, Os(),
                 new SoftwareAgent(hub, new MsiInstaller(packages), Packages, Path.Combine(directory, "software-journal.json"), softwareLog, update),
                 new AccountAgent(hub, accountSystem, Path.Combine(directory, "accounts-journal.json"), accountsLog),
-                new MeshWatch(), () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi"), legacy),
+                mesh, () => KeepAwake.Hold("NetSchool: sinf kompyuteri uxlamaydi"), legacy),
             dirReady, new ImpersonatedPeer(), () => GuardPipe.CreateServer(),
             session => launcher.StartSystem(Environment.ProcessPath!, session, "--guard"), clock, warn, browser.Forget);
     }

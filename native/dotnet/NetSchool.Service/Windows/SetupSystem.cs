@@ -118,7 +118,7 @@ internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupS
 
     private static string MeshAgentRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Mesh Agent");
 
-    public string? MeshAgentServer()
+    public string[]? MeshAgentIdentity()
     {
         try
         {
@@ -127,12 +127,23 @@ internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupS
                 var lines = File.ReadAllLines(file);
                 // Hub har bino uchun `NetSchool — <bino>` guruhini ochadi; boshqa guruh — begona agent.
                 if (lines.Any(line => line.StartsWith("MeshName=NetSchool ", StringComparison.Ordinal)) &&
-                    lines.FirstOrDefault(line => line.StartsWith("ServerID=", StringComparison.Ordinal)) is { Length: > 9 } server)
-                    return server[9..].Trim();
+                    lines.Where(line => line.StartsWith("ServerID=", StringComparison.Ordinal) || line.StartsWith("MeshID=", StringComparison.Ordinal))
+                        .Select(line => line.Trim()).ToArray() is { Length: 2 } identity)
+                    return identity;
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return null;
+    }
+
+    public string MeshStateFile
+    {
+        get
+        {
+            var service = Path.Combine(dataRoot, "service");
+            if (DataDir.EnsureProtected(service) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
+            return Path.Combine(service, "meshagent-state");
+        }
     }
 
     public async Task InstallMeshAgentAsync(string path)

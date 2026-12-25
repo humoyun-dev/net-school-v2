@@ -64,7 +64,7 @@ internal static class Program
         {
             if (!IsAdministrator())
                 return (2, "Administrator huquqi kerak (yoki GPO startup skriptida SYSTEM sifatida).");
-            if (options.Ca != null && (ca = SetupOptions.ResolveCa(options.Ca, Path.GetDirectoryName(Environment.ProcessPath)!, File.Exists)) == null)
+            if (options.Ca != null && (ca = SetupOptions.ResolveCa(options.Ca, Path.GetDirectoryName(Environment.ProcessPath)!, File.Exists)) == null && Release.HubCa(options.Hub) == null)
                 return (3, $"CA fayli topilmadi (Setup.exe yonidan va joriy papkadan qidirildi): {options.Ca}");
         }
 
@@ -118,7 +118,11 @@ internal static class Program
         }
         if (result == 1602) return (options.Unattended ? 6 : result, "Windows Installer o‘rnatishni bekor qildi.");
         StudentMachine.CheckInstalledService();
-        if (options.Unattended) return (SetupOptions.ExitCode(result, SetUp(options, ca)), null);
+        if (options.Unattended)
+        {
+            if (ca == null && Release.HubCa(options.Hub) is { } pem) ca = stage.WriteCa(pem);
+            return (SetupOptions.ExitCode(result, SetUp(options, ca)), null);
+        }
 #else
         int result = PackageMsi.Install(stage.MsiPath, release, false);
 #endif

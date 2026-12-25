@@ -7,6 +7,8 @@
     <PackageDirectory Condition="'$(PackageRole)' == 'Teacher'">$(TeacherPackageDir)</PackageDirectory>
     <PackageDirectory Condition="'$(PackageRole)' == 'Student'">$(StudentPackageDir)</PackageDirectory>
     <DefineConstants Condition="'$(PackageRole)' == 'Student'">$(DefineConstants);STUDENT_SETUP</DefineConstants>
+    <!-- Faqat LAB imzosi bilan yig'ilganda (scripts/release-dotnet.mjs o'zi qo'yadi): Authenticode.cs. -->
+    <DefineConstants Condition="'$(LabSignature)' == 'true'">$(DefineConstants);LAB_SIGNATURE</DefineConstants>
     <AssemblyName>NetSchool-$(PackageRole)-Setup</AssemblyName>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -25,6 +27,9 @@
     <EmbeddedResource Include="$(PackageDirectory)/NetSchool-$(PackageRole).msi" LogicalName="$(PackageRole).msi" />
     <EmbeddedResource Include="$(PackageDirectory)/manifest.json" LogicalName="Release.json" />
     <AssemblyMetadata Include="PublisherSha256" Value="$(PublisherSha256)" />
+    <!-- Ixtiyoriy: shu maktab hubi. Bo'lsa Setup yonida boshqa fayl kerak emas, faqat xona kodi yoziladi. -->
+    <AssemblyMetadata Include="Hub" Value="$(SetupHub)" />
+    <EmbeddedResource Include="$(SetupHubCa)" LogicalName="hub-ca.pem" Condition="'$(SetupHubCa)' != ''" />
   </ItemGroup>
   <ItemGroup Condition="'$(PackageRole)' != 'Student'">
     <Compile Remove="StudentMachine.cs;SetupWindow.cs" />
@@ -41,11 +46,11 @@
   </Target>
   <!-- Eski vaqt tamg‘ali boshqa MSI/manifestga o‘tilsa ham C# resurslarini qayta yig‘amiz. -->
   <Target Name="TrackEmbeddedRelease" BeforeTargets="CoreCompile">
-    <GetFileHash Files="$(PackageDirectory)/NetSchool-$(PackageRole).msi;$(PackageDirectory)/manifest.json" Algorithm="SHA256">
+    <GetFileHash Files="$(PackageDirectory)/NetSchool-$(PackageRole).msi;$(PackageDirectory)/manifest.json;$(SetupHubCa)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="_ReleaseInputs" />
     </GetFileHash>
     <WriteLinesToFile File="$(IntermediateOutputPath)release.inputs" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="@(_ReleaseInputs->'%(FileHash)');$(PublisherSha256);$(PackageRole)" />
+                      Lines="@(_ReleaseInputs->'%(FileHash)');$(PublisherSha256);$(PackageRole);$(SetupHub);$(LabSignature)" />
     <ItemGroup>
       <CustomAdditionalCompileInputs Include="$(IntermediateOutputPath)release.inputs" />
     </ItemGroup>

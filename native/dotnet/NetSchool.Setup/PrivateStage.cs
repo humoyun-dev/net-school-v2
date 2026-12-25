@@ -56,6 +56,15 @@ internal sealed class PrivateStage : IDisposable
         catch { Dispose(); throw; }
     }
 
+    // Ichki hub sertifikati xizmatning `setup --ca` buyrug'iga fayl qilib beriladi.
+    internal string WriteCa(byte[] pem)
+    {
+        var path = Path.Combine(DirectoryPath, "hub-ca.pem");
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        file.Write(pem);
+        return path;
+    }
+
     // Yangi fayl egasi token sozlamasiga bog'liq: aniq qo'yiladi.
     internal static void OwnByAdministrators(string path)
     {
@@ -90,7 +99,11 @@ internal sealed class PrivateStage : IDisposable
     {
         try
         {
-            try { if (stageHandle != null) File.Delete(MsiPath); }
+            try
+            {
+                if (stageHandle != null)
+                    foreach (var file in Directory.GetFiles(DirectoryPath)) File.Delete(file);
+            }
             finally { stageHandle?.Dispose(); }
             if (created) Directory.Delete(DirectoryPath);
         }
