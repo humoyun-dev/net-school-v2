@@ -248,7 +248,7 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
     {
         for (var attempt = 0; ; attempt++)
         {
-            var ws = _ws = Prepare();
+            var ws = _ws = Prepare(attempt > 0);
             try
             {
                 await ws.ConnectAsync(_uri, _hub.Transport, ct);
@@ -263,10 +263,10 @@ internal sealed class HubThumbnailSocket : IThumbnailSocket
         _ = ReceiveAsync();
     }
 
-    private ClientWebSocket Prepare()
+    private ClientWebSocket Prepare(bool retry)
     {
         var ws = new ClientWebSocket();
-        foreach (var (name, value) in _hub.Sign(HttpMethod.Get, _uri.PathAndQuery, [])) ws.Options.SetRequestHeader(name, value);
+        foreach (var (name, value) in _hub.Sign(HttpMethod.Get, _uri.PathAndQuery, [], retry)) ws.Options.SetRequestHeader(name, value);
         ws.Options.CollectHttpResponseDetails = true;
         return ws;
     }

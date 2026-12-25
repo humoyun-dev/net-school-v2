@@ -252,6 +252,14 @@ internal static class HubClientChecks
         await download.DownloadAsync("/mesh-agent", file, 1024, default);
         File.Delete(file);
         Check.Eq(hub.Requests.Count, 4, "yuklab olishda ham");
+
+        // Teskarisi: soat 20 s oldinda. Xizmat soatini moslagan, yangi ochilgan Setup esa xom soat bilan imzolab, hub uni qabul qilgan.
+        (shift, last) = (-20_000, 1);
+        using var service = Client(hub, ca.Pem);
+        await Get(service, "/heartbeat");
+        last = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 20;
+        await Get(service, "/heartbeat");
+        Check.Eq(hub.Requests.Count, 7, "soat oldinda: bir marta qayta imzolash yetadi");
     }
 
     private static async Task Lanes(TestCa ca)

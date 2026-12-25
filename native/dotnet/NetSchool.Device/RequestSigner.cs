@@ -42,13 +42,14 @@ public sealed class RequestSigner(DeviceKey key, Guid deviceId, string? signer, 
     }
 
     // `retry`: hub 401 berdi. Shu kalit bilan boshqa jarayon ham imzolagan bo'lishi mumkin (Setup va xizmat), `Date` esa soniyaga
-    // kesilgani uchun bizning hub vaqtimiz unikidan 1 s gacha orqada: hub vaqtining yuqori chegarasi olinadi.
+    // kesilgani uchun bizning hub vaqtimiz unikidan 1 s gacha orqada: hub vaqtining yuqori chegarasi olinadi. Soat oldinda bo'lsa u
+    // jarayon hali moslanmagan xom soat bilan imzolagan bo'lishi mumkin (hub 30 s gacha qabul qiladi): bunda xom soat olinadi.
     public IReadOnlyList<KeyValuePair<string, string>> Sign(string method, string pathWithQuery, ReadOnlySpan<byte> body, bool retry = false)
     {
         long ts;
         lock (_gate)
         {
-            var offset = retry && _skewMs is { } skew ? Math.Max(_offsetMs, skew + 1_000) : _offsetMs;
+            var offset = !retry || _skewMs is not { } skew ? _offsetMs : Math.Max(skew > 1_000 - HubWindowMs ? 0 : _offsetMs, skew + 1_000);
             ts = Math.Max(wallMs() + offset, _last + 1);
             _last = ts;
         }
