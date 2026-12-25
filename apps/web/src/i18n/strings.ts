@@ -225,7 +225,8 @@ export const uz = {
     "Kompyuter nomini yozing (har biriga boshqa nom), videolar diskini tanlang va «O'rnatish» tugmasini bosing. Nom o'zgargan bo'lsa, oxirida kompyuterni qayta yoqing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi. Hub manzili bo'sh turgan bo'lsa, {hub} deb yozing.",
   'tokens.step.together':
     "Uni NetSchool-Student-Setup.exe bilan bitta papkaga (fleshka ham bo'ladi) qo'ying: {file}. O'rnatuvchi hubga ulana olmasa, hub-ca.pem faylini ham shu yerga qo'ying.",
-  'tokens.step.settings': "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda faqat kompyuter nomi yoziladi:",
+  'tokens.step.settings':
+    "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda faqat kompyuter nomi yoziladi:",
   'tokens.only': "Faqat kod kerak bo'lsa",
   'tokens.renew':
     "Kod muddati tugasa yoki to'xtatilsa, yangi Chromebook'lar qo'shilmaydi, qo'shilganlari esa keyingi foydalanuvchi almashganda ishlamay qoladi. Shuning uchun muddat tugashidan oldin yangi kod oling, uni Google Admin'ga qo'ying, keyin eskisini to'xtating.",
