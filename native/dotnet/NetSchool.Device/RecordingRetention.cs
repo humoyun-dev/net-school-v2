@@ -114,6 +114,12 @@ public static partial class RecordingRetention
     public static long Limit(long free, long used, long min = RecordingLimits.ArchiveMaxBytes) =>
         Math.Clamp(free + used - RecordingLimits.DiskReserveBytes, min, RecordingLimits.VideoMaxBytes);
 
+    // Yuborilmagan bo'laklar arxivdagi (hubga yuborilgan) videolardan muhimroq: arxiv joyi ham ularga hisoblanadi, soatlik tozalash arxivni qisqartiradi.
+    public static long SpoolLimit(RecordingSpool spool, long? free = null) =>
+        Limit(free ?? Free(spool.SpoolDir), spool.TotalBytes() + Size(RecordingVideo.Folders(spool.ArchiveDir)), RecordingLimits.SpoolMinBytes);
+
+    public static long Size(IEnumerable<string> folders) => folders.Sum(d => new DirectoryInfo(d).EnumerateFiles().Sum(f => f.Length));
+
     // Bo'sh joy noma'lum bo'lsa 0: eng kichik chegara.
     public static long Free(string dir)
     {
@@ -186,7 +192,7 @@ public sealed class RecordingMaintenance(RecordingSpool spool, Func<long>? now =
             try
             {
                 var folders = RecordingVideo.Folders(spool.ArchiveDir);
-                var archived = folders.Sum(d => new DirectoryInfo(d).EnumerateFiles().Sum(f => f.Length));
+                var archived = RecordingRetention.Size(folders);
                 RecordingRetention.Prune(folders, at, RecordingLimits.ArchiveMaxAge, RecordingRetention.Limit(free?.Invoke() ?? RecordingRetention.Free(spool.ArchiveDir), archived));
                 RemoveEmpty(folders);
             }

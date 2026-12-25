@@ -297,6 +297,10 @@ internal static class VideoChecks
         // Eski versiyadan qolgan bo'laklar birinchi tozalashda birlashadi; muddat videoning oxirgi lahzasidan.
         var spool = SpoolChecks.NewSpool(out var root);
         Directory.CreateDirectory(spool.ArchiveDir);
+        var sent = Path.Combine(spool.ArchiveDir, "katta.bin");
+        using (var file = File.Create(sent)) file.SetLength(6 * gib);
+        Check.True(RecordingRetention.SpoolLimit(spool, 8 * gib) == 4 * gib && RecordingRetention.SpoolLimit(spool, 0) == gib, "yuborilmagan bo'laklar yuborilgan arxivdan ustun: arxiv joyi ham hisoblanadi");
+        File.Delete(sent);
         for (var i = 0; i < 3; i++) File.WriteAllBytes(Path.Combine(spool.ArchiveDir, $"{Noon + i * 60_000}_{Noon / 1000 + i * 60}_2500_none.mp4"), Piece(i));
         var now = Noon + 3 * 86_400_000L;
         var logs = new List<string>();

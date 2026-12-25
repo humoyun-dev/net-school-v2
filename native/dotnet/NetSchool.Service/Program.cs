@@ -390,7 +390,7 @@ internal static class StudentHost
         pipe.RecordingLog = message => log.LogWarning("{Message}", message);
         var recorder = new Recorder(new UiRecordingSink(pipe), clock);
         var uploads = new SpoolUploader(spools, new HubRecordingUploader(hub),
-            () => spools.Current is { } s ? RecordingRetention.Limit(RecordingRetention.Free(s.SpoolDir), s.TotalBytes(), RecordingLimits.SpoolMinBytes) : long.MaxValue,
+            () => spools.Current is { } s ? RecordingRetention.SpoolLimit(s) : long.MaxValue,
             new SpoolUploaderOptions { Log = message => log.LogWarning("{Message}", message) });
         // Kabel qaytdi / manzil o'zgardi: uzilgan sikllar backoff'ni kutmay qayta uriniladi (D05).
         var network = new SystemNetworkSignal();

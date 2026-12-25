@@ -129,6 +129,8 @@ public sealed partial class Recorder
         {
             try { _sink.Renew(start.LeaseMs, start.HubClock); }
             catch (Exception) { }
+            // Shu orada Stop kelgan bo'lsa yangilash yozuvni qayta boshlamasin.
+            return;
         }
         if (stopping != null)
         {

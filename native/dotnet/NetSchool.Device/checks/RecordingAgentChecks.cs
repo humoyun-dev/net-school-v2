@@ -164,17 +164,23 @@ internal static class RecordingAgentChecks
         var file = Path.Combine(dir, "exam.json");
         try
         {
-            // Kompyuter soati 90 s orqada: bo'laklar baribir hub vaqtida belgilanadi.
+            // Kompyuter soati avval 90 s orqada, keyin bir kun oldinda: bo'laklar baribir hub vaqtida belgilanadi.
             var first = new FakeSink();
             await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 50_000, WallMs = Now - 90_000 }, keepDir: true, recorder: new Recorder(first)))
             {
                 rig.Sim.Heartbeat = () => TestReply.Json(200, WithExamLease(HubSim.NoLesson, 19_000, 19_000));
                 rig.Agent.Start();
                 await Checks.Eventually(() => first.Starts == 1 && File.Exists(file), "qayta yonish: imtihon eslab qolindi");
+                // Hub uzilgan paytda kompyuter soati bir kun oldinga surildi: farq hubsiz ham yangilanadi.
+                rig.Sim.Heartbeat = () => AgentRig.HubDown;
+                await Checks.Eventually(() => rig.Last == HubState.Offline, "qayta yonish: hub uzildi");
+                var before = File.ReadAllText(file);
+                rig.Clock.WallMs += 86_400_000;
+                await Checks.Eventually(() => File.ReadAllText(file) != before, "uzilish paytida soat o'zgardi: eslatma yangilandi");
             }
             Check.True(first.Events.Last() == "stop" && File.Exists(file), "agent to'xtadi: yozuv to'xtadi, eslatma qoldi");
             var again = new FakeSink();
-            await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 1_000, WallMs = Now - 90_000 }, keepDir: true, recorder: new Recorder(again)))
+            await using (var rig = AgentRig.Create(dir: dir, clock: new FakeClock { MonotonicMs = 1_000, WallMs = Now - 90_000 + 86_400_000 }, keepDir: true, recorder: new Recorder(again)))
             {
                 rig.Sim.Heartbeat = () => AgentRig.HubDown;
                 rig.Agent.Start();
@@ -200,6 +206,8 @@ internal static class RecordingAgentChecks
                 await Checks.Eventually(() => rig.Last == HubState.Offline, $"{why}: offline");
                 await Task.Delay(150);
                 Check.Eq(old.Starts, starts, $"{why}: yozuv {(starts == 1 ? "davom etadi" : "boshlanmaydi")}");
+                rig.Sim.Heartbeat = () => TestReply.Json(200, HubSim.NoLesson);
+                await Checks.Eventually(() => !File.Exists(file), $"{why}: hub imtihon yo'q dedi, fayl o'chdi");
             }
         }
         finally { Directory.Delete(dir, true); }

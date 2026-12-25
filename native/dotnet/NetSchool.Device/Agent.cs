@@ -356,6 +356,7 @@ public sealed class Agent
                 var hub = Classify(e, ref unauthorized);
                 // Hub javob berdi va bu qurilmani tanimadi (ro'yxatdan chiqarilgan): bu uzilish emas, imtihon ham tugaydi.
                 if (hub == HubState.Rejected) KeepExam(null);
+                else SaveExam();
                 await HoldExamAsync();
                 // Hub bilan aloqa yo'q: o'qituvchi ekrani oynasi o'quvchini to'sib turmasin.
                 await ApplyShowAsync(null, ct);
@@ -589,25 +590,36 @@ public sealed class Agent
         return Task.CompletedTask;
     }
 
-    // Hubning so'nggi javobi: imtihon yoqiq (`exam`) yoki o'chiq (null). Faylga faqat o'zgarganda va soatiga bir marta yoziladi (`SeenAt`).
+    // Hubning so'nggi javobi: imtihon yoqiq (`exam`) yoki o'chiq (null).
     private void KeepExam(RecordingStart? exam)
     {
-        var mono = _clock.MonotonicMs;
-        lock (_gate) (_exam, _examSeen) = (exam, mono);
+        lock (_gate) (_exam, _examSeen) = (exam, _clock.MonotonicMs);
+        SaveExam();
+    }
+
+    // Faylga faqat o'zgarganda va soatiga bir marta yoziladi (`SeenAt`). Hubsiz ham chaqiriladi: uzilish paytida kompyuter soati o'zgarsa farq yangilanadi,
+    // aks holda qayta yongach bo'laklar noto'g'ri vaqt bilan ketib, hub ularni rad etardi.
+    private void SaveExam()
+    {
         if (deps.ExamFile is not { } path) return;
+        RecordingStart? exam;
+        long seen;
+        lock (_gate) (exam, seen) = (_exam, _examSeen);
         try
         {
             if (exam == null)
             {
-                if (_examSaved != null) File.Delete(path);
+                // Ishga tushganda o'qib bo'lmagan eslatma ham qolmasin.
+                File.Delete(path);
                 _examSaved = null;
                 return;
             }
-            var hub = (exam.HubClock ?? _clock.WallMs - mono) + mono;
+            var (mono, wall) = (_clock.MonotonicMs, _clock.WallMs);
+            var clock = exam.HubClock ?? wall - mono;
             var hold = new ExamHold
             {
                 ExamAt = exam.ExamAt, SegmentSeconds = exam.SegmentSeconds, Fps = exam.Fps, MaxWidth = exam.MaxWidth, BitrateKbps = exam.BitrateKbps,
-                LeaseMs = exam.LeaseMs, HubOffsetMs = hub - _clock.WallMs, SeenAt = hub,
+                LeaseMs = exam.LeaseMs, HubOffsetMs = clock + mono - wall, SeenAt = clock + seen,
             };
             if (_examSaved is { } old && old with { HubOffsetMs = hold.HubOffsetMs, SeenAt = hold.SeenAt } == hold
                 && Math.Abs(old.HubOffsetMs - hold.HubOffsetMs) < 1_000 && hold.SeenAt - old.SeenAt < 3_600_000) return;
