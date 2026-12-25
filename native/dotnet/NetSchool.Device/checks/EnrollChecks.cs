@@ -84,7 +84,10 @@ internal static class EnrollChecks
         Check.Eq(Enrollment.SanitizeHostname(new string('x', 400)).Length, 253, "hostname: 253 belgi");
         Check.Eq(Enrollment.SanitizeHostname("pc-01.school.lan"), "pc-01.school.lan", "hostname: o'zgarmaydi");
 
-        Check.Eq(Enrollment.MachineId(Guid1), Guid1, "MachineGuid o'qiladi");
+        Check.Eq(Enrollment.MachineId(Guid1, []), Guid1, "MachineGuid o'qiladi");
+        string? Clone(params string[] cards) => Enrollment.MachineId(Guid1, cards);
+        Check.True(Clone("AA", "BB") is { Length: <= 128 } id && id.StartsWith(Guid1) && id != Clone("AA", "CC"), "bitta diskdan ko'chirilgan ikki Windows farqlanadi");
+        Check.Eq(Clone("AA", "BB"), Clone("BB", "AA", "BB"), "o'sha kompyuter: kartalar tartibi ahamiyatsiz");
         foreach (var bad in new[] { null, "", "not-a-guid", "{" + Guid1 + "}", Guid1 + "\n" })
             Check.True(Enrollment.MachineId(bad) == null, $"MachineGuid yaroqsiz: {bad ?? "null"}");
 

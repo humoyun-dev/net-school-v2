@@ -180,6 +180,19 @@ internal static class SetupServiceChecks
         // Token a'zolikni tekshirish uchun nusxalanadi (DuplicateTokenEx): faqat Query bilan ochilgan dastak "Access denied" beradi.
         using (var me = WindowsIdentity.GetCurrent())
             Check.Eq(new SetupSystem(missing, dir).IsAdmin(), new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator), "administrator tekshiruvi ishlaydi");
+        // Kompyuter nomini haqiqatan o'zgartiradi: faqat bir martalik Wine prefiksida.
+        if (PipeChecks.IsWine)
+        {
+            var system = new SetupSystem(missing, dir);
+            var name = Environment.MachineName;
+            Check.True(!system.RenamePending(), "nom o'zgarmagan: qayta yoqish kerak emas");
+            system.RenameComputer(name.ToLowerInvariant());
+            Check.True(!system.RenamePending(), "hozirgi nom yozildi: hech narsa o'zgarmaydi");
+            system.RenameComputer("LAB404-02");
+            Check.True(system.RenamePending(), "yangi nom: Windows qayta yonishi kutiladi");
+            system.RenameComputer(name);
+            Check.True(!system.RenamePending(), "fikridan qaytdi: avvalgi nom qoladi");
+        }
         var host = new UninstallHost(missing, dir);
         host.StopService();
         host.StartService();

@@ -16,6 +16,7 @@ internal static class SetupChecks
         await Downloads();
         await Retries();
         await Repair();
+        await Naming();
         ServiceArguments();
         await Replace();
         Options();
@@ -77,6 +78,15 @@ internal static class SetupChecks
         public string MeshStateFile => Path.Combine(StagingRoot, "..", "meshagent-state");
         public string State => File.Exists(MeshStateFile) ? File.ReadAllText(MeshStateFile) : "yo'q";
         public Action? OnDelay;
+        public bool Renamed;
+        public Exception? Rename;
+        public bool RenamePending() => Renamed;
+        public void RenameComputer(string name)
+        {
+            Calls.Add($"rename {name}");
+            if (Rename is { } error) throw error;
+            Renamed = true;
+        }
         public Task InstallMeshAgentAsync(string path)
         {
             Calls.Add("install");
@@ -125,9 +135,9 @@ internal static class SetupChecks
             };
         }
 
-        public Task<int> Run(string? token = Nse, bool ca = true, bool force = false, bool noMesh = false, bool quiet = false, string? hub = null, bool replace = false, string? drive = null)
+        public Task<int> Run(string? token = Nse, bool ca = true, bool force = false, bool noMesh = false, bool quiet = false, string? hub = null, bool replace = false, string? drive = null, string? name = null)
         {
-            var args = new SetupArgs(hub ?? Hub.Origin, ca ? CaFile : null, noMesh, quiet, force) { ReplaceLegacy = replace, Recordings = drive };
+            var args = new SetupArgs(hub ?? Hub.Origin, ca ? CaFile : null, noMesh, quiet, force) { ReplaceLegacy = replace, Recordings = drive, Name = name };
             return Setup.RunAsync(args, token, System, Root.Store, EnrollChecks.Guid1, Out.Add, Err.Add);
         }
 
@@ -443,6 +453,43 @@ internal static class SetupChecks
         Check.Eq(await After(5 * 3600), "", "--no-meshagent: o'rnatilmaydi");
     }
 
+    // Kompyuter nomi: hub yangi nomni darhol biladi, MeshAgent esa Windows qayta yongach o'rnatiladi (ungacha u eski nomni aytadi).
+    private static async Task Naming()
+    {
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(name: "LAB404-02"), 3010, "nom o'zgardi: qayta yoqish kerak");
+            Check.Eq(string.Join(", ", rig.Calls), "root, trustCa, rename LAB404-02, claim, service restart", "avval nom, keyin kod; MeshAgent hozir o'rnatilmaydi");
+            Check.True(rig.Hub.Claims[^1]["hostname"]!.GetValue<string>() == "LAB404-02" && rig.System.State == MeshState.Pending, "hub yangi nomni biladi, MeshAgent xizmatga qoladi");
+
+            var clock = new FakeClock();
+            var profile = rig.Root.Store.Load()!;
+            using var client = new HubClient(profile.HubOrigin, profile.CaPem, new RequestSigner(profile.Key, profile.DeviceId, null, () => new DeviceClock().WallMs));
+            var repair = new MeshRepair(new Running(), rig.System, () => rig.System.MeshStateFile, () => client, clock, _ => { });
+            rig.Calls.Clear();
+            clock.Advance(200_000);
+            await repair.CheckAsync();
+            Check.Eq(rig.Calls.Count, 0, "qayta yonmaguncha xizmat ham o'rnatmaydi");
+            rig.System.Renamed = false;
+            await repair.CheckAsync();
+            Check.True(rig.Count("install") == 1 && rig.System.State == MeshState.Done, "qayta yongach o'zi o'rnatadi va bog'laydi");
+        }
+        await using (var rig = new Rig())
+        {
+            rig.System.Rename = new IOException("domen");
+            Check.True(await rig.Run(name: "LAB404-02") == 6 && rig.Count("claim") == 0 && rig.Errors.Contains("domen"), "nom o'zgarmadi: kod ishlatilmaydi");
+        }
+        await using (var rig = new Rig())
+        {
+            Check.Eq(await rig.Run(name: "LAB404-02", noMesh: true), 3010, "--no-meshagent bilan ham qayta yoqish kerak");
+            rig.System.Legacy = true;
+            rig.System.RootTrusted = false;
+            rig.Calls.Clear();
+            Check.Eq(await rig.Run(name: "LAB404-03", noMesh: true, replace: true), 3010, "eski NetSchool o'rniga ham nom bilan");
+            Check.True(string.Join(", ", rig.Calls).StartsWith("trustCa, rename LAB404-03, claim, remove legacy"), "eskisi nom va kod qabul qilingach olinadi");
+        }
+    }
+
     private sealed class Running : NetSchool.Device.Helper.IMeshService
     {
         public Task<string> CheckAsync() => Task.FromResult("running");
@@ -547,10 +594,14 @@ internal static class SetupChecks
         Check.True(Parse(["--verify-only"]) is { VerifyOnly: true }, "--verify-only");
         var full = Parse(["--hub", "https://hub", "--token", Nse, "--ca", "hub-ca.pem", "--force", "--no-meshagent", "--quiet"])!;
         Check.True(full is { Unattended: true, Token: Nse, Ca: "hub-ca.pem", Force: true, NoMeshAgent: true, Quiet: true }, "hamma bayroq");
-        var window = full with { Recordings = "D", ReplaceLegacy = true };
-        Check.True(SetupArgs.Parse(window.ServiceCommand("/pkg/hub-ca.pem").Arguments[1..], out var viaStdin) is { Recordings: "D", ReplaceLegacy: true } && viaStdin, "oyna tanlovi xizmatga yetadi");
+        var window = full with { Recordings = "D", ReplaceLegacy = true, Name = "LAB404-02" };
+        Check.True(SetupArgs.Parse(window.ServiceCommand("/pkg/hub-ca.pem").Arguments[1..], out var viaStdin) is { Recordings: "D", ReplaceLegacy: true, Name: "LAB404-02" } && viaStdin, "oyna tanlovi xizmatga yetadi");
         Check.True(Parse(["--hub", "https://hub", "--recordings", "C", "--replace-legacy"]) is { Recordings: "C", ReplaceLegacy: true }, "disk buyruq satrida ham");
         Check.True(Parse(["--hub", "https://hub", "--recordings", "E"]) == null && SetupArgs.Parse(["--hub", "https://hub", "--recordings", @"D:\x"], out _) == null, "faqat C yoki D");
+        Check.True(Parse(["--hub", "https://hub", "--name", "LAB404-02"]) is { Name: "LAB404-02" }, "nom buyruq satrida ham");
+        foreach (var good in new[] { "A", "PC1", "home-pc", "LAB404-02-ABCDE" }) Check.True(SetupOptions.ValidName(good), $"nom yaroqli: {good}");
+        foreach (var bad in new[] { "", "404", "-PC", "PC-", "PC 1", "PC_1", "KOMPYUTER-NOMI-1", "o‘quv", "PC1\n" })
+            Check.True(!SetupOptions.ValidName(bad) && Parse(["--hub", "https://hub", "--name", bad]) == null, $"nom yaroqsiz: {bad}");
         var file = Path.GetTempFileName();
         File.WriteAllText(file, "{\"hub\":\"https://hub\",\"token\":\"nsk_x\"}");
         Check.True(SetupOptions.ReadSettings(file) is ("https://hub", "nsk_x"), "panel bergan sozlama fayli");
@@ -591,6 +642,7 @@ internal static class SetupChecks
         Check.Eq(SetupOptions.ExitCode(3010, 0), 3010, "qayta yuklash kerak");
         Check.Eq(SetupOptions.ExitCode(3010, 4), 4, "setup xatosi ustun");
         Check.Eq(SetupOptions.ExitCode(0, 1), 1, "bog'lash qo'lda");
+        Check.Eq(SetupOptions.ExitCode(0, 3010), 3010, "yangi nom: qayta yoqish kerak");
 
         const string image = @"C:\Program Files\NetSchool Student\Service\NetSchool.Service.exe";
         var command = $"\"{image}\" --student-service";

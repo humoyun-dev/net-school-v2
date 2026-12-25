@@ -1,12 +1,15 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.ServiceProcess;
+using Microsoft.Win32;
 using NetSchool.Device;
 
 namespace NetSchool.Service;
 
 // `ISetupSystem` ning Windows realizatsiyasi. Dasturlar mutlaq yo'lda, qat'iy argumentlar bilan, shell'siz.
 [SupportedOSPlatform("windows")]
-internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupSystem
+internal sealed partial class SetupSystem(string serviceName, string dataRoot) : ISetupSystem
 {
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(5), StopWait = TimeSpan.FromSeconds(60), StartWait = TimeSpan.FromSeconds(30);
     private static string System32 => Environment.GetFolderPath(Environment.SpecialFolder.System);
@@ -83,6 +86,27 @@ internal sealed class SetupSystem(string serviceName, string dataRoot) : ISetupS
     {
         if (DataDir.EnsureRoot(dataRoot) is { } aside) Console.Error.WriteLine($"ogohlantirish: ishonchsiz katalog chetga olindi: {aside}");
     }
+
+    // Registrda ikki nom turadi: Windows qayta yongach ishlaydigani va hozirgisi.
+    private static string? ComputerName(string key)
+    {
+        using var names = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\ComputerName\{key}");
+        return names?.GetValue("ComputerName") as string;
+    }
+
+    public bool RenamePending() => ComputerName("ComputerName") is { } next && ComputerName("ActiveComputerName") is { } now &&
+        !next.Equals(now, StringComparison.OrdinalIgnoreCase);
+
+    public void RenameComputer(string name)
+    {
+        if (name.Equals(ComputerName("ComputerName"), StringComparison.OrdinalIgnoreCase)) return;
+        if (AppLockerBridge.IsDomainJoined()) throw new InvalidOperationException("kompyuter domenga ulangan, nomini domen administratori o'zgartiradi (hozirgi nomini yozing)");
+        if (!SetComputerNameExW(5 /* ComputerNamePhysicalDnsHostname */, name)) throw new Win32Exception();
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetComputerNameExW(int type, string name);
 
     // Xizmat papkasi `%ProgramFiles%` ostida: faqat administrator yozadi va dastur taqiqi uni bloklamaydi.
     public string StagingRoot => AppContext.BaseDirectory;

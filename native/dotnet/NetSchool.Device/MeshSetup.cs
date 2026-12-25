@@ -15,6 +15,9 @@ public interface IMeshAgentHost
     string StagingRoot { get; }
     // Eskisi turgan bo'lsa avval u olib tashlanadi.
     Task InstallMeshAgentAsync(string path);
+    // Kompyuter nomi almashtirilgan, lekin Windows hali qayta yonmagan. Bu paytda agent eski nom bilan ko'rinardi va hub uni
+    // boshqa (nusxa) kompyuterga bog'lashi mumkin edi: MeshAgent'ga tegilmaydi.
+    bool RenamePending();
 }
 
 public enum MeshBind { Bound, NotFound, Ambiguous, Error, Unreachable }
@@ -82,6 +85,7 @@ public sealed class MeshRepair(IMeshService service, IMeshAgentHost host, Func<s
 
     private async Task RepairAsync(HubClient client)
     {
+        if (host.RenamePending()) return;
         using var state = MeshState.TryOpen(stateFile());
         if (state == null || state.Value == MeshState.Skip) return;
         if (!host.MeshAgentInstalled())

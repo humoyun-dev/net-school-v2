@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -148,8 +149,26 @@ public static partial class Enrollment
         return cleaned.Length == 0 ? "unknown" : cleaned[..Math.Min(cleaned.Length, 253)];
     }
 
-    // Windows MachineGuid (xona tokeni uchun); yaroqsiz bo'lsa null.
-    public static string? MachineId(string? value) => value != null && GuidShape().IsMatch(value) ? value : null;
+    // Xona tokeni uchun kompyuter raqami: MachineGuid va tarmoq kartalarining izi. Bitta diskdan ko'chirilgan Windows'larda
+    // MachineGuid bir xil, kartalar esa har kompyuterda boshqa. GUID yaroqsiz bo'lsa null.
+    // shortcut: karta qo'shilsa yoki olinsa raqam o'zgaradi (qayta ulashda panelda eski yozuv qoladi); kerak bo'lsa SMBIOS UUID.
+    public static string? MachineId(string? guid, IEnumerable<string>? cards = null)
+    {
+        if (guid == null || !GuidShape().IsMatch(guid)) return null;
+        var all = string.Join(',', (cards ?? NetworkCards()).Distinct().Order(StringComparer.Ordinal));
+        return all.Length == 0 ? guid : $"{guid}.{Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(all)))[..16]}";
+    }
+
+    // Faqat zavod manzillari: "locally administered" (tasodifiy Wi-Fi, virtual karta) manzil o'zgarib turadi.
+    private static IEnumerable<string> NetworkCards()
+    {
+        try
+        {
+            return [.. NetworkInterface.GetAllNetworkInterfaces().Select(card => card.GetPhysicalAddress().GetAddressBytes())
+                .Where(address => address.Length == 6 && (address[0] & 2) == 0).Select(Convert.ToHexString)];
+        }
+        catch (NetworkInformationException) { return []; }
+    }
 
     public static string Arch => RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
 

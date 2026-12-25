@@ -79,7 +79,7 @@ export const claimRequestSchema = z
     // OS helper'ning alohida kaliti (ixtiyoriy): helperProof = imzo(`NSCLAIM1\n<token>\n<helperPublicKey>`) helper kaliti bilan.
     helperPublicKey: base64url.max(128).optional(),
     helperProof: base64url.max(128).optional(),
-    // `platform` va `machineId` birga keladi: ChromeOS (katalog id) yoki Windows xona tokeni (MachineGuid).
+    // `platform` va `machineId` birga keladi: ChromeOS (katalog id) yoki Windows xona tokeni (MachineGuid va tarmoq kartalarining izi).
     // Bir martalik Windows claim'da (`nse_`) ikkalasi ham yo'q.
     platform: z.enum(['chromeos', 'windows']).optional(),
     machineId: z

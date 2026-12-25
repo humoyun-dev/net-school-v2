@@ -1,14 +1,16 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NetSchool.Setup;
 
 // Setup.exe argumentlari va sof qarorlari (DeviceCheck shu faylni havola orqali sinaydi). `--hub` berilsa — talaba uchun
 // oynasiz bir qadamli o'rnatish: MSI, so'ng o'rnatilgan `NetSchool.Service.exe setup`.
-internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token, string? Ca, bool Force, bool NoMeshAgent, bool Quiet)
+internal sealed partial record SetupOptions(bool VerifyOnly, string? Hub, string? Token, string? Ca, bool Force, bool NoMeshAgent, bool Quiet)
 {
     internal const string Usage = "Qo'llash: [--verify-only]\n" +
         "Talaba, bir qadamda: --hub <https-origin> [--token <token>] [--ca <pem-fayl>] [--force] [--no-meshagent] [--quiet]\n" +
         "  [--recordings C|D] videolar diski; [--replace-legacy] eski NetSchool (Go helper, Electron) ni olib tashlaydi.\n" +
+        "  [--name <nom>] kompyuterning yangi nomi (15 belgigacha: lotin harfi, raqam, chiziqcha); Windows qayta yongach ishlaydi.\n" +
         "  token NETSCHOOL_ENROLL_TOKEN muhit o'zgaruvchisidan ham olinadi.\n" +
         "Chiqish: 0 tayyor, 1 bog'lash qo'lda, 2 foydalanish yoki administrator emas, 3 hub/TLS/tarmoq, 4 token rad etildi, " +
         "5 MeshAgent, 6 NetSchool o'rnatilmadi, 3010 qayta yuklash kerak.";
@@ -19,6 +21,13 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
     // Videolar diski ("C" yoki "D"); null — xizmat o'zi tanlaydi.
     internal string? Recordings { get; init; }
     internal bool ReplaceLegacy { get; init; }
+    // Kompyuterning yangi nomi; null — hozirgisi qoladi.
+    internal string? Name { get; init; }
+
+    // Windows (NetBIOS) qoidasi: 15 belgigacha, chiziqcha chetda emas, faqat raqamdan iborat emas.
+    [GeneratedRegex(@"^(?![0-9]+\z)[A-Za-z0-9]([A-Za-z0-9-]{0,13}[A-Za-z0-9])?\z")]
+    private static partial Regex NameShape();
+    internal static bool ValidName(string name) => NameShape().IsMatch(name);
 
     internal static bool SameHub(string? a, string b) => b.Length > 0 && string.Equals(a?.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
@@ -38,7 +47,7 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
     internal static string Outcome(int code) => code switch
     {
         0 => "Tayyor. Kompyuter hubga ulandi.",
-        3010 => "Tayyor. Windows’ni qayta yoqing.",
+        3010 => "Deyarli tayyor. Endi Windows’ni qayta yoqing: qolgani o‘zi tugaydi.",
         1 => "NetSchool o‘rnatildi va hubga ulandi. Masofadan boshqarish hali bog‘lanmadi: kompyuter buni o‘zi davom ettiradi. Bir soatda ham bog‘lanmasa, panelda qo‘lda bog‘lang.",
         2 => "Kod yoki administrator huquqi yetishmadi.",
         3 => "Hubga ulanib bo‘lmadi. Manzil va tarmoqni tekshirib, qayta urining.",
@@ -54,7 +63,7 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
         if (args is ["--verify-only"]) return new(true, null, null, null, false, false, false);
         if (!student) return null;
         string? hub = null, token = null, ca = null;
-        string? recordings = null;
+        string? recordings = null, name = null;
         bool force = false, noMeshAgent = false, quiet = false, replace = false;
         for (var i = 0; i < args.Length; i++)
         {
@@ -68,12 +77,13 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
             else if (args[i] == "--token") (token, i) = (value, i + 1);
             else if (args[i] == "--ca") (ca, i) = (value, i + 1);
             else if (args[i] == "--recordings" && value is "C" or "D") (recordings, i) = (value, i + 1);
+            else if (args[i] == "--name" && ValidName(value)) (name, i) = (value, i + 1);
             else return null;
         }
         if (hub == null || !hub.StartsWith("https://", StringComparison.Ordinal)) return null;
         // cmd.exe `set X=... &&` qiymat oxiriga bo'sh joy qo'shadi.
         token = (token ?? environmentToken)?.Trim();
-        return new(false, hub, string.IsNullOrEmpty(token) ? null : token, ca, force, noMeshAgent, quiet) { Recordings = recordings, ReplaceLegacy = replace };
+        return new(false, hub, string.IsNullOrEmpty(token) ? null : token, ca, force, noMeshAgent, quiet) { Recordings = recordings, ReplaceLegacy = replace, Name = name };
     }
 
     // Token argv'da emas: stdin'ga bitta qator.
@@ -87,6 +97,7 @@ internal sealed record SetupOptions(bool VerifyOnly, string? Hub, string? Token,
         if (Quiet) arguments.Add("--quiet");
         if (Recordings != null) arguments.AddRange(["--recordings", Recordings]);
         if (ReplaceLegacy) arguments.Add("--replace-legacy");
+        if (Name != null) arguments.AddRange(["--name", Name]);
         return ([.. arguments], Token);
     }
 

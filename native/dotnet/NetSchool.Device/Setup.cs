@@ -5,19 +5,21 @@ namespace NetSchool.Device;
 
 public sealed record SetupArgs(string Hub, string? CaPath, bool NoMeshAgent, bool Quiet, bool Force)
 {
-    public const string Usage = "usage: setup --hub <https-origin> [--ca <mutlaq pem yo'li>] [--force] [--no-meshagent] [--quiet] [--token-stdin] [--recordings C|D] [--replace-legacy]\n" +
+    public const string Usage = "usage: setup --hub <https-origin> [--ca <mutlaq pem yo'li>] [--force] [--no-meshagent] [--quiet] [--token-stdin] [--recordings C|D] [--replace-legacy] [--name <kompyuter nomi>]\n" +
         "  token: NETSCHOOL_ENROLL_TOKEN muhit o'zgaruvchisi yoki stdin (--token-stdin)";
 
     // Videolar diski ('C' yoki 'D'); null — avvalgi tanlov qoladi (birinchi marta: xizmat o'zi tanlaydi).
     public string? Recordings { get; init; }
     // Eski NetSchool (Go helper, Electron) ni olib tashlash.
     public bool ReplaceLegacy { get; init; }
+    // Kompyuterning yangi nomi (ro'yxatdan o'tishda); null — hozirgisi qoladi. Shaklini Setup.exe tekshiradi (`SetupOptions.ValidName`).
+    public string? Name { get; init; }
 
     // null: noto'g'ri foydalanish. `--ca` mutlaq: joriy papkadagi qo'yilgan fayl ishonchli ildizga aylanmasin.
     public static SetupArgs? Parse(string[] args, out bool tokenFromStdin)
     {
         tokenFromStdin = false;
-        string? hub = null, ca = null, recordings = null;
+        string? hub = null, ca = null, recordings = null, name = null;
         bool noMeshAgent = false, quiet = false, force = false, replace = false;
         for (var i = 0; i < args.Length; i++)
         {
@@ -29,10 +31,11 @@ public sealed record SetupArgs(string Hub, string? CaPath, bool NoMeshAgent, boo
             else if (args[i] == "--recordings" && value is "C" or "D") (recordings, i) = (value, i + 1);
             else if (args[i] == "--token-stdin") tokenFromStdin = true;
             else if (args[i] == "--hub" && value != null) (hub, i) = (value, i + 1);
+            else if (args[i] == "--name" && value != null) (name, i) = (value, i + 1);
             else if (args[i] == "--ca" && value != null && Path.IsPathFullyQualified(value)) (ca, i) = (value, i + 1);
             else return null;
         }
-        return hub != null && hub.StartsWith("https://", StringComparison.Ordinal) ? new(hub, ca, noMeshAgent, quiet, force) { Recordings = recordings, ReplaceLegacy = replace } : null;
+        return hub != null && hub.StartsWith("https://", StringComparison.Ordinal) ? new(hub, ca, noMeshAgent, quiet, force) { Recordings = recordings, ReplaceLegacy = replace, Name = name } : null;
     }
 }
 
@@ -53,6 +56,8 @@ public interface ISetupSystem : IMeshAgentHost
     (bool Changed, string? Problem) UseRecordingDrive(string drive);
     // `%ProgramData%\NetSchool` himoyalanadi: oldindan yaratilgan ishonchsiz katalog chetga olinadi (undagiga ishonilmaydi).
     void SecureDataRoot();
+    // Yangi nom Windows qayta yongach ishlaydi (`RenamePending`).
+    void RenameComputer(string name);
     Task TrustCaAsync(string pem);
     // Xizmat SYSTEM, avtomatik start, DACL va recovery bilan ishlayotgan bo'ladi; `restart` — yangi identitet o'qilsin.
     Task EnsureServiceAsync(bool restart);
@@ -63,13 +68,15 @@ public interface ISetupSystem : IMeshAgentHost
 
 // Bir qadamli o'rnatish (Companion `core/setup.ts` va `cli/setup.ts`, ADR 0031). Har qadam takrorlansa xavfsiz; bajarilgani
 // o'tkaziladi. Chiqish kodlari: 0 tayyor; 1 bog'lash qo'lda; 2 foydalanish yoki administrator emas; 3 hub/TLS/tarmoq;
-// 4 token rad etildi yoki allaqachon ro'yxatdan o'tgan; 5 MeshAgent; 6 NetSchool xizmati. Token hech qachon chiqarilmaydi.
+// 4 token rad etildi yoki allaqachon ro'yxatdan o'tgan; 5 MeshAgent; 6 NetSchool xizmati yoki kompyuter nomi; 3010 tayyor, yangi
+// nom uchun Windows qayta yonishi kerak. Token hech qachon chiqarilmaydi.
 public static class Setup
 {
     public const int BindAttempts = 12;
     public static readonly TimeSpan BindInterval = TimeSpan.FromSeconds(10);
     // Tarmoq bir lahza uzilsa kod bekorga ketmasin: xuddi shu kalit va kod bilan takrorlash xavfsiz (ADR 0005).
     public const int EnrollAttempts = 3;
+    private const int RestartRequired = 3010;
 
     public static async Task<int> RunAsync(SetupArgs args, string? token, ISetupSystem system, EnrollmentStore store, string? machineGuid,
         Action<string> output, Action<string> error)
@@ -189,10 +196,12 @@ public static class Setup
             }
             else
             {
+                string? name = null;
                 for (var attempt = 1; ; attempt++)
                     try
                     {
-                        await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token!, ca, Dns.GetHostName(), Enrollment.Arch,
+                        name ??= Name(args, system, log);
+                        await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token!, ca, name, Enrollment.Arch,
                             Enrollment.MachineId(machineGuid), args.Force), store);
                         break;
                     }
@@ -238,14 +247,20 @@ public static class Setup
                 error("MeshAgent'ni hozir NetSchool xizmati o'rnatmoqda: birozdan keyin panelda tekshiring");
                 return 5;
             }
+            var restart = system.RenamePending();
             if (args.NoMeshAgent)
             {
                 state.Value = MeshState.Skip;
                 log("[o'tkazildi] MeshAgent va bog'lash (--no-meshagent)");
-                return 0;
+                return restart ? RestartRequired : 0;
             }
             // Shu yerda tugamasa (yoki Setup yopilib qolsa) xizmat davom ettiradi (`MeshRepair`).
             state.Value = MeshState.Pending;
+            if (restart)
+            {
+                log("[keyin] MeshAgent Windows qayta yongach yangi nom bilan o'zi o'rnatiladi");
+                return RestartRequired;
+            }
             var code = await InstallMeshAsync(system, Hub, log, error);
             if (code == 0) state.Value = MeshState.Done;
             else error("masofadan boshqarish hali tayyor emas: kompyuter o'zi qayta urinib ko'radi");
@@ -255,6 +270,16 @@ public static class Setup
         {
             client?.Dispose();
         }
+    }
+
+    // Nom kod yuborilishidan OLDIN almashtiriladi: Windows rad etsa kod bekorga ketmaydi. Hub kompyuterni yangi nomi bilan yozadi.
+    private static string Name(SetupArgs args, ISetupSystem system, Action<string> log)
+    {
+        if (args.Name is not { } name) return Dns.GetHostName();
+        try { system.RenameComputer(name); }
+        catch (Exception e) { throw new EnrollException(6, $"kompyuter nomi o'zgarmadi: {e.Message}", e); }
+        log($"[ok] kompyuter nomi: {name}");
+        return name;
     }
 
     // Xizmat ayni damda MeshAgent bilan band bo'lsa kutiladi: ikkalasi bir vaqtda o'rnatmasin.
@@ -353,7 +378,7 @@ public static class Setup
                     return 2;
                 }
                 else
-                    await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token, ca, Dns.GetHostName(), Enrollment.Arch,
+                    await Enrollment.EnrollAsync(new EnrollRequest(args.Hub, token, ca, Name(args, system, log), Enrollment.Arch,
                         Enrollment.MachineId(machineGuid), Force: true), pending);
             }
         }

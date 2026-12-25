@@ -222,10 +222,10 @@ export const uz = {
     "Kompyuterda NetSchool-Student-Setup.exe faylini oching. Hamma kompyuterga shu bitta fayl yetadi, kerakli dasturlarni u o'zi o'rnatadi.",
   'tokens.step.code': '«Xona kodi» maydoniga shu kodni yozing. U {when} gacha ishlaydi:',
   'tokens.step.window':
-    "Videolar diskini tanlang va «O'rnatish» tugmasini bosing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi. Hub manzili bo'sh turgan bo'lsa, {hub} deb yozing.",
+    "Kompyuter nomini yozing (har biriga boshqa nom), videolar diskini tanlang va «O'rnatish» tugmasini bosing. Nom o'zgargan bo'lsa, oxirida kompyuterni qayta yoqing. Eski NetSchool bo'lsa, o'rnatuvchi uni o'zi almashtiradi. Hub manzili bo'sh turgan bo'lsa, {hub} deb yozing.",
   'tokens.step.together':
     "Uni NetSchool-Student-Setup.exe bilan bitta papkaga (fleshka ham bo'ladi) qo'ying: {file}. O'rnatuvchi hubga ulana olmasa, hub-ca.pem faylini ham shu yerga qo'ying.",
-  'tokens.step.settings': "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda hech narsa yozilmaydi:",
+  'tokens.step.settings': "Sozlama faylini yuklab oling. Unda hub manzili va kod bor, qo'lda faqat kompyuter nomi yoziladi:",
   'tokens.only': "Faqat kod kerak bo'lsa",
   'tokens.renew':
     "Kod muddati tugasa yoki to'xtatilsa, yangi Chromebook'lar qo'shilmaydi, qo'shilganlari esa keyingi foydalanuvchi almashganda ishlamay qoladi. Shuning uchun muddat tugashidan oldin yangi kod oling, uni Google Admin'ga qo'ying, keyin eskisini to'xtating.",
@@ -1218,10 +1218,10 @@ const ru: Strings = {
     'Откройте на компьютере NetSchool-Student-Setup.exe. Этого одного файла хватает на все компьютеры, нужные программы он установит сам.',
   'tokens.step.code': 'Введите этот код в поле «Xona kodi» (код кабинета). Он действует до {when}:',
   'tokens.step.window':
-    'Выберите диск для видео и нажмите «O‘rnatish» (установить). Старый NetSchool установщик заменит сам. Если адрес хаба пуст, введите {hub}.',
+    'Введите имя компьютера (у каждого своё), выберите диск для видео и нажмите «O‘rnatish» (установить). Если имя изменилось, в конце перезагрузите компьютер. Старый NetSchool установщик заменит сам. Если адрес хаба пуст, введите {hub}.',
   'tokens.step.together':
     'Положите его в одну папку с NetSchool-Student-Setup.exe (можно на флешку): {file}. Если установщик не может подключиться к хабу, добавьте туда и hub-ca.pem.',
-  'tokens.step.settings': 'Скачайте файл настроек. В нём адрес хаба и код, вручную ничего вводить не нужно:',
+  'tokens.step.settings': 'Скачайте файл настроек. В нём адрес хаба и код, вручную вводится только имя компьютера:',
   'tokens.only': 'Если нужен только код',
   'tokens.renew':
     'Если срок кода истечёт или его остановят, новые Chromebook не добавятся, а добавленные перестанут работать при следующей смене пользователя. Поэтому до конца срока получите новый код, вставьте его в Google Admin и только потом остановите старый.',
@@ -2204,11 +2204,11 @@ const en: Strings = {
     'Open NetSchool-Student-Setup.exe on the computer. This one file is enough for every computer: it installs everything needed by itself.',
   'tokens.step.code': 'Type this code in the "Xona kodi" (room code) field. It works until {when}:',
   'tokens.step.window':
-    'Choose the disk for videos and press "O‘rnatish" (Install). An old NetSchool is replaced automatically. If the hub address is empty, type {hub}.',
+    'Type a computer name (a different one for each PC), choose the disk for videos and press "O‘rnatish" (Install). If the name changed, restart the PC at the end. An old NetSchool is replaced automatically. If the hub address is empty, type {hub}.',
   'tokens.step.together':
     'Put it in one folder with NetSchool-Student-Setup.exe (a USB stick works): {file}. If the installer cannot connect to the hub, add hub-ca.pem there too.',
   'tokens.step.settings':
-    'Download the settings file. It holds the hub address and the code, so nothing is typed by hand:',
+    'Download the settings file. It holds the hub address and the code, so only the computer name is typed by hand:',
   'tokens.only': 'If you need only the code',
   'tokens.renew':
     'If the code expires or is stopped, no new Chromebooks are added and the added ones stop working at their next user change. So before it expires get a new code, put it in Google Admin, and only then stop the old one.',
