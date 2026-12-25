@@ -17,6 +17,8 @@ public sealed record HelperStatus
     // Hisoblar inventari; hali yig'ilmagan yoki o'qilmagan bo'lsa yuborilmaydi.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AccountInventory? Inventory { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Ip { get; init; }
 }
 
 public static class HelperComponent

@@ -20,7 +20,7 @@ const (
 )
 
 // Helper helperStatusSchema ning hub ishlatadigan qismi. features va inventory `.catch(undefined)` bo‘lgani uchun o‘qilmaydi.
-type Helper struct{ Version, Hook, Policy, ProcessGuard, CAD, Companion, MeshAgent string }
+type Helper struct{ Version, Hook, Policy, ProcessGuard, CAD, Companion, MeshAgent, IP string }
 
 // ParseHelper helperStatusSchema.safeParse: yaroqsiz yoki yo‘q holat nil.
 func ParseHelper(raw []byte) *Helper {
@@ -47,6 +47,9 @@ func ParseHelper(raw []byte) *Helper {
 	h.MeshAgent, ok[6] = str("meshAgent", "running", "restarted", "stopped")
 	if n := utf8.RuneCountInString(h.Version); n < 1 || n > 64 || slices.Contains(ok[:], false) {
 		return nil
+	}
+	if ip, ok := str("ip"); ok && ipPattern.MatchString(ip) {
+		h.IP = ip
 	}
 	return &h
 }

@@ -8,7 +8,7 @@ afterEach(cleanup);
 
 function renderTile(
   recording?: { state: string; reason?: string },
-  over: { presence?: string; locked?: boolean; result?: TileResult } = {},
+  over: { presence?: string; locked?: boolean; result?: TileResult; ip?: string } = {},
 ) {
   const capabilities = {
     protocolVersion: 1,
@@ -24,6 +24,7 @@ function renderTile(
     agent: 'online',
     capabilities,
     locked: over.locked,
+    ip: over.ip,
   };
   render(
     <LocaleProvider initial="uz">
@@ -53,6 +54,13 @@ describe('device tile recording badge', () => {
     cleanup();
     renderTile();
     expect(screen.queryByText("Yozuv to'xtadi")).toBeNull();
+  });
+});
+
+describe('device tile ip', () => {
+  test('the address is shown, also for a PC that is off', () => {
+    renderTile(undefined, { ip: '180.181.0.43', presence: 'stale' });
+    expect(screen.getByText('180.181.0.43')).toBeTruthy();
   });
 });
 

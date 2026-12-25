@@ -14,6 +14,7 @@ import (
 
 var (
 	capabilityKey = regexp.MustCompile(`^[a-z]+(_[a-z]+)*(\.[a-z]+(_[a-z]+)*)+$`)
+	ipPattern     = regexp.MustCompile(`^[0-9a-fA-F.:]{2,45}$`)
 	sidPattern    = regexp.MustCompile(`^(S-1-[0-9-]{1,180}|uid:[0-9]{1,10})$`)
 )
 
@@ -159,6 +160,9 @@ func ParseHelperStatus(raw json.RawMessage) (*jsonord.Obj, bool) {
 	}
 	if inventory, ok := parseInventory(b["inventory"]); ok {
 		out.Set("inventory", inventory)
+	}
+	if ip, ok := b.Str("ip"); ok && ipPattern.MatchString(ip) {
+		out.Set("ip", ip)
 	}
 	return out, true
 }

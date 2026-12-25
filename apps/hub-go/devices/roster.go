@@ -31,6 +31,7 @@ type Device struct {
 	Agent         string     `json:"agent"`
 	Capabilities  any        `json:"capabilities"`
 	HelperVersion *string    `json:"helperVersion"`
+	IP            string     `json:"ip,omitempty"`
 	Locked        bool       `json:"locked"`
 }
 
@@ -181,7 +182,7 @@ func (x rawDevice) present(agent string, locked bool, now time.Time) (Device, er
 	}
 	d.Capabilities = Effective(report, []byte(x.helper.String), helperAt, locked, now.UnixMilli())
 	if h := ParseHelper([]byte(x.helper.String)); h != nil {
-		d.HelperVersion = &h.Version
+		d.HelperVersion, d.IP = &h.Version, h.IP
 	}
 	return d, nil
 }

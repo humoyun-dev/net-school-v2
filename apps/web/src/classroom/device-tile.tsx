@@ -104,6 +104,7 @@ export function DeviceTile(props: {
         {props.actions}
       </div>
       <ul className="badges flex flex-col gap-0.5 px-1.5 text-sm text-muted-foreground empty:hidden [&>li:last-child]:pb-1">
+        {device.ip && <li className="tabular">{device.ip}</li>}
         {/* Chromebook'da MeshAgent yo'q va blok faqat yumshoq (kengaytma) — o'qituvchi buni plitkadan biladi. */}
         {chromeos && <li>{t('tile.chromeos')}</li>}
         {offlineText && <li>{t(`presence.${device.companion.presence}`)}</li>}

@@ -99,6 +99,12 @@ describe('helper contracts', () => {
     }
   });
 
+  test('helper status accepts an optional ip and drops an invalid one', () => {
+    expect(helperStatusSchema.parse({ ...status, ip: '180.181.0.43' }).ip).toBe('180.181.0.43');
+    for (const ip of ['<b>', '', 5, 'fe80::1%12'])
+      expect(helperStatusSchema.parse({ ...status, ip }).ip).toBeUndefined();
+  });
+
   test('helper status accepts an optional inventory', () => {
     const admin = { sid: 'S-1-5-21-1-2-3-1001', name: 'student', kind: 'local', enabled: true, builtin: false };
     const inventory = {

@@ -92,6 +92,7 @@ async function seed(app: TestApp, now: number, mesh: FakeMesh | null): Promise<S
   online.agent = mesh ? 'online' : 'unknown';
   online.companion = { presence: 'online', lastHeartbeatAt: new Date(now - (mesh ? 29_999 : 5_000)).toISOString() };
   online.helperVersion = '1.2.3';
+  online.ip = '180.181.0.43';
   // Hub yangi Windows helper hisobotidan overlay darajasi va sas_block holatini hisoblaydi.
   online.capabilities = {
     ...report,
@@ -134,6 +135,7 @@ async function seed(app: TestApp, now: number, mesh: FakeMesh | null): Promise<S
       helperStatusAt: new Date(now),
       helperStatus: {
         version: '1.2.3',
+        ip: '180.181.0.43',
         hook: 'off',
         policy: 'off',
         processGuard: 'off',

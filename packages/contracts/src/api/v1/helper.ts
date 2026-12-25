@@ -64,5 +64,11 @@ export const helperStatusSchema = z.object({
   // Eski helper yubormaydi. Yaroqsiz inventar (masalan Go va zod uzunlikni turlicha sanaydi) tashlanadi, holatning
   // qolgani qabul qilinadi: hard/soft bloklash hook va Ctrl+Alt+Del holatiga tayanadi.
   inventory: helperInventorySchema.optional().catch(undefined),
+  // Kompyuter hubga ulangan tarmoq kartasining manzili: hub NAT yoki Docker ortida bo'lsa uni soketdan bila olmaydi.
+  ip: z
+    .string()
+    .regex(/^[0-9a-fA-F.:]{2,45}$/)
+    .optional()
+    .catch(undefined),
 });
 export type HelperStatus = z.infer<typeof helperStatusSchema>;

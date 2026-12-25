@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -55,7 +56,13 @@ public sealed class HubClient : IDisposable
             UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            ConnectCallback = (context, ct) => Locator.ConnectAsync(context.DnsEndPoint, ct),
+            ConnectCallback = async (context, ct) =>
+            {
+                var stream = await Locator.ConnectAsync(context.DnsEndPoint, ct);
+                if (stream is NetworkStream { Socket.LocalEndPoint: IPEndPoint { Address: var ip } })
+                    LocalAddress = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+                return stream;
+            },
             SslOptions = { RemoteCertificateValidationCallback = (_, c, ch, e) => ValidateServer(c as X509Certificate2, ch, e) },
         };
         _http = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
@@ -63,6 +70,8 @@ public sealed class HubClient : IDisposable
 
     public Uri Origin => _origin;
     public HubLocator Locator { get; }
+    // Hubga ulangan tarmoq kartasining manzili (oxirgi ulanishdagi); hali ulanmagan bo'lsa null.
+    public string? LocalAddress { get; private set; }
     // Miniatura soketi ham shu TLS qoidasi va topilgan manzil bilan ulanadi.
     internal HttpMessageInvoker Transport => _http;
 

@@ -39,7 +39,7 @@ func TestRosterPresenceCapabilitiesAndScope(t *testing.T) {
 		'{"os": "windows", "architecture": "x64", "capabilities": {"classroom.overlay": {"state": "available", "enforcement": "soft"}}, "desktopSession": "windows", "protocolVersion": 1}', now())`, online, org); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE devices SET helper_status_at = $2, helper_status = '{"cad": "off", "hook": "off", "policy": "off", "version": "9.9", "meshAgent": "running", "companion": "running", "processGuard": "off"}' WHERE id = $1`, online, clock); err != nil {
+	if _, err := db.Exec(`UPDATE devices SET helper_status_at = $2, helper_status = '{"cad": "off", "hook": "off", "policy": "off", "version": "9.9", "ip": "180.181.0.43", "meshAgent": "running", "companion": "running", "processGuard": "off"}' WHERE id = $1`, online, clock); err != nil {
 		t.Fatal(err)
 	}
 	// mesh_bindings sayt domeniga FK bilan bog‘langan: avval domen beriladi.
@@ -58,7 +58,7 @@ func TestRosterPresenceCapabilitiesAndScope(t *testing.T) {
 	if list[0].Companion.Presence != "online" || list[1].Companion.Presence != "stale" || list[2].Companion.Presence != "never" {
 		t.Fatalf("presence: %+v", list)
 	}
-	if list[0].Agent != "unbound" || list[1].Agent != "unknown" || list[0].HelperVersion == nil || *list[0].HelperVersion != "9.9" || list[1].HelperVersion != nil {
+	if list[0].Agent != "unbound" || list[1].Agent != "unknown" || list[0].HelperVersion == nil || *list[0].HelperVersion != "9.9" || list[0].IP != "180.181.0.43" || list[1].HelperVersion != nil {
 		t.Fatalf("agent/helper: %+v", list)
 	}
 	// MeshAgent manbai: ulangan/uzilgan va xato (Nest: MeshCentral javob bermasa `unknown`).

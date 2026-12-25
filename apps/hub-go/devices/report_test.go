@@ -43,6 +43,8 @@ func TestParseHelperStatusDropsInvalidOptionals(t *testing.T) {
 		{`{` + base + `,"features":["a",1],"x":1}`, `{"version":"😀","hook":"active","policy":"off","processGuard":"failed","cad":"off","companion":"running","meshAgent":"stopped"}`},
 		{`{` + base + `,"features":["software"],"inventory":{"admins":[{"sid":"uid:1","name":"a","kind":"local","enabled":true,"builtin":false,"x":1}],"consoleUser":null,"domainJoined":false,"edition":"","build":1e3}}`,
 			`{"version":"😀","features":["software"],"hook":"active","policy":"off","processGuard":"failed","cad":"off","companion":"running","meshAgent":"stopped","inventory":{"admins":[{"sid":"uid:1","name":"a","kind":"local","enabled":true,"builtin":false}],"consoleUser":null,"domainJoined":false,"edition":"","build":1000}}`},
+		{`{` + base + `,"ip":"180.181.0.43"}`, `{` + base + `,"ip":"180.181.0.43"}`},
+		{`{` + base + `,"ip":"<b>"}`, `{` + base + `}`},
 		{`{` + base + `,"inventory":{"admins":[{"sid":"S-2-1","name":"a","kind":"local","enabled":true,"builtin":false}],"consoleUser":null,"domainJoined":false,"edition":"","build":1}}`,
 			`{"version":"😀","hook":"active","policy":"off","processGuard":"failed","cad":"off","companion":"running","meshAgent":"stopped"}`},
 	} {

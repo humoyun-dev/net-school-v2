@@ -165,6 +165,8 @@ export const deviceSchema = z.object({
   capabilities: capabilityReportSchema.nullable(),
   // OS helper'ning oxirgi hisobotidagi versiyasi (hisobot bo'lmasa null).
   helperVersion: z.string().nullable().optional(),
+  // Oxirgi hisobotdagi IP manzil (0.9.26 dan eski klient yubormaydi).
+  ip: z.string().optional(),
   // Faol darsda o'qituvchi ekranini bloklagan (kompyuter o'chiq bo'lsa ham: yoqilganda bloklanadi). Eski hub yubormaydi.
   locked: z.boolean().optional(),
 });

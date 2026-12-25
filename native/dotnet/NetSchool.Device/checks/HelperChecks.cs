@@ -681,8 +681,8 @@ internal static class HelperChecks
             Version = "1", Hook = "off", Policy = "off", ProcessGuard = "failed", Cad = "failed", Companion = "no_session", MeshAgent = "running",
         });
         Check.Eq(Encoding.UTF8.GetString(server.Requests.Last().Body),
-            """{"version":"1","hook":"off","policy":"off","processGuard":"failed","cad":"failed","companion":"no_session","meshAgent":"running"}""",
-            "status tanasi contracts shakliga mos");
+            """{"version":"1","hook":"off","policy":"off","processGuard":"failed","cad":"failed","companion":"no_session","meshAgent":"running","ip":"127.0.0.1"}""",
+            "status tanasi contracts shakliga mos, IP bilan");
         foreach (var lease in new[] { "0", "-1" })
         {
             reply = $$"""{"locked":true,"sequence":"9","leaseSeconds":{{lease}}}""";

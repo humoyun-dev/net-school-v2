@@ -19,8 +19,9 @@ public sealed class HelperHub(string directory, Func<bool> dirReady, IClock cloc
 
     public async Task ReportAsync(HelperStatus status)
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(status, JsonSerializerOptions.Web);
-        var (code, _) = await Client().SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/status", body, HubCall.Default, default);
+        var client = Client();
+        var body = JsonSerializer.SerializeToUtf8Bytes(status with { Ip = client.LocalAddress }, JsonSerializerOptions.Web);
+        var (code, _) = await client.SendRawAsync(HttpMethod.Put, "/api/v1/device/helper/status", body, HubCall.Default, default);
         if (code != 204) throw new HubException(HubErrorKind.Http, code, null, null, $"status javobi {code}, 204 kutilgan");
     }
 

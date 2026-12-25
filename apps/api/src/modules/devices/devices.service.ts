@@ -270,6 +270,7 @@ export class DevicesService {
 
   present(row: DeviceRow, report: CapabilityReport | null, agent: Device['agent'], locked: boolean): Device {
     const last = row.lastHeartbeatAt?.getTime() ?? null;
+    const helper = helperStatusSchema.safeParse(row.helperStatus).data;
     return {
       id: row.id,
       siteId: row.siteId,
@@ -282,7 +283,8 @@ export class DevicesService {
       },
       agent,
       capabilities: effectiveCapabilities(report, row.helperStatus, row.helperStatusAt, locked, this.now()),
-      helperVersion: helperStatusSchema.safeParse(row.helperStatus).data?.version ?? null,
+      helperVersion: helper?.version ?? null,
+      ...(helper?.ip && { ip: helper.ip }),
       locked,
     };
   }
