@@ -67,8 +67,8 @@ public sealed class HubClient : IDisposable
     internal HttpMessageInvoker Transport => _http;
 
     // WebSocket handshake (miniatura) HTTPS so'rovlari bilan bir xil imzo va TLS qoidalarini ishlatadi.
-    internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body) =>
-        _signer?.Sign(method.Method, pathAndQuery, body) ?? [];
+    internal IReadOnlyList<KeyValuePair<string, string>> Sign(HttpMethod method, string pathAndQuery, ReadOnlySpan<byte> body, bool retry = false) =>
+        _signer?.Sign(method.Method, pathAndQuery, body, retry) ?? [];
 
     internal bool ValidateServer(X509Certificate2? leaf, X509Chain? chain, SslPolicyErrors errors)
     {
@@ -111,19 +111,19 @@ public sealed class HubClient : IDisposable
         if (res.Status == 401 && _signer != null)
         {
             await Task.Delay(RetryDelay, ct);
-            res = await OnceAsync(method, path, payload, call, ct);
+            res = await OnceAsync(method, path, payload, call, ct, retry: true);
         }
         return res.Status is >= 200 and < 300 ? res : throw HttpError(res.Status, res.Body);
     }
 
-    private async Task<(int Status, byte[] Body)> OnceAsync(HttpMethod method, string path, byte[]? payload, HubCall call, CancellationToken ct)
+    private async Task<(int Status, byte[] Body)> OnceAsync(HttpMethod method, string path, byte[]? payload, HubCall call, CancellationToken ct, bool retry = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(call.Timeout);
         var rejections = Volatile.Read(ref _certRejections);
         try
         {
-            using var request = Signed(method, path, payload);
+            using var request = Signed(method, path, payload, retry);
             if (payload != null)
             {
                 request.Content = new ByteArrayContent(payload);
@@ -169,14 +169,14 @@ public sealed class HubClient : IDisposable
     }
 
     // Imzolangan matn aynan yuboriladigan `PathAndQuery`: Uri normalizatsiyasi imzoni buzmasin.
-    private HttpRequestMessage Signed(HttpMethod method, string path, byte[]? payload)
+    private HttpRequestMessage Signed(HttpMethod method, string path, byte[]? payload, bool retry)
     {
         if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal) || path.Contains('#'))
             throw new ArgumentException("Yo'l '/' bilan boshlanishi kerak.", nameof(path));
         var uri = new Uri(_origin, path);
         var request = new HttpRequestMessage(method, uri);
         request.Headers.Accept.ParseAdd("application/json");
-        foreach (var (name, value) in Sign(method, uri.PathAndQuery, payload ?? []))
+        foreach (var (name, value) in Sign(method, uri.PathAndQuery, payload ?? [], retry))
             request.Headers.TryAddWithoutValidation(name, value);
         return request;
     }
@@ -273,7 +273,7 @@ public sealed class HubClient : IDisposable
             var rejections = Volatile.Read(ref _certRejections);
             try
             {
-                using var request = Signed(method, path, null);
+                using var request = Signed(method, path, null, attempt > 0);
                 if (from != null) request.Content = new IdleContent(from, size, idle, StreamIdle);
                 response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             }

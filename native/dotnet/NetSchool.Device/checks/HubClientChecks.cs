@@ -15,6 +15,7 @@ internal static class HubClientChecks
         var foreign = TestCa.Create("Begona CA");
         await Tls(ca, foreign);
         await Responses(ca);
+        await SharedKey(ca);
         await Lanes(ca);
         await Streams(ca);
         await SignedBody(ca);
@@ -225,6 +226,32 @@ internal static class HubClientChecks
         var last = long.Parse(hub.Requests.Last().Headers["x-ns-timestamp"]);
         var skew = last - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Check.True(skew is > 55_000 and < 65_000, $"Date sarlavhasi imzo soatini suradi ({skew} ms)");
+    }
+
+    // LAB404-01 (2026-12-25): kompyuter soati noto'g'ri, Setup va xizmat bitta kalit bilan imzolaydi. Hub `Date` ni soniyaga kesadi,
+    // `ts > last_signed_ts` ni esa ms da talab qiladi: Setup'ning qayta imzosi ham xizmatnikidan eski chiqib, 401 qaytardi.
+    private static async Task SharedKey(TestCa ca)
+    {
+        long shift = 0, last = 0;
+        await using var hub = new TestHub(ca.Issue("localhost"), r =>
+        {
+            var wall = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // Hub 1 daqiqa oldinda, soniyaning oxirgi qismida; xizmat hozirgina imzolagan.
+            if (last == 0) (shift, last) = (60_000 + 900 - wall % 1000, wall + 60_000 + 900 - wall % 1000);
+            var ts = long.Parse(r.Headers["x-ns-timestamp"]);
+            var fresh = ts > last && Math.Abs(wall + shift - ts) <= 30_000;
+            if (fresh) last = ts;
+            return TestReply.Json(fresh ? 200 : 401, "{}") with { Date = DateTimeOffset.FromUnixTimeMilliseconds(wall + shift) };
+        });
+        using var setup = Client(hub, ca.Pem);
+        await Get(setup, "/bind");
+        Check.Eq(hub.Requests.Count, 2, "soat noto'g'ri, xizmat ham imzolayapti: bir marta qayta imzolash yetadi");
+        last = 0;
+        using var download = Client(hub, ca.Pem);
+        var file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        await download.DownloadAsync("/mesh-agent", file, 1024, default);
+        File.Delete(file);
+        Check.Eq(hub.Requests.Count, 4, "yuklab olishda ham");
     }
 
     private static async Task Lanes(TestCa ca)
