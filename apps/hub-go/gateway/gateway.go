@@ -327,14 +327,9 @@ func (g *Gateway) supersede(old *session) {
 	if !g.IsOpen(old.id) {
 		return
 	}
-	done := make(chan error, 1)
-	go func() { done <- g.closeSession(context.Background(), old.id) }()
+	// Avval yopiladi, keyin xabar beriladi: tinglovchi eski sessiyani ochiq holda ko‘rmasin.
+	g.Drop(old.id)
 	g.emit(Event{Type: "session_closed", SessionID: old.id, Reason: "superseded"})
-	go func() {
-		if err := <-done; err != nil {
-			g.emit(Event{Type: "upstream_error", SessionID: old.id, Message: err.Error()})
-		}
-	}()
 }
 
 // Shutdown hamma WS juftini 1001 bilan yopadi (http.Server ro‘yxatida bo‘lmagan, hijack qilingan soketlar).
